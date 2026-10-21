@@ -1,0 +1,845 @@
+use crate::fixtures::{FixtureSnapshot, SeatFixture};
+
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum PaletteCommandId {
+    FocusSeatList,
+    ToggleSidebar,
+    OpenSelectedSeat,
+    TakeControl,
+    HandBackControl,
+    ShowTranscript,
+    ShowTerminal,
+    PauseDelivery,
+    ResumeDelivery,
+    ReviewHeldMessages,
+    StopWork,
+    NextSeatNeedingYou,
+    SwitchProject,
+    OpenProject,
+    ClearSearch,
+}
+
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum PaletteResultId {
+    Command(PaletteCommandId),
+    Seat(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Availability {
+    Available,
+    Unavailable(String),
+}
+
+impl Availability {
+    fn is_available(&self) -> bool {
+        matches!(self, Self::Available)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaletteResult {
+    pub id: PaletteResultId,
+    pub group: String,
+    pub label: String,
+    pub detail: String,
+    pub keywords: Vec<String>,
+    pub shortcut: Option<String>,
+    pub availability: Availability,
+}
+
+impl PaletteResult {
+    fn new(
+        id: PaletteResultId,
+        group: &str,
+        label: String,
+        detail: String,
+        keywords: &[&str],
+        shortcut: Option<String>,
+        availability: Availability,
+    ) -> Self {
+        Self {
+            id,
+            group: group.to_owned(),
+            label,
+            detail,
+            keywords: keywords
+                .iter()
+                .map(|keyword| (*keyword).to_owned())
+                .collect(),
+            shortcut,
+            availability,
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn fixture_palette_results(
+    snapshot: &FixtureSnapshot,
+    selected_seat_id: Option<&str>,
+) -> Vec<PaletteResult> {
+    let selected_seat_exists =
+        selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
+    let selected_seat =
+        selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.id == id));
+    let no_seat = Availability::Unavailable("No seat selected.".to_owned());
+    let fixture_only =
+        Availability::Unavailable("Runtime actions are not available in this fixture.".to_owned());
+    let mut results = vec![
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::TakeControl),
+            "Actions",
+            "Take control".to_owned(),
+            selected_seat.map_or_else(
+                || "Select a seat first".to_owned(),
+                |seat| seat.name.clone(),
+            ),
+            &["control", "take over"],
+            Some("⌘⇧T".to_owned()),
+            match selected_seat.map(|seat| seat.status) {
+                None => no_seat.clone(),
+                Some(crate::fixtures::SeatStatus::Stale) => {
+                    Availability::Unavailable("Seat is offline.".to_owned())
+                }
+                Some(crate::fixtures::SeatStatus::Human) => {
+                    Availability::Unavailable("You already have control.".to_owned())
+                }
+                Some(_) => fixture_only.clone(),
+            },
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::HandBackControl),
+            "Actions",
+            "Hand back control".to_owned(),
+            "Return control to the agent".to_owned(),
+            &["release", "control"],
+            Some("⌘⇧T".to_owned()),
+            if selected_seat.is_none() {
+                no_seat.clone()
+            } else {
+                Availability::Unavailable("You don't have control.".to_owned())
+            },
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ShowTranscript),
+            "Actions",
+            "Show transcript".to_owned(),
+            "View the selected seat's conversation".to_owned(),
+            &["messages", "conversation", "history"],
+            None,
+            if selected_seat_exists {
+                fixture_only.clone()
+            } else {
+                no_seat.clone()
+            },
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ShowTerminal),
+            "Actions",
+            "Show terminal".to_owned(),
+            "View the selected seat's terminal".to_owned(),
+            &["shell", "console"],
+            None,
+            if selected_seat_exists {
+                fixture_only.clone()
+            } else {
+                no_seat.clone()
+            },
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::PauseDelivery),
+            "Actions",
+            "Pause delivery".to_owned(),
+            "Pause new work for this project".to_owned(),
+            &["hold", "stop sending"],
+            None,
+            fixture_only.clone(),
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ResumeDelivery),
+            "Actions",
+            "Resume delivery".to_owned(),
+            "Resume queued work for this project".to_owned(),
+            &["continue", "unpause"],
+            None,
+            fixture_only.clone(),
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ReviewHeldMessages),
+            "Actions",
+            "Review held messages…".to_owned(),
+            "Inspect messages waiting for review".to_owned(),
+            &["held", "approval", "review"],
+            None,
+            fixture_only.clone(),
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::StopWork),
+            "Actions",
+            "Stop work…".to_owned(),
+            "Stop project work after confirmation".to_owned(),
+            &["cancel", "terminate"],
+            None,
+            fixture_only.clone(),
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
+            "Actions",
+            "Next seat needing you".to_owned(),
+            "Move to the next waiting or failed seat".to_owned(),
+            &["waiting", "failed", "attention"],
+            None,
+            if snapshot.seats.iter().any(|seat| {
+                matches!(
+                    seat.status,
+                    crate::fixtures::SeatStatus::Waiting | crate::fixtures::SeatStatus::Failed
+                )
+            }) {
+                Availability::Available
+            } else {
+                Availability::Unavailable("No seats need attention.".to_owned())
+            },
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::SwitchProject),
+            "Projects",
+            "Switch project".to_owned(),
+            "Choose another project".to_owned(),
+            &["change project"],
+            None,
+            Availability::Unavailable(if snapshot.recent_projects.is_empty() {
+                "No other projects are available.".to_owned()
+            } else {
+                "Project switching is not available in this fixture.".to_owned()
+            }),
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenProject),
+            "Projects",
+            "Open project…".to_owned(),
+            "Open a project from disk".to_owned(),
+            &["browse", "folder"],
+            Some("⌘O".to_owned()),
+            Availability::Unavailable(
+                "Project opening is not available in this fixture.".to_owned(),
+            ),
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::FocusSeatList),
+            "Actions",
+            "Focus seat list".to_owned(),
+            "Return to the project seat roster".to_owned(),
+            &["seats", "roster"],
+            None,
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ToggleSidebar),
+            "Actions",
+            "Toggle sidebar".to_owned(),
+            "Show or hide the seat sidebar".to_owned(),
+            &["sidebar"],
+            Some("⌘\\".to_owned()),
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat),
+            "Actions",
+            "Open selected seat".to_owned(),
+            "Open the currently selected seat".to_owned(),
+            &["selected", "detail"],
+            None,
+            if selected_seat_exists {
+                Availability::Available
+            } else {
+                Availability::Unavailable("Select a seat first.".to_owned())
+            },
+        ),
+    ];
+    results.extend(snapshot.seats.iter().map(palette_seat_result));
+    results
+}
+
+fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
+    let detail = match seat.pod {
+        Some(pod) => format!("{} · {pod} · {}", seat.status.label(), seat.age),
+        None => format!("{} · {}", seat.status.label(), seat.age),
+    };
+    PaletteResult::new(
+        PaletteResultId::Seat(seat.id.clone()),
+        "Seats",
+        seat.name.clone(),
+        detail,
+        &[
+            seat.name.as_str(),
+            seat.status.label(),
+            seat.pod.unwrap_or(""),
+        ],
+        None,
+        Availability::Available,
+    )
+}
+
+pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> {
+    let words = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>();
+    if words.is_empty() {
+        return items.to_vec();
+    }
+
+    let mut scored = items
+        .iter()
+        .enumerate()
+        .filter_map(|(order, item)| {
+            let label = item.label.to_lowercase();
+            let detail = item.detail.to_lowercase();
+            let score = words.iter().try_fold(0, |total, word| {
+                let label_tier = if label == *word {
+                    Some(5)
+                } else if label.starts_with(word) {
+                    Some(4)
+                } else if label
+                    .split(|character: char| !character.is_alphanumeric())
+                    .any(|part| part.starts_with(word))
+                {
+                    Some(3)
+                } else if label.contains(word) {
+                    Some(2)
+                } else if detail.contains(word)
+                    || item.keywords.iter().any(|keyword| {
+                        let keyword = keyword.to_lowercase();
+                        keyword == *word || keyword.starts_with(word) || keyword.contains(word)
+                    })
+                {
+                    Some(1)
+                } else {
+                    None
+                }?;
+                Some(total + label_tier * 100)
+            })?;
+            let group_order = match item.group.as_str() {
+                "Seats" => 0,
+                "Projects" => 2,
+                _ => 1,
+            };
+            Some((group_order, order, score, item.clone()))
+        })
+        .collect::<Vec<_>>();
+    scored.sort_by(
+        |(left_group, left_order, left_score, left),
+         (right_group, right_order, right_score, right)| {
+            left_group
+                .cmp(right_group)
+                .then_with(|| right_score.cmp(left_score))
+                .then_with(|| left_order.cmp(right_order))
+                .then_with(|| left.id.cmp(&right.id))
+        },
+    );
+    scored.into_iter().map(|(_, _, _, result)| result).collect()
+}
+
+fn visible_results(
+    items: &[PaletteResult],
+    query: &str,
+    recent_seats: &[String],
+) -> Vec<PaletteResult> {
+    if query.trim().is_empty() {
+        let priority = [
+            PaletteCommandId::ReviewHeldMessages,
+            PaletteCommandId::HandBackControl,
+            PaletteCommandId::TakeControl,
+            PaletteCommandId::NextSeatNeedingYou,
+            PaletteCommandId::ToggleSidebar,
+            PaletteCommandId::SwitchProject,
+        ];
+        let defaults = priority
+            .iter()
+            .filter_map(|id| {
+                items.iter().find(|item| {
+                    item.id == PaletteResultId::Command(id.clone())
+                        && item.availability.is_available()
+                })
+            })
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>();
+        if defaults.is_empty() {
+            return items
+                .iter()
+                .filter(|item| item.availability.is_available())
+                .take(5)
+                .cloned()
+                .collect();
+        }
+        let mut results = defaults;
+        let recent = recent_seats
+            .iter()
+            .filter_map(|id| {
+                items
+                    .iter()
+                    .find(|item| item.id == PaletteResultId::Seat(id.clone()))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        results.extend(recent.into_iter().map(|mut item| {
+            "Recent seats".clone_into(&mut item.group);
+            item
+        }));
+        return results;
+    }
+
+    let results = rank_results(items, query);
+    if results.is_empty() {
+        vec![PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ClearSearch),
+            "Search",
+            "Clear search".to_owned(),
+            "Show actions and recent seats".to_owned(),
+            &["clear", "reset"],
+            None,
+            Availability::Available,
+        )]
+    } else {
+        results
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PaletteKey {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Enter,
+    Escape,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PaletteEffect {
+    Close,
+    Execute(PaletteResultId),
+    Unavailable(String),
+}
+
+pub struct PaletteState {
+    items: Vec<PaletteResult>,
+    results: Vec<PaletteResult>,
+    query: String,
+    cursor_char: usize,
+    selected_id: Option<PaletteResultId>,
+    recent_seats: Vec<String>,
+    is_open: bool,
+}
+
+impl PaletteState {
+    pub fn new(items: Vec<PaletteResult>) -> Self {
+        let results = visible_results(&items, "", &[]);
+        Self {
+            items,
+            results,
+            query: String::new(),
+            cursor_char: 0,
+            selected_id: None,
+            recent_seats: Vec::new(),
+            is_open: false,
+        }
+    }
+
+    pub fn open(&mut self) {
+        self.is_open = true;
+        self.select_first_available();
+    }
+
+    pub fn close(&mut self) {
+        self.is_open = false;
+        self.query.clear();
+        self.cursor_char = 0;
+        self.results = visible_results(&self.items, "", &self.recent_seats);
+        self.selected_id = None;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.is_open
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn query_with_caret(&self) -> String {
+        let byte_index = self
+            .query
+            .char_indices()
+            .nth(self.cursor_char)
+            .map_or(self.query.len(), |(index, _)| index);
+        format!(
+            "{}│{}",
+            &self.query[..byte_index],
+            &self.query[byte_index..]
+        )
+    }
+
+    pub fn results(&self) -> &[PaletteResult] {
+        &self.results
+    }
+
+    pub fn selected_id(&self) -> Option<&PaletteResultId> {
+        self.selected_id.as_ref()
+    }
+
+    pub fn remember_seat(&mut self, id: &str) {
+        self.recent_seats.retain(|recent| recent != id);
+        self.recent_seats.insert(0, id.to_owned());
+        self.recent_seats.truncate(5);
+        if self.query.is_empty() {
+            self.results = visible_results(&self.items, "", &self.recent_seats);
+        }
+    }
+
+    pub fn set_query(&mut self, query: impl Into<String>) {
+        self.query = query.into();
+        self.cursor_char = self.query.chars().count();
+        self.refresh_results();
+    }
+
+    pub fn insert_text(&mut self, text: &str) {
+        let byte_index = self
+            .query
+            .char_indices()
+            .nth(self.cursor_char)
+            .map_or(self.query.len(), |(index, _)| index);
+        self.query.insert_str(byte_index, text);
+        self.cursor_char += text.chars().count();
+        self.refresh_results();
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor_char == 0 {
+            return;
+        }
+        let byte_end = self
+            .query
+            .char_indices()
+            .nth(self.cursor_char)
+            .map_or(self.query.len(), |(index, _)| index);
+        let byte_start = self
+            .query
+            .char_indices()
+            .nth(self.cursor_char - 1)
+            .map_or(0, |(index, _)| index);
+        self.query.replace_range(byte_start..byte_end, "");
+        self.cursor_char -= 1;
+        self.refresh_results();
+    }
+
+    pub fn delete_forward(&mut self) {
+        let Some((byte_start, character)) = self.query.char_indices().nth(self.cursor_char) else {
+            return;
+        };
+        self.query
+            .replace_range(byte_start..byte_start + character.len_utf8(), "");
+        self.refresh_results();
+    }
+
+    pub fn move_cursor(&mut self, delta: isize) {
+        self.cursor_char = self
+            .cursor_char
+            .saturating_add_signed(delta)
+            .min(self.query.chars().count());
+    }
+
+    pub fn move_cursor_to_end(&mut self) {
+        self.cursor_char = self.query.chars().count();
+    }
+
+    pub fn move_cursor_to_start(&mut self) {
+        self.cursor_char = 0;
+    }
+
+    fn refresh_results(&mut self) {
+        let prior_selection = self.selected_id.clone();
+        self.results = visible_results(&self.items, &self.query, &self.recent_seats);
+        if prior_selection
+            .as_ref()
+            .is_some_and(|id| self.results.iter().any(|result| &result.id == id))
+        {
+            self.selected_id = prior_selection;
+        } else {
+            self.select_first_result();
+        }
+    }
+
+    pub fn replace_items(&mut self, items: Vec<PaletteResult>) {
+        let prior_selection = self.selected_id.clone();
+        let prior_index = prior_selection
+            .as_ref()
+            .and_then(|id| self.results.iter().position(|result| &result.id == id));
+        self.items = items;
+        self.results = visible_results(&self.items, &self.query, &self.recent_seats);
+        if let Some(id) = prior_selection.filter(|id| self.results.iter().any(|r| &r.id == id)) {
+            self.selected_id = Some(id);
+        } else if let Some(index) = prior_index.filter(|_| !self.results.is_empty()) {
+            self.selected_id = Some(self.results[index.min(self.results.len() - 1)].id.clone());
+        } else {
+            self.select_first_available();
+        }
+    }
+
+    pub fn handle_key(&mut self, key: PaletteKey) -> Option<PaletteEffect> {
+        if !self.is_open {
+            return None;
+        }
+        match key {
+            PaletteKey::Up => {
+                self.move_selection(false);
+                None
+            }
+            PaletteKey::Down => {
+                self.move_selection(true);
+                None
+            }
+            PaletteKey::PageUp => {
+                self.move_selection_by(-8);
+                None
+            }
+            PaletteKey::PageDown => {
+                self.move_selection_by(8);
+                None
+            }
+            PaletteKey::Enter => self.activate_selected(),
+            PaletteKey::Escape => {
+                self.close();
+                Some(PaletteEffect::Close)
+            }
+        }
+    }
+
+    fn move_selection(&mut self, forward: bool) {
+        if self.results.is_empty() {
+            self.selected_id = None;
+            return;
+        }
+
+        let selected_index = self.selected_id.as_ref().and_then(|selected_id| {
+            self.results
+                .iter()
+                .position(|result| &result.id == selected_id)
+        });
+        let next_index = match (selected_index, forward) {
+            (None, true) => 0,
+            (None | Some(0), false) => self.results.len() - 1,
+            (Some(index), true) => (index + 1) % self.results.len(),
+            (Some(index), false) => index - 1,
+        };
+        self.selected_id = Some(self.results[next_index].id.clone());
+    }
+
+    fn move_selection_by(&mut self, delta: isize) {
+        if self.results.is_empty() {
+            self.selected_id = None;
+            return;
+        }
+        let current = self
+            .selected_id
+            .as_ref()
+            .and_then(|id| self.results.iter().position(|result| &result.id == id))
+            .unwrap_or(0);
+        let next = current
+            .saturating_add_signed(delta)
+            .min(self.results.len() - 1);
+        self.selected_id = Some(self.results[next].id.clone());
+    }
+
+    fn activate_selected(&self) -> Option<PaletteEffect> {
+        let result = self
+            .results
+            .iter()
+            .find(|result| Some(&result.id) == self.selected_id.as_ref())?;
+        match &result.availability {
+            Availability::Available => Some(PaletteEffect::Execute(result.id.clone())),
+            Availability::Unavailable(reason) => Some(PaletteEffect::Unavailable(reason.clone())),
+        }
+    }
+
+    fn select_first_available(&mut self) {
+        self.selected_id = self
+            .results
+            .iter()
+            .find(|result| result.availability.is_available())
+            .or_else(|| self.results.first())
+            .map(|result| result.id.clone());
+    }
+
+    fn select_first_result(&mut self) {
+        self.selected_id = self.results.first().map(|result| result.id.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
+        fixture_palette_results, rank_results,
+    };
+    use crate::fixtures::{FixtureScreen, fixture_snapshot};
+
+    fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
+        PaletteResult::new(
+            PaletteResultId::Seat(id.to_owned()),
+            "Test",
+            label.to_owned(),
+            detail.to_owned(),
+            &[],
+            None,
+            if available {
+                Availability::Available
+            } else {
+                Availability::Unavailable("Unavailable in this fixture.".to_owned())
+            },
+        )
+    }
+
+    #[test]
+    fn fuzzy_search_is_case_insensitive_and_prefers_prefix_matches() {
+        let items = vec![
+            result("gapped", "Go to seats", "Open seat roster", true),
+            result("prefix", "Seats", "Go to seat roster", true),
+            result("miss", "Inbox", "Decision queue", true),
+        ];
+
+        let ranked = rank_results(&items, "seat");
+
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked[0].id, PaletteResultId::Seat("prefix".to_owned()));
+        assert_eq!(ranked[1].id, PaletteResultId::Seat("gapped".to_owned()));
+    }
+
+    #[test]
+    fn empty_query_keeps_registry_order_and_nonmatches_are_removed() {
+        let items = vec![
+            result("one", "First", "", true),
+            result("two", "Second", "", true),
+        ];
+
+        assert_eq!(rank_results(&items, "")[0].id, items[0].id);
+        assert_eq!(rank_results(&items, "xyz").as_slice(), &[]);
+    }
+
+    #[test]
+    fn search_requires_each_word_to_match_label_detail_or_keywords() {
+        let mut item = result("one", "Take control", "Selected seat", true);
+        item.keywords = vec!["agent".to_owned(), "handoff".to_owned()];
+
+        assert_eq!(rank_results(&[item.clone()], "take handoff").len(), 1);
+        assert_eq!(rank_results(&[item], "take nonexistent").as_slice(), &[]);
+    }
+
+    #[test]
+    fn query_cursor_edits_unicode_without_splitting_utf8() {
+        let mut state = PaletteState::new(vec![result("one", "One", "", true)]);
+        state.set_query("猫a");
+        state.move_cursor(-1);
+        state.insert_text("é");
+        assert_eq!(state.query(), "猫éa");
+        state.backspace();
+        assert_eq!(state.query(), "猫a");
+        state.move_cursor_to_start();
+        state.delete_forward();
+        assert_eq!(state.query(), "a");
+    }
+
+    #[test]
+    fn fixture_registry_uses_stable_seat_ids_and_explains_unavailable_actions() {
+        let snapshot = fixture_snapshot(FixtureScreen::Populated);
+        let results = fixture_palette_results(&snapshot, None);
+        let seat = results
+            .iter()
+            .find(|item| item.label == "impl")
+            .expect("fixture seat should be searchable");
+        assert_eq!(
+            seat.id,
+            PaletteResultId::Seat("fixture-seat-000".to_owned())
+        );
+
+        let open_selected = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
+            .expect("registered command");
+        assert_eq!(
+            open_selected.availability,
+            Availability::Unavailable("Select a seat first.".to_owned())
+        );
+    }
+
+    #[test]
+    fn selection_stays_on_identity_when_results_reorder() {
+        let first = result("first", "Alpha", "", true);
+        let second = result("second", "Beta", "", true);
+        let mut state = PaletteState::new(vec![first.clone(), second.clone()]);
+        state.open();
+        state.handle_key(PaletteKey::Down);
+        assert_eq!(state.selected_id(), Some(&second.id));
+
+        state.replace_items(vec![second.clone(), first]);
+
+        assert_eq!(state.selected_id(), Some(&second.id));
+    }
+
+    #[test]
+    fn recently_opened_seats_appear_after_default_actions() {
+        let seat = result("seat-a", "Seat A", "Running", true);
+        let action = PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ToggleSidebar),
+            "View",
+            "Toggle sidebar".to_owned(),
+            "Show sidebar".to_owned(),
+            &["sidebar"],
+            None,
+            Availability::Available,
+        );
+        let mut state = PaletteState::new(vec![action, seat]);
+
+        state.remember_seat("seat-a");
+
+        assert_eq!(state.results().last().unwrap().group, "Recent seats");
+        assert_eq!(
+            state.results().last().unwrap().id,
+            PaletteResultId::Seat("seat-a".to_owned())
+        );
+    }
+
+    #[test]
+    fn movement_includes_unavailable_results_and_enter_explains_them() {
+        let available = result("available", "Available", "", true);
+        let unavailable = result("unavailable", "Unavailable", "", false);
+        let mut state = PaletteState::new(vec![available.clone(), unavailable]);
+        state.set_query("able");
+        state.open();
+
+        state.handle_key(PaletteKey::Down);
+        assert_eq!(
+            state.selected_id(),
+            Some(&PaletteResultId::Seat("unavailable".to_owned()))
+        );
+        assert_eq!(
+            state.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Unavailable(
+                "Unavailable in this fixture.".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn escape_closes_without_executing() {
+        let mut state = PaletteState::new(vec![result("one", "One", "", true)]);
+        state.open();
+
+        assert_eq!(
+            state.handle_key(PaletteKey::Escape),
+            Some(super::PaletteEffect::Close)
+        );
+        assert!(!state.is_open());
+    }
+}

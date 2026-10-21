@@ -10,6 +10,10 @@ use objc2_app_kit::NSWorkspace;
 
 use crate::{
     fixtures::{FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture},
+    palette::{
+        Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
+        fixture_palette_results,
+    },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
         SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE, Theme,
@@ -27,6 +31,8 @@ pub struct AppShell {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     sidebar_overlay: bool,
+    palette: PaletteState,
+    palette_notice: Option<String>,
 }
 
 impl AppShell {
@@ -57,6 +63,7 @@ impl AppShell {
         let focus_handle = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window);
+        let palette = PaletteState::new(fixture_palette_results(&snapshot, None));
         Self {
             snapshot,
             _appearance_subscription: appearance_subscription,
@@ -68,6 +75,8 @@ impl AppShell {
             keyboard_navigation_active: false,
             selected_index: None,
             sidebar_overlay: false,
+            palette,
+            palette_notice: None,
         }
     }
 
@@ -81,6 +90,7 @@ impl AppShell {
         cx.notify();
     }
 
+    #[allow(clippy::too_many_lines)]
     fn handle_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -88,6 +98,160 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
+            if self.palette.is_open() {
+                self.palette.close();
+            } else {
+                self.palette_notice = None;
+                let selected_id = self
+                    .selected_index
+                    .and_then(|index| self.snapshot.seats.get(index))
+                    .map(|seat| seat.id.as_str());
+                self.palette
+                    .replace_items(fixture_palette_results(&self.snapshot, selected_id));
+                self.palette.open();
+            }
+            self.focus_handle.focus(window);
+            cx.notify();
+            return;
+        }
+        if self.palette.is_open() {
+            if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("p") {
+                self.palette.handle_key(PaletteKey::Up);
+                cx.notify();
+                return;
+            }
+            if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("n") {
+                self.palette.handle_key(PaletteKey::Down);
+                cx.notify();
+                return;
+            }
+            if !event.keystroke.modifiers.control
+                && !event.keystroke.modifiers.platform
+                && let Some(character) = event.keystroke.key_char.as_deref()
+                && !character.chars().any(char::is_control)
+            {
+                self.palette.insert_text(character);
+                self.palette_notice = None;
+                cx.notify();
+                return;
+            }
+            match key.to_ascii_lowercase().as_str() {
+                "up" => {
+                    self.palette.handle_key(PaletteKey::Up);
+                    cx.notify();
+                }
+                "down" => {
+                    self.palette.handle_key(PaletteKey::Down);
+                    cx.notify();
+                }
+                "pageup" => {
+                    self.palette.handle_key(PaletteKey::PageUp);
+                    cx.notify();
+                }
+                "pagedown" => {
+                    self.palette.handle_key(PaletteKey::PageDown);
+                    cx.notify();
+                }
+                "left" => {
+                    self.palette.move_cursor(-1);
+                    cx.notify();
+                }
+                "right" => {
+                    self.palette.move_cursor(1);
+                    cx.notify();
+                }
+                "home" => {
+                    self.palette.move_cursor_to_start();
+                    cx.notify();
+                }
+                "end" => {
+                    self.palette.move_cursor_to_end();
+                    cx.notify();
+                }
+                "backspace" => {
+                    self.palette.backspace();
+                    self.palette_notice = None;
+                    cx.notify();
+                }
+                "delete" => {
+                    self.palette.delete_forward();
+                    self.palette_notice = None;
+                    cx.notify();
+                }
+                "enter" => {
+                    if let Some(effect) = self.palette.handle_key(PaletteKey::Enter) {
+                        match effect {
+                            PaletteEffect::Close => self.palette.close(),
+                            PaletteEffect::Unavailable(reason) => {
+                                self.palette_notice = Some(reason);
+                            }
+                            PaletteEffect::Execute(id) => match id {
+                                PaletteResultId::Seat(seat_id) => {
+                                    self.palette.remember_seat(&seat_id);
+                                    self.selected_index = self
+                                        .snapshot
+                                        .seats
+                                        .iter()
+                                        .position(|seat| seat.id == seat_id);
+                                    self.palette.close();
+                                }
+                                PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
+                                    self.palette.close();
+                                    self.focus_handle.focus(window);
+                                }
+                                PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
+                                    self.sidebar_overlay = !self.sidebar_overlay;
+                                    self.palette.close();
+                                }
+                                PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
+                                    self.palette.close();
+                                }
+                                PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
+                                    self.palette.set_query("");
+                                    self.palette_notice = None;
+                                }
+                                PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
+                                    if !self.snapshot.seats.is_empty() {
+                                        let count = self.snapshot.seats.len();
+                                        if let Some(offset) = (1..=count).find(|offset| {
+                                            let index = (self.rail_index + *offset) % count;
+                                            matches!(
+                                                self.snapshot.seats[index].status,
+                                                crate::fixtures::SeatStatus::Waiting
+                                                    | crate::fixtures::SeatStatus::Failed
+                                            )
+                                        }) {
+                                            let index = (self.rail_index + offset) % count;
+                                            self.rail_index = index;
+                                            self.selected_index = Some(index);
+                                        }
+                                    }
+                                    self.palette.close();
+                                }
+                                PaletteResultId::Command(_) => {
+                                    self.palette_notice = Some(
+                                        "This action is not implemented in the fixture.".to_owned(),
+                                    );
+                                }
+                            },
+                        }
+                        cx.notify();
+                    }
+                }
+                "escape" => {
+                    if matches!(
+                        self.palette.handle_key(PaletteKey::Escape),
+                        Some(PaletteEffect::Close)
+                    ) {
+                        self.palette_notice = None;
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if event.keystroke.modifiers.platform && key == "\\" {
             self.sidebar_overlay = !self.sidebar_overlay;
             self.keyboard_navigation_active = true;
@@ -245,11 +409,224 @@ impl Render for AppShell {
                     )),
             );
         }
+        if self.palette.is_open() {
+            root = root.child(command_palette_overlay(
+                &self.palette,
+                self.palette_notice.as_deref(),
+                self.snapshot.project_name.unwrap_or("No project"),
+                window.bounds().size.width / px(1.0),
+                window.bounds().size.height / px(1.0),
+                &theme,
+            ));
+        }
         root.track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))
     }
+}
+
+#[allow(clippy::too_many_lines)]
+fn command_palette_overlay(
+    palette: &PaletteState,
+    notice: Option<&str>,
+    project_name: &str,
+    window_width: f32,
+    window_height: f32,
+    theme: &Theme,
+) -> impl IntoElement {
+    let width = 560.0_f32.min((window_width - 32.0).max(0.0));
+    let top = window_height * 0.18;
+    let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
+    let list_height = (max_height - 112.0).max(0.0);
+    let query = palette.query();
+    let mut rows = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .px(px(4.0))
+        .max_h(px(list_height))
+        .id("palette-results")
+        .overflow_y_scroll();
+
+    let no_matches = !query.is_empty()
+        && palette.results().len() == 1
+        && matches!(
+            &palette.results()[0].id,
+            PaletteResultId::Command(PaletteCommandId::ClearSearch)
+        );
+    if no_matches {
+        rows = rows.child(
+            div()
+                .h(px(64.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .text_size(px(BODY_SIZE))
+                .text_color(theme.text_muted)
+                .child("No matches")
+                .child(
+                    div()
+                        .text_size(px(LABEL_SIZE))
+                        .text_color(theme.text_faint)
+                        .child("Try another search or clear it."),
+                ),
+        );
+    }
+
+    let mut previous_group: Option<&str> = None;
+    for result in palette.results() {
+        if previous_group != Some(result.group.as_str()) {
+            previous_group = Some(result.group.as_str());
+            rows = rows.child(
+                div()
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(theme.text_faint)
+                    .child(result.group.clone()),
+            );
+        }
+
+        let selected = palette.selected_id() == Some(&result.id);
+        let available = matches!(&result.availability, Availability::Available);
+        let mut row = div()
+            .h(px(32.0))
+            .w_full()
+            .px(px(8.0))
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(px(BODY_SIZE))
+            .bg(if selected {
+                theme.selected
+            } else {
+                theme.raised
+            });
+        if selected {
+            row = row.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(7.0))
+                    .w(px(2.0))
+                    .h(px(18.0))
+                    .bg(theme.accent),
+            );
+        }
+        row = row.child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_color(if available {
+                    theme.text
+                } else {
+                    theme.text_faint
+                })
+                .child(truncate_seat_name(&result.label, 30)),
+        );
+        let detail = match &result.availability {
+            Availability::Available => result.detail.as_str(),
+            Availability::Unavailable(reason) => reason.as_str(),
+        };
+        row = row.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(detail.to_owned()),
+        );
+        if let Some(shortcut) = &result.shortcut {
+            row = row.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_faint)
+                    .child(shortcut.clone()),
+            );
+        }
+        rows = rows.child(row);
+    }
+
+    div()
+        .absolute()
+        .top(px(top))
+        .left(px((window_width - width) / 2.0))
+        .w(px(width))
+        .max_h(px(max_height))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(10.0))
+        .shadow_lg()
+        .border_1()
+        .border_color(theme.border_strong)
+        .bg(theme.raised)
+        .child(
+            div()
+                .h(px(44.0))
+                .w_full()
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .border_b_1()
+                .border_color(theme.border)
+                .text_size(px(BODY_SIZE))
+                .child("⌕")
+                .child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .rounded(px(4.0))
+                        .bg(theme.surface)
+                        .text_size(px(LABEL_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(project_name.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(if query.is_empty() {
+                            theme.text_faint
+                        } else {
+                            theme.text
+                        })
+                        .child(if query.is_empty() {
+                            "Search seats and actions".to_owned()
+                        } else {
+                            palette.query_with_caret()
+                        }),
+                )
+                .child(
+                    div()
+                        .px(px(5.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(LABEL_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("esc"),
+                ),
+        )
+        .child(rows)
+        .child(
+            div()
+                .h(px(32.0))
+                .w_full()
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .border_t_1()
+                .border_color(theme.border)
+                .text_size(px(LABEL_SIZE))
+                .text_color(theme.text_faint)
+                .child(notice.unwrap_or("↑↓ move   ↵ open   esc close").to_owned()),
+        )
 }
 
 fn sidebar(
@@ -517,6 +894,7 @@ fn seat_row(
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let SeatFixture {
+        id: _,
         name,
         status,
         age,

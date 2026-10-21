@@ -59,6 +59,7 @@ impl SeatStatus {
 
 #[derive(Clone, Debug)]
 pub struct SeatFixture {
+    pub id: String,
     pub name: String,
     pub pod: Option<&'static str>,
     pub status: SeatStatus,
@@ -144,6 +145,7 @@ fn fixture_seats(count: usize) -> Vec<SeatFixture> {
             let pod = PODS[(index / 20).min(PODS.len() - 1)];
             let status = STATUSES[index % STATUSES.len()];
             SeatFixture {
+                id: format!("fixture-seat-{index:03}"),
                 name: match index {
                     0 => "impl".to_owned(),
                     1 => "qa".to_owned(),

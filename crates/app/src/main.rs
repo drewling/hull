@@ -1,4 +1,5 @@
 mod fixtures;
+mod palette;
 mod shell;
 mod theme;
 
