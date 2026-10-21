@@ -98,6 +98,7 @@ pub enum ProviderEvent {
     },
     Usage(TokenUsage),
     Completed,
+    Incomplete,
 }
 
 /// Safe, provider-neutral failure classes for routing and retry decisions.
