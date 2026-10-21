@@ -9,8 +9,16 @@
 
 ## Current state
 
-[Record the current delivery state and the next action.]
+State on 2026-10-21 18:10Z: PLAN ONLY, BLOCKED by the entry gate. This slice is not ready to start and no slice 05 product code exists. Entry gate: slices 03 and 04 accepted.
+
+Done: the plan (#41, #44) and its work, inbox and scheduling design.
+
+Note on PR counts: branches named `slice-05/*` (#75, #76, #77, #86) are foundation QA test and doc PRs for F5a2 and F6, not slice 05 product work.
+
+Left: W0 contract freeze, W1 to W6 (work routing, decision inbox, routines and scheduler, UI, acceptance). All blocked on the gate.
+
+Next action: none until slice 03 closes and slice 04's fixture work is accepted. Planning review may continue.
 
 ## Outcomes
 
-[Log material outcomes with links to the supporting proof. Retain historical entries.]
+- Plan merged. No product proof exists.
