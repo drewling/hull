@@ -138,4 +138,30 @@ mod tests {
 
         assert_eq!(decoder.finish(), Err(super::SseError::TruncatedEvent));
     }
+
+    #[test]
+    fn sse_decoder_rejects_a_line_over_the_configured_limit() {
+        let mut decoder = super::SseDecoder::default();
+        let line = vec![b'a'; 1024 * 1024 + 1];
+
+        assert_eq!(decoder.push(&line), Err(super::SseError::LineTooLarge));
+    }
+
+    #[test]
+    fn sse_decoder_rejects_an_event_over_the_configured_limit() {
+        let mut decoder = super::SseDecoder::default();
+        let data = vec![b'a'; 1024 * 1024 - 6];
+        let mut line = b"data: ".to_vec();
+        line.extend_from_slice(&data);
+        line.push(b'\n');
+
+        for _ in 0..4 {
+            decoder.push(&line).unwrap();
+        }
+
+        assert_eq!(
+            decoder.push(b"data: 1234567890123456789012\n"),
+            Err(super::SseError::EventTooLarge)
+        );
+    }
 }
