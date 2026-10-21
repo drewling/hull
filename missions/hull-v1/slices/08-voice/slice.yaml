@@ -7,3 +7,7 @@ composition:
     progress: PROGRESS.md
     proof: PROOF.md
 # Optional assignment, SDLC, and evidence sections are added here.
+sdlc:
+  components:
+    - id: plan
+      owner: design-architect@hull
