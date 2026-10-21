@@ -1,6 +1,6 @@
 use gpui::{
-    Context, FocusHandle, FontFeatures, FontWeight, Render, Subscription, Task, Timer, Window, div,
-    prelude::*, px, uniform_list,
+    Context, FocusHandle, FontFeatures, FontWeight, MouseButton, Render, Subscription, Task, Timer,
+    Window, div, prelude::*, px, uniform_list,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +12,7 @@ use crate::{
     fixtures::{FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture},
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        fixture_palette_results,
+        TOGGLE_SIDEBAR_SHORTCUT, fixture_palette_results,
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
@@ -33,6 +33,7 @@ pub struct AppShell {
     sidebar_overlay: bool,
     palette: PaletteState,
     palette_notice: Option<String>,
+    palette_enter_latched: bool,
 }
 
 impl AppShell {
@@ -77,7 +78,67 @@ impl AppShell {
             sidebar_overlay: false,
             palette,
             palette_notice: None,
+            palette_enter_latched: false,
         }
+    }
+
+    fn activate_palette_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(effect) = self.palette.handle_key(PaletteKey::Enter) else {
+            return;
+        };
+        match effect {
+            PaletteEffect::Close => self.palette.close(),
+            PaletteEffect::Unavailable(reason) => self.palette_notice = Some(reason),
+            PaletteEffect::Execute(id) => match id {
+                PaletteResultId::Seat(seat_id) => {
+                    self.palette.remember_seat(&seat_id);
+                    self.selected_index = self
+                        .snapshot
+                        .seats
+                        .iter()
+                        .position(|seat| seat.id == seat_id);
+                    self.palette.close();
+                }
+                PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
+                    self.palette.close();
+                    self.focus_handle.focus(window);
+                }
+                PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
+                    self.sidebar_overlay = !self.sidebar_overlay;
+                    self.palette.close();
+                }
+                PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
+                    self.palette.close();
+                }
+                PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
+                    self.palette.set_query("");
+                    self.palette_notice = None;
+                }
+                PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
+                    if !self.snapshot.seats.is_empty() {
+                        let count = self.snapshot.seats.len();
+                        if let Some(offset) = (1..=count).find(|offset| {
+                            let index = (self.rail_index + *offset) % count;
+                            matches!(
+                                self.snapshot.seats[index].status,
+                                crate::fixtures::SeatStatus::Waiting
+                                    | crate::fixtures::SeatStatus::Failed
+                            )
+                        }) {
+                            let index = (self.rail_index + offset) % count;
+                            self.rail_index = index;
+                            self.selected_index = Some(index);
+                        }
+                    }
+                    self.palette.close();
+                }
+                PaletteResultId::Command(_) => {
+                    self.palette_notice =
+                        Some("This action is not implemented in the fixture.".to_owned());
+                }
+            },
+        }
+        cx.notify();
     }
 
     fn show_project(&mut self, cx: &mut Context<Self>) {
@@ -98,6 +159,15 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
+        if key.eq_ignore_ascii_case("enter")
+            && swallow_held_palette_enter(
+                event.is_held,
+                self.palette.is_open(),
+                &mut self.palette_enter_latched,
+            )
+        {
+            return;
+        }
         if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
             if self.palette.is_open() {
                 self.palette.close();
@@ -116,13 +186,23 @@ impl AppShell {
             return;
         }
         if self.palette.is_open() {
+            if event.keystroke.modifiers.platform && key == TOGGLE_SIDEBAR_SHORTCUT.key {
+                if !event.is_held {
+                    self.sidebar_overlay = !self.sidebar_overlay;
+                    self.palette.close();
+                    cx.notify();
+                }
+                return;
+            }
             if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("p") {
                 self.palette.handle_key(PaletteKey::Up);
+                self.palette_notice = None;
                 cx.notify();
                 return;
             }
             if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("n") {
                 self.palette.handle_key(PaletteKey::Down);
+                self.palette_notice = None;
                 cx.notify();
                 return;
             }
@@ -139,18 +219,22 @@ impl AppShell {
             match key.to_ascii_lowercase().as_str() {
                 "up" => {
                     self.palette.handle_key(PaletteKey::Up);
+                    self.palette_notice = None;
                     cx.notify();
                 }
                 "down" => {
                     self.palette.handle_key(PaletteKey::Down);
+                    self.palette_notice = None;
                     cx.notify();
                 }
                 "pageup" => {
                     self.palette.handle_key(PaletteKey::PageUp);
+                    self.palette_notice = None;
                     cx.notify();
                 }
                 "pagedown" => {
                     self.palette.handle_key(PaletteKey::PageDown);
+                    self.palette_notice = None;
                     cx.notify();
                 }
                 "left" => {
@@ -180,63 +264,8 @@ impl AppShell {
                     cx.notify();
                 }
                 "enter" => {
-                    if let Some(effect) = self.palette.handle_key(PaletteKey::Enter) {
-                        match effect {
-                            PaletteEffect::Close => self.palette.close(),
-                            PaletteEffect::Unavailable(reason) => {
-                                self.palette_notice = Some(reason);
-                            }
-                            PaletteEffect::Execute(id) => match id {
-                                PaletteResultId::Seat(seat_id) => {
-                                    self.palette.remember_seat(&seat_id);
-                                    self.selected_index = self
-                                        .snapshot
-                                        .seats
-                                        .iter()
-                                        .position(|seat| seat.id == seat_id);
-                                    self.palette.close();
-                                }
-                                PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
-                                    self.palette.close();
-                                    self.focus_handle.focus(window);
-                                }
-                                PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
-                                    self.sidebar_overlay = !self.sidebar_overlay;
-                                    self.palette.close();
-                                }
-                                PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
-                                    self.palette.close();
-                                }
-                                PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
-                                    self.palette.set_query("");
-                                    self.palette_notice = None;
-                                }
-                                PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
-                                    if !self.snapshot.seats.is_empty() {
-                                        let count = self.snapshot.seats.len();
-                                        if let Some(offset) = (1..=count).find(|offset| {
-                                            let index = (self.rail_index + *offset) % count;
-                                            matches!(
-                                                self.snapshot.seats[index].status,
-                                                crate::fixtures::SeatStatus::Waiting
-                                                    | crate::fixtures::SeatStatus::Failed
-                                            )
-                                        }) {
-                                            let index = (self.rail_index + offset) % count;
-                                            self.rail_index = index;
-                                            self.selected_index = Some(index);
-                                        }
-                                    }
-                                    self.palette.close();
-                                }
-                                PaletteResultId::Command(_) => {
-                                    self.palette_notice = Some(
-                                        "This action is not implemented in the fixture.".to_owned(),
-                                    );
-                                }
-                            },
-                        }
-                        cx.notify();
+                    if !event.is_held {
+                        self.activate_palette_selection(window, cx);
                     }
                 }
                 "escape" => {
@@ -252,7 +281,10 @@ impl AppShell {
             }
             return;
         }
-        if event.keystroke.modifiers.platform && key == "\\" {
+        if event.keystroke.modifiers.platform
+            && key == TOGGLE_SIDEBAR_SHORTCUT.key
+            && !event.is_held
+        {
             self.sidebar_overlay = !self.sidebar_overlay;
             self.keyboard_navigation_active = true;
             if self.sidebar_overlay {
@@ -413,10 +445,10 @@ impl Render for AppShell {
             root = root.child(command_palette_overlay(
                 &self.palette,
                 self.palette_notice.as_deref(),
-                self.snapshot.project_name.unwrap_or("No project"),
                 window.bounds().size.width / px(1.0),
                 window.bounds().size.height / px(1.0),
                 &theme,
+                cx.entity().downgrade(),
             ));
         }
         root.track_focus(&self.focus_handle)
@@ -430,15 +462,16 @@ impl Render for AppShell {
 fn command_palette_overlay(
     palette: &PaletteState,
     notice: Option<&str>,
-    project_name: &str,
     window_width: f32,
     window_height: f32,
     theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let width = 560.0_f32.min((window_width - 32.0).max(0.0));
     let top = window_height * 0.18;
     let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
     let list_height = (max_height - 112.0).max(0.0);
+    let left = (window_width - width) / 2.0;
     let query = palette.query();
     let mut rows = div()
         .flex()
@@ -456,29 +489,30 @@ fn command_palette_overlay(
             PaletteResultId::Command(PaletteCommandId::ClearSearch)
         );
     if no_matches {
+        let query_preview = truncate_palette_query(query, 32);
         rows = rows.child(
             div()
-                .h(px(64.0))
+                .min_h(px(120.0))
                 .w_full()
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child("No matches")
+                .text_color(theme.text)
+                .child(format!("No matches for \"{query_preview}\""))
                 .child(
                     div()
-                        .text_size(px(LABEL_SIZE))
-                        .text_color(theme.text_faint)
-                        .child("Try another search or clear it."),
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Try a seat name, a pod, a status or an action."),
                 ),
         );
     }
 
     let mut previous_group: Option<&str> = None;
-    for result in palette.results() {
-        if previous_group != Some(result.group.as_str()) {
+    for (row_index, result) in palette.results().iter().enumerate() {
+        if !no_matches && previous_group != Some(result.group.as_str()) {
             previous_group = Some(result.group.as_str());
             rows = rows.child(
                 div()
@@ -494,7 +528,12 @@ fn command_palette_overlay(
 
         let selected = palette.selected_id() == Some(&result.id);
         let available = matches!(&result.availability, Availability::Available);
+        let hover_result_id = result.id.clone();
+        let click_result_id = result.id.clone();
+        let hover_shell = shell.clone();
+        let click_shell = shell.clone();
         let mut row = div()
+            .id(("palette-row", row_index))
             .h(px(32.0))
             .w_full()
             .px(px(8.0))
@@ -508,6 +547,25 @@ fn command_palette_overlay(
                 theme.selected
             } else {
                 theme.raised
+            });
+        row = row
+            .on_mouse_move(move |_, _, cx| {
+                let _ = hover_shell.update(cx, |shell, cx| {
+                    if shell.palette.selected_id() != Some(&hover_result_id)
+                        && shell.palette.select_result(&hover_result_id)
+                    {
+                        shell.palette_notice = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .on_click(move |_, window, cx| {
+                let _ = click_shell.update(cx, |shell, cx| {
+                    if shell.palette.select_result(&click_result_id) {
+                        shell.palette_notice = None;
+                        shell.activate_palette_selection(window, cx);
+                    }
+                });
             });
         if selected {
             row = row.child(
@@ -531,17 +589,28 @@ fn command_palette_overlay(
                 })
                 .child(truncate_seat_name(&result.label, 30)),
         );
-        let detail = match &result.availability {
-            Availability::Available => result.detail.as_str(),
-            Availability::Unavailable(reason) => reason.as_str(),
-        };
         row = row.child(
             div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child(detail.to_owned()),
+                .text_ellipsis()
+                .child(result.detail.clone()),
         );
-        if let Some(shortcut) = &result.shortcut {
+        if let Availability::Unavailable(reason) = &result.availability {
+            row = row.child(
+                div()
+                    .max_w(px(180.0))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_faint)
+                    .text_ellipsis()
+                    .child(reason.clone()),
+            );
+        } else if let Some(shortcut) = &result.shortcut {
             row = row.child(
                 div()
                     .text_size(px(META_SIZE))
@@ -552,10 +621,30 @@ fn command_palette_overlay(
         rows = rows.child(row);
     }
 
-    div()
+    let footer_status = match palette.selected_result() {
+        Some(result) => match &result.availability {
+            Availability::Unavailable(reason) => format!("Unavailable: {reason}"),
+            Availability::Available => notice.map_or_else(
+                || match &result.id {
+                    PaletteResultId::Seat(_) => "Open".to_owned(),
+                    PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
+                    _ => "Run".to_owned(),
+                },
+                str::to_owned,
+            ),
+        },
+        None => notice.map_or_else(|| "Run".to_owned(), str::to_owned),
+    };
+    let result_count = palette.result_count();
+    let count_label = if result_count == 1 {
+        "1 result".to_owned()
+    } else {
+        format!("{result_count} results")
+    };
+    let palette_panel = div()
         .absolute()
         .top(px(top))
-        .left(px((window_width - width) / 2.0))
+        .left(px(left))
         .w(px(width))
         .max_h(px(max_height))
         .flex()
@@ -577,20 +666,12 @@ fn command_palette_overlay(
                 .border_b_1()
                 .border_color(theme.border)
                 .text_size(px(BODY_SIZE))
+                .text_color(theme.text_faint)
                 .child("⌕")
                 .child(
                     div()
-                        .px(px(6.0))
-                        .py(px(3.0))
-                        .rounded(px(4.0))
-                        .bg(theme.surface)
-                        .text_size(px(LABEL_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(project_name.to_owned()),
-                )
-                .child(
-                    div()
                         .flex_1()
+                        .text_size(px(BODY_SIZE))
                         .text_color(if query.is_empty() {
                             theme.text_faint
                         } else {
@@ -621,12 +702,61 @@ fn command_palette_overlay(
                 .px(px(12.0))
                 .flex()
                 .items_center()
+                .justify_between()
                 .border_t_1()
                 .border_color(theme.border)
                 .text_size(px(LABEL_SIZE))
                 .text_color(theme.text_faint)
-                .child(notice.unwrap_or("↑↓ move   ↵ open   esc close").to_owned()),
-        )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child("↑↓ Navigate")
+                        .child(format!("↵ {footer_status}"))
+                        .child("esc Close"),
+                )
+                .child(count_label),
+        );
+    let outside_shell = shell;
+    div()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .size_full()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            let _ = outside_shell.update(cx, |shell, cx| {
+                shell.palette.close();
+                shell.palette_notice = None;
+                shell.focus_handle.focus(window);
+                cx.notify();
+            });
+            cx.stop_propagation();
+        })
+        .child(palette_panel.on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        }))
+}
+
+fn truncate_palette_query(query: &str, max_chars: usize) -> String {
+    let chars = query.chars().collect::<Vec<_>>();
+    if chars.len() <= max_chars {
+        return query.to_owned();
+    }
+    let prefix = chars[..max_chars.saturating_sub(1)]
+        .iter()
+        .collect::<String>();
+    format!("{prefix}…")
+}
+
+fn swallow_held_palette_enter(is_held: bool, palette_open: bool, latched: &mut bool) -> bool {
+    if is_held {
+        *latched
+    } else {
+        *latched = palette_open;
+        false
+    }
 }
 
 fn sidebar(
@@ -1338,7 +1468,8 @@ impl Theme {
 mod tests {
     use super::{
         SidebarEntry, keyboard_row_is_focused, seat_accessibility_label, seat_name_has_id_suffix,
-        sidebar_entries, status_glyph_font_size, truncate_seat_name,
+        sidebar_entries, status_glyph_font_size, swallow_held_palette_enter,
+        truncate_palette_query, truncate_seat_name,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::theme::{GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT};
@@ -1422,6 +1553,24 @@ mod tests {
         assert!(!keyboard_row_is_focused(false, 0, 0));
         assert!(keyboard_row_is_focused(true, 0, 0));
         assert!(!keyboard_row_is_focused(true, 0, 1));
+    }
+
+    #[test]
+    fn held_enter_repeat_after_palette_close_is_swallowed() {
+        let mut latched = false;
+        assert!(!swallow_held_palette_enter(false, true, &mut latched));
+        assert!(latched);
+        assert!(swallow_held_palette_enter(true, false, &mut latched));
+        assert!(!swallow_held_palette_enter(false, false, &mut latched));
+        assert!(!latched);
+    }
+
+    #[test]
+    fn no_results_query_preview_is_capped_at_32_characters() {
+        let preview = truncate_palette_query("abcdefghijklmnopqrstuvwxyz123456789", 32);
+        assert_eq!(preview.chars().count(), 32);
+        assert!(preview.ends_with('…'));
+        assert_eq!(truncate_palette_query("short", 32), "short");
     }
 
     #[test]

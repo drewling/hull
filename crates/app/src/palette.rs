@@ -1,5 +1,16 @@
 use crate::fixtures::{FixtureSnapshot, SeatFixture};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PaletteShortcut {
+    pub key: &'static str,
+    pub label: &'static str,
+}
+
+pub const TOGGLE_SIDEBAR_SHORTCUT: PaletteShortcut = PaletteShortcut {
+    key: "\\",
+    label: "⌘\\",
+};
+
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum PaletteCommandId {
     FocusSeatList,
@@ -82,9 +93,9 @@ pub fn fixture_palette_results(
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
     let selected_seat =
         selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.id == id));
-    let no_seat = Availability::Unavailable("No seat selected.".to_owned());
+    let no_seat = Availability::Unavailable("No seat selected".to_owned());
     let fixture_only =
-        Availability::Unavailable("Runtime actions are not available in this fixture.".to_owned());
+        Availability::Unavailable("Runtime actions are not available in this fixture".to_owned());
     let mut results = vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::TakeControl),
@@ -95,14 +106,14 @@ pub fn fixture_palette_results(
                 |seat| seat.name.clone(),
             ),
             &["control", "take over"],
-            Some("⌘⇧T".to_owned()),
+            None,
             match selected_seat.map(|seat| seat.status) {
                 None => no_seat.clone(),
                 Some(crate::fixtures::SeatStatus::Stale) => {
-                    Availability::Unavailable("Seat is offline.".to_owned())
+                    Availability::Unavailable("Seat is offline".to_owned())
                 }
                 Some(crate::fixtures::SeatStatus::Human) => {
-                    Availability::Unavailable("You already have control.".to_owned())
+                    Availability::Unavailable("You already have control".to_owned())
                 }
                 Some(_) => fixture_only.clone(),
             },
@@ -113,11 +124,11 @@ pub fn fixture_palette_results(
             "Hand back control".to_owned(),
             "Return control to the agent".to_owned(),
             &["release", "control"],
-            Some("⌘⇧T".to_owned()),
+            None,
             if selected_seat.is_none() {
                 no_seat.clone()
             } else {
-                Availability::Unavailable("You don't have control.".to_owned())
+                Availability::Unavailable("You don't have control".to_owned())
             },
         ),
         PaletteResult::new(
@@ -149,7 +160,7 @@ pub fn fixture_palette_results(
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::PauseDelivery),
             "Actions",
-            "Pause delivery".to_owned(),
+            "Pause automatic delivery".to_owned(),
             "Pause new work for this project".to_owned(),
             &["hold", "stop sending"],
             None,
@@ -158,7 +169,7 @@ pub fn fixture_palette_results(
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ResumeDelivery),
             "Actions",
-            "Resume delivery".to_owned(),
+            "Resume automatic delivery".to_owned(),
             "Resume queued work for this project".to_owned(),
             &["continue", "unpause"],
             None,
@@ -185,7 +196,7 @@ pub fn fixture_palette_results(
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
             "Actions",
-            "Next seat needing you".to_owned(),
+            "Go to next seat that needs you".to_owned(),
             "Move to the next waiting or failed seat".to_owned(),
             &["waiting", "failed", "attention"],
             None,
@@ -197,7 +208,7 @@ pub fn fixture_palette_results(
             }) {
                 Availability::Available
             } else {
-                Availability::Unavailable("No seats need attention.".to_owned())
+                Availability::Unavailable("No seat needs you".to_owned())
             },
         ),
         PaletteResult::new(
@@ -208,9 +219,9 @@ pub fn fixture_palette_results(
             &["change project"],
             None,
             Availability::Unavailable(if snapshot.recent_projects.is_empty() {
-                "No other projects are available.".to_owned()
+                "No other projects are available".to_owned()
             } else {
-                "Project switching is not available in this fixture.".to_owned()
+                "Project switching is not available in this fixture".to_owned()
             }),
         ),
         PaletteResult::new(
@@ -219,9 +230,9 @@ pub fn fixture_palette_results(
             "Open project…".to_owned(),
             "Open a project from disk".to_owned(),
             &["browse", "folder"],
-            Some("⌘O".to_owned()),
+            None,
             Availability::Unavailable(
-                "Project opening is not available in this fixture.".to_owned(),
+                "Project opening is not available in this fixture".to_owned(),
             ),
         ),
         PaletteResult::new(
@@ -239,7 +250,7 @@ pub fn fixture_palette_results(
             "Toggle sidebar".to_owned(),
             "Show or hide the seat sidebar".to_owned(),
             &["sidebar"],
-            Some("⌘\\".to_owned()),
+            Some(TOGGLE_SIDEBAR_SHORTCUT.label.to_owned()),
             Availability::Available,
         ),
         PaletteResult::new(
@@ -252,7 +263,7 @@ pub fn fixture_palette_results(
             if selected_seat_exists {
                 Availability::Available
             } else {
-                Availability::Unavailable("Select a seat first.".to_owned())
+                Availability::Unavailable("No seat selected".to_owned())
             },
         ),
     ];
@@ -324,20 +335,30 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
                 "Projects" => 2,
                 _ => 1,
             };
-            Some((group_order, order, score, item.clone()))
+            Some((
+                group_order,
+                !item.availability.is_available(),
+                order,
+                score,
+                item.clone(),
+            ))
         })
         .collect::<Vec<_>>();
     scored.sort_by(
-        |(left_group, left_order, left_score, left),
-         (right_group, right_order, right_score, right)| {
+        |(left_group, left_unavailable, left_order, left_score, left),
+         (right_group, right_unavailable, right_order, right_score, right)| {
             left_group
                 .cmp(right_group)
+                .then_with(|| left_unavailable.cmp(right_unavailable))
                 .then_with(|| right_score.cmp(left_score))
                 .then_with(|| left_order.cmp(right_order))
                 .then_with(|| left.id.cmp(&right.id))
         },
     );
-    scored.into_iter().map(|(_, _, _, result)| result).collect()
+    scored
+        .into_iter()
+        .map(|(_, _, _, _, result)| result)
+        .collect()
 }
 
 fn visible_results(
@@ -487,6 +508,36 @@ impl PaletteState {
 
     pub fn selected_id(&self) -> Option<&PaletteResultId> {
         self.selected_id.as_ref()
+    }
+
+    pub fn selected_result(&self) -> Option<&PaletteResult> {
+        self.results
+            .iter()
+            .find(|result| Some(&result.id) == self.selected_id.as_ref())
+    }
+
+    pub fn result_count(&self) -> usize {
+        if self.query.trim().is_empty() {
+            self.results.len()
+        } else if self.results.len() == 1
+            && matches!(
+                &self.results[0].id,
+                PaletteResultId::Command(PaletteCommandId::ClearSearch)
+            )
+        {
+            0
+        } else {
+            self.results.len()
+        }
+    }
+
+    pub fn select_result(&mut self, id: &PaletteResultId) -> bool {
+        if self.results.iter().any(|result| &result.id == id) {
+            self.selected_id = Some(id.clone());
+            true
+        } else {
+            false
+        }
     }
 
     pub fn remember_seat(&mut self, id: &str) {
@@ -696,7 +747,7 @@ mod tests {
             if available {
                 Availability::Available
             } else {
-                Availability::Unavailable("Unavailable in this fixture.".to_owned())
+                Availability::Unavailable("Unavailable in this fixture".to_owned())
             },
         )
     }
@@ -714,6 +765,19 @@ mod tests {
         assert_eq!(ranked.len(), 2);
         assert_eq!(ranked[0].id, PaletteResultId::Seat("prefix".to_owned()));
         assert_eq!(ranked[1].id, PaletteResultId::Seat("gapped".to_owned()));
+    }
+
+    #[test]
+    fn unavailable_matches_sort_after_runnable_items_in_the_same_section() {
+        let items = vec![
+            result("offline", "Seat Alpha", "Waiting", false),
+            result("ready", "Seat Beta", "Waiting", true),
+        ];
+
+        let ranked = rank_results(&items, "seat");
+
+        assert_eq!(ranked[0].id, PaletteResultId::Seat("ready".to_owned()));
+        assert_eq!(ranked[1].id, PaletteResultId::Seat("offline".to_owned()));
     }
 
     #[test]
@@ -769,8 +833,13 @@ mod tests {
             .expect("registered command");
         assert_eq!(
             open_selected.availability,
-            Availability::Unavailable("Select a seat first.".to_owned())
+            Availability::Unavailable("No seat selected".to_owned())
         );
+
+        assert!(results.iter().all(|item| {
+            item.shortcut.is_none()
+                || item.id == PaletteResultId::Command(PaletteCommandId::ToggleSidebar)
+        }));
     }
 
     #[test]
@@ -826,7 +895,7 @@ mod tests {
         assert_eq!(
             state.handle_key(PaletteKey::Enter),
             Some(super::PaletteEffect::Unavailable(
-                "Unavailable in this fixture.".to_owned()
+                "Unavailable in this fixture".to_owned()
             ))
         );
     }
@@ -841,5 +910,14 @@ mod tests {
             Some(super::PaletteEffect::Close)
         );
         assert!(!state.is_open());
+    }
+
+    #[test]
+    fn no_match_count_excludes_the_clear_search_row() {
+        let mut state = PaletteState::new(vec![result("one", "Alpha", "", true)]);
+        state.set_query("not-found");
+
+        assert_eq!(state.results().len(), 1);
+        assert_eq!(state.result_count(), 0);
     }
 }
