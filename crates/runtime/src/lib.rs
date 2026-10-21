@@ -8,14 +8,17 @@ use futures_util::StreamExt;
 use hull_core::{
     ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock,
     ContentHash, EventCursor, Message, MessageId, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId, SourceRevision, TaskId,
-    TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    QueueItemId, Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId, TerminalReason,
+    Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{
     Capability, DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderId,
     ProviderRequest, ProviderStream, Route, RouteId,
 };
-use hull_store::{CommitReceipt, EventPage, SnapshotWithCursor, Store, StoreError};
+use hull_store::{
+    CommitReceipt, EventPage, GeneratePayloadHashV1, OwnerLease, SnapshotWithCursor, Store,
+    StoreError,
+};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -67,6 +70,8 @@ pub enum RuntimeError {
     ArtifactWrite,
     #[error("blocking Store worker failed")]
     StoreWorkerFailed,
+    #[error("Generate command payload could not be encoded")]
+    CommandPayloadEncoding,
     #[error("provisional event subscribers lagged behind the bounded stream")]
     SubscriberLagged,
 }
@@ -473,20 +478,6 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
     ) -> Result<CommandReceipt, RuntimeError> {
-        {
-            let mut reservations = self
-                .inner
-                .reservations
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if !reservations.insert(run) {
-                return Err(RuntimeError::RunNotActive);
-            }
-        }
-        let reservation = RunReservation {
-            inner: self.inner.clone(),
-            run,
-        };
         let route = self
             .inner
             .routes
@@ -519,23 +510,69 @@ impl Runtime {
         {
             return Err(RuntimeError::UnsupportedCapability);
         }
-        let holder = format!("hull-runtime:{run}");
-        let holder_for_lease = holder.clone();
+        let payload_bytes = serde_json::to_vec(&(
+            run,
+            attempt,
+            task,
+            &scope,
+            owner,
+            route_id.as_str(),
+            &route_source,
+            &messages,
+            max_output_tokens,
+        ))
+        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
-        let lease = self
-            .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
+        let admission_holder = format!("hull-runtime:{run}");
+        let holder_for_admission = admission_holder.clone();
+        let scope_for_admission = scope.clone();
+        let route_source_for_admission = route_source.clone();
+        let admission = self
+            .store_call(move |store| {
+                store.admit_generate(
+                    command_id,
+                    &external_payload_hash,
+                    run,
+                    attempt,
+                    task,
+                    &scope_for_admission,
+                    vec![route_source_for_admission],
+                    owner,
+                    &holder_for_admission,
+                    expiry,
+                )
+            })
             .await?;
-        let context = RunContext::new(
+        let hull_store::GenerateAdmission {
+            receipt: admission_receipt,
+            context,
+            newly_admitted,
+        } = admission;
+        if !newly_admitted {
+            return Ok(admission_receipt);
+        }
+        {
+            let mut reservations = self
+                .inner
+                .reservations
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if !reservations.insert(run) {
+                return Err(RuntimeError::RunNotActive);
+            }
+        }
+        let reservation = RunReservation {
+            inner: self.inner.clone(),
             run,
-            task,
-            scope.clone(),
-            lease.fence,
-            vec![route_source.clone()],
-        );
-        self.store_call(move |store| store.begin_run(command_id, context))
-            .await?;
+        };
+        let lease = OwnerLease {
+            fence: context.owner,
+            expires_at: expiry,
+        };
+        let holder_for_lease = admission_holder;
         let provider_name = provider.name.clone();
         let model_name = route.model.clone();
         let route_snapshot = AttemptRouteSnapshot {
@@ -636,7 +673,7 @@ impl Runtime {
             })
             .await?;
         }
-        let terminal_receipt = if cancellation_committed {
+        let _terminal_receipt = if cancellation_committed {
             None
         } else {
             let attempt_state = if was_cancelled {
@@ -674,7 +711,7 @@ impl Runtime {
         } else if let Some(error) = provider_error {
             Err(RuntimeError::Provider(error))
         } else {
-            terminal_receipt.ok_or(RuntimeError::StoreWorkerFailed)
+            Ok(admission_receipt)
         }
     }
 
@@ -725,7 +762,7 @@ impl Runtime {
                     break;
                 }
                 Some(Ok(ProviderEvent::Incomplete)) => {
-                    return Err((ProviderError::Protocol, text, None));
+                    return Err((ProviderError::Protocol, text, tokens));
                 }
                 Some(Ok(
                     ProviderEvent::ToolCallStarted { .. }
@@ -876,10 +913,15 @@ mod tests {
     use hull_providers::{
         CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
     };
-    use std::{collections::BTreeSet, sync::Arc};
+    use std::{
+        collections::BTreeSet,
+        sync::{Arc, atomic::AtomicUsize},
+    };
     use tokio::sync::Notify;
 
-    struct ScriptedProvider;
+    struct ScriptedProvider {
+        calls: Option<Arc<AtomicUsize>>,
+    }
 
     impl Provider for ScriptedProvider {
         fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
@@ -891,7 +933,11 @@ mod tests {
             _request: ProviderRequest,
             _cancellation: CancellationToken,
         ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-            Box::pin(async {
+            let calls = self.calls.clone();
+            Box::pin(async move {
+                if let Some(calls) = calls {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                }
                 Ok(Box::pin(stream::iter(vec![
                     Ok(ProviderEvent::TextDelta("durable ".to_owned())),
                     Ok(ProviderEvent::TextDelta("answer".to_owned())),
@@ -1005,7 +1051,7 @@ mod tests {
     }
 
     fn test_runtime(root: &Path) -> Runtime {
-        test_runtime_with(root, Arc::new(ScriptedProvider))
+        test_runtime_with(root, Arc::new(ScriptedProvider { calls: None }))
     }
 
     fn test_runtime_with(root: &Path, adapter: Arc<dyn Provider>) -> Runtime {
@@ -1062,6 +1108,41 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn generate_command(
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        message_id: MessageId,
+        message: &str,
+        max_output_tokens: Option<u32>,
+    ) -> RuntimeCommand {
+        RuntimeCommand::Generate {
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route: RouteId::from("scripted-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"route"),
+            ),
+            messages: vec![Message::new(
+                message_id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: message.to_owned(),
+                }],
+            )],
+            max_output_tokens,
+        }
     }
 
     fn assert_cancelled_event_order(
@@ -1179,7 +1260,8 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event.event, hull_core::DomainEvent::UsageRecorded { .. }))
         );
-        assert_eq!(events.next_cursor, first.last_cursor.unwrap());
+        assert_eq!(first.first_cursor, first.last_cursor);
+        assert!(first.last_cursor.unwrap() < events.next_cursor);
         let after_last = runtime
             .events_after(project, events.next_cursor)
             .await
@@ -1188,6 +1270,136 @@ mod tests {
         assert_eq!(after_last.next_cursor, events.next_cursor);
         let report = runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         assert_eq!(report.still_running, 0);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn public_generate_replay_returns_original_receipt_without_lease_leak() {
+        let root = tempfile::tempdir().unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let runtime = test_runtime_with(
+            root.path(),
+            Arc::new(ScriptedProvider {
+                calls: Some(provider_calls.clone()),
+            }),
+        );
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let command_id = CommandId::new();
+        let message_id = MessageId::new();
+        let scope = Scope::new(project, None, None).unwrap();
+        create_project_and_task(&runtime, project, seat, task).await;
+
+        let first = runtime
+            .submit(generate_command(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope.clone(),
+                seat,
+                message_id,
+                "same request",
+                Some(32),
+            ))
+            .await
+            .unwrap();
+        let cursor_after_first = runtime.snapshot(project).await.unwrap().cursor;
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        drop(runtime);
+
+        // Reopening the same SQLite database proves replay state is durable, not an in-memory cache.
+        let runtime = test_runtime_with(
+            root.path(),
+            Arc::new(ScriptedProvider {
+                calls: Some(provider_calls.clone()),
+            }),
+        );
+        let replay = runtime
+            .submit(generate_command(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope.clone(),
+                seat,
+                message_id,
+                "same request",
+                Some(32),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(replay, first);
+        assert_eq!(
+            runtime.snapshot(project).await.unwrap().cursor,
+            cursor_after_first
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+
+        let changed_payload = runtime
+            .submit(generate_command(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope.clone(),
+                seat,
+                message_id,
+                "changed request",
+                Some(32),
+            ))
+            .await;
+        assert!(matches!(
+            changed_payload,
+            Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
+        ));
+        assert_eq!(
+            runtime.snapshot(project).await.unwrap().cursor,
+            cursor_after_first
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+
+        let changed_limit = runtime
+            .submit(generate_command(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope.clone(),
+                seat,
+                message_id,
+                "same request",
+                Some(33),
+            ))
+            .await;
+        assert!(matches!(
+            changed_limit,
+            Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
+        ));
+        assert_eq!(
+            runtime.snapshot(project).await.unwrap().cursor,
+            cursor_after_first
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+
+        let next = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+                task,
+                scope,
+                seat,
+                MessageId::new(),
+                "next request",
+                Some(32),
+            ))
+            .await;
+        assert!(next.is_ok(), "subsequent run failed after replay: {next:?}");
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -1313,7 +1525,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn incomplete_provider_event_persists_failure_and_unknown_usage_without_transcript() {
+    async fn incomplete_provider_event_preserves_reported_usage_without_transcript() {
         let root = tempfile::tempdir().unwrap();
         let runtime = test_runtime_with(root.path(), Arc::new(IncompleteProvider));
         let project = ProjectId::new();
@@ -1358,8 +1570,10 @@ mod tests {
             event.event,
             hull_core::DomainEvent::UsageRecorded { ref usage, .. }
                 if usage.run == run
-                    && usage.status == UsageStatus::Unknown
-                    && usage.tokens.is_none()
+                    && usage.status == UsageStatus::ProviderReported
+                    && usage.tokens.is_some_and(|tokens| {
+                        tokens.input == 7 && tokens.output == 3
+                    })
         )));
         assert!(!events.events.iter().any(|event| matches!(
             event.event,
