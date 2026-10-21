@@ -26,21 +26,33 @@ pub struct RunContext {
     pub sources: Vec<SourceRevision>,
 }
 pub struct EventEnvelope {
+    pub id: EventId,
     pub cursor: EventCursor,
     pub schema_version: u32,
     pub scope: Scope,
     pub aggregate: AggregateId,
     pub aggregate_version: u64,
     pub correlation: CommandId,
+    pub causation: Option<EventId>,
     pub actor: Actor,
     pub occurred_at: Timestamp,
     pub event: DomainEvent,
 }
 ```
 
-Typed opaque IDs are distinct serializable newtypes, never display names. Generation and cursor are ordered integers with checked advancement, timestamps are UTC values, durations have explicit units. Constructors reject slice without mission, foreign project/mission references and invalid source paths. Database validation repeats cross-record checks. Project remains mandatory for ad-hoc work. A rig is a project-scoped team with durable seat/pod membership, not a second process authority.
+Typed opaque IDs are distinct serializable newtypes, never display names. Generation and cursor are ordered integers with checked advancement, timestamps are UTC values, durations have explicit units. `Scope::new` and deserialization reject slice without mission. Parent-record ancestry cannot be inferred from an opaque ID: `Scope::validate_parentage` checks supplied authoritative project/mission parents, and store repeats those cross-record checks inside its transaction. `ProjectRelativePath` validates paths at construction and deserialization. Project remains mandatory for ad-hoc work. A rig is a project-scoped team with durable seat/pod membership, not a second process authority.
 
-`Message { id, role, content: Vec<ContentBlock> }` uses `System/User/Assistant/Tool` roles. Content blocks cover text, image references and typed tool-call/result blocks. A `ToolCall { id: ToolCallId, name, arguments: JsonValue }` is a model proposal, not permission to execute. A `ToolResult { call, effect, outcome }` preserves correlation even for denial/error. Tool schemas are provider-neutral JSON Schema plus version/hash. No adapter-owned wire structs or secrets enter core. A tool-call ID is not globally unique: runtime maps `(attempt_id, tool_call_id)` to its durable EffectId.
+`Message { id, role, content: Vec<ContentBlock> }` uses `System/User/Assistant/Tool` roles. Content blocks cover text, image references and typed tool-call/result blocks. A `ToolCall { id: ToolCallId, provider_call_id: Option<ProviderCallId>, name, arguments: JsonValue }` is a model proposal, not permission to execute. A `ToolResult { call_id: ToolCallId, effect_id, outcome }` preserves internal correlation even for denial/error. Tool schemas are provider-neutral JSON Schema plus version/hash. No adapter-owned wire structs or secrets enter core.
+
+### Internal identity and provider correlation
+
+`ToolCallId` is Hull's UUID identity, distinct from the provider's external reference and from the durable `EffectId`. `ProviderCallId` is a validated, opaque, serializable nonempty string newtype, not a UUID and not an authorization token. Preserve its exact value without trimming, rewriting or deriving it from a tool name, stream index or Hull ID. The optional field allows local/synthetic proposals without a remote reference. Every provider-emitted complete tool call must carry the original native reference when that protocol requires one. A missing required reference is a typed invalid provider response, never a reason to synthesize a UUID on the wire.
+
+Adapters accumulate provisional fragments by the protocol's stream-local indexes and emit the complete normalized call only after its reference, name and JSON arguments are complete. Runtime commits that call, its origin AttemptId and route identity before any tool dispatch. Store round trips preserve the external reference with the committed assistant message. Persist `(origin_attempt_id, ToolCallId) -> EffectId` for effect ownership, and reject a conflicting repeat instead of executing it twice. External reference strings may repeat in different attempts, providers or seats and are never globally unique keys.
+
+For the next generation, the immutable request contains the persisted originating call and its result. The adapter joins `ToolResult.call_id` to that original `ToolCall.id` and emits the retained native reference. `ToolResult` need not duplicate the external string. An orphan result or ambiguous/cross-origin mapping is rejected before the network call. Restart reconstructs the same mapping from committed messages and attempt/route records, not an adapter-local cache. Reconstructing provider history does not execute a settled effect again. Fallback translates normalized completed call/result pairs into the destination protocol's valid history, preserving internal correlation and never passing origin-only continuation state to a different route.
+
+Primary protocol evidence, checked 2026-10-21: [OpenAI function calling](https://platform.openai.com/docs/guides/function-calling) distinguishes the output item `id` from `call_id`, and `function_call_output` references the latter. [Anthropic handling tool calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls) requires `tool_result.tool_use_id` to match the original `tool_use.id` and requires result blocks immediately after the corresponding assistant turn. These wire envelopes stay in providers. Required response-level continuation handles or opaque signed/encrypted state are a separate provider capability, not interchangeable with `ProviderCallId`. A selected API/model needing such state must have a restart-safe, route-bound continuation path or fail explicitly as unsupported. This contract does not authorize storing or displaying plaintext hidden reasoning.
 
 `DomainEvent` initially covers project/seat/task creation, ownership generation, run/attempt transitions, effect intent/outcome, committed transcript references, usage, dormancy and wake. Only implement events required by foundation behavior. Do not scaffold future inbox or routine variants. `ProviderDelta` text/tool fragments are provisional and separate from committed `DomainEvent`. Never persist hidden reasoning just because a provider emits it.
 
