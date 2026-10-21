@@ -57,6 +57,22 @@ enum WideFocusTarget {
     Detail,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaletteFocusTarget {
+    Shell,
+    SidebarOverlay,
+}
+
+fn toggled_sidebar_focus_target(is_open: bool) -> (bool, PaletteFocusTarget) {
+    let is_open = !is_open;
+    let focus_target = if is_open {
+        PaletteFocusTarget::SidebarOverlay
+    } else {
+        PaletteFocusTarget::Shell
+    };
+    (is_open, focus_target)
+}
+
 fn step_wide_focus_target(
     current: Option<WideFocusTarget>,
     reverse: bool,
@@ -94,10 +110,6 @@ fn wide_focus_target_is_visible(
     expected: WideFocusTarget,
 ) -> bool {
     !narrow && target == Some(expected)
-}
-
-fn palette_focus_to_restore<T>(saved: Option<T>, fallback: T) -> T {
-    saved.unwrap_or(fallback)
 }
 
 impl AppShell {
@@ -161,13 +173,27 @@ impl AppShell {
     }
 
     fn restore_palette_focus(&mut self, window: &mut Window) {
-        palette_focus_to_restore(self.palette_return_focus.take(), self.focus_handle.clone())
-            .focus(window);
+        if let Some(focus_handle) = self.palette_return_focus.take() {
+            focus_handle.focus(window);
+        } else {
+            self.focus_handle.focus(window);
+        }
     }
 
     fn close_palette(&mut self, window: &mut Window) {
         self.palette.close();
         self.restore_palette_focus(window);
+    }
+
+    fn toggle_sidebar_overlay(&mut self, window: &mut Window) {
+        let (is_open, focus_target) = toggled_sidebar_focus_target(self.ui.roster.sidebar_overlay);
+        self.ui.roster.sidebar_overlay = is_open;
+        self.palette.close();
+        self.palette_return_focus = None;
+        match focus_target {
+            PaletteFocusTarget::Shell => self.focus_handle.focus(window),
+            PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window),
+        }
     }
 
     fn activate_palette_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,8 +225,7 @@ impl AppShell {
                     self.focus_handle.focus(window);
                 }
                 PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
-                    self.ui.roster.sidebar_overlay = !self.ui.roster.sidebar_overlay;
-                    self.close_palette(window);
+                    self.toggle_sidebar_overlay(window);
                 }
                 PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
                     self.close_palette(window);
@@ -296,8 +321,7 @@ impl AppShell {
         let key = event.keystroke.key.as_str();
         if event.keystroke.modifiers.platform && key == TOGGLE_SIDEBAR_SHORTCUT.key {
             if !event.is_held {
-                self.ui.roster.sidebar_overlay = !self.ui.roster.sidebar_overlay;
-                self.close_palette(window);
+                self.toggle_sidebar_overlay(window);
                 cx.notify();
             }
             return;
@@ -1821,11 +1845,12 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        SidebarEntry, WideFocusTarget, appearance_override, keyboard_row_is_focused,
-        palette_focus_to_restore, palette_row_child_index, seat_accessibility_label,
+        PaletteFocusTarget, SidebarEntry, WideFocusTarget, appearance_override,
+        keyboard_row_is_focused, palette_row_child_index, seat_accessibility_label,
         seat_name_has_id_suffix, selected_seat_unavailability, sidebar_entries,
         status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
-        truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
+        toggled_sidebar_focus_target, truncate_palette_query, truncate_seat_name,
+        wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -2046,15 +2071,15 @@ mod tests {
     }
 
     #[test]
-    fn palette_close_restores_the_saved_focus_target_without_a_fallback() {
-        let saved_target = 2;
-        let shell_target = 1;
-
+    fn toggling_sidebar_from_palette_targets_the_new_visible_surface() {
         assert_eq!(
-            palette_focus_to_restore(Some(saved_target), shell_target),
-            saved_target
+            toggled_sidebar_focus_target(true),
+            (false, PaletteFocusTarget::Shell)
         );
-        assert_eq!(palette_focus_to_restore(None, shell_target), shell_target);
+        assert_eq!(
+            toggled_sidebar_focus_target(false),
+            (true, PaletteFocusTarget::SidebarOverlay)
+        );
     }
 
     #[test]
