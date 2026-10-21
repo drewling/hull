@@ -17,7 +17,7 @@ The prototype uses a context-free `cmd-k` binding for its single-window command.
 | Check | Result |
 | --- | --- |
 | Host | macOS 27.2, Apple Silicon `arm64` |
-| Toolchain | Rust `1.99.1 (58cf8f9c3 2026-10-13)`, Xcode `27.1` (build `27A9275`) |
+| Toolchain | Rust `1.97.1` (Cargo resolver/build output), Xcode `27.1` (build `27A9275`) |
 | Clean release build | `cargo clean` removed 1.2 GiB of build outputs; subsequent `cargo build --release` completed in **85.97 s real** (1m25s Cargo-reported). This includes compiling the dependency graph. |
 | Warm release build | Final source formatted with `cargo fmt --check`; `cargo build --release` completed successfully in **2.07 s**. |
 | Binary | **5,692,672 bytes**, Mach-O 64-bit executable, arm64 |
