@@ -1,4 +1,5 @@
 use crate::fixtures::{FixtureSnapshot, SeatFixture};
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PaletteShortcut {
@@ -84,7 +85,6 @@ impl PaletteResult {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn fixture_palette_results(
     snapshot: &FixtureSnapshot,
     selected_seat_id: Option<&str>,
@@ -96,7 +96,19 @@ pub fn fixture_palette_results(
     let no_seat = Availability::Unavailable("No seat selected".to_owned());
     let fixture_only =
         Availability::Unavailable("Runtime actions are not available in this fixture".to_owned());
-    let mut results = vec![
+    let mut results = control_actions(selected_seat, no_seat.clone(), fixture_only.clone());
+    results.extend(project_actions(snapshot));
+    results.extend(navigation_actions(snapshot, selected_seat_exists, no_seat));
+    results.extend(snapshot.seats.iter().map(palette_seat_result));
+    results
+}
+
+fn control_actions(
+    selected_seat: Option<&SeatFixture>,
+    no_seat: Availability,
+    fixture_only: Availability,
+) -> Vec<PaletteResult> {
+    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::TakeControl),
             "Actions",
@@ -193,24 +205,11 @@ pub fn fixture_palette_results(
             None,
             fixture_only.clone(),
         ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
-            "Actions",
-            "Go to next seat that needs you".to_owned(),
-            "Move to the next waiting or failed seat".to_owned(),
-            &["waiting", "failed", "attention"],
-            None,
-            if snapshot.seats.iter().any(|seat| {
-                matches!(
-                    seat.status,
-                    crate::fixtures::SeatStatus::Waiting | crate::fixtures::SeatStatus::Failed
-                )
-            }) {
-                Availability::Available
-            } else {
-                Availability::Unavailable("No seat needs you".to_owned())
-            },
-        ),
+    ]
+}
+
+fn project_actions(snapshot: &FixtureSnapshot) -> Vec<PaletteResult> {
+    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::SwitchProject),
             "Projects",
@@ -234,6 +233,33 @@ pub fn fixture_palette_results(
             Availability::Unavailable(
                 "Project opening is not available in this fixture".to_owned(),
             ),
+        ),
+    ]
+}
+
+fn navigation_actions(
+    snapshot: &FixtureSnapshot,
+    selected_seat_exists: bool,
+    no_seat: Availability,
+) -> Vec<PaletteResult> {
+    vec![
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
+            "Actions",
+            "Go to next seat that needs you".to_owned(),
+            "Move to the next waiting or failed seat".to_owned(),
+            &["waiting", "failed", "attention"],
+            None,
+            if snapshot.seats.iter().any(|seat| {
+                matches!(
+                    seat.status,
+                    crate::fixtures::SeatStatus::Waiting | crate::fixtures::SeatStatus::Failed
+                )
+            }) {
+                Availability::Available
+            } else {
+                Availability::Unavailable("No seat needs you".to_owned())
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::FocusSeatList),
@@ -266,9 +292,7 @@ pub fn fixture_palette_results(
                 Availability::Unavailable("No seat selected".to_owned())
             },
         ),
-    ];
-    results.extend(snapshot.seats.iter().map(palette_seat_result));
-    results
+    ]
 }
 
 fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
@@ -287,7 +311,11 @@ fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
             seat.pod.unwrap_or(""),
         ],
         None,
-        Availability::Available,
+        if seat.status == crate::fixtures::SeatStatus::Stale {
+            Availability::Unavailable("Seat is offline".to_owned())
+        } else {
+            Availability::Available
+        },
     )
 }
 
@@ -359,6 +387,52 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
         .into_iter()
         .map(|(_, _, _, _, result)| result)
         .collect()
+}
+
+pub fn label_match_ranges(label: &str, query: &str) -> Vec<Range<usize>> {
+    let normalized_label = label
+        .char_indices()
+        .flat_map(|(start, character)| {
+            let source_range = start..start + character.len_utf8();
+            character
+                .to_lowercase()
+                .map(move |lowercase| (lowercase, source_range.clone()))
+        })
+        .collect::<Vec<_>>();
+    let mut ranges = query
+        .split_whitespace()
+        .filter_map(|word| {
+            let normalized_word = word.to_lowercase().chars().collect::<Vec<_>>();
+            if normalized_word.is_empty() {
+                return None;
+            }
+            normalized_label
+                .windows(normalized_word.len())
+                .position(|window| {
+                    window
+                        .iter()
+                        .map(|(character, _)| *character)
+                        .eq(normalized_word.iter().copied())
+                })
+                .map(|start| {
+                    normalized_label[start].1.start
+                        ..normalized_label[start + normalized_word.len() - 1].1.end
+                })
+        })
+        .collect::<Vec<_>>();
+    ranges.sort_by_key(|range| range.start);
+
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(previous) = merged.last_mut()
+            && range.start <= previous.end
+        {
+            previous.end = previous.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    merged
 }
 
 fn visible_results(
@@ -610,16 +684,8 @@ impl PaletteState {
     }
 
     fn refresh_results(&mut self) {
-        let prior_selection = self.selected_id.clone();
         self.results = visible_results(&self.items, &self.query, &self.recent_seats);
-        if prior_selection
-            .as_ref()
-            .is_some_and(|id| self.results.iter().any(|result| &result.id == id))
-        {
-            self.selected_id = prior_selection;
-        } else {
-            self.select_first_result();
-        }
+        self.select_first_result();
     }
 
     pub fn replace_items(&mut self, items: Vec<PaletteResult>) {
@@ -919,5 +985,48 @@ mod tests {
 
         assert_eq!(state.results().len(), 1);
         assert_eq!(state.result_count(), 0);
+    }
+
+    #[test]
+    fn query_edits_select_the_first_current_match() {
+        let alpha = result("alpha", "Alpha", "", true);
+        let beta = result("beta", "Beta", "", true);
+        let mut state = PaletteState::new(vec![alpha.clone(), beta.clone()]);
+        state.open();
+        state.select_result(&beta.id);
+
+        state.insert_text("a");
+
+        assert_eq!(state.selected_id(), Some(&alpha.id));
+    }
+
+    #[test]
+    fn selected_seat_becoming_stale_cannot_execute_on_enter() {
+        let available = result("seat", "Seat Alpha", "Running", true);
+        let offline = result("seat", "Seat Alpha", "Stale", false);
+        let mut state = PaletteState::new(vec![available.clone()]);
+        state.set_query("alpha");
+        state.open();
+        assert!(state.select_result(&available.id));
+
+        state.replace_items(vec![offline]);
+
+        assert_eq!(
+            state.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Unavailable(
+                "Unavailable in this fixture".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn label_highlights_only_label_matches_and_preserves_unicode_boundaries() {
+        use super::label_match_ranges;
+
+        assert_eq!(label_match_ranges("Take control", "take"), vec![0..4]);
+        assert!(label_match_ranges("Take control", "handoff").is_empty());
+        let label = "İstanbul";
+        let ranges = label_match_ranges(label, "i");
+        assert_eq!(&label[ranges[0].clone()], "İ");
     }
 }

@@ -1,6 +1,7 @@
 use gpui::{
-    Context, FocusHandle, FontFeatures, FontWeight, MouseButton, Render, Subscription, Task, Timer,
-    Window, div, prelude::*, px, uniform_list,
+    Context, FocusHandle, FontFeatures, FontWeight, HighlightStyle, MouseButton, Render,
+    ScrollHandle, StyledText, Subscription, Task, Timer, Window, WindowAppearance, div, prelude::*,
+    px, uniform_list,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use crate::{
     fixtures::{FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture},
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        TOGGLE_SIDEBAR_SHORTCUT, fixture_palette_results,
+        TOGGLE_SIDEBAR_SHORTCUT, fixture_palette_results, label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
@@ -24,16 +25,27 @@ pub struct AppShell {
     snapshot: FixtureSnapshot,
     _appearance_subscription: Subscription,
     _contrast_task: Task<()>,
-    increase_contrast: bool,
+    ui: ShellUiState,
     focus_handle: FocusHandle,
     overlay_focus_handle: FocusHandle,
+    palette_scroll_handle: ScrollHandle,
     rail_index: usize,
-    keyboard_navigation_active: bool,
     selected_index: Option<usize>,
-    sidebar_overlay: bool,
     palette: PaletteState,
     palette_notice: Option<String>,
+}
+
+#[derive(Default)]
+struct ShellUiState {
+    increase_contrast: bool,
+    roster: RosterUiState,
     palette_enter_latched: bool,
+}
+
+#[derive(Default)]
+struct RosterUiState {
+    keyboard_navigation_active: bool,
+    sidebar_overlay: bool,
 }
 
 impl AppShell {
@@ -47,12 +59,16 @@ impl AppShell {
             loop {
                 Timer::after(Duration::from_secs(1)).await;
                 let next = system_increase_contrast_enabled();
-                if this.read_with(cx, |shell, _| shell.increase_contrast).ok() == Some(next) {
+                if this
+                    .read_with(cx, |shell, _| shell.ui.increase_contrast)
+                    .ok()
+                    == Some(next)
+                {
                     continue;
                 }
                 if this
                     .update(cx, |shell, cx| {
-                        shell.increase_contrast = next;
+                        shell.ui.increase_contrast = next;
                         cx.notify();
                     })
                     .is_err()
@@ -69,20 +85,28 @@ impl AppShell {
             snapshot,
             _appearance_subscription: appearance_subscription,
             _contrast_task: contrast_task,
-            increase_contrast,
+            ui: ShellUiState {
+                increase_contrast,
+                ..Default::default()
+            },
             focus_handle,
             overlay_focus_handle,
+            palette_scroll_handle: ScrollHandle::new(),
             rail_index: 0,
-            keyboard_navigation_active: false,
             selected_index: None,
-            sidebar_overlay: false,
             palette,
             palette_notice: None,
-            palette_enter_latched: false,
         }
     }
 
     fn activate_palette_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(PaletteResultId::Seat(seat_id)) = self.palette.selected_id()
+            && let Some(reason) = selected_seat_unavailability(&self.snapshot, seat_id)
+        {
+            self.palette_notice = Some(reason.to_owned());
+            cx.notify();
+            return;
+        }
         let Some(effect) = self.palette.handle_key(PaletteKey::Enter) else {
             return;
         };
@@ -104,7 +128,7 @@ impl AppShell {
                     self.focus_handle.focus(window);
                 }
                 PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
-                    self.sidebar_overlay = !self.sidebar_overlay;
+                    self.ui.roster.sidebar_overlay = !self.ui.roster.sidebar_overlay;
                     self.palette.close();
                 }
                 PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
@@ -151,7 +175,6 @@ impl AppShell {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_lines)]
     fn handle_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -163,7 +186,7 @@ impl AppShell {
             && swallow_held_palette_enter(
                 event.is_held,
                 self.palette.is_open(),
-                &mut self.palette_enter_latched,
+                &mut self.ui.palette_enter_latched,
             )
         {
             return;
@@ -186,108 +209,124 @@ impl AppShell {
             return;
         }
         if self.palette.is_open() {
-            if event.keystroke.modifiers.platform && key == TOGGLE_SIDEBAR_SHORTCUT.key {
-                if !event.is_held {
-                    self.sidebar_overlay = !self.sidebar_overlay;
-                    self.palette.close();
-                    cx.notify();
-                }
-                return;
-            }
-            if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("p") {
-                self.palette.handle_key(PaletteKey::Up);
-                self.palette_notice = None;
+            self.handle_palette_key_down(event, window, cx);
+            return;
+        }
+        self.handle_roster_key_down(event, window, cx);
+    }
+
+    fn handle_palette_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.platform && key == TOGGLE_SIDEBAR_SHORTCUT.key {
+            if !event.is_held {
+                self.ui.roster.sidebar_overlay = !self.ui.roster.sidebar_overlay;
+                self.palette.close();
                 cx.notify();
-                return;
-            }
-            if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("n") {
-                self.palette.handle_key(PaletteKey::Down);
-                self.palette_notice = None;
-                cx.notify();
-                return;
-            }
-            if !event.keystroke.modifiers.control
-                && !event.keystroke.modifiers.platform
-                && let Some(character) = event.keystroke.key_char.as_deref()
-                && !character.chars().any(char::is_control)
-            {
-                self.palette.insert_text(character);
-                self.palette_notice = None;
-                cx.notify();
-                return;
-            }
-            match key.to_ascii_lowercase().as_str() {
-                "up" => {
-                    self.palette.handle_key(PaletteKey::Up);
-                    self.palette_notice = None;
-                    cx.notify();
-                }
-                "down" => {
-                    self.palette.handle_key(PaletteKey::Down);
-                    self.palette_notice = None;
-                    cx.notify();
-                }
-                "pageup" => {
-                    self.palette.handle_key(PaletteKey::PageUp);
-                    self.palette_notice = None;
-                    cx.notify();
-                }
-                "pagedown" => {
-                    self.palette.handle_key(PaletteKey::PageDown);
-                    self.palette_notice = None;
-                    cx.notify();
-                }
-                "left" => {
-                    self.palette.move_cursor(-1);
-                    cx.notify();
-                }
-                "right" => {
-                    self.palette.move_cursor(1);
-                    cx.notify();
-                }
-                "home" => {
-                    self.palette.move_cursor_to_start();
-                    cx.notify();
-                }
-                "end" => {
-                    self.palette.move_cursor_to_end();
-                    cx.notify();
-                }
-                "backspace" => {
-                    self.palette.backspace();
-                    self.palette_notice = None;
-                    cx.notify();
-                }
-                "delete" => {
-                    self.palette.delete_forward();
-                    self.palette_notice = None;
-                    cx.notify();
-                }
-                "enter" => {
-                    if !event.is_held {
-                        self.activate_palette_selection(window, cx);
-                    }
-                }
-                "escape" => {
-                    if matches!(
-                        self.palette.handle_key(PaletteKey::Escape),
-                        Some(PaletteEffect::Close)
-                    ) {
-                        self.palette_notice = None;
-                        cx.notify();
-                    }
-                }
-                _ => {}
             }
             return;
         }
+        if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("p") {
+            self.palette.handle_key(PaletteKey::Up);
+            self.palette_notice = None;
+            cx.notify();
+            return;
+        }
+        if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("n") {
+            self.palette.handle_key(PaletteKey::Down);
+            self.palette_notice = None;
+            cx.notify();
+            return;
+        }
+        if !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.platform
+            && let Some(character) = event.keystroke.key_char.as_deref()
+            && !character.chars().any(char::is_control)
+        {
+            self.palette.insert_text(character);
+            self.palette_notice = None;
+            cx.notify();
+            return;
+        }
+        self.handle_palette_named_key(key, event.is_held, window, cx);
+    }
+
+    fn handle_palette_named_key(
+        &mut self,
+        key: &str,
+        is_held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match key.to_ascii_lowercase().as_str() {
+            "up" => self.move_palette_selection(PaletteKey::Up, cx),
+            "down" => self.move_palette_selection(PaletteKey::Down, cx),
+            "pageup" => self.move_palette_selection(PaletteKey::PageUp, cx),
+            "pagedown" => self.move_palette_selection(PaletteKey::PageDown, cx),
+            "left" => {
+                self.palette.move_cursor(-1);
+                cx.notify();
+            }
+            "right" => {
+                self.palette.move_cursor(1);
+                cx.notify();
+            }
+            "home" => {
+                self.palette.move_cursor_to_start();
+                cx.notify();
+            }
+            "end" => {
+                self.palette.move_cursor_to_end();
+                cx.notify();
+            }
+            "backspace" => {
+                self.palette.backspace();
+                self.palette_notice = None;
+                cx.notify();
+            }
+            "delete" => {
+                self.palette.delete_forward();
+                self.palette_notice = None;
+                cx.notify();
+            }
+            "enter" if !is_held => self.activate_palette_selection(window, cx),
+            "escape" => {
+                if matches!(
+                    self.palette.handle_key(PaletteKey::Escape),
+                    Some(PaletteEffect::Close)
+                ) {
+                    self.palette_notice = None;
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn move_palette_selection(&mut self, key: PaletteKey, cx: &mut Context<Self>) {
+        self.palette.handle_key(key);
+        self.palette_notice = None;
+        cx.notify();
+    }
+
+    fn handle_roster_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
         if event.keystroke.modifiers.platform
             && key == TOGGLE_SIDEBAR_SHORTCUT.key
             && !event.is_held
         {
-            self.sidebar_overlay = !self.sidebar_overlay;
-            self.keyboard_navigation_active = true;
-            if self.sidebar_overlay {
+            self.ui.roster.sidebar_overlay = !self.ui.roster.sidebar_overlay;
+            self.ui.roster.keyboard_navigation_active = true;
+            if self.ui.roster.sidebar_overlay {
                 self.overlay_focus_handle.focus(window);
             } else {
                 self.focus_handle.focus(window);
@@ -299,8 +338,8 @@ impl AppShell {
             "up" if !self.snapshot.seats.is_empty() => {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), false);
-                self.keyboard_navigation_active = true;
-                if self.sidebar_overlay {
+                self.ui.roster.keyboard_navigation_active = true;
+                if self.ui.roster.sidebar_overlay {
                     self.overlay_focus_handle.focus(window);
                 }
                 cx.notify();
@@ -308,37 +347,45 @@ impl AppShell {
             "down" if !self.snapshot.seats.is_empty() => {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), true);
-                self.keyboard_navigation_active = true;
-                if self.sidebar_overlay {
+                self.ui.roster.keyboard_navigation_active = true;
+                if self.ui.roster.sidebar_overlay {
                     self.overlay_focus_handle.focus(window);
                 }
                 cx.notify();
             }
-            "tab" if self.sidebar_overlay && !self.snapshot.seats.is_empty() => {
+            "tab" if self.ui.roster.sidebar_overlay && !self.snapshot.seats.is_empty() => {
                 self.rail_index = step_roster_index(
                     self.rail_index,
                     self.snapshot.seats.len(),
                     !event.keystroke.modifiers.shift,
                 );
-                self.keyboard_navigation_active = true;
+                self.ui.roster.keyboard_navigation_active = true;
                 self.overlay_focus_handle.focus(window);
                 cx.notify();
             }
             "enter" if !self.snapshot.seats.is_empty() => {
                 self.selected_index = Some(self.rail_index);
-                if self.sidebar_overlay {
-                    self.sidebar_overlay = false;
+                if self.ui.roster.sidebar_overlay {
+                    self.ui.roster.sidebar_overlay = false;
                     self.focus_handle.focus(window);
                 }
                 cx.notify();
             }
-            "escape" if self.sidebar_overlay => {
-                self.sidebar_overlay = false;
+            "escape" if self.ui.roster.sidebar_overlay => {
+                self.ui.roster.sidebar_overlay = false;
                 self.focus_handle.focus(window);
                 cx.notify();
             }
             _ => {}
         }
+    }
+}
+
+fn selected_seat_unavailability(snapshot: &FixtureSnapshot, seat_id: &str) -> Option<&'static str> {
+    match snapshot.seats.iter().find(|seat| seat.id == seat_id) {
+        None => Some("Seat was removed"),
+        Some(seat) if seat.status == crate::fixtures::SeatStatus::Stale => Some("Seat is offline"),
+        Some(_) => None,
     }
 }
 
@@ -373,7 +420,10 @@ struct SidebarSelection {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance(), self.increase_contrast);
+        let theme = Theme::for_appearance(
+            fixture_appearance(window.appearance()),
+            self.ui.increase_contrast,
+        );
         let narrow = window.bounds().size.width < px(960.);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
@@ -392,7 +442,7 @@ impl Render for AppShell {
 
         if self.snapshot.screen == FixtureScreen::NoProject {
             root = root.child(project_switcher_only(sidebar_width, &self.snapshot, &theme));
-        } else if !self.sidebar_overlay {
+        } else if !self.ui.roster.sidebar_overlay {
             root = root.child(sidebar(
                 sidebar_width,
                 narrow,
@@ -400,7 +450,7 @@ impl Render for AppShell {
                 &theme,
                 SidebarSelection {
                     rail_index: self.rail_index,
-                    keyboard_navigation_active: self.keyboard_navigation_active,
+                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     overlay_focus: None,
                 },
@@ -414,7 +464,7 @@ impl Render for AppShell {
             main_region(&self.snapshot, &theme, cx).into_any_element()
         };
         let mut root = root.child(content);
-        if self.sidebar_overlay {
+        if self.ui.roster.sidebar_overlay {
             root = root.child(
                 div()
                     .absolute()
@@ -430,7 +480,7 @@ impl Render for AppShell {
                         &theme,
                         SidebarSelection {
                             rail_index: self.rail_index,
-                            keyboard_navigation_active: self.keyboard_navigation_active,
+                            keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                             selected_index: self.selected_index,
                             overlay_focus: Some((
                                 self.rail_index,
@@ -449,6 +499,7 @@ impl Render for AppShell {
                 window.bounds().size.height / px(1.0),
                 &theme,
                 cx.entity().downgrade(),
+                &self.palette_scroll_handle,
             ));
         }
         root.track_focus(&self.focus_handle)
@@ -458,7 +509,6 @@ impl Render for AppShell {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn command_palette_overlay(
     palette: &PaletteState,
     notice: Option<&str>,
@@ -466,181 +516,13 @@ fn command_palette_overlay(
     window_height: f32,
     theme: &Theme,
     shell: gpui::WeakEntity<AppShell>,
+    scroll_handle: &ScrollHandle,
 ) -> impl IntoElement {
     let width = 560.0_f32.min((window_width - 32.0).max(0.0));
     let top = window_height * 0.18;
     let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
-    let list_height = (max_height - 112.0).max(0.0);
     let left = (window_width - width) / 2.0;
-    let query = palette.query();
-    let mut rows = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .px(px(4.0))
-        .max_h(px(list_height))
-        .id("palette-results")
-        .overflow_y_scroll();
-
-    let no_matches = !query.is_empty()
-        && palette.results().len() == 1
-        && matches!(
-            &palette.results()[0].id,
-            PaletteResultId::Command(PaletteCommandId::ClearSearch)
-        );
-    if no_matches {
-        let query_preview = truncate_palette_query(query, 32);
-        rows = rows.child(
-            div()
-                .min_h(px(120.0))
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text)
-                .child(format!("No matches for \"{query_preview}\""))
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Try a seat name, a pod, a status or an action."),
-                ),
-        );
-    }
-
-    let mut previous_group: Option<&str> = None;
-    for (row_index, result) in palette.results().iter().enumerate() {
-        if !no_matches && previous_group != Some(result.group.as_str()) {
-            previous_group = Some(result.group.as_str());
-            rows = rows.child(
-                div()
-                    .h(px(24.0))
-                    .px(px(8.0))
-                    .flex()
-                    .items_center()
-                    .text_size(px(LABEL_SIZE))
-                    .text_color(theme.text_faint)
-                    .child(result.group.clone()),
-            );
-        }
-
-        let selected = palette.selected_id() == Some(&result.id);
-        let available = matches!(&result.availability, Availability::Available);
-        let hover_result_id = result.id.clone();
-        let click_result_id = result.id.clone();
-        let hover_shell = shell.clone();
-        let click_shell = shell.clone();
-        let mut row = div()
-            .id(("palette-row", row_index))
-            .h(px(32.0))
-            .w_full()
-            .px(px(8.0))
-            .relative()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .text_size(px(BODY_SIZE))
-            .bg(if selected {
-                theme.selected
-            } else {
-                theme.raised
-            });
-        row = row
-            .on_mouse_move(move |_, _, cx| {
-                let _ = hover_shell.update(cx, |shell, cx| {
-                    if shell.palette.selected_id() != Some(&hover_result_id)
-                        && shell.palette.select_result(&hover_result_id)
-                    {
-                        shell.palette_notice = None;
-                        cx.notify();
-                    }
-                });
-            })
-            .on_click(move |_, window, cx| {
-                let _ = click_shell.update(cx, |shell, cx| {
-                    if shell.palette.select_result(&click_result_id) {
-                        shell.palette_notice = None;
-                        shell.activate_palette_selection(window, cx);
-                    }
-                });
-            });
-        if selected {
-            row = row.child(
-                div()
-                    .absolute()
-                    .left(px(0.0))
-                    .top(px(7.0))
-                    .w(px(2.0))
-                    .h(px(18.0))
-                    .bg(theme.accent),
-            );
-        }
-        row = row.child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_color(if available {
-                    theme.text
-                } else {
-                    theme.text_faint
-                })
-                .child(truncate_seat_name(&result.label, 30)),
-        );
-        row = row.child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .text_ellipsis()
-                .child(result.detail.clone()),
-        );
-        if let Availability::Unavailable(reason) = &result.availability {
-            row = row.child(
-                div()
-                    .max_w(px(180.0))
-                    .flex_shrink_0()
-                    .overflow_hidden()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_faint)
-                    .text_ellipsis()
-                    .child(reason.clone()),
-            );
-        } else if let Some(shortcut) = &result.shortcut {
-            row = row.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_faint)
-                    .child(shortcut.clone()),
-            );
-        }
-        rows = rows.child(row);
-    }
-
-    let footer_status = match palette.selected_result() {
-        Some(result) => match &result.availability {
-            Availability::Unavailable(reason) => format!("Unavailable: {reason}"),
-            Availability::Available => notice.map_or_else(
-                || match &result.id {
-                    PaletteResultId::Seat(_) => "Open".to_owned(),
-                    PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
-                    _ => "Run".to_owned(),
-                },
-                str::to_owned,
-            ),
-        },
-        None => notice.map_or_else(|| "Run".to_owned(), str::to_owned),
-    };
-    let result_count = palette.result_count();
-    let count_label = if result_count == 1 {
-        "1 result".to_owned()
-    } else {
-        format!("{result_count} results")
-    };
+    let rows = palette_results_rows(palette, theme, shell.clone(), max_height, scroll_handle);
     let palette_panel = div()
         .absolute()
         .top(px(top))
@@ -655,69 +537,9 @@ fn command_palette_overlay(
         .border_1()
         .border_color(theme.border_strong)
         .bg(theme.raised)
-        .child(
-            div()
-                .h(px(44.0))
-                .w_full()
-                .px(px(12.0))
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .border_b_1()
-                .border_color(theme.border)
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_faint)
-                .child("⌕")
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(if query.is_empty() {
-                            theme.text_faint
-                        } else {
-                            theme.text
-                        })
-                        .child(if query.is_empty() {
-                            "Search seats and actions".to_owned()
-                        } else {
-                            palette.query_with_caret()
-                        }),
-                )
-                .child(
-                    div()
-                        .px(px(5.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_size(px(LABEL_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("esc"),
-                ),
-        )
+        .child(palette_search_header(palette, theme))
         .child(rows)
-        .child(
-            div()
-                .h(px(32.0))
-                .w_full()
-                .px(px(12.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .border_t_1()
-                .border_color(theme.border)
-                .text_size(px(LABEL_SIZE))
-                .text_color(theme.text_faint)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child("↑↓ Navigate")
-                        .child(format!("↵ {footer_status}"))
-                        .child("esc Close"),
-                )
-                .child(count_label),
-        );
+        .child(palette_footer(palette, notice, theme));
     let outside_shell = shell;
     div()
         .absolute()
@@ -737,6 +559,324 @@ fn command_palette_overlay(
         .child(palette_panel.on_mouse_down(MouseButton::Left, |_, _, cx| {
             cx.stop_propagation();
         }))
+}
+
+fn palette_search_header(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
+    let query = palette.query();
+    div()
+        .h(px(44.0))
+        .w_full()
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .border_b_1()
+        .border_color(theme.border)
+        .text_size(px(BODY_SIZE))
+        .text_color(theme.text_faint)
+        .child("⌕")
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(BODY_SIZE))
+                .text_color(if query.is_empty() {
+                    theme.text_faint
+                } else {
+                    theme.text
+                })
+                .child(if query.is_empty() {
+                    "Search seats and actions".to_owned()
+                } else {
+                    palette.query_with_caret()
+                }),
+        )
+        .child(
+            div()
+                .px(px(5.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(LABEL_SIZE))
+                .text_color(theme.text_muted)
+                .child("esc"),
+        )
+}
+
+fn palette_results_rows(
+    palette: &PaletteState,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+    max_height: f32,
+    scroll_handle: &ScrollHandle,
+) -> gpui::Div {
+    let no_matches = !palette.query().is_empty()
+        && palette.results().len() == 1
+        && matches!(
+            &palette.results()[0].id,
+            PaletteResultId::Command(PaletteCommandId::ClearSearch)
+        );
+    let mut rows = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .px(px(4.0))
+        .max_h(px((max_height - 112.0).max(0.0)))
+        .id("palette-results")
+        .overflow_y_scroll()
+        .track_scroll(scroll_handle);
+    if let Some(selected_id) = palette.selected_id()
+        && let Some(child_index) = palette_row_child_index(palette, selected_id, no_matches)
+    {
+        scroll_handle.scroll_to_item(child_index);
+    }
+    if no_matches {
+        rows = rows.child(palette_no_matches(palette.query(), theme));
+    }
+
+    let mut previous_group: Option<&str> = None;
+    for (index, result) in palette.results().iter().enumerate() {
+        if !no_matches && previous_group != Some(result.group.as_str()) {
+            previous_group = Some(result.group.as_str());
+            rows = rows.child(
+                div()
+                    .h(px(24.0))
+                    .flex_shrink_0()
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(theme.text_faint)
+                    .child(result.group.clone()),
+            );
+        }
+        rows = rows.child(palette_result_row(
+            index,
+            result,
+            palette.selected_id() == Some(&result.id),
+            palette.query(),
+            theme,
+            shell.clone(),
+        ));
+    }
+    rows
+}
+
+fn palette_no_matches(query: &str, theme: &Theme) -> impl IntoElement {
+    let query_preview = truncate_palette_query(query, 32);
+    div()
+        .min_h(px(120.0))
+        .flex_shrink_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .text_size(px(BODY_SIZE))
+        .text_color(theme.text)
+        .child(format!("No matches for \"{query_preview}\""))
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Try a seat name, a pod, a status or an action."),
+        )
+}
+
+fn palette_result_row(
+    index: usize,
+    result: &crate::palette::PaletteResult,
+    selected: bool,
+    query: &str,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let available = matches!(&result.availability, Availability::Available);
+    let hover_result_id = result.id.clone();
+    let click_result_id = result.id.clone();
+    let hover_shell = shell.clone();
+    let mut row = div()
+        .id(("palette-row", index))
+        .h(px(32.0))
+        .w_full()
+        .flex_shrink_0()
+        .px(px(8.0))
+        .relative()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(BODY_SIZE))
+        .bg(if selected {
+            theme.selected
+        } else {
+            theme.raised
+        })
+        .on_mouse_move(move |_, _, cx| {
+            let _ = hover_shell.update(cx, |shell, cx| {
+                if shell.palette.selected_id() != Some(&hover_result_id)
+                    && shell.palette.select_result(&hover_result_id)
+                {
+                    shell.palette_notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .on_click(move |_, window, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                if shell.palette.select_result(&click_result_id) {
+                    shell.palette_notice = None;
+                    shell.activate_palette_selection(window, cx);
+                }
+            });
+        });
+    if selected {
+        row = row.child(
+            div()
+                .absolute()
+                .left(px(0.0))
+                .top(px(7.0))
+                .w(px(2.0))
+                .h(px(18.0))
+                .bg(theme.accent),
+        );
+    }
+
+    let visible_label = truncate_seat_name(&result.label, 30);
+    let highlights = label_match_ranges(&visible_label, query)
+        .into_iter()
+        .map(|range| {
+            (
+                range,
+                HighlightStyle {
+                    color: Some(theme.accent.into()),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..Default::default()
+                },
+            )
+        });
+    row = row.child(
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .text_color(if available {
+                theme.text
+            } else {
+                theme.text_faint
+            })
+            .child(StyledText::new(visible_label).with_highlights(highlights)),
+    );
+    row = row.child(
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .text_ellipsis()
+            .child(result.detail.clone()),
+    );
+    if let Availability::Unavailable(reason) = &result.availability {
+        row = row.child(
+            div()
+                .max_w(px(180.0))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .text_ellipsis()
+                .child(reason.clone()),
+        );
+    } else if let Some(shortcut) = &result.shortcut {
+        row = row.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .child(shortcut.clone()),
+        );
+    }
+    row
+}
+
+fn palette_row_child_index(
+    palette: &PaletteState,
+    selected_id: &PaletteResultId,
+    no_matches: bool,
+) -> Option<usize> {
+    let mut child_index = usize::from(no_matches);
+    let mut previous_group = None;
+    for result in palette.results() {
+        if previous_group != Some(result.group.as_str()) {
+            previous_group = Some(result.group.as_str());
+            child_index += 1;
+        }
+        if &result.id == selected_id {
+            return Some(child_index);
+        }
+        child_index += 1;
+    }
+    None
+}
+
+fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
+    if !cfg!(debug_assertions) {
+        return system_appearance;
+    }
+    appearance_override(
+        std::env::var("HULL_APPEARANCE").ok().as_deref(),
+        system_appearance,
+    )
+}
+
+fn appearance_override(value: Option<&str>, fallback: WindowAppearance) -> WindowAppearance {
+    match value {
+        Some("dark") => WindowAppearance::Dark,
+        Some("light") => WindowAppearance::Light,
+        _ => fallback,
+    }
+}
+
+fn palette_footer(palette: &PaletteState, notice: Option<&str>, theme: &Theme) -> impl IntoElement {
+    let footer_status = match palette.selected_result() {
+        Some(result) => match &result.availability {
+            Availability::Unavailable(reason) => format!("Unavailable: {reason}"),
+            Availability::Available => notice.map_or_else(
+                || match &result.id {
+                    PaletteResultId::Seat(_) => "Open".to_owned(),
+                    PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
+                    PaletteResultId::Command(_) => "Run".to_owned(),
+                },
+                str::to_owned,
+            ),
+        },
+        None => notice.map_or_else(|| "Run".to_owned(), str::to_owned),
+    };
+    let result_count = palette.result_count();
+    let count_label = if result_count == 1 {
+        "1 result".to_owned()
+    } else {
+        format!("{result_count} results")
+    };
+    div()
+        .h(px(32.0))
+        .w_full()
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .border_t_1()
+        .border_color(theme.border)
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_faint)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child("↑↓ Navigate")
+                .child(format!("↵ {footer_status}"))
+                .child("esc Close"),
+        )
+        .child(count_label)
 }
 
 fn truncate_palette_query(query: &str, max_chars: usize) -> String {
@@ -847,7 +987,7 @@ fn sidebar(
                                     let _ = weak_shell.update(cx, |shell, cx| {
                                         shell.selected_index = Some(seat_index);
                                         shell.rail_index = seat_index;
-                                        shell.keyboard_navigation_active = false;
+                                        shell.ui.roster.keyboard_navigation_active = false;
                                         cx.notify();
                                     });
                                 },
@@ -927,7 +1067,7 @@ fn narrow_sidebar(
                                 let _ = weak_shell.update(cx, |shell, cx| {
                                     shell.selected_index = Some(index);
                                     shell.rail_index = index;
-                                    shell.keyboard_navigation_active = false;
+                                    shell.ui.roster.keyboard_navigation_active = false;
                                     cx.notify();
                                 });
                             })
@@ -1467,11 +1607,13 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        SidebarEntry, keyboard_row_is_focused, seat_accessibility_label, seat_name_has_id_suffix,
+        SidebarEntry, appearance_override, keyboard_row_is_focused, palette_row_child_index,
+        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
         sidebar_entries, status_glyph_font_size, swallow_held_palette_enter,
         truncate_palette_query, truncate_seat_name,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
+    use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
     use crate::theme::{GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT};
 
     #[test]
@@ -1582,6 +1724,54 @@ mod tests {
                 .seats
                 .iter()
                 .all(|seat| seat.status.label() == "Stale")
+        );
+    }
+
+    #[test]
+    fn palette_selected_row_scroll_index_counts_section_headers() {
+        let snapshot = fixture_snapshot(FixtureScreen::Populated);
+        let mut palette = PaletteState::new(fixture_palette_results(&snapshot, None));
+        palette.set_query("waiting");
+        let selected = palette.selected_id().expect("matching row selected");
+
+        let child_index = palette_row_child_index(&palette, selected, false)
+            .expect("selected row has a scroll child index");
+
+        assert!(child_index > 0);
+        assert!(matches!(selected, PaletteResultId::Seat(_)));
+    }
+
+    #[test]
+    fn app_local_appearance_override_is_explicit_and_falls_back() {
+        assert_eq!(
+            appearance_override(Some("dark"), gpui::WindowAppearance::Light),
+            gpui::WindowAppearance::Dark
+        );
+        assert_eq!(
+            appearance_override(Some("light"), gpui::WindowAppearance::Dark),
+            gpui::WindowAppearance::Light
+        );
+        assert_eq!(
+            appearance_override(Some("automatic"), gpui::WindowAppearance::Dark),
+            gpui::WindowAppearance::Dark
+        );
+    }
+
+    #[test]
+    fn selected_seat_that_becomes_stale_or_disappears_is_unavailable() {
+        let populated = fixture_snapshot(FixtureScreen::Populated);
+        let seat_id = populated.seats[0].id.as_str();
+        assert_eq!(selected_seat_unavailability(&populated, seat_id), None);
+        assert_eq!(
+            selected_seat_unavailability(&populated, "removed-seat"),
+            Some("Seat was removed")
+        );
+
+        let disconnected = fixture_snapshot(FixtureScreen::Disconnected);
+        let stale_seat_id = disconnected.seats[0].id.as_str();
+        assert_eq!(
+            selected_seat_unavailability(&disconnected, stale_seat_id),
+            Some("Seat is offline")
         );
     }
 }
