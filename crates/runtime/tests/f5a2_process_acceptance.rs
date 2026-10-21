@@ -583,7 +583,9 @@ async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown
             child_pid_path.to_string_lossy().into_owned(),
         ],
         ProcessLimits {
-            timeout: Duration::from_millis(200),
+            // The deadline includes process startup. Leave scheduler contention room so the
+            // child can fork and record its pid before the drain deadline is exercised.
+            timeout: Duration::from_secs(2),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
         },
