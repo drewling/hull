@@ -1,6 +1,8 @@
 use crate::fixtures::{FixtureSnapshot, SeatFixture};
 use std::ops::Range;
 
+const MAX_VISIBLE_SEATS: usize = 50;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PaletteShortcut {
     pub key: &'static str,
@@ -93,13 +95,25 @@ pub fn fixture_palette_results(
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
     let selected_seat =
         selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.id == id));
-    let no_seat = Availability::Unavailable("No seat selected".to_owned());
+    let no_seat = Availability::Unavailable(
+        if snapshot.screen == crate::fixtures::FixtureScreen::NoSeats {
+            "No seats in this project".to_owned()
+        } else {
+            "No seat selected".to_owned()
+        },
+    );
     let fixture_only =
         Availability::Unavailable("Runtime actions are not available in this fixture".to_owned());
-    let mut results = control_actions(selected_seat, &no_seat, &fixture_only);
+    let disconnected = snapshot.screen == crate::fixtures::FixtureScreen::Disconnected;
+    let mut results = control_actions(selected_seat, &no_seat, &fixture_only, disconnected);
     results.extend(project_actions(snapshot));
     results.extend(navigation_actions(snapshot, selected_seat_exists));
-    results.extend(snapshot.seats.iter().map(palette_seat_result));
+    results.extend(
+        snapshot
+            .seats
+            .iter()
+            .map(|seat| palette_seat_result(seat, disconnected)),
+    );
     results
 }
 
@@ -107,6 +121,7 @@ fn control_actions(
     selected_seat: Option<&SeatFixture>,
     no_seat: &Availability,
     fixture_only: &Availability,
+    disconnected: bool,
 ) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
@@ -122,7 +137,11 @@ fn control_actions(
             match selected_seat.map(|seat| seat.status) {
                 None => no_seat.to_owned(),
                 Some(crate::fixtures::SeatStatus::Stale) => {
-                    Availability::Unavailable("Seat is offline".to_owned())
+                    Availability::Unavailable(if disconnected {
+                        "Runtime disconnected".to_owned()
+                    } else {
+                        "Seat is offline".to_owned()
+                    })
                 }
                 Some(crate::fixtures::SeatStatus::Human) => {
                     Availability::Unavailable("You already have control".to_owned())
@@ -209,6 +228,11 @@ fn control_actions(
 }
 
 fn project_actions(snapshot: &FixtureSnapshot) -> Vec<PaletteResult> {
+    let recent_projects = if snapshot.recent_projects.is_empty() {
+        "Open a project from disk".to_owned()
+    } else {
+        format!("Recent projects: {}", snapshot.recent_projects.join(", "))
+    };
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::SwitchProject),
@@ -227,7 +251,7 @@ fn project_actions(snapshot: &FixtureSnapshot) -> Vec<PaletteResult> {
             PaletteResultId::Command(PaletteCommandId::OpenProject),
             "Projects",
             "Open project…".to_owned(),
-            "Open a project from disk".to_owned(),
+            recent_projects,
             &["browse", "folder"],
             None,
             Availability::Unavailable(
@@ -287,6 +311,8 @@ fn navigation_actions(
             None,
             if selected_seat_exists {
                 Availability::Available
+            } else if snapshot.screen == crate::fixtures::FixtureScreen::NoSeats {
+                Availability::Unavailable("No seats in this project".to_owned())
             } else {
                 Availability::Unavailable("No seat selected".to_owned())
             },
@@ -294,7 +320,7 @@ fn navigation_actions(
     ]
 }
 
-fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
+fn palette_seat_result(seat: &SeatFixture, disconnected: bool) -> PaletteResult {
     let detail = match seat.pod {
         Some(pod) => format!("{} · {pod} · {}", seat.status.label(), seat.age),
         None => format!("{} · {}", seat.status.label(), seat.age),
@@ -311,7 +337,11 @@ fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
         ],
         None,
         if matches!(seat.status, crate::fixtures::SeatStatus::Stale) {
-            Availability::Unavailable("Seat is offline".to_owned())
+            Availability::Unavailable(if disconnected {
+                "Runtime disconnected".to_owned()
+            } else {
+                "Seat is offline".to_owned()
+            })
         } else {
             Availability::Available
         },
@@ -500,6 +530,22 @@ fn visible_results(
     }
 }
 
+fn cap_seat_results(mut results: Vec<PaletteResult>) -> (Vec<PaletteResult>, usize) {
+    let mut visible_seats = 0;
+    let mut overflow = 0;
+    results.retain(|result| {
+        if matches!(&result.id, PaletteResultId::Seat(_)) {
+            visible_seats += 1;
+            if visible_seats > MAX_VISIBLE_SEATS {
+                overflow += 1;
+                return false;
+            }
+        }
+        true
+    });
+    (results, overflow)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaletteKey {
     Up,
@@ -524,12 +570,13 @@ pub struct PaletteState {
     cursor_char: usize,
     selected_id: Option<PaletteResultId>,
     recent_seats: Vec<String>,
+    seat_overflow: usize,
     is_open: bool,
 }
 
 impl PaletteState {
     pub fn new(items: Vec<PaletteResult>) -> Self {
-        let results = visible_results(&items, "", &[]);
+        let (results, seat_overflow) = cap_seat_results(visible_results(&items, "", &[]));
         Self {
             items,
             results,
@@ -537,6 +584,7 @@ impl PaletteState {
             cursor_char: 0,
             selected_id: None,
             recent_seats: Vec::new(),
+            seat_overflow,
             is_open: false,
         }
     }
@@ -550,7 +598,8 @@ impl PaletteState {
         self.is_open = false;
         self.query.clear();
         self.cursor_char = 0;
-        self.results = visible_results(&self.items, "", &self.recent_seats);
+        (self.results, self.seat_overflow) =
+            cap_seat_results(visible_results(&self.items, "", &self.recent_seats));
         self.selected_id = None;
     }
 
@@ -591,7 +640,7 @@ impl PaletteState {
 
     pub fn result_count(&self) -> usize {
         if self.query.trim().is_empty() {
-            self.results.len()
+            self.results.len() + self.seat_overflow
         } else if self.results.len() == 1
             && matches!(
                 &self.results[0].id,
@@ -600,8 +649,17 @@ impl PaletteState {
         {
             0
         } else {
-            self.results.len()
+            self.results.len() + self.seat_overflow
         }
+    }
+
+    pub fn seat_overflow_count(&self) -> usize {
+        self.seat_overflow
+    }
+
+    pub fn seat_overflow_message(&self) -> Option<String> {
+        (self.seat_overflow > 0)
+            .then(|| format!("{} more seats. Keep typing to narrow.", self.seat_overflow))
     }
 
     pub fn select_result(&mut self, id: &PaletteResultId) -> bool {
@@ -618,7 +676,8 @@ impl PaletteState {
         self.recent_seats.insert(0, id.to_owned());
         self.recent_seats.truncate(5);
         if self.query.is_empty() {
-            self.results = visible_results(&self.items, "", &self.recent_seats);
+            (self.results, self.seat_overflow) =
+                cap_seat_results(visible_results(&self.items, "", &self.recent_seats));
         }
     }
 
@@ -683,7 +742,11 @@ impl PaletteState {
     }
 
     fn refresh_results(&mut self) {
-        self.results = visible_results(&self.items, &self.query, &self.recent_seats);
+        (self.results, self.seat_overflow) = cap_seat_results(visible_results(
+            &self.items,
+            &self.query,
+            &self.recent_seats,
+        ));
         self.select_first_result();
     }
 
@@ -693,7 +756,11 @@ impl PaletteState {
             .as_ref()
             .and_then(|id| self.results.iter().position(|result| &result.id == id));
         self.items = items;
-        self.results = visible_results(&self.items, &self.query, &self.recent_seats);
+        (self.results, self.seat_overflow) = cap_seat_results(visible_results(
+            &self.items,
+            &self.query,
+            &self.recent_seats,
+        ));
         if let Some(id) = prior_selection.filter(|id| self.results.iter().any(|r| &r.id == id)) {
             self.selected_id = Some(id);
         } else if let Some(index) = prior_index.filter(|_| !self.results.is_empty()) {
@@ -905,6 +972,105 @@ mod tests {
             item.shortcut.is_none()
                 || item.id == PaletteResultId::Command(PaletteCommandId::ToggleSidebar)
         }));
+    }
+
+    #[test]
+    fn fixture_registry_explains_no_seats_and_disconnected_runtime() {
+        let no_seats = fixture_palette_results(&fixture_snapshot(FixtureScreen::NoSeats), None);
+        let open_selected = no_seats
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
+            .expect("registered command");
+        assert_eq!(
+            open_selected.availability,
+            Availability::Unavailable("No seats in this project".to_owned())
+        );
+        let take_control = no_seats
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
+            .expect("registered command");
+        assert_eq!(
+            take_control.availability,
+            Availability::Unavailable("No seats in this project".to_owned())
+        );
+
+        let snapshot = fixture_snapshot(FixtureScreen::Disconnected);
+        let disconnected = fixture_palette_results(&snapshot, Some(&snapshot.seats[0].id));
+        assert!(
+            disconnected
+                .iter()
+                .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
+                .all(|seat| seat.availability
+                    == Availability::Unavailable("Runtime disconnected".to_owned()))
+        );
+        let take_control = disconnected
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
+            .expect("registered command");
+        assert_eq!(
+            take_control.availability,
+            Availability::Unavailable("Runtime disconnected".to_owned())
+        );
+    }
+
+    #[test]
+    fn no_project_open_project_explains_recent_projects_and_fixture_limit() {
+        let mut snapshot = fixture_snapshot(FixtureScreen::NoProject);
+        let results = fixture_palette_results(&snapshot, None);
+        let open_project = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
+            .expect("registered command");
+
+        assert!(open_project.detail.contains("Hull"));
+        assert!(open_project.detail.contains("OpenRig"));
+        assert!(matches!(
+            &open_project.availability,
+            Availability::Unavailable(reason) if reason.contains("fixture")
+        ));
+
+        snapshot.recent_projects.clear();
+        let results = fixture_palette_results(&snapshot, None);
+        let open_project = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
+            .expect("registered command");
+        assert_eq!(open_project.detail, "Open a project from disk");
+    }
+
+    #[test]
+    fn thousand_matching_seats_are_capped_with_an_info_row_count() {
+        let items = (0..1_000)
+            .map(|index| {
+                result(
+                    &format!("seat-{index:03}"),
+                    &format!("Seat {index:03}"),
+                    "",
+                    true,
+                )
+            })
+            .collect();
+        let mut state = PaletteState::new(items);
+        state.set_query("seat");
+
+        assert_eq!(state.result_count(), 1_000);
+        assert_eq!(
+            state
+                .results()
+                .iter()
+                .filter(|item| matches!(item.id, PaletteResultId::Seat(_)))
+                .count(),
+            50
+        );
+        assert_eq!(state.seat_overflow_count(), 950);
+        assert_eq!(
+            state.seat_overflow_message().as_deref(),
+            Some("950 more seats. Keep typing to narrow.")
+        );
+
+        state.set_query("seat-999");
+        assert_eq!(state.seat_overflow_count(), 0);
+        assert_eq!(state.results().len(), 1);
     }
 
     #[test]
