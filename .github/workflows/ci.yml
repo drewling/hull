@@ -26,12 +26,17 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install stable Rust and cache Cargo
-        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
-          cache: true
+      # The setup-rust-toolchain action runs `brew install bash` on macOS, which
+      # fails on a self-hosted Mac. Use the runner's own rustup instead. Each job
+      # still gets a fresh checkout, and target/ is cleaned per job by checkout.
+      - name: Install Rust (rust-toolchain.toml)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version && cargo --version
 
       - name: Check formatting
         run: cargo fmt --all -- --check
