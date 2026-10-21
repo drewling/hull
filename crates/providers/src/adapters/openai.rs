@@ -1,0 +1,542 @@
+use super::{CredentialSource, EnvCredentialSource};
+use crate::{
+    Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderRequest, ProviderStream, SseDecoder,
+};
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+    pin_mut,
+};
+use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
+use reqwest::{Client, Response, StatusCode};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::Arc,
+    time::SystemTime,
+};
+use tokio_util::sync::CancellationToken;
+
+/// `OpenAI` Responses API adapter using HTTP and server-sent events.
+pub struct OpenAiAdapter {
+    client: Client,
+    base_url: String,
+    credentials: Arc<dyn CredentialSource>,
+}
+
+impl OpenAiAdapter {
+    /// Creates an adapter with injected credentials and a transport base URL.
+    ///
+    /// # Panics
+    /// Panics only if static HTTP client configuration cannot be initialized.
+    #[must_use]
+    pub fn new(base_url: impl Into<String>, credentials: Arc<dyn CredentialSource>) -> Self {
+        Self {
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("static reqwest client configuration is valid"),
+            base_url: base_url.into().trim_end_matches('/').to_owned(),
+            credentials,
+        }
+    }
+
+    /// Creates a development adapter that reads `OPENAI_API_KEY` at request time.
+    #[must_use]
+    pub fn from_env(base_url: impl Into<String>) -> Self {
+        Self::new(base_url, Arc::new(EnvCredentialSource::openai()))
+    }
+
+    fn responses_url(&self) -> String {
+        if self.base_url.ends_with("/v1") {
+            format!("{}/responses", self.base_url)
+        } else {
+            format!("{}/v1/responses", self.base_url)
+        }
+    }
+}
+
+impl Provider for OpenAiAdapter {
+    fn capabilities(&self, _route: &crate::Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let client = self.client.clone();
+        let url = self.responses_url();
+        let credentials = Arc::clone(&self.credentials);
+
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            if request.route().provider != crate::ProviderId::from("openai")
+                || request.route().endpoint().trim_end_matches('/') != self.base_url
+            {
+                return Err(ProviderError::InvalidRequest);
+            }
+            let credential_ref = request
+                .route()
+                .credential
+                .as_ref()
+                .ok_or(ProviderError::Authentication)?;
+            let secret = credentials
+                .resolve(credential_ref)
+                .map_err(|_| ProviderError::Authentication)?;
+            let body = request_body(&request)?;
+            let response = {
+                let send = client
+                    .post(url)
+                    .bearer_auth(secret.expose())
+                    .header("content-type", "application/json")
+                    .json(&body)
+                    .send();
+                pin_mut!(send);
+                let cancellation_wait = cancellation.clone();
+                let cancelled = cancellation_wait.cancelled();
+                pin_mut!(cancelled);
+                match select(cancelled, send).await {
+                    Either::Left(_) => return Err(ProviderError::Cancelled),
+                    Either::Right((response, _)) => {
+                        response.map_err(|error| map_transport_error(&error))?
+                    }
+                }
+            };
+            let response = checked_response(response)?;
+            let state = OpenAiStreamState::new(response, cancellation);
+            let stream =
+                futures_util::stream::unfold(
+                    state,
+                    |state| async move { state.next_event().await },
+                );
+            Ok(Box::pin(stream) as ProviderStream)
+        })
+    }
+}
+
+fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
+    let mut input = Vec::new();
+    let mut call_ids = BTreeMap::new();
+    let mut provider_ids = BTreeSet::new();
+    for message in request.messages() {
+        for block in message.content() {
+            match block {
+                ContentBlock::Text { text } => input.push(json!({
+                    "role": match message.role() {
+                        Role::System => "system",
+                        Role::User => "user",
+                        Role::Assistant => "assistant",
+                        Role::Tool => return Err(ProviderError::InvalidRequest),
+                    },
+                    "content": text,
+                })),
+                ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
+                ContentBlock::ToolCall(call) => {
+                    if message.role() != Role::Assistant {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                    let call_id = call
+                        .provider_call_id()
+                        .ok_or(ProviderError::InvalidRequest)?
+                        .to_string();
+                    if !provider_ids.insert(call_id.clone())
+                        || call_ids.insert(call.id(), call_id.clone()).is_some()
+                    {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                    input.push(json!({
+                        "type": "function_call",
+                        "call_id": call_id,
+                        "name": call.name(),
+                        "arguments": call.arguments().to_string(),
+                    }));
+                }
+                ContentBlock::ToolResult(result) => {
+                    if message.role() != Role::Tool {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                    let call_id = call_ids
+                        .get(&result.call_id())
+                        .cloned()
+                        .ok_or(ProviderError::InvalidRequest)?;
+                    input.push(json!({
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": tool_result_text(result.outcome()),
+                    }));
+                }
+            }
+        }
+    }
+
+    let mut body = json!({
+        "model": request.route().model,
+        "input": input,
+        "stream": true,
+    });
+    if let Some(max_output_tokens) = request.max_output_tokens() {
+        body["max_output_tokens"] = json!(max_output_tokens);
+    }
+    if !request.tools().is_empty() {
+        body["tools"] = Value::Array(
+            request
+                .tools()
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "type": "function",
+                        "name": tool.name,
+                        "parameters": tool.schema,
+                    })
+                })
+                .collect(),
+        );
+    }
+    Ok(body)
+}
+
+fn tool_result_text(outcome: &ToolOutcome) -> String {
+    match outcome {
+        ToolOutcome::Success { content } => content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        ToolOutcome::Error { message, .. } => message.clone(),
+        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason.clone(),
+        ToolOutcome::Cancelled => "Tool call cancelled".to_owned(),
+    }
+}
+
+fn checked_response(response: Response) -> Result<Response, ProviderError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    if status.is_redirection() {
+        return Err(ProviderError::Protocol);
+    }
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
+    Err(match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
+        StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
+        StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
+            ProviderError::InvalidRequest
+        }
+        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::SERVICE_UNAVAILABLE => {
+            ProviderError::Transient
+        }
+        status if status.is_server_error() => ProviderError::Transient,
+        _ => ProviderError::Protocol,
+    })
+}
+
+fn map_transport_error(error: &reqwest::Error) -> ProviderError {
+    if error.is_timeout() || error.is_connect() || error.is_body() {
+        ProviderError::Transient
+    } else {
+        ProviderError::Protocol
+    }
+}
+
+struct ActiveTool {
+    call_id: ProviderCallId,
+    name: String,
+    arguments: String,
+}
+
+struct OpenAiStreamState {
+    body: futures_util::stream::BoxStream<'static, Result<Vec<u8>, reqwest::Error>>,
+    cancellation: CancellationToken,
+    decoder: SseDecoder,
+    pending: VecDeque<Result<ProviderEvent, ProviderError>>,
+    tools: BTreeMap<u32, ActiveTool>,
+    seen_call_ids: BTreeSet<ProviderCallId>,
+    usage: TokenUsage,
+    done: bool,
+    completed: bool,
+}
+
+impl OpenAiStreamState {
+    fn new(response: Response, cancellation: CancellationToken) -> Self {
+        Self {
+            body: response
+                .bytes_stream()
+                .map(|result| result.map(|bytes| bytes.to_vec()))
+                .boxed(),
+            cancellation,
+            decoder: SseDecoder::default(),
+            pending: VecDeque::new(),
+            tools: BTreeMap::new(),
+            seen_call_ids: BTreeSet::new(),
+            usage: TokenUsage::default(),
+            done: false,
+            completed: false,
+        }
+    }
+
+    async fn next_event(mut self) -> Option<(Result<ProviderEvent, ProviderError>, Self)> {
+        loop {
+            if self.done && self.pending.is_empty() {
+                return None;
+            }
+            if self.cancellation.is_cancelled() {
+                self.done = true;
+                self.pending.clear();
+                return Some((Err(ProviderError::Cancelled), self));
+            }
+            if let Some(event) = self.pending.pop_front() {
+                return Some((event, self));
+            }
+            if self.done {
+                return None;
+            }
+
+            let outcome = {
+                let next = self.body.next();
+                pin_mut!(next);
+                let cancellation_wait = self.cancellation.clone();
+                let cancelled = cancellation_wait.cancelled();
+                pin_mut!(cancelled);
+                match select(cancelled, next).await {
+                    Either::Left(_) => None,
+                    Either::Right((chunk, _)) => Some(chunk),
+                }
+            };
+            let Some(chunk) = outcome else {
+                self.done = true;
+                self.pending.clear();
+                return Some((Err(ProviderError::Cancelled), self));
+            };
+
+            match chunk {
+                Some(Ok(chunk)) => {
+                    if let Ok(events) = self.decoder.push(&chunk) {
+                        for event in events {
+                            if let Err(error) = self.consume_event(&event) {
+                                self.done = true;
+                                self.pending.push_back(Err(error));
+                                break;
+                            }
+                        }
+                    } else {
+                        self.done = true;
+                        self.pending.push_back(Err(ProviderError::Protocol));
+                    }
+                }
+                Some(Err(error)) => {
+                    self.done = true;
+                    self.pending.push_back(Err(map_transport_error(&error)));
+                }
+                None => {
+                    self.done = true;
+                    if self.decoder.finish().is_err() || !self.completed || !self.tools.is_empty() {
+                        self.pending.push_back(Err(ProviderError::Protocol));
+                    }
+                }
+            }
+        }
+    }
+
+    fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
+        let event: Value = serde_json::from_str(data).map_err(|_| ProviderError::Protocol)?;
+        match event.get("type").and_then(Value::as_str) {
+            Some("response.output_text.delta") => {
+                let delta = event
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .ok_or(ProviderError::Protocol)?;
+                self.pending
+                    .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
+            }
+            Some("response.output_item.added") => self.output_item_added(&event)?,
+            Some("response.function_call_arguments.delta") => {
+                self.function_arguments_delta(&event)?;
+            }
+            Some("response.function_call_arguments.done") => {
+                self.function_arguments_done(&event)?;
+            }
+            Some("response.output_item.done") => self.output_item_done(&event)?,
+            Some("response.completed") => {
+                if self.completed || !self.tools.is_empty() {
+                    return Err(ProviderError::Protocol);
+                }
+                if let Some(usage) = event.pointer("/response/usage") {
+                    self.usage.input = usage
+                        .get("input_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    self.usage.output = usage
+                        .get("output_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                }
+                self.completed = true;
+                self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
+                self.pending.push_back(Ok(ProviderEvent::Completed));
+            }
+            Some("response.failed" | "error") => {
+                return Err(map_api_error(&event));
+            }
+            Some(
+                "response.created"
+                | "response.in_progress"
+                | "response.content_part.added"
+                | "response.content_part.done"
+                | "response.output_text.done"
+                | "response.refusal.delta"
+                | "response.refusal.done"
+                | "response.reasoning_summary_text.delta"
+                | "response.reasoning_summary_text.done",
+            ) => {}
+            Some(_) | None => return Err(ProviderError::Protocol),
+        }
+        Ok(())
+    }
+
+    fn output_item_added(&mut self, event: &Value) -> Result<(), ProviderError> {
+        let index = output_index(event)?;
+        let Some(item) = event.get("item") else {
+            return Err(ProviderError::Protocol);
+        };
+        if item.get("type").and_then(Value::as_str) != Some("function_call") {
+            return Ok(());
+        }
+        let call_id = item
+            .get("call_id")
+            .and_then(Value::as_str)
+            .ok_or(ProviderError::Protocol)?;
+        let call_id = ProviderCallId::new(call_id).map_err(|_| ProviderError::Protocol)?;
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or(ProviderError::Protocol)?
+            .to_owned();
+        if self.tools.contains_key(&index) || !self.seen_call_ids.insert(call_id.clone()) {
+            return Err(ProviderError::Protocol);
+        }
+        self.pending.push_back(Ok(ProviderEvent::ToolCallStarted {
+            index,
+            provider_call_id: call_id.clone(),
+            name: name.clone(),
+        }));
+        self.tools.insert(
+            index,
+            ActiveTool {
+                call_id,
+                name,
+                arguments: String::new(),
+            },
+        );
+        Ok(())
+    }
+
+    fn function_arguments_delta(&mut self, event: &Value) -> Result<(), ProviderError> {
+        let index = output_index(event)?;
+        let delta = event
+            .get("delta")
+            .and_then(Value::as_str)
+            .ok_or(ProviderError::Protocol)?;
+        let tool = self.tools.get_mut(&index).ok_or(ProviderError::Protocol)?;
+        tool.arguments.push_str(delta);
+        self.pending
+            .push_back(Ok(ProviderEvent::ToolCallArgumentsDelta {
+                index,
+                fragment: delta.to_owned(),
+            }));
+        Ok(())
+    }
+
+    fn function_arguments_done(&mut self, event: &Value) -> Result<(), ProviderError> {
+        let index = output_index(event)?;
+        let arguments = event
+            .get("arguments")
+            .and_then(Value::as_str)
+            .ok_or(ProviderError::Protocol)?;
+        let tool = self.tools.get_mut(&index).ok_or(ProviderError::Protocol)?;
+        if !tool.arguments.is_empty() && tool.arguments != arguments {
+            return Err(ProviderError::Protocol);
+        }
+        arguments.clone_into(&mut tool.arguments);
+        Ok(())
+    }
+
+    fn output_item_done(&mut self, event: &Value) -> Result<(), ProviderError> {
+        let index = output_index(event)?;
+        let Some(item) = event.get("item") else {
+            return Err(ProviderError::Protocol);
+        };
+        if item.get("type").and_then(Value::as_str) != Some("function_call") {
+            return Ok(());
+        }
+        let Some(tool) = self.tools.remove(&index) else {
+            return Err(ProviderError::Protocol);
+        };
+        if item.get("call_id").and_then(Value::as_str) != Some(tool.call_id.as_str())
+            || item.get("name").and_then(Value::as_str) != Some(tool.name.as_str())
+        {
+            return Err(ProviderError::Protocol);
+        }
+        let arguments = if tool.arguments.is_empty() {
+            let final_arguments = item
+                .get("arguments")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if final_arguments.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(final_arguments).map_err(|_| ProviderError::Protocol)?
+            }
+        } else {
+            serde_json::from_str(&tool.arguments).map_err(|_| ProviderError::Protocol)?
+        };
+        self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
+            index,
+            provider_call_id: tool.call_id,
+            name: tool.name,
+            arguments,
+        }));
+        Ok(())
+    }
+}
+
+fn output_index(event: &Value) -> Result<u32, ProviderError> {
+    event
+        .get("output_index")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or(ProviderError::Protocol)
+}
+
+fn map_api_error(event: &Value) -> ProviderError {
+    let code = event
+        .pointer("/response/error/code")
+        .or_else(|| event.pointer("/error/code"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    match code {
+        "rate_limit_exceeded" => ProviderError::RateLimited { retry_after: None },
+        "server_error" | "service_unavailable" => ProviderError::Transient,
+        "invalid_api_key" | "authentication_error" => ProviderError::Authentication,
+        "invalid_request_error" => ProviderError::InvalidRequest,
+        _ => ProviderError::Protocol,
+    }
+}
+
+#[cfg(test)]
+#[path = "openai_tests.rs"]
+mod tests;
