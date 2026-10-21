@@ -1,0 +1,44 @@
+# Slice 03 acceptance map and fixture plan
+
+Status: acceptance design, not production test results. Workspace PR #12 merged to `main` at 2026-10-21 05:12:04Z (merge commit `597b37f`). Interface and implementation-plan PR #14 merged to `main` at 2026-10-21 05:19:04Z (merge commit `99c88e0`). The F1 owner has shared a proposed type list; exact signature freeze is pending. This plan does not claim Slice 03 behavior is implemented or verified.
+
+## Acceptance map
+
+| Slice 03 proof item | Concrete check and evidence | Planned location | Current constraint |
+| --- | --- | --- | --- |
+| Headless end-to-end: create project and seat, run a task with a tool call, exercise provider failure/fallback, record cost | `foundation_e2e` drives the public harness/runtime boundary with a scripted fake provider. Assert persisted project and seat, streamed events, tool request/result, a failed first provider followed by the configured fallback, final task result, and cost attributed to both seat and mission. A separate planned `live_provider_smoke` will be ignored by default, use an already-configured local provider identity, and perform a minimal opt-in request without printing credentials or response headers. | `crates/runtime/tests/foundation_e2e.rs`; fake provider support in `crates/runtime/tests/support/fake_provider.rs`; later live smoke in `crates/runtime/tests/live_provider_smoke.rs` | Add public-facade assertions after F1 acknowledgment and F5a3 implementation. The live test stays `#[ignore]` and is not run in ordinary CI. No paid live call is part of this QA task. |
+| Crash/restart and idle shutdown/wake tests pass; CI green | A child-process recovery test writes a durable checkpoint, is terminated abruptly, and is relaunched against the same temporary project directory. Assert recovery resumes the same task without replaying completed effects. An injected fake clock advances past the configured idle threshold, verifies shutdown, then wakes the seat and checks state. CI evidence is the passing macOS workflow for the acceptance PR and workspace. | `crates/runtime/tests/restart_resume.rs`; `crates/runtime/tests/idle_shutdown.rs` | Keep the kill target isolated in a child process. Use a deterministic checkpoint signal, not sleep-based timing. Public-path tests depend on F5a3/F5b and the store/runtime lifecycle contract. |
+| Independent review approved, PRs merged to main, DECISIONS.md updated | This is release/process evidence, not a unit test. Confirm independent approval and merge for the workspace and foundation PRs; verify the required CI checks; inspect the Slice 03 decision-log changes and link the resulting proof in the slice record. | PR review/CI and `DECISIONS.md`; `missions/hull-v1/slices/03-foundation/PROOF.md` | Cannot be satisfied by a local test or this document. Lead/reviewer acceptance remains required. |
+
+The deterministic fake-provider E2E is the routine test. The real-provider smoke is supplemental credentialed evidence, not a substitute for deterministic fallback/cost assertions. Slice 03 also requires MCP support: the fake stdio MCP process below verifies protocol behavior locally; record a separate real local MCP-server run as proof when the MCP adapter is available. Do not depend on a remote service for ordinary CI.
+
+## Fixture and support layout
+
+Keep QA-owned helpers under `crates/runtime/tests/support/`, the test-support location assigned by the Slice 03 implementation plan. QA owns public-facade runtime integration tests and this acceptance map only. Do not edit `crates/*/src/`, implementation-owned manifests, or provider/MCP/store owners' tests. Adapter conformance and transport-local tests remain with their respective implementation owners.
+
+- **Provider scenarios, runtime integration tests:** interface-independent script fixture covers text/tool-call chunks, HTTP 429 with Retry-After, HTTP 5xx, and an explicit hang scenario. It does not yet implement the provider trait, perform HTTP, or block a task. After the provider/runtime seam is frozen, adapt it for cancellation, usage/cost metadata and bounded timeout tests. Assert selected fallback and no duplicate tool side effect on the production path.
+- **MCP stdio, runtime integration tests:** a scripted line-oriented JSON-RPC response fixture is in place. Once the MCP adapter and F1/F4 contracts are available, host it in an isolated child process and add handshake/tool-list/call, malformed input, unsupported version, server-exit, and cancellation scenarios. The child will be a local protocol fixture, not an external service; MCP adapter owners retain transport conformance tests. Separately verify against a real local MCP server before claiming the SPEC's real-server proof.
+- **Crash/resume, runtime integration tests:** the current helper can wait for a child-output marker and forcefully terminate only its owned child. Extend it to wait for the production harness's durable-checkpoint signal, kill -9 that child, and relaunch against the same temporary project directory after F5a3/F5b are available. Assert recovery resumes the same task without replaying completed effects. Never kill the test runner or rely on a fixed wall-clock delay.
+- **Idle shutdown/wake, runtime tests:** injected clock plus fake seat-process controller. Advance time synchronously and assert shutdown/wake transitions and durable state. Do not sleep for the idle interval.
+- **Live provider smoke:** `crates/runtime/tests/live_provider_smoke.rs`, `#[ignore]` by default, no credentials in command-line arguments, logs, panic messages, snapshots, or test output. Require configured existing local auth, print only a redacted pass/fail summary, and keep this out of standard CI. The test must not be run unless the authorized environment and no-spend constraint are established.
+
+## Interface and ignore policy
+
+`docs/architecture/foundation-interfaces.md` is on `main` from PR #14. The F1 owner has shared candidate core names but has not yet sent the final signature-freeze notice as of 2026-10-21 05:24Z. The Slice 03 plan requires F1 consumer acknowledgment before API-dependent test code and F5a3/F5b implementation before final public-path acceptance. Until the freeze arrives, add only interface-independent fixtures. After acknowledgment, use the agreed public entry points. Any compile-ready test that depends on an interface explicitly marked unwritten must use `#[ignore = "...; see docs/architecture/foundation-interfaces.md"]` and name the missing interface in the ignore reason. Keep the test compiling against whatever interfaces are actually present. Remove the ignore only after the interface is implemented and the assertion passes.
+
+## GOAL 13: per-seat footprint measurement
+
+Status: protocol design is in `docs/qa/footprint-baseline.md`, aligned to Slice 03 plan PR #19, merged as `51a044b`. Run only after F5a3/F5b is integrated. The plan defines six cells (1/5/20 seats, idle/active) plus a zero-seat coordinator reference. Use the real public Runtime facade, deterministic fake provider, real SQLite, and a controlled local MCP server. No paid calls, scaffold measurements, or invented values. The exact runnable harness and instrument commands remain gated on the F5 interfaces and runtime diagnostics. Do not claim footprint acceptance from the fixture-only Rust tests.
+
+### U7 coverage handoff for Slice 04
+
+The merged Slice 04 plan PR #18 (`e9b1846`) assigns U7a public-facade tests to `seat_control.rs` and `seat_projection.rs`, and U7b native app walkthrough, screenshots, and fixed-workload traces. Slice 03 plan PR #19 (`51a044b`) adds a U7 measurement to repeat the foundation 1/5/20-seat idle/active cells with the UI attached and itemize UI cost against `docs/qa/footprint-baseline.md`. The public-facade tests, native walkthrough, and comparable footprint traces are complementary evidence: headless facade tests do not establish native UI correctness, and screenshots do not establish dispatch/control safety.
+
+## Verification record
+
+- 2026-10-21: Read Slice 03 `SPEC.md` and `docs/qa/test-plan.md` on `origin/main`.
+- 2026-10-21 05:10Z: Initial check found workspace PR #12 open and no Cargo manifest on then-current `origin/main`.
+- 2026-10-21 05:12:04Z: Workspace PR #12 merged as `597b37f`; current `origin/main` contains the root and crate manifests, and Rust CI passed on the PR.
+- 2026-10-21 05:19:04Z: Interface and Slice 03 implementation-plan PR #14 merged as `99c88e0`.
+- 2026-10-21 05:20Z: F1 owner shared the proposed core type set; exact signatures remain pending final freeze. This branch adds only interface-independent helpers until that freeze is confirmed.
+- 2026-10-21 05:28Z: `cargo fmt --all -- --check` and `cargo test -p hull-runtime --test support_contracts` passed after fixing an initial reader ownership compile error. These checks cover fixture helpers only, not production acceptance paths.
