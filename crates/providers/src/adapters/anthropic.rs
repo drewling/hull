@@ -48,11 +48,12 @@ impl AnthropicAdapter {
         Self::new(base_url, Arc::new(EnvCredentialSource::anthropic()))
     }
 
-    fn messages_url(&self) -> String {
-        if self.base_url.ends_with("/v1") {
-            format!("{}/messages", self.base_url)
+    fn messages_url(base_url: &str) -> String {
+        let base_url = base_url.trim_end_matches('/');
+        if base_url.ends_with("/v1") {
+            format!("{base_url}/messages")
         } else {
-            format!("{}/v1/messages", self.base_url)
+            format!("{base_url}/v1/messages")
         }
     }
 }
@@ -70,13 +71,20 @@ impl Provider for AnthropicAdapter {
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let client = self.client.clone();
-        let url = self.messages_url();
+        let configured_base_url = self.base_url.clone();
         let credentials = Arc::clone(&self.credentials);
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
+            let route = request.route();
+            if route.provider != crate::ProviderId::from("anthropic")
+                || route.endpoint().trim_end_matches('/') != configured_base_url
+            {
+                return Err(ProviderError::InvalidRequest);
+            }
+            let url = Self::messages_url(route.endpoint());
             let credential_ref = request
                 .route()
                 .credential
@@ -149,7 +157,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                         .provider_call_id()
                         .map(ToString::to_string)
                         .ok_or(ProviderError::InvalidRequest)?;
-                    provider_call_ids.insert(call.id(), id.clone());
+                    if provider_call_ids.insert(call.id(), id.clone()).is_some() {
+                        return Err(ProviderError::InvalidRequest);
+                    }
                     content.push(json!({
                         "type":"tool_use",
                         "id":id,

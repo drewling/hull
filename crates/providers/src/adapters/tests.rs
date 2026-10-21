@@ -19,7 +19,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -32,9 +32,13 @@ impl CredentialSource for FixtureCredentials {
 }
 
 fn route(endpoint: String) -> Route {
+    route_for_provider(endpoint, "anthropic")
+}
+
+fn route_for_provider(endpoint: String, provider: &str) -> Route {
     Route::new(
         RouteId::from("anthropic-test"),
-        crate::ProviderId::from("anthropic"),
+        crate::ProviderId::from(provider),
         endpoint,
         "claude-test-model",
         Some(crate::CredentialRef::from("fixture")),
@@ -53,10 +57,18 @@ fn route(endpoint: String) -> Route {
 }
 
 fn request(endpoint: String, messages: Vec<Message>, tools: Vec<ToolSchema>) -> ProviderRequest {
+    request_with_route(route(endpoint), messages, tools)
+}
+
+fn request_with_route(
+    route: Route,
+    messages: Vec<Message>,
+    tools: Vec<ToolSchema>,
+) -> ProviderRequest {
     ProviderRequest::new(
         RunId::new(),
         AttemptId::new(),
-        route(endpoint),
+        route,
         messages,
         tools,
         Some(128),
@@ -154,6 +166,51 @@ fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
             }
         }
     }
+}
+
+fn watch_for_request(
+    listener: TcpListener,
+) -> (mpsc::Receiver<Option<String>>, thread::JoinHandle<()>) {
+    listener
+        .set_nonblocking(true)
+        .expect("set request watcher nonblocking");
+    let (sender, receiver) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_millis(250);
+        loop {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream
+                        .set_nonblocking(false)
+                        .expect("set accepted request socket blocking");
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .expect("set request watcher read timeout");
+                    let request = read_http_request(&mut stream);
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .expect("respond to unexpected request");
+                    sender
+                        .send(Some(
+                            String::from_utf8(request).expect("HTTP request is UTF-8"),
+                        ))
+                        .expect("send observed request");
+                    return;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        sender.send(None).expect("send no-request observation");
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("request watcher accept failed: {error}"),
+            }
+        }
+    });
+    (receiver, handle)
 }
 
 fn event(data: &Value) -> String {
@@ -297,6 +354,109 @@ async fn orphan_tool_result_is_rejected_before_network_request() {
     assert!(
         matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
     );
+}
+
+#[tokio::test]
+async fn route_endpoint_mismatch_is_rejected_without_contacting_either_server() {
+    let adapter_listener = TcpListener::bind("127.0.0.1:0").expect("bind adapter fixture");
+    let route_listener = TcpListener::bind("127.0.0.1:0").expect("bind route fixture");
+    let adapter_endpoint = format!(
+        "http://{}",
+        adapter_listener
+            .local_addr()
+            .expect("adapter fixture address")
+    );
+    let route_endpoint = format!(
+        "http://{}",
+        route_listener.local_addr().expect("route fixture address")
+    );
+    let (adapter_requests, adapter_server) = watch_for_request(adapter_listener);
+    let (route_requests, route_server) = watch_for_request(route_listener);
+    let adapter = AnthropicAdapter::new(adapter_endpoint, Arc::new(FixtureCredentials));
+
+    let result = adapter
+        .stream(
+            request_with_route(
+                route(route_endpoint),
+                vec![text_message(Role::User, "must not be sent")],
+                Vec::new(),
+            ),
+            CancellationToken::new(),
+        )
+        .await;
+
+    adapter_server.join().expect("adapter watcher joined");
+    route_server.join().expect("route watcher joined");
+    let adapter_request = adapter_requests.recv().expect("adapter observation");
+    let route_request = route_requests.recv().expect("route observation");
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(
+        adapter_request.is_none(),
+        "adapter endpoint received a request"
+    );
+    assert!(
+        route_request.is_none(),
+        "pinned route endpoint received a request"
+    );
+}
+
+#[tokio::test]
+async fn mismatched_route_provider_is_rejected_before_network_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind provider fixture");
+    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
+    let (requests, server) = watch_for_request(listener);
+    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+
+    let result = adapter
+        .stream(
+            request_with_route(
+                route_for_provider(endpoint, "openai"),
+                vec![text_message(Role::User, "must not be sent")],
+                Vec::new(),
+            ),
+            CancellationToken::new(),
+        )
+        .await;
+
+    server.join().expect("provider watcher joined");
+    let request = requests.recv().expect("provider observation");
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(request.is_none(), "mismatched provider received a request");
+}
+
+#[tokio::test]
+async fn duplicate_internal_tool_call_ids_are_rejected_before_network_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind duplicate-call fixture");
+    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
+    let (requests, server) = watch_for_request(listener);
+    let call_id = ToolCallId::new();
+    let first = ToolCall::new(call_id, "first", json!({"value": 1}))
+        .expect("valid first tool call")
+        .with_provider_call_id(ProviderCallId::new("toolu_first").expect("native ID"));
+    let second = ToolCall::new(call_id, "second", json!({"value": 2}))
+        .expect("valid second tool call")
+        .with_provider_call_id(ProviderCallId::new("toolu_second").expect("native ID"));
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![
+            ContentBlock::ToolCall(first),
+            ContentBlock::ToolCall(second),
+        ],
+    );
+    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+
+    let result = adapter
+        .stream(
+            request(endpoint, vec![message], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await;
+
+    server.join().expect("duplicate-call watcher joined");
+    let request = requests.recv().expect("duplicate-call observation");
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(request.is_none(), "duplicate internal IDs reached HTTP");
 }
 
 #[tokio::test]
