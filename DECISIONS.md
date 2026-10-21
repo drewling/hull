@@ -63,3 +63,6 @@ Each PR carries its own Cargo.lock delta because CI runs --locked. On a lock con
 
 ## 2026-10-21 F2a queue events and PR-update policy
 Additive QueueItemCreated, QueueItemClosed, QueueItemHandedOff and QueueItemCloseReason go in the F2a PR as a separate first commit (documented in PR #25). To update an open PR after main moves, merge origin/main into the branch. No rebase, no force-push, no replacement PRs.
+
+## 2026-10-21 PR #30 merged before reviewer supersede
+Lead merged PR #30 at 06:31Z on Merge OK plus green CI. The reviewer superseded it to Do not merge at 06:32Z after the architect's approved-route edge repro (decide() returned RetryAt for an unapproved route) and the Retry-After shortening P2. Nothing consumes decide() yet, so no behaviour shipped. Both P2s are the first item of the next providers PR, and no adapter may use decide() until they are fixed and reviewed. Process change: for code PRs, wait for the architect's interface-watch result when one is running before merging.
