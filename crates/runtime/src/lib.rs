@@ -2313,7 +2313,7 @@ impl Runtime {
         self.inner
             .in_flight_store_calls
             .fetch_add(1, Ordering::AcqRel);
-        let store_call_guard = StoreCallGuard {
+        let _store_call_guard = StoreCallGuard {
             inner: self.inner.clone(),
         };
         let permit = self
@@ -2331,8 +2331,16 @@ impl Runtime {
             .as_ref()
             .cloned()
             .ok_or(RuntimeError::ShuttingDown)?;
+        // Keep a separate worker count: cancelling this async call drops its outer guard, but
+        // spawn_blocking continues until the worker exits. Shutdown waits for both lifetimes.
+        self.inner
+            .in_flight_store_calls
+            .fetch_add(1, Ordering::AcqRel);
+        let worker_guard = StoreCallGuard {
+            inner: self.inner.clone(),
+        };
         tokio::task::spawn_blocking(move || {
-            let _store_call_guard = store_call_guard;
+            let _worker_guard = worker_guard;
             let _permit = permit;
             operation(store)
         })
