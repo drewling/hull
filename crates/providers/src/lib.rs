@@ -1,22 +1,33 @@
 //! Provider adapters and provider-owned routing policy.
 
 mod fallback;
+mod provider;
 mod sse;
 
 pub use fallback::{
     Attempt, Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef,
-    DisclosureApprovals, FailureKind, FallbackPolicy, ProviderId, RetryBudget, RetryDecision,
-    Route, RouteCapabilities, RouteId, parse_retry_after,
+    DisclosureApprovals, DisclosureCategory, FailureKind, FallbackPolicy, ProviderId, RetryBudget,
+    RetryDecision, Route, RouteCapabilities, RouteId, parse_retry_after,
+};
+pub use provider::{
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest, ProviderStream,
 };
 pub use sse::{SseDecoder, SseError};
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Attempt, Capability, CredentialRef, FailureKind, FallbackPolicy, ProviderId, Route,
-        RouteCapabilities, RouteId,
+        Attempt, Capability, CredentialRef, DisclosureCategory, FailureKind, FallbackPolicy,
+        ProviderId, Route, RouteCapabilities, RouteId,
     };
     use hull_core::AttemptId;
+
+    #[test]
+    fn provider_trait_is_object_safe() {
+        fn accepts_dyn_provider(_: &dyn super::Provider) {}
+
+        let _ = accepts_dyn_provider;
+    }
 
     fn route(id: &str, provider: &str, credential: Option<&str>) -> Route {
         Route::new(
@@ -29,7 +40,7 @@ mod tests {
                 required: [Capability::Streaming].into_iter().collect(),
                 available: [Capability::Streaming].into_iter().collect(),
             },
-            ["project".to_owned()].into_iter().collect(),
+            [DisclosureCategory::Project].into_iter().collect(),
         )
     }
 
@@ -182,7 +193,7 @@ mod tests {
                     required: [Capability::Streaming].into_iter().collect(),
                     available: [Capability::Streaming].into_iter().collect(),
                 },
-                ["project".to_owned(), "private".to_owned()]
+                [DisclosureCategory::Project, DisclosureCategory::Private]
                     .into_iter()
                     .collect(),
             ),
@@ -196,7 +207,7 @@ mod tests {
                     required: [Capability::Streaming].into_iter().collect(),
                     available: std::collections::BTreeSet::new().into_iter().collect(),
                 },
-                ["project".to_owned()].into_iter().collect(),
+                [DisclosureCategory::Project].into_iter().collect(),
             ),
             route("safe", "delta", Some("credential-d")),
         ];
@@ -211,10 +222,58 @@ mod tests {
     }
 
     #[test]
+    fn fallback_rejects_route_that_requires_unavailable_capability() {
+        let routes = [
+            route("primary", "alpha", Some("credential-a")),
+            Route::new(
+                RouteId::from("inconsistent"),
+                ProviderId::from("beta"),
+                "https://beta.example/v1",
+                "model-b",
+                Some(CredentialRef::from("credential-b")),
+                RouteCapabilities {
+                    required: [Capability::Streaming, Capability::ToolCalls]
+                        .into_iter()
+                        .collect(),
+                    available: [Capability::Streaming].into_iter().collect(),
+                },
+                [DisclosureCategory::Project].into_iter().collect(),
+            ),
+        ];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::Transient,
+        }];
+
+        assert!(FallbackPolicy::next_route(&routes, &attempts).is_none());
+    }
+
+    #[test]
     fn route_keeps_endpoint_and_model_identity() {
-        let candidate = route("primary", "alpha", None);
-        assert_eq!(candidate.endpoint, "https://alpha.example/v1");
+        let candidate = Route::new(
+            RouteId::from("primary"),
+            ProviderId::from("alpha"),
+            "https://user:secret@example.com/v1?token=private",
+            "model-a",
+            Some(CredentialRef::from("credential-secret")),
+            RouteCapabilities {
+                required: [Capability::Streaming].into_iter().collect(),
+                available: [Capability::Streaming].into_iter().collect(),
+            },
+            [DisclosureCategory::Project].into_iter().collect(),
+        );
+        assert_eq!(
+            candidate.endpoint(),
+            "https://user:secret@example.com/v1?token=private"
+        );
         assert_eq!(candidate.model, "model-a");
+
+        let diagnostic = format!("{candidate:?}");
+        assert!(!diagnostic.contains("https://user:secret@example.com"));
+        assert!(!diagnostic.contains("token=private"));
+        assert!(!diagnostic.contains("credential-secret"));
+        assert!(diagnostic.contains("[REDACTED]"));
     }
 
     #[test]
@@ -289,16 +348,6 @@ mod tests {
             FallbackPolicy::decide(&[], &attempts, &budget, now, None, Duration::ZERO),
             RetryDecision::Stop
         );
-    }
-
-    #[test]
-    fn route_debug_redacts_endpoint() {
-        let mut candidate = route("primary", "alpha", None);
-        candidate.endpoint = "https://user:secret@example.com/path?token=secret".to_owned();
-
-        let debug = format!("{candidate:?}");
-        assert!(!debug.contains("secret"));
-        assert!(debug.contains("[REDACTED]"));
     }
 
     #[test]
