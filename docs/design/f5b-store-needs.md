@@ -1,14 +1,10 @@
 # F5b Store-side needs: startup reconciliation and idle state
 
-Status: F5b Store API contract frozen for draft branch `slice-03/f5b-store`, based on origin/main `74f4b5152225bb4f0b98f5ad13c36846976a385f`. Runtime-facing signatures are listed below. Database behavior and real-SQLite verification are still in progress. Authority: `missions/hull-v1/slices/03-foundation/PLAN.md` F5b row and `docs/adr/0002-file-first-durability.md` approved awake-only lifecycle limit.
+Status: F5b API implementation is in draft PR #96, branch `slice-03/f5b-store`, based on origin/main. Review fixes are in progress and the APIs below describe the current candidate, not a merged contract. Store verification is pending on real SQLite and Clippy runs under the shared load/mutex policy.
 
-## Existing Store support
+## Startup and recovery contract
 
-The merged Store provides `recovery_snapshot(project)`, `pending_wakes(project)`, atomic `claim_wake(command_id, project, wake, holder, expires_at)`, owner leases, run/attempt/effect records, and event cursors. `claim_wake` advances the target seat's owner generation in the same transaction and remains the safe wake-claim path. The existing snapshot and wake reads are separate, and wake intents have no retry deadline or failure reason.
-
-## Frozen F5b Store API
-
-The APIs below are additive. Store limits are explicit, and a bounded snapshot fails as a whole rather than returning partial reconciliation input.
+`Store::startup_snapshot(project, max_records)` reads the event cursor and project reconciliation records in one SQLite read transaction. `max_records` must be between 1 and 10,000. It returns `StoreError::LimitExceeded` rather than a partial snapshot if any projection or the combined result exceeds the cap. The projections are runs and all attempts, unsettled effects including effects from terminal runs, pending queue obligations, pending/deferred wakes with attempt/revision/retry metadata, current owner leases and expiries, seat lifecycle records, and human-control lease records including revoked/expired revisions.
 
 ```rust
 pub struct StartupSnapshot {
@@ -21,9 +17,26 @@ pub struct StartupSnapshot {
     pub wakes: Vec<WakeIntent>,
     pub owners: Vec<OwnerLease>,
     pub seats: Vec<SeatLifecycleRecord>,
-    pub human_control_leases: Vec<HumanControlLease>,
+    pub human_control_leases: Vec<HumanControlLeaseRecord>,
 }
 
+pub struct HumanControlLeaseRecord {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub generation: Option<Generation>,
+    pub control_revision: u64,
+    pub expires_at: Option<Timestamp>,
+    pub revoked: bool,
+}
+```
+
+Staged-write recovery records are intentionally not part of `StartupSnapshot` yet. Runtime must query `Store::reconcile_staged_writes(project_root, project, fence)` separately before dispatch/resume, and treat unresolved/conflicting writes as blockers. A bounded startup snapshot does not imply that staged files are reconciled.
+
+## Lifecycle, wake, and human-control mutations
+
+All mutable lifecycle, wake retry, and human-control writes use `CommandId` receipts and an expected revision included in the payload hash. Exact same-command retries return the original receipt before revision or current-state rejection. A different command with an old revision gets `StoreError::RevisionConflict`.
+
+```rust
 pub enum SeatLifecycleState { Awake, IdlePending, Dormant }
 pub struct SeatLifecycleRecord {
     pub project: ProjectId,
@@ -35,7 +48,8 @@ pub struct SeatLifecycleRecord {
 }
 
 pub enum WakeFailure { Transient, TargetUnavailable, StaleOwner, Cancelled }
-// WakeIntent gains next_attempt_at: Option<Timestamp> and last_failure: Option<WakeFailure>.
+// WakeIntent includes attempts: u32, revision: u64,
+// next_attempt_at: Option<Timestamp>, and last_failure: Option<WakeFailure>.
 
 pub struct HumanControlLease {
     pub project: ProjectId,
@@ -46,44 +60,48 @@ pub struct HumanControlLease {
 }
 
 impl Store {
-    pub fn startup_snapshot(&self, project: ProjectId, max_records: usize)
-        -> Result<StartupSnapshot, StoreError>;
-    pub fn set_seat_lifecycle(&self, command_id: CommandId, project: ProjectId,
-        seat: SeatId, state: SeatLifecycleState, last_activity_utc: Timestamp,
-        source_revision: SourceRevision, fence: OwnerFence)
-        -> Result<CommitReceipt, StoreError>;
-    pub fn defer_wake(&self, command_id: CommandId, project: ProjectId, wake: WakeId,
-        next_attempt_at: Timestamp, failure: WakeFailure)
-        -> Result<CommitReceipt, StoreError>;
-    pub fn pending_wakes_due(&self, project: ProjectId, now: Timestamp, limit: usize)
-        -> Result<Vec<WakeIntent>, StoreError>;
-    pub fn set_human_control_lease(&self, command_id: CommandId, project: ProjectId,
-        seat: SeatId, lease: Option<HumanControlLease>) -> Result<CommitReceipt, StoreError>;
-    pub fn human_control_lease(&self, project: ProjectId, seat: SeatId, now: Timestamp)
-        -> Result<Option<HumanControlLease>, StoreError>;
-    pub fn validate_owner(&self, fence: OwnerFence, now: Timestamp)
-        -> Result<(), StoreError>;
+    pub fn set_seat_lifecycle(
+        &self, command_id: CommandId, project: ProjectId, seat: SeatId,
+        expected_revision: u64, state: SeatLifecycleState,
+        last_activity_utc: Timestamp, source_revision: SourceRevision,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError>;
+
+    pub fn defer_wake(
+        &self, command_id: CommandId, project: ProjectId, wake: WakeId,
+        expected_revision: u64, next_attempt_at: Timestamp, failure: WakeFailure,
+    ) -> Result<CommitReceipt, StoreError>;
+
+    pub fn pending_wakes_due(
+        &self, project: ProjectId, now: Timestamp, limit: usize,
+    ) -> Result<Vec<WakeIntent>, StoreError>;
+
+    pub fn claim_wake(
+        &self, command_id: CommandId, project: ProjectId, wake: WakeId,
+        holder: &str, now: Timestamp, expires_at: Timestamp,
+    ) -> Result<WakeClaim, StoreError>;
+
+    pub fn set_human_control_lease(
+        &self, command_id: CommandId, project: ProjectId, seat: SeatId,
+        expected_revision: u64, lease: Option<HumanControlLease>,
+    ) -> Result<CommitReceipt, StoreError>;
+
+    pub fn human_control_lease(
+        &self, project: ProjectId, seat: SeatId, now: Timestamp,
+    ) -> Result<Option<HumanControlLease>, StoreError>;
+
+    pub fn validate_owner(
+        &self, fence: OwnerFence, now: Timestamp,
+    ) -> Result<(), StoreError>;
 }
 ```
 
-`startup_snapshot` is one project-scoped SQLite read transaction. It contains all run and attempt history, all unsettled effects including those on terminal runs, pending/deferred wakes and retry metadata, pending queue obligations, current owner fences with expiries, lifecycle records, and human-control leases. `max_records` is a positive global record cap. Overflow returns `StoreError::LimitExceeded` with no partial snapshot. Runtime must treat missing or malformed state as a reason to remain awake.
+Revocation writes a tombstone and increments `control_revision`; it never deletes the revision. Reacquisition must use the tombstone's current revision. A live human-control lease is an atomic Store-side gate on `start_attempt`, `mark_effect_dispatched`, and `claim_wake`. The read-only `human_control_lease` query is informational and is not dispatch authorization. These gates block future work but do not cancel already-dispatched effects or erase their `Unknown` recovery state. `claim_wake` uses its injected `now` for retry eligibility, human lease expiry, and owner lease expiry. `validate_owner` checks a supplied fence and time, but callers must still use the transactional dispatch gates to close check/use races.
 
-`set_seat_lifecycle` validates the owner fence in the write transaction and persists operational lifecycle facts only. User thresholds and enablement remain in authored settings. `defer_wake` increments attempts while retaining the wake as owed; it never marks a failed delivery as delivered. `pending_wakes_due` returns pending wakes with no deadline or a deadline at/before `now`, in stable insertion order, and enforces a positive limit. `set_human_control_lease` uses `None` to revoke and `Some` to set/replace a lease. `human_control_lease` filters expired leases using its supplied time. `validate_owner` compares exact seat generation and expiry against its supplied time. `Store::open` already owns the exclusive coordinator lock; sleep/resume revalidation is a Runtime call to `validate_owner` before dispatch, not a new Store sleep API.
+Retry time and policy are caller-owned. A deferred wake stays pending/owed and due queries include only rows with no retry deadline or a deadline at/before the supplied `now`, ordered by insertion. Store does not choose exponential backoff.
 
-The current core event vocabulary has no dedicated wake-deferral or human-control-lease event. Those writes persist idempotent command receipts with no event cursor. Lifecycle changes use the existing `DormancyChanged` event. If consumers require replay of wake retry or human-lease changes from the event log, add dedicated core event variants before merge.
+## Event and acceptance boundaries
 
-## Implementation and verification status
+Lifecycle writes emit `DormancyChanged`; wake retry and human-control lease mutations currently persist idempotent command receipts without advancing the event cursor because core has no dedicated events for those changes. Consumers must refresh a Store snapshot/query after these receipt-only mutations rather than expecting event-log replay.
 
-- [x] Runtime-facing type and method names frozen and sent to `core-impl-2`.
-- [x] Additive SQLite migration for wake retry columns, seat lifecycle rows, and human-control leases (source added; migration not yet exercised).
-- [x] Implement bounded coherent startup snapshot and typed/idempotent Store commands (source added; compile and behavior not yet verified).
-- [x] Add real temporary SQLite acceptance coverage for startup snapshot, wake retry/reopen, lifecycle, human lease, and explicit-time owner validation. Tests are not yet run.
-- [ ] Run formatter, strict Clippy, Store acceptance, and workspace checks after host load is below 40. Cargo commands must use the shared `/tmp/hull-cargo.lock` mutex and `CARGO_BUILD_JOBS=2`.
-
-## Safety and acceptance boundaries
-
-- A failed wake remains owed with a persisted attempt count, retry time, and failure classification. Retry policy and clock choice remain Runtime-owned.
-- An admitted/dispatched effect without a settled receipt remains unresolved and is never automatically replayed.
-- Runtime may enter dormant only when no active run/attempt, unsettled effect, pending queue obligation, live human-control lease, or due wake requires activity. Unknown or over-limit state means stay awake.
-- Wake claim and owner-generation acquisition continue to use `claim_wake` atomically. Full Quit does not wake, and v1 does not wake while the machine sleeps.
-- Store acceptance uses real SQLite reopen and transactional cursor checks. Runtime acceptance additionally needs injected-clock idle behavior, subprocess restart, simultaneous wake, human-lease gating, and explicit Quit. Store tests do not substitute for the Runtime path.
+The Store acceptance path uses temporary on-disk SQLite and filesystem state, closes/reopens the Store, and verifies replay, limits, revisions, and mutation gates. It does not substitute for Runtime acceptance of sleep/resume, subprocess restart, simultaneous wakes, or explicit Quit. Settings and dormancy thresholds remain authored configuration, not persisted Store policy.

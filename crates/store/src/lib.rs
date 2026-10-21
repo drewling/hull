@@ -84,6 +84,10 @@ pub enum StoreError {
     WakeNotEligible,
     #[error("wake is already claimed by another live owner")]
     WakeAlreadyClaimed,
+    #[error("stored revision does not match the caller's expected revision")]
+    RevisionConflict,
+    #[error("human control lease is active for this seat")]
+    HumanControlActive,
 }
 
 #[derive(Clone)]
@@ -166,6 +170,7 @@ pub struct WakeIntent {
     pub target: SeatId,
     pub state: WakeState,
     pub attempts: u32,
+    pub revision: u64,
     pub next_attempt_at: Option<Timestamp>,
     pub last_failure: Option<WakeFailure>,
 }
@@ -204,6 +209,17 @@ pub struct HumanControlLease {
     pub generation: Generation,
     pub control_revision: u64,
     pub expires_at: Timestamp,
+}
+
+/// Durable human-control revision, including revoked or expired lease tombstones.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HumanControlLeaseRecord {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub generation: Option<Generation>,
+    pub control_revision: u64,
+    pub expires_at: Option<Timestamp>,
+    pub revoked: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -280,7 +296,7 @@ pub struct StartupSnapshot {
     pub wakes: Vec<WakeIntent>,
     pub owners: Vec<OwnerLease>,
     pub seats: Vec<SeatLifecycleRecord>,
-    pub human_control_leases: Vec<HumanControlLease>,
+    pub human_control_leases: Vec<HumanControlLeaseRecord>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1091,12 +1107,13 @@ impl Store {
         project: ProjectId,
         wake: WakeId,
         holder: &str,
+        now: Timestamp,
         expires_at: Timestamp,
     ) -> Result<WakeClaim, StoreError> {
-        if expires_at.as_utc() <= chrono::Utc::now() || holder.is_empty() {
+        if expires_at.as_utc() <= now.as_utc() || holder.is_empty() {
             return Err(StoreError::StaleFence);
         }
-        let payload_hash = payload_hash("claim_wake", &(project, wake, holder, expires_at))?;
+        let payload_hash = payload_hash("claim_wake", &(project, wake, holder, now, expires_at))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) =
@@ -1111,7 +1128,7 @@ impl Store {
                     params![
                         wake.to_string(),
                         project.to_string(),
-                        chrono::Utc::now().to_rfc3339(),
+                        now.as_utc().to_rfc3339(),
                     ],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -1121,6 +1138,14 @@ impl Store {
             };
             let task = parse_id::<TaskId>(&task_text)?;
             let seat = parse_id::<SeatId>(&seat_text)?;
+            let human_controlled: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
+                params![project.to_string(), seat.to_string(), now.as_utc().to_rfc3339()],
+                |row| row.get(0),
+            )?;
+            if human_controlled {
+                return Err(StoreError::HumanControlActive);
+            }
             let assigned_owner: Option<String> = transaction
                 .query_row(
                     "SELECT owner FROM queue_items WHERE task_id=?1 AND state='pending'",
@@ -1139,7 +1164,7 @@ impl Store {
                 )
                 .optional()?;
             if let Some((_claim_holder, claim_seat, generation, expiry)) = &prior_claim {
-                if is_unexpired(expiry, chrono::Utc::now()) {
+                if is_unexpired(expiry, now.as_utc()) {
                     return Err(StoreError::WakeAlreadyClaimed);
                 }
                 if parse_id::<SeatId>(claim_seat)? != seat {
@@ -1153,7 +1178,7 @@ impl Store {
                     )
                     .optional()?;
                 let next = match current {
-                    Some((_, _, expiry)) if is_unexpired(&expiry, chrono::Utc::now()) => {
+                    Some((_, _, expiry)) if is_unexpired(&expiry, now.as_utc()) => {
                         return Err(StoreError::WakeAlreadyClaimed);
                     }
                     Some((current_generation, _, _)) => current_generation.checked_add(1).ok_or(StoreError::StaleFence)?,
@@ -1202,7 +1227,7 @@ impl Store {
                 )
                 .optional()?;
             let next = match current {
-                Some((_, _, expiry)) if is_unexpired(&expiry, chrono::Utc::now()) => {
+                Some((_, _, expiry)) if is_unexpired(&expiry, now.as_utc()) => {
                     return Err(StoreError::WakeAlreadyClaimed);
                 }
                 Some((generation, _, _)) => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
@@ -1318,11 +1343,11 @@ impl Store {
     /// Returns an error if the database is unavailable or a persisted wake is malformed.
     pub fn pending_wakes(&self, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,next_attempt_at,last_failure FROM wake_intents WHERE project_id=?1 AND state='pending' ORDER BY rowid")?;
-            let rows = statement.query_map([project.to_string()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,i64>(5)?,row.get::<_,Option<String>>(6)?,row.get::<_,Option<String>>(7)?)))?;
+            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure FROM wake_intents WHERE project_id=?1 AND state='pending' ORDER BY rowid")?;
+            let rows = statement.query_map([project.to_string()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,i64>(5)?,row.get::<_,i64>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?)))?;
             let mut wakes = Vec::new();
             for row in rows {
-                let (id, project, task, target, state, attempts, next_attempt_at, last_failure) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure) = row?;
                 wakes.push(WakeIntent {
                     id: parse_id(&id)?,
                     project: parse_id(&project)?,
@@ -1330,6 +1355,7 @@ impl Store {
                     target: parse_id(&target)?,
                     state: parse_wake_state(&state)?,
                     attempts: u32::try_from(attempts).map_err(|_| StoreError::MalformedRecord)?,
+                    revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                 });
@@ -1434,16 +1460,18 @@ impl Store {
                 })?;
                 let mut records = Vec::new();
                 let mut run_ids = Vec::new();
+                let effect_budget = max_records.saturating_sub(runs.len().saturating_add(attempts.len()));
                 for row in rows {
                     run_ids.push(parse_id::<RunId>(&row?)?);
-                    if run_ids.len() > max_records {
+                    if run_ids.len() > effect_budget {
                         return Err(StoreError::LimitExceeded);
                     }
                 }
                 drop(statement);
                 for run in run_ids {
-                    records.extend(load_unsettled_effects(&transaction, run)?);
-                    if records.len() > max_records {
+                    let remaining = effect_budget.saturating_sub(records.len());
+                    records.extend(load_unsettled_effects(&transaction, run, remaining)?);
+                    if records.len() > effect_budget {
                         return Err(StoreError::LimitExceeded);
                     }
                 }
@@ -1490,7 +1518,7 @@ impl Store {
                          SELECT q.owner FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE t.project_id=?1
                          UNION SELECT r.owner_seat FROM runs r WHERE r.project_id=?1
                          UNION SELECT seat_id FROM seat_lifecycle WHERE project_id=?1
-                         UNION SELECT seat_id FROM human_control_leases WHERE project_id=?1
+                         UNION SELECT seat_id FROM human_control_state WHERE project_id=?1
                      ) ORDER BY seat_id LIMIT ?2",
                 )?;
                 let rows = statement.query_map(params![project_text, query_limit], |row| {
@@ -1552,30 +1580,37 @@ impl Store {
             };
             let human_control_leases = {
                 let mut statement = transaction.prepare(
-                    "SELECT seat_id,generation,control_revision,expires_at FROM human_control_leases
+                    "SELECT seat_id,generation,control_revision,expires_at FROM human_control_state
                      WHERE project_id=?1 ORDER BY seat_id LIMIT ?2",
                 )?;
                 let rows = statement.query_map(params![project_text, query_limit], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<i64>>(1)?,
                         row.get::<_, i64>(2)?,
-                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 })?;
                 let mut records = Vec::new();
                 for row in rows {
                     let (seat, generation, control_revision, expiry) = row?;
-                    records.push(HumanControlLease {
+                    let revoked = expiry.is_none();
+                    let expires_at = expiry.map(|value| parse_timestamp(&value)).transpose()?;
+                    records.push(HumanControlLeaseRecord {
                         project,
                         seat: parse_id(&seat)?,
-                        generation: Generation::new(
-                            u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?,
-                        )
-                        .map_err(|_| StoreError::MalformedRecord)?,
+                        generation: generation
+                            .map(|value| {
+                                Generation::new(
+                                    u64::try_from(value).map_err(|_| StoreError::MalformedRecord)?,
+                                )
+                                .map_err(|_| StoreError::MalformedRecord)
+                            })
+                            .transpose()?,
                         control_revision: u64::try_from(control_revision)
                             .map_err(|_| StoreError::MalformedRecord)?,
-                        expires_at: parse_timestamp(&expiry)?,
+                        expires_at,
+                        revoked,
                     });
                     if records.len() > max_records {
                         return Err(StoreError::LimitExceeded);
@@ -1611,14 +1646,15 @@ impl Store {
         })
     }
 
-    /// Persists operational seat lifecycle state under the current owner fence.
+    /// Persists operational seat lifecycle state using an expected revision and owner fence.
     ///
-    /// User-configured thresholds remain in authored settings. Implementation is pending.
+    /// User-configured thresholds remain in authored settings.
     pub fn set_seat_lifecycle(
         &self,
         command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
+        expected_revision: u64,
         state: SeatLifecycleState,
         last_activity_utc: Timestamp,
         source_revision: SourceRevision,
@@ -1629,6 +1665,7 @@ impl Store {
             &(
                 project,
                 seat,
+                expected_revision,
                 state,
                 last_activity_utc,
                 &source_revision,
@@ -1652,19 +1689,37 @@ impl Store {
             if !project_exists {
                 return Err(StoreError::ProjectNotFound);
             }
+            let stored_revision: Option<i64> = transaction
+                .query_row(
+                    "SELECT revision FROM seat_lifecycle WHERE project_id=?1 AND seat_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let stored_revision = stored_revision
+                .map(|revision| u64::try_from(revision).map_err(|_| StoreError::MalformedRecord))
+                .transpose()?
+                .unwrap_or(0);
+            if stored_revision != expected_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            let next_revision = expected_revision
+                .checked_add(1)
+                .ok_or(StoreError::MalformedRecord)?;
             let source_revision = serde_json::to_string(&source_revision)?;
             transaction.execute(
                 "INSERT INTO seat_lifecycle(project_id,seat_id,state,last_activity_utc,source_revision,revision)
-                 VALUES(?1,?2,?3,?4,?5,1)
+                 VALUES(?1,?2,?3,?4,?5,?6)
                  ON CONFLICT(project_id,seat_id) DO UPDATE SET state=excluded.state,
                     last_activity_utc=excluded.last_activity_utc,source_revision=excluded.source_revision,
-                    revision=seat_lifecycle.revision+1",
+                    revision=excluded.revision",
                 params![
                     project.to_string(),
                     seat.to_string(),
                     seat_lifecycle_state_text(state),
                     last_activity_utc.as_utc().to_rfc3339(),
                     source_revision,
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
                 ],
             )?;
             let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
@@ -1693,39 +1748,58 @@ impl Store {
     }
 
     /// Records a failed wake delivery while keeping the wake pending for retry.
-    ///
-    /// Implementation is pending.
     pub fn defer_wake(
         &self,
         command_id: CommandId,
         project: ProjectId,
         wake: WakeId,
+        expected_revision: u64,
         next_attempt_at: Timestamp,
         failure: WakeFailure,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("defer_wake", &(project, wake, next_attempt_at, failure))?;
+        let payload_hash = payload_hash(
+            "defer_wake",
+            &(project, wake, expected_revision, next_attempt_at, failure),
+        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            let task: Option<String> = transaction
+            let row: Option<(String, i64)> = transaction
                 .query_row(
-                    "SELECT task_id FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending'",
+                    "SELECT task_id,revision FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending'",
                     params![wake.to_string(), project.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let task = parse_id::<TaskId>(&task.ok_or(StoreError::WakeNotEligible)?)?;
-            transaction.execute(
-                "UPDATE wake_intents SET attempts=attempts+1,next_attempt_at=?3,last_failure=?4 WHERE id=?1 AND project_id=?2 AND state='pending'",
+            let Some((task, stored_revision)) = row else {
+                return Err(StoreError::WakeNotEligible);
+            };
+            let task = parse_id::<TaskId>(&task)?;
+            if u64::try_from(stored_revision).map_err(|_| StoreError::MalformedRecord)?
+                != expected_revision
+            {
+                return Err(StoreError::RevisionConflict);
+            }
+            let next_revision = expected_revision
+                .checked_add(1)
+                .ok_or(StoreError::MalformedRecord)?;
+            let changed = transaction.execute(
+                "UPDATE wake_intents SET attempts=attempts+1,next_attempt_at=?3,last_failure=?4,revision=?5
+                 WHERE id=?1 AND project_id=?2 AND state='pending' AND revision=?6",
                 params![
                     wake.to_string(),
                     project.to_string(),
                     next_attempt_at.as_utc().to_rfc3339(),
                     wake_failure_text(failure),
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(expected_revision).map_err(|_| StoreError::MalformedRecord)?,
                 ],
             )?;
+            if changed != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
             let receipt = CommitReceipt {
                 command_id,
                 first_cursor: None,
@@ -1740,8 +1814,6 @@ impl Store {
     }
 
     /// Returns pending wakes whose persisted retry time is due, in insertion order.
-    ///
-    /// Implementation is pending.
     pub fn pending_wakes_due(
         &self,
         project: ProjectId,
@@ -1753,7 +1825,7 @@ impl Store {
         }
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT id,project_id,task_id,target_seat,state,attempts,next_attempt_at,last_failure
+                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure
                  FROM wake_intents WHERE project_id=?1 AND state='pending'
                  AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3",
             )?;
@@ -1771,14 +1843,15 @@ impl Store {
                         row.get::<_, String>(3)?,
                         row.get::<_, String>(4)?,
                         row.get::<_, i64>(5)?,
-                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, i64>(6)?,
                         row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<String>>(8)?,
                     ))
                 },
             )?;
             let mut wakes = Vec::new();
             for row in rows {
-                let (id, project, task, target, state, attempts, next_attempt_at, last_failure) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure) = row?;
                 if wakes.len() == limit {
                     return Err(StoreError::LimitExceeded);
                 }
@@ -1789,6 +1862,7 @@ impl Store {
                     target: parse_id(&target)?,
                     state: parse_wake_state(&state)?,
                     attempts: u32::try_from(attempts).map_err(|_| StoreError::MalformedRecord)?,
+                    revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                 });
@@ -1797,12 +1871,13 @@ impl Store {
         })
     }
 
-    /// Sets or revokes a project-scoped human-control lease. Implementation is pending.
+    /// Sets or revokes a project-scoped human-control lease using an expected revision.
     pub fn set_human_control_lease(
         &self,
         command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
+        expected_revision: u64,
         lease: Option<HumanControlLease>,
     ) -> Result<CommitReceipt, StoreError> {
         if lease
@@ -1811,7 +1886,10 @@ impl Store {
         {
             return Err(StoreError::WrongOwner);
         }
-        let payload_hash = payload_hash("set_human_control_lease", &(project, seat, &lease))?;
+        let payload_hash = payload_hash(
+            "set_human_control_lease",
+            &(project, seat, expected_revision, &lease),
+        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
@@ -1825,9 +1903,43 @@ impl Store {
             if !exists {
                 return Err(StoreError::ProjectNotFound);
             }
+            let stored: Option<(Option<i64>, i64, Option<String>)> = transaction
+                .query_row(
+                    "SELECT generation,control_revision,expires_at FROM human_control_state
+                     WHERE project_id=?1 AND seat_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let stored_revision = stored
+                .as_ref()
+                .map(|(_, revision, _)| u64::try_from(*revision).map_err(|_| StoreError::MalformedRecord))
+                .transpose()?
+                .unwrap_or(0);
+            if stored_revision != expected_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            if lease
+                .as_ref()
+                .is_some_and(|value| value.expires_at.as_utc() <= chrono::Utc::now())
+            {
+                return Err(StoreError::StaleFence);
+            }
+            let next_revision = expected_revision
+                .checked_add(1)
+                .ok_or(StoreError::MalformedRecord)?;
+            let next_revision_sql =
+                i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?;
             if let Some(lease) = &lease {
+                if lease.control_revision != next_revision {
+                    return Err(StoreError::RevisionConflict);
+                }
+                validate_fence(
+                    &transaction,
+                    OwnerFence::new(seat, lease.generation),
+                )?;
                 transaction.execute(
-                    "INSERT INTO human_control_leases(project_id,seat_id,generation,control_revision,expires_at)
+                    "INSERT INTO human_control_state(project_id,seat_id,generation,control_revision,expires_at)
                      VALUES(?1,?2,?3,?4,?5)
                      ON CONFLICT(project_id,seat_id) DO UPDATE SET generation=excluded.generation,
                         control_revision=excluded.control_revision,expires_at=excluded.expires_at",
@@ -1840,10 +1952,24 @@ impl Store {
                     ],
                 )?;
             } else {
-                transaction.execute(
-                    "DELETE FROM human_control_leases WHERE project_id=?1 AND seat_id=?2",
-                    params![project.to_string(), seat.to_string()],
-                )?;
+                let expected_revision_sql =
+                    i64::try_from(expected_revision).map_err(|_| StoreError::MalformedRecord)?;
+                if stored.is_some() {
+                    let changed = transaction.execute(
+                        "UPDATE human_control_state SET control_revision=?3,expires_at=NULL
+                         WHERE project_id=?1 AND seat_id=?2 AND control_revision=?4",
+                        params![project.to_string(), seat.to_string(), next_revision_sql, expected_revision_sql],
+                    )?;
+                    if changed != 1 {
+                        return Err(StoreError::RevisionConflict);
+                    }
+                } else {
+                    transaction.execute(
+                        "INSERT INTO human_control_state(project_id,seat_id,generation,control_revision,expires_at)
+                         VALUES(?1,?2,NULL,?3,NULL)",
+                        params![project.to_string(), seat.to_string(), next_revision_sql],
+                    )?;
+                }
             }
             let receipt = CommitReceipt {
                 command_id,
@@ -1859,8 +1985,6 @@ impl Store {
     }
 
     /// Returns a human-control lease only while it is active at `now`.
-    ///
-    /// Implementation is pending.
     pub fn human_control_lease(
         &self,
         project: ProjectId,
@@ -1868,14 +1992,15 @@ impl Store {
         now: Timestamp,
     ) -> Result<Option<HumanControlLease>, StoreError> {
         self.with_connection(|connection| {
-            let row: Option<(i64, i64, String)> = connection
+            let row: Option<(Option<i64>, i64, Option<String>)> = connection
                 .query_row(
-                    "SELECT generation,control_revision,expires_at FROM human_control_leases WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT generation,control_revision,expires_at FROM human_control_state
+                     WHERE project_id=?1 AND seat_id=?2 AND expires_at IS NOT NULL",
                     params![project.to_string(), seat.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            let Some((generation, control_revision, expires_at)) = row else {
+            let Some((Some(generation), control_revision, Some(expires_at))) = row else {
                 return Ok(None);
             };
             let expires_at = parse_timestamp(&expires_at)?;
@@ -1897,8 +2022,6 @@ impl Store {
     }
 
     /// Checks that an exact owner generation remains current and unexpired at `now`.
-    ///
-    /// Implementation is pending.
     pub fn validate_owner(&self, fence: OwnerFence, now: Timestamp) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let row: Option<(i64, String)> = connection
@@ -2042,7 +2165,15 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_run_owner_fence(&transaction, run, fence)?;
+            let project = validate_run_owner_fence(&transaction, run, fence)?;
+            let human_controlled: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
+                params![project.to_string(), fence.seat.to_string(), chrono::Utc::now().to_rfc3339()],
+                |row| row.get(0),
+            )?;
+            if human_controlled {
+                return Err(StoreError::HumanControlActive);
+            }
             let context = load_run_context(&transaction, run)?;
             if !context.sources.contains(&route.source_revision) {
                 return Err(StoreError::UnpinnedRouteRevision);
@@ -2373,7 +2504,8 @@ impl Store {
                     return Err(StoreError::LimitExceeded);
                 }
                 attempts.extend(attempt_records);
-                let effect_records = load_unsettled_effects(&transaction, run)?;
+                let effect_records =
+                    load_unsettled_effects(&transaction, run, 10_000usize.saturating_sub(effects.len()))?;
                 if effect_records.len() > 10_000 {
                     return Err(StoreError::LimitExceeded);
                 }
@@ -2391,7 +2523,8 @@ impl Store {
             }
             for run in terminal_effect_runs {
                 let run = parse_id::<RunId>(&run)?;
-                effects.extend(load_unsettled_effects(&transaction, run)?);
+                let remaining = 10_000usize.saturating_sub(effects.len());
+                effects.extend(load_unsettled_effects(&transaction, run, remaining)?);
                 if effects.len() > 10_000 {
                     return Err(StoreError::LimitExceeded);
                 }
@@ -2497,7 +2630,15 @@ impl Store {
             let Some((run, attempt, state)) = row else { return Err(StoreError::EffectNotFound); };
             let run = parse_id::<RunId>(&run)?;
             if state != "intent" { return Err(StoreError::InvalidTransition); }
-            validate_run_owner_fence(&transaction, run, fence)?;
+            let project = validate_run_owner_fence(&transaction, run, fence)?;
+            let human_controlled: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
+                params![project.to_string(), fence.seat.to_string(), chrono::Utc::now().to_rfc3339()],
+                |row| row.get(0),
+            )?;
+            if human_controlled {
+                return Err(StoreError::HumanControlActive);
+            }
             let attempt_state: String = transaction.query_row(
                 "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                 params![run.to_string(), attempt],
@@ -3240,11 +3381,14 @@ fn coordinator_lock_path(path: &Path) -> PathBuf {
 fn load_unsettled_effects(
     transaction: &Transaction<'_>,
     run: RunId,
+    limit: usize,
 ) -> Result<Vec<EffectRecord>, StoreError> {
+    let query_limit =
+        i64::try_from(limit.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
     let mut statement = transaction.prepare(
-        "SELECT attempt_id,effect_id,call_id,tool_name,arguments_hash,state,outcome_json,dispatch_seat,dispatch_generation FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown') ORDER BY rowid LIMIT 10001",
+        "SELECT attempt_id,effect_id,call_id,tool_name,arguments_hash,state,outcome_json,dispatch_seat,dispatch_generation FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown') ORDER BY rowid LIMIT ?2",
     )?;
-    let rows = statement.query_map([run.to_string()], |row| {
+    let rows = statement.query_map(params![run.to_string(), query_limit], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -3259,6 +3403,9 @@ fn load_unsettled_effects(
     })?;
     let mut effects = Vec::new();
     for row in rows {
+        if effects.len() == limit {
+            return Err(StoreError::LimitExceeded);
+        }
         let (attempt, effect, call, tool, hash, persisted_state, outcome, seat, generation) = row?;
         let persisted_state = parse_effect_state(&persisted_state)?;
         let state = if persisted_state == EffectState::Dispatched {
@@ -3298,7 +3445,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 6 {
+    if version > 7 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -3452,6 +3599,25 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  PRIMARY KEY(project_id,seat_id)
              );
              PRAGMA user_version=6;",
+        )?;
+        transaction.commit()?;
+        version = 6;
+    }
+    if version == 6 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE wake_intents ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0);
+             CREATE TABLE human_control_state(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL,
+                 generation INTEGER CHECK(generation IS NULL OR generation > 0),
+                 control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
+                 expires_at TEXT,
+                 PRIMARY KEY(project_id,seat_id)
+             );
+             INSERT INTO human_control_state(project_id,seat_id,generation,control_revision,expires_at)
+                 SELECT project_id,seat_id,generation,control_revision,expires_at FROM human_control_leases;
+             PRAGMA user_version=7;",
         )?;
         transaction.commit()?;
     }
@@ -4085,7 +4251,7 @@ fn load_pending_wakes(
         i64::try_from(limit.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
     let deadline = due_before.map(|value| value.as_utc().to_rfc3339());
     let mut statement = transaction.prepare(
-        "SELECT id,project_id,task_id,target_seat,state,attempts,next_attempt_at,last_failure
+        "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure
          FROM wake_intents WHERE project_id=?1 AND state='pending'
          AND (?2 IS NULL OR next_attempt_at IS NULL OR next_attempt_at<=?2)
          ORDER BY rowid LIMIT ?3",
@@ -4098,8 +4264,9 @@ fn load_pending_wakes(
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
             row.get::<_, i64>(5)?,
-            row.get::<_, Option<String>>(6)?,
+            row.get::<_, i64>(6)?,
             row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<String>>(8)?,
         ))
     })?;
     let mut wakes = Vec::new();
@@ -4107,7 +4274,8 @@ fn load_pending_wakes(
         if wakes.len() == limit {
             return Err(StoreError::LimitExceeded);
         }
-        let (id, project, task, target, state, attempts, next_attempt_at, last_failure) = row?;
+        let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure) =
+            row?;
         wakes.push(WakeIntent {
             id: parse_id(&id)?,
             project: parse_id(&project)?,
@@ -4115,6 +4283,7 @@ fn load_pending_wakes(
             target: parse_id(&target)?,
             state: parse_wake_state(&state)?,
             attempts: u32::try_from(attempts).map_err(|_| StoreError::MalformedRecord)?,
+            revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
             next_attempt_at: next_attempt_at
                 .map(|value| parse_timestamp(&value))
                 .transpose()?,
