@@ -143,6 +143,17 @@ fn tool_call_without_provider_id_remains_deserializable() {
 }
 
 #[test]
+fn tool_call_deserialization_rejects_a_whitespace_only_name() {
+    let wire = json!({
+        "id": ToolCallId::new(),
+        "name": " \t\n ",
+        "arguments": {}
+    });
+
+    assert!(serde_json::from_value::<ToolCall>(wire).is_err());
+}
+
+#[test]
 fn source_paths_and_hashes_validate_on_construction_and_deserialization() {
     assert!(ProjectRelativePath::new("../outside.txt").is_err());
     assert!(ProjectRelativePath::new("/absolute.txt").is_err());
