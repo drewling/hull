@@ -145,10 +145,10 @@ Each action is a typed entry with a stable ID, label, group, keywords, optional 
 
 | ID | Label | Group | Binding | Unavailable when (reason) |
 | --- | --- | --- | --- | --- |
-| `seat.take_control` | Take control | Seat | ⌘⇧T | no seat selected; "You already have control"; "Seat is offline" |
+| `seat.take_control` | Take control | Seat | ⌘⇧T | "No seat selected"; "You already have control"; "Seat is offline" |
 | `seat.hand_back` | Hand back control | Seat | ⌘⇧T | "You don't have control" |
-| `seat.show_transcript` | Show transcript | Seat | none | no seat selected |
-| `seat.show_terminal` | Show terminal | Seat | none | no seat selected |
+| `seat.show_transcript` | Show transcript | Seat | none | "No seat selected" |
+| `seat.show_terminal` | Show terminal | Seat | none | "No seat selected" |
 | `run.pause_delivery` | Pause automatic delivery | Run | none | "Delivery is already paused"; "Seat is offline" |
 | `run.resume_delivery` | Resume automatic delivery | Run | none | "Delivery is not paused" |
 | `run.review_held` | Review held messages… | Run | none | "No held messages" |
@@ -266,7 +266,7 @@ These rows extend workbench section 8 and are graded the same way, from real nat
 | C18 | Selection | Exactly one highlighted row, with `selected` fill and the 2 px `accent` bar. Pointer resting over a list that scrolls under it does not move the selection. |
 | C19 | Match highlight | In a query capture, matched label characters are `accent` 600, nothing else is highlighted, and keyword-only matches show no highlight. |
 | C20 | Shortcut hints | Every keycap shown matches a registered binding, and actions without a binding show none. |
-| C21 | Unavailable | A searched unavailable action shows `text_faint` label and its reason, sorts after runnable rows, stays selectable, and Enter on it changes the footer hint and runs nothing. With an empty query no unavailable action is suggested. |
+| C21 | Unavailable | A searched unavailable action shows `text_faint` label and its reason, sorts after runnable rows, stays selectable, swaps the footer hint for "Unavailable: {reason}" while selected, and Enter on it runs nothing and keeps the palette open. With an empty query no unavailable action is suggested. |
 | C22 | No results | Query, hint line and a selected "Clear search" row, footer kept, list area at least 120 px tall. |
 | C23 | Keyboard path | Recorded: Cmd-K opens with the first row selected, Down and Up wrap and skip headers, Return runs, Escape closes, and focus returns to the element that had it with its ring visible. Repeated with the terminal focused. |
 | C24 | Terminal isolation | With the terminal focused under human control, Cmd-K opens the palette, no key typed into the palette reaches the PTY, and the closing Escape or Return is not replayed into it. |
