@@ -1,0 +1,497 @@
+use super::{CredentialSource, EnvCredentialSource};
+use crate::{
+    Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderRequest, ProviderStream, SseDecoder,
+};
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+    pin_mut,
+};
+use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolCall, ToolOutcome};
+use reqwest::{Client, Response, StatusCode};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::Arc,
+    time::SystemTime,
+};
+use tokio_util::sync::CancellationToken;
+
+/// Anthropic Messages API adapter using HTTP and server-sent events.
+pub struct AnthropicAdapter {
+    client: Client,
+    base_url: String,
+    credentials: Arc<dyn CredentialSource>,
+}
+
+impl AnthropicAdapter {
+    /// Creates an adapter with an injected credential source and a transport base URL.
+    #[must_use]
+    pub fn new(base_url: impl Into<String>, credentials: Arc<dyn CredentialSource>) -> Self {
+        Self {
+            client: Client::new(),
+            base_url: base_url.into().trim_end_matches('/').to_owned(),
+            credentials,
+        }
+    }
+
+    /// Creates a development adapter that reads `ANTHROPIC_API_KEY` when a request is made.
+    #[must_use]
+    pub fn from_env(base_url: impl Into<String>) -> Self {
+        Self::new(base_url, Arc::new(EnvCredentialSource::anthropic()))
+    }
+
+    fn messages_url(&self) -> String {
+        if self.base_url.ends_with("/v1") {
+            format!("{}/messages", self.base_url)
+        } else {
+            format!("{}/v1/messages", self.base_url)
+        }
+    }
+}
+
+impl Provider for AnthropicAdapter {
+    fn capabilities(&self, _route: &crate::Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let client = self.client.clone();
+        let url = self.messages_url();
+        let credentials = Arc::clone(&self.credentials);
+
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            let credential_ref = request
+                .route()
+                .credential
+                .as_ref()
+                .ok_or(ProviderError::Authentication)?;
+            let secret = credentials
+                .resolve(credential_ref)
+                .map_err(|_| ProviderError::Authentication)?;
+            let body = request_body(&request)?;
+            let response = {
+                let send = client
+                    .post(url)
+                    .header("x-api-key", secret.expose())
+                    .header("anthropic-version", "2023-06-01")
+                    .header("content-type", "application/json")
+                    .json(&body)
+                    .send();
+                pin_mut!(send);
+                let cancellation_wait = cancellation.clone();
+                let cancelled = cancellation_wait.cancelled();
+                pin_mut!(cancelled);
+                match select(cancelled, send).await {
+                    Either::Left(_) => return Err(ProviderError::Cancelled),
+                    Either::Right((response, _)) => {
+                        response.map_err(|error| map_transport_error(&error))?
+                    }
+                }
+            };
+            let response = checked_response(response)?;
+            let state = AnthropicStreamState::new(response, cancellation);
+            let stream =
+                futures_util::stream::unfold(
+                    state,
+                    |state| async move { state.next_event().await },
+                );
+            Ok(Box::pin(stream) as ProviderStream)
+        })
+    }
+}
+
+pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
+    let mut system = Vec::new();
+    let mut messages = Vec::new();
+    let mut provider_call_ids = HashMap::new();
+
+    for message in request.messages() {
+        if message.role() == Role::System {
+            for block in message.content() {
+                match block {
+                    ContentBlock::Text { text } => system.push(json!({"type":"text", "text":text})),
+                    ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
+                    ContentBlock::ToolCall(_) | ContentBlock::ToolResult(_) => {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                }
+            }
+            continue;
+        }
+
+        let mut content = Vec::new();
+        for block in message.content() {
+            match block {
+                ContentBlock::Text { text } => content.push(json!({"type":"text", "text":text})),
+                ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
+                ContentBlock::ToolCall(call) => {
+                    if message.role() != Role::Assistant {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                    let id = provider_call_id(call);
+                    provider_call_ids.insert(call.id(), id.clone());
+                    content.push(json!({
+                        "type":"tool_use",
+                        "id":id,
+                        "name":call.name(),
+                        "input":call.arguments(),
+                    }));
+                }
+                ContentBlock::ToolResult(result) => {
+                    if message.role() != Role::Tool {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                    let id = provider_call_ids
+                        .get(&result.call_id())
+                        .cloned()
+                        .unwrap_or_else(|| result.call_id().to_string());
+                    content.push(json!({
+                        "type":"tool_result",
+                        "tool_use_id":id,
+                        "content":tool_result_text(result.outcome()),
+                        "is_error":!matches!(result.outcome(), ToolOutcome::Success { .. }),
+                    }));
+                }
+            }
+        }
+
+        let role = match message.role() {
+            Role::Assistant => "assistant",
+            Role::User | Role::Tool => "user",
+            Role::System => unreachable!("system messages are handled above"),
+        };
+        messages.push(json!({"role":role, "content":content}));
+    }
+
+    let mut body = json!({
+        "model":request.route().model,
+        "max_tokens":request.max_output_tokens().unwrap_or(4096),
+        "messages":messages,
+        "stream":true,
+    });
+    if !system.is_empty() {
+        body["system"] = Value::Array(system);
+    }
+    if !request.tools().is_empty() {
+        body["tools"] = Value::Array(
+            request
+                .tools()
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "name":tool.name,
+                        "input_schema":tool.schema,
+                    })
+                })
+                .collect(),
+        );
+    }
+    Ok(body)
+}
+
+fn provider_call_id(call: &ToolCall) -> String {
+    call.provider_call_id()
+        .map_or_else(|| call.id().to_string(), ToString::to_string)
+}
+
+fn tool_result_text(outcome: &ToolOutcome) -> String {
+    match outcome {
+        ToolOutcome::Success { content } => content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        ToolOutcome::Error { message, .. } => message.clone(),
+        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason.clone(),
+        ToolOutcome::Cancelled => "Tool call cancelled".to_owned(),
+    }
+}
+
+fn checked_response(response: Response) -> Result<Response, ProviderError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
+    Err(match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
+        StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
+        StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
+            ProviderError::InvalidRequest
+        }
+        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::SERVICE_UNAVAILABLE => {
+            ProviderError::Transient
+        }
+        status if status.is_server_error() => ProviderError::Transient,
+        _ => ProviderError::Protocol,
+    })
+}
+
+fn map_transport_error(error: &reqwest::Error) -> ProviderError {
+    if error.is_timeout() || error.is_connect() || error.is_body() {
+        ProviderError::Transient
+    } else {
+        ProviderError::Protocol
+    }
+}
+
+struct ActiveTool {
+    id: ProviderCallId,
+    name: String,
+    arguments: String,
+}
+
+struct AnthropicStreamState {
+    body: futures_util::stream::BoxStream<'static, Result<Vec<u8>, reqwest::Error>>,
+    cancellation: CancellationToken,
+    decoder: SseDecoder,
+    pending: VecDeque<Result<ProviderEvent, ProviderError>>,
+    tools: BTreeMap<u32, ActiveTool>,
+    usage: TokenUsage,
+    done: bool,
+    completed: bool,
+}
+
+impl AnthropicStreamState {
+    fn new(response: Response, cancellation: CancellationToken) -> Self {
+        Self {
+            body: response
+                .bytes_stream()
+                .map(|result| result.map(|bytes| bytes.to_vec()))
+                .boxed(),
+            cancellation,
+            decoder: SseDecoder::default(),
+            pending: VecDeque::new(),
+            tools: BTreeMap::new(),
+            usage: TokenUsage::default(),
+            done: false,
+            completed: false,
+        }
+    }
+
+    async fn next_event(mut self) -> Option<(Result<ProviderEvent, ProviderError>, Self)> {
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Some((event, self));
+            }
+            if self.done {
+                return None;
+            }
+            if self.cancellation.is_cancelled() {
+                self.done = true;
+                return Some((Err(ProviderError::Cancelled), self));
+            }
+
+            let outcome = {
+                let next = self.body.next();
+                pin_mut!(next);
+                let cancellation_wait = self.cancellation.clone();
+                let cancelled = cancellation_wait.cancelled();
+                pin_mut!(cancelled);
+                match select(cancelled, next).await {
+                    Either::Left(_) => None,
+                    Either::Right((chunk, _)) => Some(chunk),
+                }
+            };
+            let Some(chunk) = outcome else {
+                self.done = true;
+                return Some((Err(ProviderError::Cancelled), self));
+            };
+
+            match chunk {
+                Some(Ok(chunk)) => {
+                    if let Ok(events) = self.decoder.push(&chunk) {
+                        for event in events {
+                            if let Err(error) = self.consume_event(&event) {
+                                self.done = true;
+                                self.pending.push_back(Err(error));
+                                break;
+                            }
+                        }
+                    } else {
+                        self.done = true;
+                        self.pending.push_back(Err(ProviderError::Protocol));
+                    }
+                }
+                Some(Err(error)) => {
+                    self.done = true;
+                    self.pending.push_back(Err(map_transport_error(&error)));
+                }
+                None => {
+                    self.done = true;
+                    if self.decoder.finish().is_err() || !self.completed || !self.tools.is_empty() {
+                        self.pending.push_back(Err(ProviderError::Protocol));
+                    }
+                }
+            }
+        }
+    }
+
+    fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
+        let event: Value = serde_json::from_str(data).map_err(|_| ProviderError::Protocol)?;
+        let event_type = event
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or(ProviderError::Protocol)?;
+        match event_type {
+            "message_start" => self.start_message(&event)?,
+            "content_block_start" => self.start_content_block(&event)?,
+            "content_block_delta" => self.content_block_delta(&event)?,
+            "content_block_stop" => self.stop_content_block(&event)?,
+            "message_delta" => {
+                if let Some(output) = event
+                    .pointer("/usage/output_tokens")
+                    .and_then(Value::as_u64)
+                {
+                    self.usage.output = output;
+                }
+            }
+            "message_stop" => {
+                if !self.tools.is_empty() || self.completed {
+                    return Err(ProviderError::Protocol);
+                }
+                self.completed = true;
+                self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
+                self.pending.push_back(Ok(ProviderEvent::Completed));
+            }
+            "error" => {
+                let error_type = event
+                    .pointer("/error/type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                return Err(match error_type {
+                    "authentication_error" | "permission_error" => ProviderError::Authentication,
+                    "rate_limit_error" => ProviderError::RateLimited { retry_after: None },
+                    "overloaded_error" | "api_error" => ProviderError::Transient,
+                    "invalid_request_error" => ProviderError::InvalidRequest,
+                    _ => ProviderError::Protocol,
+                });
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn start_message(&mut self, event: &Value) -> Result<(), ProviderError> {
+        let usage = event
+            .pointer("/message/usage")
+            .ok_or(ProviderError::Protocol)?;
+        self.usage.input = number(usage, "input_tokens")?;
+        self.usage.cache_read = usage
+            .get("cache_read_input_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        self.usage.cache_write = usage
+            .get("cache_creation_input_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        Ok(())
+    }
+
+    fn start_content_block(&mut self, event: &Value) -> Result<(), ProviderError> {
+        let index = event_index(event)?;
+        let block = event.get("content_block").ok_or(ProviderError::Protocol)?;
+        if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+            let id = block
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or(ProviderError::Protocol)?;
+            let name = block
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or(ProviderError::Protocol)?;
+            let id = ProviderCallId::new(id).map_err(|_| ProviderError::Protocol)?;
+            self.tools.insert(
+                index,
+                ActiveTool {
+                    id: id.clone(),
+                    name: name.to_owned(),
+                    arguments: String::new(),
+                },
+            );
+            self.pending.push_back(Ok(ProviderEvent::ToolCallStarted {
+                index,
+                provider_call_id: id,
+                name: name.to_owned(),
+            }));
+        }
+        Ok(())
+    }
+
+    fn content_block_delta(&mut self, event: &Value) -> Result<(), ProviderError> {
+        let index = event_index(event)?;
+        let delta = event.get("delta").ok_or(ProviderError::Protocol)?;
+        match delta.get("type").and_then(Value::as_str) {
+            Some("text_delta") => self.pending.push_back(Ok(ProviderEvent::TextDelta(
+                delta
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or(ProviderError::Protocol)?
+                    .to_owned(),
+            ))),
+            Some("input_json_delta") => {
+                let fragment = delta
+                    .get("partial_json")
+                    .and_then(Value::as_str)
+                    .ok_or(ProviderError::Protocol)?;
+                let tool = self.tools.get_mut(&index).ok_or(ProviderError::Protocol)?;
+                tool.arguments.push_str(fragment);
+                self.pending
+                    .push_back(Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index,
+                        fragment: fragment.to_owned(),
+                    }));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn stop_content_block(&mut self, event: &Value) -> Result<(), ProviderError> {
+        let index = event_index(event)?;
+        if let Some(tool) = self.tools.remove(&index) {
+            let arguments =
+                serde_json::from_str(&tool.arguments).map_err(|_| ProviderError::Protocol)?;
+            self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
+                index,
+                provider_call_id: tool.id,
+                name: tool.name,
+                arguments,
+            }));
+        }
+        Ok(())
+    }
+}
+
+fn event_index(event: &Value) -> Result<u32, ProviderError> {
+    event
+        .get("index")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or(ProviderError::Protocol)
+}
+
+fn number(value: &Value, key: &str) -> Result<u64, ProviderError> {
+    value
+        .get(key)
+        .and_then(Value::as_u64)
+        .ok_or(ProviderError::Protocol)
+}
