@@ -312,9 +312,11 @@ impl McpSession {
             .current_dir(server.working_directory)
             .envs(server.environment);
         let transport = TokioChildProcess::new(command)
-            .map_err(|error| McpError::Connection(error.to_string()))?;
+            .map_err(|_| McpError::Connection("MCP stdio server failed to start".into()))?;
         let cancellation = cancellation.child_token();
-        let service = initialize(transport, cancellation.clone()).await?;
+        let service = initialize(transport, cancellation.clone())
+            .await
+            .map_err(|_| McpError::Connection("MCP stdio initialization failed".into()))?;
         let negotiated_protocol_version = service
             .peer_info()
             .map(|info| info.protocol_version.as_str().to_owned())
@@ -395,11 +397,11 @@ impl McpSession {
             let service = self.service.lock().await;
             tokio::select! {
                 () = self.cancellation.cancelled() => return Err(McpError::Closed),
-                result = service.peer().list_all_tools() => result.map_err(|error| {
+                result = service.peer().list_all_tools() => result.map_err(|_| {
                     let message = if self.key.endpoint.kind == TransportKind::StreamableHttp {
                         "Streamable HTTP tool discovery failed".to_owned()
                     } else {
-                        error.to_string()
+                        "MCP stdio tool discovery failed".to_owned()
                     };
                     McpError::Discovery(message)
                 })?,
@@ -487,12 +489,12 @@ impl McpSession {
             () = cancellation.cancelled() => return Err(InvocationError::Uncertain { effect_id, reason: "cancelled after dispatch".into() }),
             () = self.cancellation.cancelled() => return Err(InvocationError::Uncertain { effect_id, reason: "session closed after dispatch".into() }),
             () = tokio::time::sleep_until(deadline) => return Err(InvocationError::Uncertain { effect_id, reason: "deadline elapsed after dispatch".into() }),
-            result = service.call_tool_once(request) => result.map_err(|error| InvocationError::Uncertain {
+            result = service.call_tool_once(request) => result.map_err(|_| InvocationError::Uncertain {
                 effect_id,
                 reason: if self.key.endpoint.kind == TransportKind::StreamableHttp {
                     "Streamable HTTP tool call failed".to_owned()
                 } else {
-                    error.to_string()
+                    "MCP stdio tool call failed".to_owned()
                 },
             })?,
         };
@@ -588,11 +590,11 @@ impl McpSession {
             .close_with_timeout(Duration::from_secs(2))
             .await
             .map(|_| ())
-            .map_err(|error| {
+            .map_err(|_| {
                 if self.key.endpoint.kind == TransportKind::StreamableHttp {
                     McpError::Connection("Streamable HTTP close failed".into())
                 } else {
-                    McpError::Connection(error.to_string())
+                    McpError::Connection("MCP stdio close failed".into())
                 }
             })
     }
