@@ -15,9 +15,8 @@ pub use tools::{
 use hull_core::{
     ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock,
     ContentHash, EffectId, EventCursor, McpCall, Message, MessageId, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, Role, RunContext, RunId, RunState,
-    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId,
+    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
+    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
     ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
@@ -3167,7 +3166,9 @@ fn string_length_matches(value: &serde_json::Value, schema: &serde_json::Value) 
 mod tests {
     use super::*;
     use futures_util::stream;
-    use hull_core::{ContentHash, ProjectRelativePath, ProviderCallId, Scope, ToolSchema};
+    use hull_core::{
+        ContentHash, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, Scope, ToolSchema,
+    };
     use hull_providers::{
         CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
     };
@@ -3817,7 +3818,10 @@ mod tests {
             Err(RuntimeError::Store(StoreError::StaleFence))
         ));
         let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
-        assert!(snapshot.seats.is_empty(), "stale fence must not persist idle state");
+        assert!(
+            snapshot.seats.is_empty(),
+            "stale fence must not persist idle state"
+        );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
@@ -3901,13 +3905,7 @@ mod tests {
         runtime
             .store_call(move |store| {
                 store.begin_run(CommandId::new(), context)?;
-                store.start_attempt(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    route_snapshot,
-                    lease.fence,
-                )?;
+                store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
                 store.record_effect_intent(
                     CommandId::new(),
                     run,
@@ -4017,56 +4015,13 @@ mod tests {
             .unwrap();
 
         let now = Timestamp::from_utc(chrono::Utc::now());
-        let target_expiry =
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
+        let target_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200));
         let target_holder = "f5b-wake-target".to_owned();
         let target_lease = runtime
             .acquire_owner(target, target_holder.clone(), target_expiry)
             .await
             .unwrap();
-        let target_fence = target_lease.fence;
-        runtime
-            .store_call(move |store| {
-                store.close_queue_item(
-                    CommandId::new(),
-                    task,
-                    successor_item,
-                    target,
-                    QueueItemCloseReason::Completed,
-                    target_fence,
-                )
-            })
-            .await
-            .unwrap();
-
         let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
-        let idle_revision = SourceRevision::new(
-            ProjectRelativePath::new("seat.toml").unwrap(),
-            ContentHash::sha256(b"wake idle policy"),
-        );
-        let last_activity = Timestamp::from_utc(now.as_utc() - chrono::Duration::minutes(1));
-        let idle_policy = IdlePolicy {
-            enabled: true,
-            idle_after: chrono::Duration::seconds(10),
-        };
-        assert_eq!(
-            runtime
-                .reconcile_seat_idle(
-                    CommandId::new(),
-                    project,
-                    target,
-                    target_lease.fence,
-                    idle_revision.clone(),
-                    now,
-                    Some(last_activity),
-                    idle_policy,
-                    100,
-                )
-                .await
-                .unwrap(),
-            IdleDecision::Awake,
-            "a due wake must block dormancy"
-        );
         let backoff = WakeBackoffPolicy {
             base_delay: chrono::Duration::seconds(5),
             max_delay: chrono::Duration::seconds(30),
@@ -4087,32 +4042,6 @@ mod tests {
             WakeRetryDecision::RetryAt(retry_at) => retry_at,
             WakeRetryDecision::Stop => panic!("first transient failure should be retried"),
         };
-        assert_eq!(
-            runtime
-                .reconcile_seat_idle(
-                    CommandId::new(),
-                    project,
-                    target,
-                    target_lease.fence,
-                    idle_revision,
-                    now,
-                    Some(last_activity),
-                    idle_policy,
-                    100,
-                )
-                .await
-                .unwrap(),
-            IdleDecision::Dormant,
-            "a future-backoff wake must not block dormancy"
-        );
-        assert_eq!(
-            runtime
-                .pending_wakes_due(project, now, 16)
-                .await
-                .unwrap()
-                .len(),
-            0
-        );
         let due = runtime
             .pending_wakes_due(project, retry_at, 16)
             .await
@@ -4159,6 +4088,10 @@ mod tests {
             .set_human_control_lease(CommandId::new(), project, target, 1, None)
             .await
             .unwrap();
+        runtime
+            .release_owner(target_lease.fence, target_holder)
+            .await
+            .unwrap();
         let (first_claim, second_claim) = tokio::join!(
             runtime.claim_wake(
                 claim_command,
@@ -4179,7 +4112,10 @@ mod tests {
         );
         let claims = [first_claim, second_claim];
         let successful_claims = claims.iter().filter(|result| result.is_ok()).count();
-        assert_eq!(successful_claims, 1, "one wake must have one occupant");
+        assert_eq!(
+            successful_claims, 1,
+            "one wake must have one occupant; results: {claims:?}"
+        );
         assert!(claims.iter().any(|result| matches!(
             result,
             Err(RuntimeError::Store(StoreError::WakeAlreadyClaimed))
@@ -4194,6 +4130,198 @@ mod tests {
             0
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    struct WakeIdleFixture {
+        runtime: Runtime,
+        project: ProjectId,
+        target: SeatId,
+        fence: OwnerFence,
+        wake: WakeIntent,
+        now: Timestamp,
+        last_activity: Timestamp,
+        source_revision: SourceRevision,
+        policy: IdlePolicy,
+    }
+
+    async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
+        let runtime = test_runtime(root);
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let source = SeatId::new();
+        let target = SeatId::new();
+        let source_item = QueueItemId::new();
+        let successor_item = QueueItemId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "wake-idle-fixture".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task,
+                title: "wake idle target".into(),
+                queue_item: source_item,
+                owner: source,
+            })
+            .await
+            .unwrap();
+
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let source_lease = runtime
+            .acquire_owner(
+                source,
+                "wake-idle-source".into(),
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
+            )
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
+                store.handoff(
+                    CommandId::new(),
+                    task,
+                    source_item,
+                    successor_item,
+                    source,
+                    target,
+                    source_lease.fence,
+                )
+            })
+            .await
+            .unwrap();
+        let target_lease = runtime
+            .acquire_owner(
+                target,
+                "wake-idle-target".into(),
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
+            )
+            .await
+            .unwrap();
+        let target_fence = target_lease.fence;
+        runtime
+            .store_call(move |store| {
+                store.close_queue_item(
+                    CommandId::new(),
+                    task,
+                    successor_item,
+                    target,
+                    QueueItemCloseReason::Completed,
+                    target_fence,
+                )
+            })
+            .await
+            .unwrap();
+
+        let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
+        let source_revision = SourceRevision::new(
+            ProjectRelativePath::new("seat.toml").unwrap(),
+            ContentHash::sha256(b"wake idle policy"),
+        );
+        let last_activity = Timestamp::from_utc(now.as_utc() - chrono::Duration::minutes(1));
+        let policy = IdlePolicy {
+            enabled: true,
+            idle_after: chrono::Duration::seconds(10),
+        };
+        WakeIdleFixture {
+            runtime,
+            project,
+            target,
+            fence: target_lease.fence,
+            wake,
+            now,
+            last_activity,
+            source_revision,
+            policy,
+        }
+    }
+
+    #[tokio::test]
+    async fn due_wake_blocks_idle_but_future_backoff_does_not() {
+        let root = tempfile::tempdir().unwrap();
+        let fixture = make_wake_idle_fixture(root.path()).await;
+        assert_eq!(
+            fixture
+                .runtime
+                .reconcile_seat_idle(
+                    CommandId::new(),
+                    fixture.project,
+                    fixture.target,
+                    fixture.fence,
+                    fixture.source_revision.clone(),
+                    fixture.now,
+                    Some(fixture.last_activity),
+                    fixture.policy,
+                    100,
+                )
+                .await
+                .unwrap(),
+            IdleDecision::Awake,
+            "a due wake must block dormancy"
+        );
+
+        let retry_at = match fixture
+            .runtime
+            .defer_wake_failure(
+                CommandId::new(),
+                fixture.wake,
+                WakeFailure::Transient,
+                fixture.now,
+                WakeBackoffPolicy {
+                    base_delay: chrono::Duration::seconds(5),
+                    max_delay: chrono::Duration::seconds(30),
+                    max_attempts: 3,
+                },
+            )
+            .await
+            .unwrap()
+        {
+            WakeRetryDecision::RetryAt(retry_at) => retry_at,
+            WakeRetryDecision::Stop => panic!("first transient failure should be retried"),
+        };
+        assert_eq!(
+            fixture
+                .runtime
+                .pending_wakes_due(fixture.project, fixture.now, 16)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+        assert_eq!(
+            fixture
+                .runtime
+                .reconcile_seat_idle(
+                    CommandId::new(),
+                    fixture.project,
+                    fixture.target,
+                    fixture.fence,
+                    fixture.source_revision,
+                    fixture.now,
+                    Some(fixture.last_activity),
+                    fixture.policy,
+                    100,
+                )
+                .await
+                .unwrap(),
+            IdleDecision::Dormant,
+            "a future-backoff wake must not block dormancy"
+        );
+        assert_eq!(
+            fixture
+                .runtime
+                .pending_wakes_due(fixture.project, retry_at, 16)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[allow(clippy::too_many_arguments)]
