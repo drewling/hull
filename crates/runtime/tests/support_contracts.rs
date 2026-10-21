@@ -60,7 +60,7 @@ fn fake_clock_advances_without_wall_clock_sleep() {
 #[test]
 fn fake_stdio_mcp_server_serves_scripted_json_rpc_lines() {
     let mut server = FakeStdioMcpServer::new([
-        r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2026-07-28"}}"#.to_owned(),
         r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}"#.to_owned(),
     ]);
     let requests = Cursor::new(b"{\"jsonrpc\":\"2.0\",\"id\":1}\n{\"jsonrpc\":\"2.0\",\"id\":2}\n");
@@ -75,7 +75,7 @@ fn fake_stdio_mcp_server_serves_scripted_json_rpc_lines() {
     assert_eq!(
         String::from_utf8(responses).expect("fixture responses are UTF-8"),
         concat!(
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2026-07-28\"}}\n",
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\n"
         )
     );
