@@ -178,12 +178,12 @@ async fn verify_http_contract(
         .unwrap();
     assert_eq!(result.effect_id(), call.effect_id);
     assert_eq!(log_lines(call_log), 1);
+    let auth_entries = fs::read_to_string(auth_log).unwrap();
     assert!(
-        fs::read_to_string(auth_log)
-            .unwrap()
-            .lines()
-            .all(|line| line == "authorized")
+        !auth_entries.trim().is_empty(),
+        "bearer auth must reach the HTTP fixture"
     );
+    assert!(auth_entries.lines().all(|line| line == "authorized"));
 
     fs::write(schema_change, "changed").unwrap();
     let updated = session.discover_tools().await.unwrap();
