@@ -575,12 +575,12 @@ impl Runtime {
             .await
     }
 
-    /// Stops new work and either cancels or drains all active provider streams.
+    /// Stops new work, cancels or drains active generations, and closes Runtime-owned MCP sessions.
     ///
     /// # Errors
     ///
     /// Returns a Store or blocking-worker error if cancellation persistence or active-run
-    /// bookkeeping fails.
+    /// bookkeeping fails, or an MCP shutdown error if a session cannot close.
     pub async fn shutdown(&self, mode: ShutdownMode) -> Result<ShutdownReport, RuntimeError> {
         self.inner.shutting_down.store(true, Ordering::Release);
         let active = self
