@@ -18,13 +18,13 @@ Dates are commit dates. Hosted docs were retrieved 2026-10-21 and may change ind
 
 ## Local source map
 
-jcode checkout: `/Users/light/Documents/GitHub/jcode`, revision `bbdca493d97f6473b71a248764d13bc9c9b803fb`, MIT, inspected 2026-10-21.
+jcode owner-fork baseline: [`9aad73a2ce973c0c9e3be575b6e77cad317b5055`](https://github.com/tayoonabule/jcode/tree/9aad73a2ce973c0c9e3be575b6e77cad317b5055), MIT, inspected 2026-10-21.
 
 - `crates/jcode-memory-types/src/lib.rs`: `TrustLevel` distinguishes explicit statement, observed behavior and agent inference. `MemoryEntry` includes source, timestamps, active/superseded status, reinforcement provenance and confidence. These are useful attribution fields, not evidence that confidence is calibrated or that access count indicates truth.
 - `crates/jcode-base/src/memory_agent.rs`: recall and optional extraction are separated, use bounded channels, and extraction failure does not block recall. Transcript extraction deliberately omits provider reasoning. Preserve that separation, but do not adopt the provider-specific recall coordinator as Hull's user model.
 - `crates/jcode-base/src/memory_prompt.rs` and `memory_rerank.rs` are follow-up seam candidates, not reviewed implementations in this pass. Read and test before choosing any retrieval algorithm.
 
-OpenRig checkout: `/Users/light/Documents/GitHub/openrig`, revision `3ac28646a169e7afe0fc2f92053b352fe7010475` (local-only SHA, not resolved by the GitHub commit endpoint), Apache-2.0. `packages/daemon/src/domain/queue-transition-log.ts` provides the typed actor/time/transition trail that can ground decision episodes. Authoritative behavioral evidence must come from actual user answer/correction events, not from an agent's narrative that the user agreed.
+OpenRig owner-fork baseline, published as `openjig`: [`e69be7b8bd72daefda1cc638d7d0c30fba8b07d3`](https://github.com/tayoonabule/openjig/tree/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3), Apache-2.0. [`packages/daemon/src/domain/queue-transition-log.ts`](https://github.com/tayoonabule/openjig/blob/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3/packages/daemon/src/domain/queue-transition-log.ts) provides the typed actor/time/transition trail that can ground decision episodes. Authoritative behavioral evidence must come from actual user answer/correction events, not from an agent's narrative that the user agreed.
 
 ## Recommended minimal model and learning loop
 
@@ -60,8 +60,8 @@ Together with LangMem's user-editable profile rationale [L1] and Letta's inspect
 
 No personal data was imported, no inference about the actual owner was made, and no prediction benchmark was run. These references establish implementable memory mechanics, not human-equivalent judgment. Slice 03 should provide only general durable IDs/events/storage, not scaffold the user-model subsystem early. Slice 06 must prove the behavioral outcome before slice 07 relies on it for expanded autonomy. All later copied or adapted permissive code needs attribution in `docs/PROVENANCE.md`; no source was copied here.
 
-[O1]: file:///Users/light/Documents/GitHub/openrig/packages/daemon/src/domain/queue-transition-log.ts "OpenRig local fork at recorded SHA; Apache-2.0"
-[J1]: file:///Users/light/Documents/GitHub/jcode/crates/jcode-memory-types/src/lib.rs "jcode local fork at recorded SHA; MIT"
+[O1]: https://github.com/tayoonabule/openjig/blob/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3/packages/daemon/src/domain/queue-transition-log.ts "OpenRig owner fork, pinned remote baseline; Apache-2.0"
+[J1]: https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-memory-types/src/lib.rs "jcode owner fork, pinned remote baseline; MIT"
 [L1]: https://github.com/langchain-ai/langmem/blob/48e3c11f5bb527282c7d5339c6a87a0b35abccfc/docs/docs/concepts/conceptual_guide.md "LangMem concepts, MIT"
 [L2]: https://github.com/langchain-ai/langmem/blob/48e3c11f5bb527282c7d5339c6a87a0b35abccfc/docs/docs/guides/manage_user_profile.md "LangMem structured profile guide"
 [T1]: https://github.com/letta-ai/letta-code/blob/c25f091d0fce1f032e5cdf67ce131d5b474e6576/README.md "Current Letta Code source, Apache-2.0"
