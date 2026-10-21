@@ -5,6 +5,7 @@
 //! until its artifact and transcript reference are committed.
 
 use futures_util::StreamExt;
+pub mod lifecycle;
 mod tools;
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -312,7 +313,7 @@ impl Drop for ActiveRunGuard {
 }
 
 struct RuntimeInner {
-    store: Store,
+    store: Mutex<Option<Store>>,
     artifact_root: PathBuf,
     routes: HashMap<RouteId, Route>,
     providers: HashMap<ProviderId, ProviderRegistration>,
@@ -499,7 +500,7 @@ impl Runtime {
         let (provisional, _) = broadcast::channel(PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
-                store,
+                store: Mutex::new(Some(store)),
                 artifact_root: artifact_root.into(),
                 routes: route_map,
                 providers: provider_map,
@@ -617,8 +618,9 @@ impl Runtime {
     /// Stops new work, cancels or drains active generations, waits for all admitted Store calls
     /// and their blocking workers to finish, then closes Runtime-owned MCP sessions.
     ///
-    /// After this method returns, no Runtime-owned `spawn_blocking` Store worker still holds a
-    /// Store clone. This makes dropping the Runtime and reopening its `SQLite` coordinator safe.
+    /// After success, Runtime has joined every admitted Store worker and released its Store handle.
+    /// The coordinator may be reopened while Runtime clones still exist, provided the caller has
+    /// dropped any separately held Store clone.
     ///
     /// # Errors
     ///
@@ -697,6 +699,13 @@ impl Runtime {
         close_mcp_sessions(&self.inner.mcp_sessions)
             .await
             .map_err(|_| RuntimeError::McpShutdown)?;
+        let store = self
+            .inner
+            .store
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .take();
+        drop(store);
         Ok(ShutdownReport {
             cancelled,
             still_running,
@@ -1888,7 +1897,14 @@ impl Runtime {
             .acquire_owned()
             .await
             .map_err(|_| RuntimeError::ShuttingDown)?;
-        let store = self.inner.store.clone();
+        let store = self
+            .inner
+            .store
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .as_ref()
+            .cloned()
+            .ok_or(RuntimeError::ShuttingDown)?;
         tokio::task::spawn_blocking(move || {
             let _store_call_guard = store_call_guard;
             let _permit = permit;
@@ -3390,7 +3406,15 @@ mod tests {
         assert!(effect_intent < effect_settled);
         assert!(effect_settled < result_commit);
 
-        let records = runtime.inner.store.transcripts_for_run(run).unwrap();
+        let records = runtime
+            .inner
+            .store
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .transcripts_for_run(run)
+            .unwrap();
         assert_eq!(records.len(), 3);
         let proposal: Message = serde_json::from_slice(
             &fs::read(
@@ -4872,8 +4896,9 @@ mod tests {
             Err(RuntimeError::ShuttingDown)
         ));
 
+        let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
         drop(runtime);
-        Store::open(root.path().join("store.sqlite")).unwrap();
+        drop(reopened);
     }
 
     #[tokio::test]
