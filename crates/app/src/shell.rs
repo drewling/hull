@@ -63,14 +63,15 @@ enum PaletteFocusTarget {
     SidebarOverlay,
 }
 
-fn toggled_sidebar_focus_target(is_open: bool) -> (bool, PaletteFocusTarget) {
-    let is_open = !is_open;
-    let focus_target = if is_open {
+fn toggle_sidebar_state(roster: &mut RosterUiState) -> PaletteFocusTarget {
+    roster.sidebar_overlay = !roster.sidebar_overlay;
+    roster.keyboard_navigation_active = true;
+    roster.wide_focus_target = Some(WideFocusTarget::Roster);
+    if roster.sidebar_overlay {
         PaletteFocusTarget::SidebarOverlay
     } else {
         PaletteFocusTarget::Shell
-    };
-    (is_open, focus_target)
+    }
 }
 
 fn step_wide_focus_target(
@@ -186,8 +187,7 @@ impl AppShell {
     }
 
     fn toggle_sidebar_overlay(&mut self, window: &mut Window) {
-        let (is_open, focus_target) = toggled_sidebar_focus_target(self.ui.roster.sidebar_overlay);
-        self.ui.roster.sidebar_overlay = is_open;
+        let focus_target = toggle_sidebar_state(&mut self.ui.roster);
         self.palette.close();
         self.palette_return_focus = None;
         match focus_target {
@@ -1845,11 +1845,11 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        PaletteFocusTarget, SidebarEntry, WideFocusTarget, appearance_override,
+        PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget, appearance_override,
         keyboard_row_is_focused, palette_row_child_index, seat_accessibility_label,
         seat_name_has_id_suffix, selected_seat_unavailability, sidebar_entries,
         status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
-        toggled_sidebar_focus_target, truncate_palette_query, truncate_seat_name,
+        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
@@ -2072,14 +2072,19 @@ mod tests {
 
     #[test]
     fn toggling_sidebar_from_palette_targets_the_new_visible_surface() {
+        let mut roster = RosterUiState::default();
         assert_eq!(
-            toggled_sidebar_focus_target(true),
-            (false, PaletteFocusTarget::Shell)
+            toggle_sidebar_state(&mut roster),
+            PaletteFocusTarget::SidebarOverlay
         );
-        assert_eq!(
-            toggled_sidebar_focus_target(false),
-            (true, PaletteFocusTarget::SidebarOverlay)
-        );
+        assert!(roster.sidebar_overlay);
+        assert!(roster.keyboard_navigation_active);
+        assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
+
+        assert_eq!(toggle_sidebar_state(&mut roster), PaletteFocusTarget::Shell);
+        assert!(!roster.sidebar_overlay);
+        assert!(roster.keyboard_navigation_active);
+        assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
     }
 
     #[test]
