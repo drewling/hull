@@ -4631,8 +4631,9 @@ fn has_lifecycle_blockers(
     )?;
     let pending_wake: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM wake_intents
-         WHERE project_id=?1 AND target_seat=?2 AND state='pending' AND stop_reason IS NULL)",
-        params![project_text, seat_text],
+         WHERE project_id=?1 AND target_seat=?2 AND state='pending' AND stop_reason IS NULL
+           AND (next_attempt_at IS NULL OR next_attempt_at<=?3))",
+        params![project_text, seat_text, now_text],
         |row| row.get(0),
     )?;
     let active_wake_claim: bool = transaction.query_row(
