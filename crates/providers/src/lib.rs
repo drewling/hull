@@ -448,6 +448,49 @@ mod tests {
     }
 
     #[test]
+    fn extreme_retry_after_is_bounded_by_policy_and_never_shortened() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let routes = [
+            route("primary", "alpha", Some("credential-a")),
+            route("fallback", "beta", Some("credential-b")),
+        ];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::RateLimited,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(3, now + Duration::from_secs(30), Duration::from_secs(10));
+
+        assert_eq!(
+            FallbackPolicy::decide(
+                &routes,
+                &attempts,
+                &budget,
+                now,
+                Some(Duration::MAX),
+                Duration::ZERO,
+            ),
+            RetryDecision::NextRoute(RouteId::from("fallback"))
+        );
+
+        let no_fallback = [routes[0].clone()];
+        assert_eq!(
+            FallbackPolicy::decide(
+                &no_fallback,
+                &attempts,
+                &budget,
+                now,
+                Some(Duration::MAX),
+                Duration::ZERO,
+            ),
+            RetryDecision::Stop
+        );
+    }
+
+    #[test]
     fn retry_budget_also_bounds_route_fallback_attempts() {
         use super::{RetryBudget, RetryDecision};
         use std::time::{Duration, UNIX_EPOCH};

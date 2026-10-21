@@ -4,7 +4,8 @@ use hull_core::{
     ContentHash, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
     FileWriteConflictReason, FileWriteStatus, Generation, OwnerFence, ProjectId,
     ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
-    SeatId, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
+    SeatId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
+    WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -109,6 +110,22 @@ pub struct CommitReceipt {
 pub struct OwnerLease {
     pub fence: OwnerFence,
     pub expires_at: Timestamp,
+}
+
+/// SHA-256 digest of the canonical version 1 Generate payload.
+///
+/// The Runtime computes the digest over the complete external payload. Store adds the operation
+/// domain separator when persisting the command receipt.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct GeneratePayloadHashV1(pub ContentHash);
+
+/// Durable result of a Generate admission. Exact command replays return the original run context
+/// and receipt with `newly_admitted` false, without changing owner generation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GenerateAdmission {
+    pub receipt: CommitReceipt,
+    pub context: RunContext,
+    pub newly_admitted: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -743,6 +760,207 @@ impl Store {
             )
             .map_err(|_| StoreError::MalformedRecord)?;
             Ok(OwnerLease { fence: OwnerFence::new(seat, generation), expires_at })
+        })
+    }
+
+    /// Atomically admits a provider Generate command, pinning its source and acquiring owner
+    /// generation only for the first matching command ID and versioned payload hash.
+    ///
+    /// `payload_hash` must be the SHA-256 digest of the canonical full external Generate payload
+    /// (run, attempt, task, scope, owner, route, route source, messages, and output limit). Exact
+    /// retries return the original receipt and persisted context without acquiring a lease.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CommandPayloadConflict`] when the command ID is reused with different
+    /// payload data, [`StoreError::StaleFence`] when the seat has a live lease, or a typed
+    /// validation/database error when the run cannot be admitted.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_generate(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+    ) -> Result<GenerateAdmission, StoreError> {
+        let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt::<CommitReceipt>(
+                &transaction,
+                command_id,
+                &receipt_hash,
+            )? {
+                let (stored_run, stored_attempt): (String, String) = transaction.query_row(
+                    "SELECT run_id,attempt_id FROM generate_admissions WHERE command_id=?1",
+                    [command_id.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                if parse_id::<RunId>(&stored_run)? != run
+                    || parse_id::<AttemptId>(&stored_attempt)? != attempt
+                {
+                    return Err(StoreError::CommandPayloadConflict);
+                }
+                let context = load_run_context(&transaction, run)?;
+                transaction.commit()?;
+                return Ok(GenerateAdmission {
+                    receipt,
+                    context,
+                    newly_admitted: false,
+                });
+            }
+
+            if expires_at.as_utc() <= chrono::Utc::now() {
+                return Err(StoreError::StaleFence);
+            }
+
+            let project_text: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(project_text) = project_text else {
+                return Err(StoreError::TaskNotFound);
+            };
+            if parse_id::<ProjectId>(&project_text)? != scope.project() {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let owns_pending_task: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND owner=?2 AND state='pending')",
+                params![task.to_string(), owner.to_string()],
+                |row| row.get(0),
+            )?;
+            if !owns_pending_task {
+                return Err(StoreError::WrongOwner);
+            }
+            let run_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            if run_exists {
+                return Err(StoreError::InvalidTransition);
+            }
+
+            let existing_lease: Option<(i64, String)> = transaction
+                .query_row(
+                    "SELECT generation, expires_at FROM owner_leases WHERE seat_id=?1",
+                    [owner.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let generation = match existing_lease {
+                Some((_generation, expiry)) if is_unexpired(&expiry, chrono::Utc::now()) => {
+                    return Err(StoreError::StaleFence);
+                }
+                Some((generation, _)) => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
+                None => 1,
+            };
+            let generation_value = u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?;
+            let fence = OwnerFence::new(
+                owner,
+                Generation::new(generation_value).map_err(|_| StoreError::MalformedRecord)?,
+            );
+            transaction.execute(
+                "INSERT INTO owner_leases(seat_id,generation,holder,expires_at) VALUES(?1,?2,?3,?4) ON CONFLICT(seat_id) DO UPDATE SET generation=excluded.generation, holder=excluded.holder, expires_at=excluded.expires_at",
+                params![
+                    owner.to_string(),
+                    generation,
+                    holder,
+                    expires_at.as_utc().to_rfc3339(),
+                ],
+            )?;
+
+            let context = RunContext::new(run, task, scope.clone(), fence, sources);
+            transaction.execute(
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation) VALUES(?1,?2,?3,?4,'running',?5,?6)",
+                params![
+                    run.to_string(),
+                    scope.project().to_string(),
+                    task.to_string(),
+                    serde_json::to_string(&context)?,
+                    owner.to_string(),
+                    generation,
+                ],
+            )?;
+            let cursor = append_event(
+                &transaction,
+                scope,
+                AggregateId::Run(run),
+                1,
+                command_id,
+                Actor::Seat(owner),
+                DomainEvent::RunTransitioned {
+                    run,
+                    state: RunState::Running,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: Some(task),
+                queue_item: None,
+            };
+            save_receipt(&transaction, &receipt_hash, &receipt)?;
+            transaction.execute(
+                "INSERT INTO generate_admissions(command_id,run_id,attempt_id) VALUES(?1,?2,?3)",
+                params![command_id.to_string(), run.to_string(), attempt.to_string()],
+            )?;
+            transaction.commit()?;
+            Ok(GenerateAdmission {
+                receipt,
+                context,
+                newly_admitted: true,
+            })
+        })
+    }
+
+    /// Looks up an already admitted Generate command without changing durable state.
+    ///
+    /// This read-only fast path lets Runtime return an exact persisted replay before consulting
+    /// current provider configuration. A first admission still must use [`Self::admit_generate`],
+    /// which repeats the receipt check inside its immediate write transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CommandPayloadConflict`] if `command_id` is already bound to a
+    /// different operation or payload, or a typed database/record error if the receipt is corrupt.
+    pub fn replay_generate(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+    ) -> Result<Option<GenerateAdmission>, StoreError> {
+        let receipt_hash = payload_hash("runtime.generate.v1", external_payload_hash)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let Some(receipt) =
+                replay_receipt::<CommitReceipt>(&transaction, command_id, &receipt_hash)?
+            else {
+                transaction.commit()?;
+                return Ok(None);
+            };
+            let run: String = transaction.query_row(
+                "SELECT run_id FROM generate_admissions WHERE command_id=?1",
+                [command_id.to_string()],
+                |row| row.get(0),
+            )?;
+            let context = load_run_context(&transaction, parse_id::<RunId>(&run)?)?;
+            transaction.commit()?;
+            Ok(Some(GenerateAdmission {
+                receipt,
+                context,
+                newly_admitted: false,
+            }))
         })
     }
 
@@ -2437,7 +2655,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 4 {
+    if version > 5 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -2550,6 +2768,19 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  PRIMARY KEY(run_id,sequence)
              );
              PRAGMA user_version=4;",
+        )?;
+        transaction.commit()?;
+        version = 4;
+    }
+    if version == 4 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE generate_admissions(
+                 command_id TEXT PRIMARY KEY REFERENCES receipts(command_id),
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 attempt_id TEXT NOT NULL
+             );
+             PRAGMA user_version=5;",
         )?;
         transaction.commit()?;
     }
