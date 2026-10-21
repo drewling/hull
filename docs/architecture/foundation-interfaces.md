@@ -163,6 +163,8 @@ begin_run(CommandId, RunContext)
 start_attempt(CommandId, RunId, AttemptId, AttemptRouteSnapshot, OwnerFence)
 transition_attempt(CommandId, RunId, AttemptId, AttemptState, OwnerFence)
 transition_run(CommandId, RunId, RunState, OwnerFence)
+record_usage(CommandId, UsageRecord)
+commit_transcript(CommandId, RunId, ArtifactRef, sequence: u64, OwnerFence)
 recovery_snapshot(ProjectId) -> RecoverySnapshot
 record_effect_intent(CommandId, RunId, AttemptId, EffectId, ToolCallId,
                      tool_name, args_hash, OwnerFence)
@@ -177,6 +179,10 @@ claim_wake(CommandId, ProjectId, WakeId, holder, expires_at) -> WakeClaim
 ```
 
 `renew_owner`/`release_owner` require the exact current OwnerFence. Final borrowed/string/time types and renewal return shapes remain coordinated by Store and Runtime before dependent compilation. `WakeClaim` contains an OwnerLease and `newly_claimed`. `AttemptRouteSnapshot` is an additive core value agreed with core.impl: `{ provider: String, route: String, model: String, source_revision: SourceRevision, credential_ref: Option<String> }`. No endpoint or credential material is stored in this value. Store requires the selected configuration `source_revision` to appear in the immutable `RunContext.sources` pinned by `begin_run`; Runtime derives the approved route snapshot from that revision, not a mutable route-name lookup. The credential reference is opaque and must not contain credential values. Recovery returns all attempt records/states within one cursor transaction, not only a latest-attempt summary.
+
+`record_usage(CommandId, UsageRecord) -> Result<CommitReceipt, StoreError>` was additionally frozen by the Store owner on 2026-10-21. It remains proposed until its implementation merges. Persist by `(run, attempt, report_key)`, validating scope and route/provider/model against the persisted attempt. Preserve the pinned price-catalog revision, exact integer micros/currency, token counts, usage status and terminal reason. Exact duplicate reports are idempotent. A new command may replace Estimated with ProviderReported under that same report key, emitting one new UsageRecorded revision rather than another additive charge. Other conflicting revisions reject. Replaying the original CommandId returns its original receipt after an upgrade and cannot downgrade the record. Late usage remains admissible after run termination. This is accounting evidence, not new run/effect dispatch authority. Core/store/runtime owners must acknowledge exact UsageRecord fields before dependent compilation.
+
+`commit_transcript(command_id: CommandId, run: RunId, artifact: ArtifactRef, sequence: u64, fence: OwnerFence) -> Result<CommitReceipt, StoreError>` was frozen by the Store owner on 2026-10-21, also pending implementation. Runtime writes and synchronizes artifact bytes and verifies their hash before metadata admission. Store atomically validates the active run/current fence, persists immutable metadata keyed by `(run, sequence)`, appends TranscriptCommitted and commits the command receipt. Same-command/same-payload replay returns the prior receipt; changed payload conflicts. A distinct command with the same run/sequence and identical artifact is idempotent without another TranscriptCommitted event; a different artifact conflicts. This metadata commit does not make unfinished provider fragments a successful generation or accept a task.
 
 Staged writes retain the proposed prepare/install/reconcile split, with the following required constraints:
 
