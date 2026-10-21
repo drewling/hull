@@ -97,3 +97,21 @@ pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
+
+#[cfg(test)]
+mod tests {
+    use super::Theme;
+    use gpui::WindowAppearance;
+
+    #[test]
+    fn increase_contrast_uses_stronger_borders_and_muted_faint_text() {
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let standard = Theme::for_appearance(appearance, false);
+            let increased = Theme::for_appearance(appearance, true);
+            assert_eq!(increased.border, increased.border_strong);
+            assert_eq!(increased.text_faint, increased.text_muted);
+            assert_ne!(standard.border, increased.border);
+            assert_ne!(standard.text_faint, increased.text_faint);
+        }
+    }
+}

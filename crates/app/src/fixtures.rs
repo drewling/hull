@@ -145,10 +145,9 @@ fn fixture_seats() -> Vec<SeatFixture> {
                 pod,
                 status,
                 age: match index % 4 {
-                    0 => "12s",
                     1 => "2m",
                     2 => "1h",
-                    _ => "idle",
+                    _ => "12s",
                 },
                 held: if index % 13 == 0 { 2 } else { 0 },
             }
