@@ -126,3 +126,10 @@ At 12:24Z GitHub-hosted Actions stopped starting jobs on this private repo ("rec
 ## 2026-10-21 Slice 04 U3: command palette brief (design.designer)
 
 The U3 palette spec is `docs/design/slice-04-palette.md`, checklist rows C15 to C30. Choices that change or add to workbench section 7: the selected row carries a 2 px `accent` bar, because the `selected` fill alone is 1.19:1 (dark) and 1.29:1 (light) against `raised`, below the 3:1 non-text rule. The open field shows an `esc` keycap instead of `⌘K`. Unavailable actions are listed only when a query is typed, stay selectable, and show their reason. Ranking is plain word tiers with recent use as a tie-break only, and no subsequence fuzzy match. Seat results are capped at 50 with a "more seats" line, so no virtualization is needed. No scrim. C24 and the terminal-focused half of C23 are deferred to U6a, because `main` has no terminal before it (reviewer P2 on PR #91). REVISIT: fuzzy matching once real usage shows misses, and the ⌘⇧T, ⌘O and ⌘\ bindings once Runtime actions arrive.
+
+## 2026-10-21 Slice 03 scope: live-provider proof and F3b (main.lead, advisor decision)
+
+- **Live provider proof is in the gate.** One short tool-call run each against Anthropic and OpenAI, using the existing local auth. Record the cost. No new keys, and nothing printed or committed.
+- **F3b broader provider matrix is deferred out of slice 03.** The foundation gate is Anthropic and OpenAI plus fallback. The remaining jcode baseline providers are picked up by a later slice that needs them. REVISIT then.
+- **Build load cap.** See docs/qa/test-plan.md, "Build load rules for seats".
+- **Slice work is tracked as tagged qitems** (`--mission hull-v1 --slice <id>`) in progress with the owning seat, and `slice.yaml` carries planned owners under `sdlc.components`.
