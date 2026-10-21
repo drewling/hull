@@ -45,15 +45,93 @@ impl fmt::Debug for CredentialRef {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[non_exhaustive]
+pub enum Capability {
+    Streaming,
+    ToolCalls,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CapabilityRequirements(BTreeSet<Capability>);
+
+impl From<BTreeSet<Capability>> for CapabilityRequirements {
+    fn from(capabilities: BTreeSet<Capability>) -> Self {
+        Self(capabilities)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CapabilityAvailability(BTreeSet<Capability>);
+
+impl From<BTreeSet<Capability>> for CapabilityAvailability {
+    fn from(capabilities: BTreeSet<Capability>) -> Self {
+        Self(capabilities)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RouteCapabilities {
+    pub required: CapabilityRequirements,
+    pub available: CapabilityAvailability,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DisclosureApprovals(BTreeSet<String>);
+
+impl From<BTreeSet<String>> for DisclosureApprovals {
+    fn from(disclosures: BTreeSet<String>) -> Self {
+        Self(disclosures)
+    }
+}
+
+impl FromIterator<Capability> for CapabilityRequirements {
+    fn from_iter<T: IntoIterator<Item = Capability>>(capabilities: T) -> Self {
+        Self(capabilities.into_iter().collect())
+    }
+}
+
+impl FromIterator<Capability> for CapabilityAvailability {
+    fn from_iter<T: IntoIterator<Item = Capability>>(capabilities: T) -> Self {
+        Self(capabilities.into_iter().collect())
+    }
+}
+
+impl FromIterator<String> for DisclosureApprovals {
+    fn from_iter<T: IntoIterator<Item = String>>(disclosures: T) -> Self {
+        Self(disclosures.into_iter().collect())
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
 pub struct Route {
     pub id: RouteId,
     pub provider: ProviderId,
     pub endpoint: String,
     pub model: String,
     pub credential: Option<CredentialRef>,
-    pub required_capabilities: BTreeSet<String>,
-    pub allowed_disclosures: BTreeSet<String>,
+    /// Capabilities required by the generation request.
+    pub required_capabilities: CapabilityRequirements,
+    /// Capabilities validated as available for this provider/model route.
+    pub available_capabilities: CapabilityAvailability,
+    /// Data categories approved for disclosure to this route.
+    pub allowed_disclosures: DisclosureApprovals,
+}
+
+impl fmt::Debug for Route {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Route")
+            .field("id", &self.id)
+            .field("provider", &self.provider)
+            .field("endpoint", &"[REDACTED]")
+            .field("model", &self.model)
+            .field("credential", &self.credential)
+            .field("required_capabilities", &self.required_capabilities)
+            .field("available_capabilities", &self.available_capabilities)
+            .field("allowed_disclosures", &self.allowed_disclosures)
+            .finish()
+    }
 }
 
 impl Route {
@@ -64,8 +142,8 @@ impl Route {
         endpoint: impl Into<String>,
         model: impl Into<String>,
         credential: Option<CredentialRef>,
-        required_capabilities: BTreeSet<String>,
-        allowed_disclosures: BTreeSet<String>,
+        capabilities: RouteCapabilities,
+        allowed_disclosures: DisclosureApprovals,
     ) -> Self {
         Self {
             id,
@@ -73,7 +151,8 @@ impl Route {
             endpoint: endpoint.into(),
             model: model.into(),
             credential,
-            required_capabilities,
+            required_capabilities: capabilities.required,
+            available_capabilities: capabilities.available,
             allowed_disclosures,
         }
     }
@@ -152,11 +231,13 @@ impl FallbackPolicy {
             }
 
             if !candidate
-                .required_capabilities
-                .is_superset(&primary.required_capabilities)
+                .available_capabilities
+                .0
+                .is_superset(&primary.required_capabilities.0)
                 || !candidate
                     .allowed_disclosures
-                    .is_subset(&primary.allowed_disclosures)
+                    .0
+                    .is_subset(&primary.allowed_disclosures.0)
             {
                 return false;
             }
@@ -208,7 +289,12 @@ impl FallbackPolicy {
                     RetryDecision::NextRoute(route.id.clone())
                 });
             }
-            let delay = retry_after.unwrap_or_default().max(jitter);
+            let delay = retry_after.unwrap_or_default().saturating_add(jitter);
+            if delay > budget.max_retry_after {
+                return Self::next_route(routes, attempts).map_or(RetryDecision::Stop, |route| {
+                    RetryDecision::NextRoute(route.id.clone())
+                });
+            }
             if let Some(at) = now.checked_add(delay).filter(|at| *at <= budget.deadline) {
                 return RetryDecision::RetryAt(at);
             }
