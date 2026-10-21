@@ -36,3 +36,6 @@ Branch protection returns 403 on this private plan, so green CI and reviewer ver
 
 ## 2026-10-21 Start core/store before PLAN.md
 Advisor directive: no idle seats. core.impl starts hull-core and hull-store from the merged architecture docs while the architect finishes foundation-interfaces.md. Interface drift is reconciled early, not after. REVISIT: none.
+
+## 2026-10-21 Merge rule (advisor, owner not paying for protection)
+Branch protection is unavailable on a private free-plan repo. Rule: merge only when `gh pr checks` is green AND the reviewer's written verdict says Merge OK. Never merge on red or missing CI. Docs-only PRs before CI existed were merged on reviewer verdict alone. Proof evidence stays in slice PROGRESS and docs/reports until the rig proof workspace bug is fixed, then it is judged with rig proof.
