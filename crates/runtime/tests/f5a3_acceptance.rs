@@ -74,7 +74,7 @@ impl Provider for McpProvider {
         let text = self.call_text.clone();
         let propose_call = self.propose_call;
         Box::pin(async move {
-            if index % 2 == 0 {
+            if index & 1 == 0 {
                 if !propose_call {
                     return Ok(Box::pin(stream::iter(vec![
                         Ok(ProviderEvent::TextDelta(
@@ -546,6 +546,10 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One public disconnect/reopen acceptance journey keeps dispatch, durable Unknown, and no-replay assertions together."
+)]
 async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_after_reopen() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -671,6 +675,10 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One public cancellation/reopen acceptance journey keeps server receipt, cancellation, durable Unknown, and no-replay assertions together."
+)]
 async fn runtime_cancel_after_mcp_receipt_persists_unknown_and_prevents_replay() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
