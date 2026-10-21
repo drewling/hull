@@ -1,0 +1,164 @@
+# Foundation interfaces
+
+Status: slice 03 implementation contract proposal, 2026-10-21. Read with [domain](domain.md), [durability](durability-and-events.md), [ADRs](../adr/) and [implementation plan](../../missions/hull-v1/slices/03-foundation/PLAN.md). Rust signatures describe ownership and ordering, not an already implemented SDK or new dependency requirements. Implementers may simplify names together before their first dependent PR. No product UI, scheduler, user model, away policy or voice implementation belongs here.
+
+## Ownership and dependency direction
+
+Preserve the approved boundaries: core has plain types, store owns durable operations, providers owns wire adapters, MCP owns protocol clients, runtime owns orchestration and authorization, app owns native presentation. Store/providers/MCP depend on core, runtime depends on those four, app depends on runtime/core. Never introduce a cycle to share callbacks. Callbacks use core requests and a caller-supplied response channel/future, not a runtime dependency. Use the scaffold's actual directory names if they differ from `crates/{core,store,providers,mcp,runtime,app}`. Six crates are a ceiling, not permission to introduce more.
+
+Core/store owner: core.impl. Providers/runtime owner: core.impl-2. MCP owner: ui.impl. Public integration tests: core.qa. No generic plugin registry, daemon, RPC server or second authority.
+
+## 1. hull-core: stable values
+
+```rust
+pub struct Scope {
+    pub project: ProjectId,
+    pub mission: Option<MissionId>,
+    pub slice: Option<SliceId>,
+}
+pub struct OwnerFence { pub seat: SeatId, pub generation: Generation }
+pub struct SourceRevision { pub path: ProjectRelativePath, pub content_hash: ContentHash }
+pub struct RunContext {
+    pub run: RunId,
+    pub task: TaskId,
+    pub scope: Scope,
+    pub owner: OwnerFence,
+    pub sources: Vec<SourceRevision>,
+}
+pub struct EventEnvelope {
+    pub cursor: EventCursor,
+    pub schema_version: u32,
+    pub scope: Scope,
+    pub aggregate: AggregateId,
+    pub aggregate_version: u64,
+    pub correlation: CommandId,
+    pub actor: Actor,
+    pub occurred_at: Timestamp,
+    pub event: DomainEvent,
+}
+```
+
+Typed opaque IDs are distinct serializable newtypes, never display names. Generation and cursor are ordered integers with checked advancement, timestamps are UTC values, durations have explicit units. Constructors reject slice without mission, foreign project/mission references and invalid source paths. Database validation repeats cross-record checks. Project remains mandatory for ad-hoc work. A rig is a project-scoped team with durable seat/pod membership, not a second process authority.
+
+`Message { id, role, content: Vec<ContentBlock> }` uses `System/User/Assistant/Tool` roles. Content blocks cover text, image references and typed tool-call/result blocks. A `ToolCall { id: ToolCallId, name, arguments: JsonValue }` is a model proposal, not permission to execute. A `ToolResult { call, effect, outcome }` preserves correlation even for denial/error. Tool schemas are provider-neutral JSON Schema plus version/hash. No adapter-owned wire structs or secrets enter core. A tool-call ID is not globally unique: runtime maps `(attempt_id, tool_call_id)` to its durable EffectId.
+
+`DomainEvent` initially covers project/seat/task creation, ownership generation, run/attempt transitions, effect intent/outcome, committed transcript references, usage, dormancy and wake. Only implement events required by foundation behavior. Do not scaffold future inbox or routine variants. `ProviderDelta` text/tool fragments are provisional and separate from committed `DomainEvent`. Never persist hidden reasoning just because a provider emits it.
+
+## 2. hull-store: durable commands, fencing and replay
+
+Concrete store methods, not an arbitrary public SQL transaction closure:
+
+```rust
+impl Store {
+    pub async fn apply(&self, command: DurableCommand) -> Result<CommitReceipt, StoreError>;
+    pub async fn acquire_owner(&self, request: AcquireOwner) -> Result<OwnerLease, StoreError>;
+    pub async fn renew_owner(&self, lease: OwnerLease) -> Result<OwnerLease, StoreError>;
+    pub async fn snapshot(&self, scope: ProjectId) -> Result<SnapshotWithCursor, StoreError>;
+    pub async fn events_after(&self, scope: ProjectId, cursor: EventCursor,
+                              limit: usize) -> Result<EventPage, StoreError>;
+    pub async fn pending_wakes(&self, scope: ProjectId) -> Result<Vec<WakeIntent>, StoreError>;
+}
+```
+
+`DurableCommand` carries CommandId, a canonical payload hash, expected aggregate version and OwnerFence where ownership is required. Foundation operations include create project/rig/seat/task, create run pinned to source revisions, begin attempt, record attempt completion/usage, prepare effect, settle effect, mark uncertain, hand off task, request/consume wake, enter dormant and cancel run. A commit returns original command receipt plus committed cursor range. A repeated CommandId with the same payload returns that receipt, with no second mutation. A different payload for the same ID fails. Validation failure leaves no partial state.
+
+One local SQLite authority uses WAL, foreign keys and FULL synchronous durability. Verify the linked SQLite version against the fixed floor in ADR 0002, not merely the Rust dependency version. A bounded writer owns connection transactions, readers get coherent snapshots. SQL transactions never span provider/network/filesystem work. Commit mutation + typed event + dedup receipt + wake intent together, then acknowledge. Closing a handoff and creating its successor plus transition/wake is one transaction. Only one active ownership leaf per task.
+
+`OwnerLease` contains a fenced generation, holder identity and expiry. All run/effect writes compare the current fence inside their transaction. Acquisition increments generation atomically only when eligible. An expiry alone never allows an old holder to continue writing. For the initial single-process database, hold an OS-exclusive coordinator lock for the database lifetime and reject a second coordinator. After a process dies, the new lock holder can reconcile stale persisted ownership, then issue a new generation before dispatch. Lease timeouts are liveness hints, not evidence an external operation stopped. Sleep or a long pause requires fence revalidation before any next dispatch.
+
+`SnapshotWithCursor` is a coherent projection and its committed cursor. Replay requests are ordered by cursor, not time. `EventPage` distinguishes empty from `CursorExpired { earliest_available }`; consumers resnapshot on a gap. Foundation may retain all events. Publication notifications are hints: reconnect reads committed events. Bound provisional streaming buffers and coalesce text; never drop terminal state, effect outcomes or usage to keep a viewer responsive.
+
+### Files are intent, SQLite is operational truth
+
+Pin project/spec/checkpoint source hashes before run start. A compact checkpoint contains authored goal/context, source revisions and RunId/TaskId pointers, not an authoritative duplicate task/effect ledger. Restart reads both projections and rebuilds context without requiring full chat history. Editable prose cannot manufacture acceptance or revert a later SQL transition.
+
+File updates use staged content plus a persisted write intent with expected old hash, target path and new hash. Install only if the old revision still matches, sync file/parent as appropriate, then settle the write intent. Restart compares actual hashes, recognizing an already installed write or surfacing a conflict without overwriting a human edit. SQL and filesystem rename are not one transaction. Missing/corrupt files and a truncated stage file produce explicit recovery diagnostics, not invented context.
+
+## 3. hull-providers: immutable requests and separate fallback policy
+
+```rust
+pub type ProviderStream = Pin<Box<dyn Stream<Item = Result<ProviderDelta, ProviderError>> + Send>>;
+pub type CallFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub trait Provider: Send + Sync {
+    fn capabilities(&self, route: &Route) -> Capabilities;
+    fn stream<'a>(&'a self, request: ProviderRequest,
+                  cancel: Cancellation) -> CallFuture<'a, Result<ProviderStream, ProviderError>>;
+}
+```
+
+These are object-safe shape proposals. `Cancellation` in these adapter signatures is a local alias for the same `tokio_util::sync::CancellationToken` imported by providers, MCP and runtime, not a core/domain type. core.impl serializes the workspace dependency pin after consumers check the selected version/features/MSRV. Runtime owns a fresh run token and derives child tokens for provider attempts and tool effects. Cancelling an attempt cannot cancel its parent run, while run cancellation reaches all children. Tokens are never reset or reused across runs. The [official CancellationToken docs](https://docs.rs/tokio-util/latest/tokio_util/sync/struct.CancellationToken.html), checked 2026-10-21, describe child propagation and explicitly warn cancellation is not atomic across children. Therefore the committed run-cancel flag and fence are checked in the dispatch transaction, not inferred from a token read. Provider request owns immutable route/model, normalized messages/tools, generation limits, RunId and AttemptId. Shared adapters never race on `set_model` or mutable current-session state. CredentialRef resolution stays inside adapter/auth services and redacts diagnostics.
+
+`Route` pins provider kind, endpoint, model, credential reference/revision, capability requirements and allowed disclosure scope. Seat default and optional task-type route override produce an approved ordered route list. Fallback cannot silently send context to a destination outside that list. `FallbackPolicy::decide(error, attempt_history, budget, now)` is a pure decision returning retry-at, next-approved-route or stop. Runtime persists the decision and next AttemptId before dispatch.
+
+Classify rate limit with Retry-After, transient transport/5xx, authentication, invalid request, unsupported capability and cancellation separately. Use bounded attempt/deadline budgets and jitter for transient retry. Auth failure quarantines the credential across sibling models; bad input is not an endless fallback loop. Failed/partial generations are separate attempts. Uncommitted partial text may be discarded or visibly marked interrupted, never merged into a fabricated completion.
+
+Fallback retries generation only. Completed tools feed their existing results into the next generation. Pending/unknown effects must reconcile before a continuation can decide to issue them again. Provider timeout never implies an external tool did not run.
+
+`UsageRecord` is keyed by AttemptId plus a stable report key for deduplication. Preserve scope/seat/run, selected route, input/output/cache-read/cache-write tokens, provider-reported versus estimated versus unknown status, and terminal reason. Price calculation pins catalog revision, model/units, currency and integer minor/micro units or exact decimal, never binary floating point. Missing usage/price is unknown, not zero. Actual replaces an estimate by keyed revision, not by adding another charge. Totals group by seat/project and optional mission without requiring a mission and without rewriting historical price records. A cancelled or failed attempt can still have billable usage.
+
+## 4. hull-mcp: protocol boundary, not tool authority
+
+```rust
+pub trait McpClient: Send + Sync {
+    fn tools<'a>(&'a self, key: SessionKey)
+        -> CallFuture<'a, Result<ToolCatalog, McpError>>;
+    fn invoke<'a>(&'a self, call: McpCall, cancel: Cancellation)
+        -> CallFuture<'a, Result<McpToolOutcome, McpError>>;
+    fn close<'a>(&'a self, key: SessionKey) -> CallFuture<'a, Result<(), McpError>>;
+}
+```
+
+Use official RMCP candidate 3.6.0 per [MCP research](../research/mcp.md); verify actual features/MSRV in its implementation PR. These signatures wrap RMCP instead of promising exact upstream types. Stdio and Streamable HTTP are required. Old two-endpoint HTTP+SSE is not included. Protocol version negotiation is distinct from transport support.
+
+SessionKey includes project/root, endpoint/transport, credential reference/revision and authorization context. Different projects or roots do not share an accidentally privileged session. `McpCall` is ordinary untrusted request data containing RunContext, EffectId, tool schema/catalog revision, arguments and deadline, not an authorization capability. The production MCP constructor requires the runtime authorization-broker callback. Before every actual invocation the adapter calls that broker, which verifies current policy, persisted intent, scope, fence and committed cancellation state and records the dispatch transition. Only then does the private transport implementation send the request. There is no public grant constructor or `invoke_unchecked` path, and runtime never exposes its configured client/session handle through its app facade. The callback returns approval for that one EffectId, not a transferable/deserializable grant. Tests must attempt an unauthorized call through the public facade and show zero server invocations. MCP never treats server annotations as trusted permission.
+
+List all pages, preserve schema versions, and invalidate catalog on change notifications. Sampling/elicitation/roots callbacks return scoped requests to the invoking runtime policy broker with a timeout/cancellation response. Unsolicited or uncorrelated callbacks are rejected, never assigned to the last selected seat. No auth/login loop on background failure. Reconnect may refresh discovery but never reissue an ambiguous tool call. A tool error result is distinct from a transport failure that leaves the effect outcome unknown. Close/drop must reap owned stdio children without killing unrelated processes.
+
+## 5. hull-runtime: one owner of the run loop
+
+```rust
+impl Runtime {
+    pub async fn submit(&self, command: RuntimeCommand) -> Result<CommandReceipt, RuntimeError>;
+    pub async fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, RuntimeError>;
+    pub async fn events_after(&self, project: ProjectId, cursor: EventCursor)
+        -> Result<EventPage, RuntimeError>;
+    pub async fn shutdown(&self, mode: ShutdownMode) -> Result<ShutdownReport, RuntimeError>;
+}
+```
+
+Commands include create project/seat/task, start/resume, cancel and explicit wake. Persist command receipt before success. Test binaries invoke this same public facade, not copied loop code. Runtime accepts injected provider/MCP/clock interfaces for deterministic tests; production construction wires real store, adapters and tools. No UI object needs SQL access. Queries and subscribing to transcripts do not implicitly wake a seat.
+
+Run ordering:
+
+1. Validate project/task/owner and approved route. Pin authored context. Commit run + owner generation before work.
+2. Commit AttemptId and route. Call provider, surface bounded provisional deltas, assemble complete tool proposals. Partial arguments cannot dispatch.
+3. Validate tool schema and policy, establish current fence/cancel status. Commit EffectIntent before execution. Record an atomic dispatch transition conditioned on the same live fence/cancellation state. Direct tools do this in the broker; MCP does it through the mandatory callback immediately before its private transport sends, not as a second independent dispatch. An in-flight call can outlive cancellation, so never equate cancellation with rollback.
+4. Execute through the sole tool broker with EffectId. Use remote idempotency keys when supported. Commit result/receipt before continuing generation. On a crash between dispatch and receipt, mark uncertain and reconcile with trusted readback/idempotency or leave unresolved. No general exactly-once claim.
+5. Commit attempt usage and terminal status, then next attempt or result. A final answer is not automatic task acceptance. Failures still retain partial usage and completed effects.
+
+An adapter returning after its fence is stale cannot advance the run or dispatch another effect. Preserve its returned external receipt as reconciliation evidence through a dedicated store operation that validates EffectId and cannot change ownership. Cancellation commits desired cancellation, signals the one-shot token and prevents new dispatch transitions. A cancellation race after dispatch leaves an explicit in-flight/unknown outcome until settled. Do not mark execution quiescent merely because a provider future was dropped.
+
+Durable tool boundaries initially cover project-scoped file read/write and an explicitly authorized bounded process tool plus MCP. Validate paths, output limits, timeouts and process-group ownership. Process termination waits for owned descendants and reports unresolved work. Stable transcript chunks reference attempts/effects and survive restart. Slice 04 adds the emulator/native view: runtime owns PTY/process lifecycle and generation-bound input broker, store owns transcript references, app owns focus/rendering. Restoring a transcript is not restoring a dead OS process.
+
+## 6. Idle, restart and wake
+
+Configure separate seat and rig idle durations, with an explicit disabled setting. Activity includes accepted work, active provider/tool calls, useful progress, queued obligations, reconciliation and human control. Unknown/unreachable state is not idle. Viewing output does not restart execution or reset work activity. An entirely idle rig can stop its occupants and pooled resources; the small in-process coordinator remains resident to service future explicit work. Persist dormancy first, release the fenced occupant only after quiescence, and retain task/source/effect references.
+
+WakeIntent is durable and deduplicated by obligation/command, not by selected tab. Claim wake and acquire the next eligible generation transactionally so simultaneous manual/work wake creates one occupant. Resume the same pending task/run recovery checkpoint, not a cloned obligation. Repeated failed startup backs off visibly. A live human-control lease prevents automatic input/wake/replacement. Foundation tests the broker gate; visual takeover/handback ships in slice 04.
+
+On launch, hold the coordinator lock, migrate/check linked SQLite, reconcile file writes and incomplete attempts/effects, reload authored revisions and pending wakes, then dispatch eligible work. On OS wake, revalidate fences and clocks before resuming. Full Quit stops all execution, not just windows. No LaunchAgent, helper or OS wake mechanism is added. Scheduling itself is slice 05 and runs only while the app is resident, with due-work catch-up next launch. This remains the explicit known gap recorded in ADR 0002, not a claim that a quit app can work unattended.
+
+## Source and port boundaries
+
+The implementation source baseline is owner fork jcode `9aad73a2ce973c0c9e3be575b6e77cad317b5055`, not its dirty worktree. The following are adaptation candidates, not assertions of copied code. Record actual source-to-Hull paths and notices in `docs/PROVENANCE.md` in each port PR through the designated integration owner.
+
+| Hull owner | Pinned jcode source paths | Adaptation boundary |
+|---|---|---|
+| Runtime | `crates/jcode-app-core/src/agent/{turn_loops,turn_execution,streaming,tools}.rs` | Loop ordering, streamed tool assembly, cancellation tests. No TUI, swarm, self-update or harness server. |
+| Runtime/providers | `crates/jcode-agent-runtime/src/lib.rs` | Study interrupt epoch/Notify race handling and tests. Prefer one-shot handles over importing global mutable flags. |
+| Providers | `crates/jcode-provider-core/src/{lib,failover,fallback_pick,retry_after,pricing,auth_mode,selection}.rs` | Normalize errors, retry classification, route and usage logic. Replace mutable global model/session methods. |
+| Providers | `crates/jcode-provider-{anthropic,openai,openrouter,gemini,bedrock,copilot,antigravity}/src/` and matching `*-runtime` crates, plus `jcode-provider-{cursor-runtime,grok-build-runtime,env,metadata}` | Adapter/catalog/auth inventory and selective wire/auth port. Inventory every baseline provider kind before claiming broad coverage. No wholesale crate import. |
+| Store | `crates/jcode-base/src/session/{persistence,journal}.rs`, `crates/jcode-storage/src/session_lease.rs` | Checkpoint/write recovery and fencing concepts. That lease is a migration/session mechanism, not a ready-made Hull seat lease. Implement canonical SQL ownership afresh. |
+| MCP | `crates/jcode-base/src/mcp/{manager,pool,client,remote,oauth}.rs` | Lifecycle/isolation/auth study only. Use RMCP, do not copy bespoke protocol transport. |
+
+OpenRig baseline `e69be7b8bd72daefda1cc638d7d0c30fba8b07d3` contributes queue/transition/guard behavior from the already cited [harness/domain research](../research/), not its daemon or tmux implementation. Preserve MIT attribution for actual jcode ports and Apache-2.0 notices for actual OpenRig adaptations. [Sources](../research/sources.md), [provider research](../research/providers-fallback.md), [MCP research](../research/mcp.md) and [persistence research](../research/persistence-idle-shutdown.md) contain upstream evidence and dated caveats. Crate version selection remains an implementation check, not a claim that these proposals compiled.
