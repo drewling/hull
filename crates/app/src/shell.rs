@@ -15,6 +15,7 @@ pub struct AppShell {
     snapshot: FixtureSnapshot,
     _appearance_subscription: Subscription,
     focus_handle: FocusHandle,
+    overlay_focus_handle: FocusHandle,
     rail_index: usize,
     selected_index: Option<usize>,
     sidebar_overlay: bool,
@@ -27,11 +28,13 @@ impl AppShell {
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let focus_handle = cx.focus_handle();
+        let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window);
         Self {
             snapshot,
             _appearance_subscription: appearance_subscription,
             focus_handle,
+            overlay_focus_handle,
             rail_index: 0,
             selected_index: None,
             sidebar_overlay: false,
@@ -61,6 +64,12 @@ enum SidebarEntry {
     },
 }
 
+struct SidebarSelection {
+    rail_index: usize,
+    selected_index: Option<usize>,
+    overlay_focus: Option<(usize, FocusHandle)>,
+}
+
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance(), false);
@@ -82,14 +91,17 @@ impl Render for AppShell {
 
         if self.snapshot.screen == FixtureScreen::NoProject {
             root = root.child(project_switcher_only(sidebar_width, &self.snapshot, &theme));
-        } else {
+        } else if !self.sidebar_overlay {
             root = root.child(sidebar(
                 sidebar_width,
                 narrow,
                 &self.snapshot,
                 &theme,
-                self.rail_index,
-                self.selected_index,
+                SidebarSelection {
+                    rail_index: self.rail_index,
+                    selected_index: self.selected_index,
+                    overlay_focus: None,
+                },
                 cx.entity().downgrade(),
             ));
         }
@@ -106,6 +118,7 @@ impl Render for AppShell {
                     .absolute()
                     .top(px(0.))
                     .left(px(0.))
+                    .h_full()
                     .border_r_1()
                     .border_color(theme.border_strong)
                     .child(sidebar(
@@ -113,43 +126,51 @@ impl Render for AppShell {
                         false,
                         &self.snapshot,
                         &theme,
-                        self.rail_index,
-                        self.selected_index,
+                        SidebarSelection {
+                            rail_index: self.rail_index,
+                            selected_index: self.selected_index,
+                            overlay_focus: Some((
+                                self.rail_index,
+                                self.overlay_focus_handle.clone(),
+                            )),
+                        },
                         cx.entity().downgrade(),
                     )),
             );
         }
         root.track_focus(&self.focus_handle)
-            .on_key_down(
-                cx.listener(|this, event: &gpui::KeyDownEvent, _window, cx| {
-                    let key = event.keystroke.key.as_str();
-                    if event.keystroke.modifiers.platform && key == "\\" {
-                        this.sidebar_overlay = !this.sidebar_overlay;
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if event.keystroke.modifiers.platform && key == "\\" {
+                    this.sidebar_overlay = !this.sidebar_overlay;
+                    if this.sidebar_overlay {
+                        this.overlay_focus_handle.focus(window);
+                    } else {
+                        this.focus_handle.focus(window);
+                    }
+                    cx.notify();
+                    return;
+                }
+                match key {
+                    "up" if !this.snapshot.seats.is_empty() => {
+                        this.rail_index = this.rail_index.saturating_sub(1);
                         cx.notify();
-                        return;
                     }
-                    match key {
-                        "up" if !this.snapshot.seats.is_empty() => {
-                            this.rail_index = this.rail_index.saturating_sub(1);
-                            cx.notify();
-                        }
-                        "down" if !this.snapshot.seats.is_empty() => {
-                            this.rail_index =
-                                (this.rail_index + 1).min(this.snapshot.seats.len() - 1);
-                            cx.notify();
-                        }
-                        "enter" if !this.snapshot.seats.is_empty() => {
-                            this.selected_index = Some(this.rail_index);
-                            cx.notify();
-                        }
-                        "escape" if this.sidebar_overlay => {
-                            this.sidebar_overlay = false;
-                            cx.notify();
-                        }
-                        _ => {}
+                    "down" if !this.snapshot.seats.is_empty() => {
+                        this.rail_index = (this.rail_index + 1).min(this.snapshot.seats.len() - 1);
+                        cx.notify();
                     }
-                }),
-            )
+                    "enter" if !this.snapshot.seats.is_empty() => {
+                        this.selected_index = Some(this.rail_index);
+                        cx.notify();
+                    }
+                    "escape" if this.sidebar_overlay => {
+                        this.sidebar_overlay = false;
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            }))
     }
 }
 
@@ -158,8 +179,7 @@ fn sidebar(
     narrow: bool,
     snapshot: &FixtureSnapshot,
     theme: &Theme,
-    rail_index: usize,
-    selected_index: Option<usize>,
+    selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let mut sidebar = div()
@@ -173,7 +193,13 @@ fn sidebar(
         .border_color(theme.border);
 
     if narrow {
-        return narrow_sidebar(snapshot, theme, rail_index, selected_index, shell);
+        return narrow_sidebar(
+            snapshot,
+            theme,
+            selection.rail_index,
+            selection.selected_index,
+            shell,
+        );
     }
 
     let project_name = snapshot.project_name.unwrap_or("No project");
@@ -215,11 +241,17 @@ fn sidebar(
                         } => {
                             let seat_index = *fixture_index;
                             let weak_shell = weak_shell.clone();
+                            let focus_handle = selection
+                                .overlay_focus
+                                .as_ref()
+                                .filter(|(focused_index, _)| *focused_index == seat_index)
+                                .map(|(_, handle)| handle);
                             seat_row(
                                 seat_index,
                                 seat.clone(),
                                 &theme,
-                                selected_index == Some(seat_index),
+                                selection.selected_index == Some(seat_index),
+                                focus_handle,
                                 move |_, _, cx| {
                                     let _ = weak_shell.update(cx, |shell, cx| {
                                         shell.selected_index = Some(seat_index);
@@ -390,6 +422,7 @@ fn seat_row(
     seat: SeatFixture,
     theme: &Theme,
     selected: bool,
+    focus_handle: Option<&FocusHandle>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let SeatFixture {
@@ -405,8 +438,11 @@ fn seat_row(
     } else {
         String::new()
     };
-    div()
-        .id(("seat-row", index))
+    let mut row = div();
+    if let Some(focus_handle) = focus_handle {
+        row = row.track_focus(focus_handle);
+    }
+    row.id(("seat-row", index))
         .on_click(on_click)
         .h(px(SEAT_ROW_HEIGHT))
         .px(px(8.))
@@ -701,6 +737,7 @@ impl Theme {
 mod tests {
     use super::{SidebarEntry, sidebar_entries};
     use crate::fixtures::{FixtureScreen, fixture_snapshot};
+    use crate::theme::{GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT};
 
     #[test]
     fn grouped_sidebar_rows_keep_their_fixture_seat_indices() {
@@ -716,5 +753,11 @@ mod tests {
 
         assert_eq!(indices.len(), snapshot.seats.len());
         assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn uniform_roster_entries_share_the_same_height() {
+        assert_eq!(GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT);
+        assert_eq!(SEAT_ROW_HEIGHT, 28.0);
     }
 }

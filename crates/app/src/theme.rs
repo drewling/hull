@@ -91,7 +91,7 @@ impl Theme {
 pub const SIDEBAR_WIDTH: f32 = 248.0;
 pub const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
 pub const SEAT_ROW_HEIGHT: f32 = 28.0;
-pub const GROUP_LABEL_HEIGHT: f32 = 24.0;
+pub const GROUP_LABEL_HEIGHT: f32 = 28.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
