@@ -130,11 +130,11 @@ fn wake_defer_is_idempotent_due_filtered_and_survives_reopen() {
             .defer_wake(command, project, wake, 0, due_at, WakeFailure::Transient)
             .unwrap();
         assert_eq!(first, replay);
-        assert!(
+        assert_eq!(
             store
                 .pending_wakes_due(project, Timestamp::now(), 10)
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            Vec::new()
         );
         let pending = store.pending_wakes(project).unwrap();
         assert_eq!(pending[0].state, WakeState::Pending);
@@ -170,6 +170,7 @@ fn wake_defer_is_idempotent_due_filtered_and_survives_reopen() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
