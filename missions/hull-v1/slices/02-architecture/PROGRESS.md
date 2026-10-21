@@ -11,7 +11,7 @@
 
 Architecture draft prepared on `slice-02/architecture`: six proposed boundaries, domain/authority, durability/events, six ADRs and a GOAL 1 to 12 validation map. Lead approved the six-boundary skeleton and awake-only lifecycle on 2026-10-21. No foundation implementation or full slice acceptance is claimed.
 
-Next: reconcile final research PRs, independent domain/ADR review, separately assigned empty Cargo workspace and macOS CI. Scheduling after Quit or during sleep remains an explicitly approved gap in ADR 0002 and root DECISIONS.md. Runtime/native checks are future phase evidence, not documentation proof.
+Final research PRs #1 to #5 are merged and reconciled. Ready architecture PR #6 is under lead routing for independent domain/ADR review. Empty Cargo workspace is assigned to core.impl after ADR merge, macOS CI to core.qa. Scheduling after Quit or during sleep remains an explicitly approved gap in ADR 0002 and root DECISIONS.md. Runtime/native checks are future phase evidence, not documentation proof.
 
 ## Outcomes
 

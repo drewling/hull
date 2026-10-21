@@ -6,7 +6,7 @@ kind: adr_draft
 
 # ADR 0003: Persist identity before effects
 
-Disposition: proposed, pending final harness/provider and takeover research review.
+Disposition: proposed, harness/provider and takeover inputs reconciled, pending independent review.
 
 ## Context
 

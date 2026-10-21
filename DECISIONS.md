@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-21 Away presence and authority are separate
+Architecture proposes one app-wide away switch while authority stays versioned and scoped per project, seat, tool and destination. GOAL specifies a switch, not a mandatory timeout. Research's timed-expiry suggestion remains an optional user-selected feature, not an invented default cap. Hard limits never relax through presence or inferred confidence. Reason: preserve simple owner control without global permission expansion. REVISIT: evaluate optional expiry in slice 07 UX and test prior-policy restoration across sleep/restart if selected. No autonomy subsystem is scaffolded now.
+
 ## 2026-10-21 V1 scheduling requires a running, awake app
 Lead approved a resident coordinator while windows are closed, independent dormant-seat shutdown, and no helper or LaunchAgent in v1. Full Quit stops scheduling. Launch/resume reconciles due occurrences under explicit catch-up policy, running eligible routines or surfacing them in the return briefing. Reason: deliver the simplest native lifecycle without pretending in-process scheduling can wake a quit app or sleeping machine. ADR 0002 records the boundary and real lifecycle checks still required. REVISIT: GOAL requirement 7 and away mode imply unattended wake, so assess native wake/background support if this awake-only limitation is insufficient. This is an approved known gap, not fulfillment of that broader requirement.
 

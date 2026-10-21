@@ -6,7 +6,7 @@ kind: adr_draft
 
 # ADR 0005: Negotiated MCP behind a Hull client boundary
 
-Disposition: proposed, pending published-version feature/MSRV/build validation and final protocol research review.
+Disposition: proposed, protocol research reconciled, pending published-version feature/MSRV/build validation and independent review.
 
 ## Verified baseline
 

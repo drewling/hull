@@ -6,7 +6,7 @@ kind: adr_draft
 
 # ADR 0002: File-first resume with one operational store
 
-Disposition: proposed, pending final persistence input, dependency selection and review.
+Disposition: proposed, persistence research reconciled, pending dependency selection and independent review.
 
 ## Context
 

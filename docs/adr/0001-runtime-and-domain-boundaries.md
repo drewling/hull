@@ -6,7 +6,7 @@ kind: adr_draft
 
 # ADR 0001: One runtime and project-scoped work
 
-Disposition: proposed, pending final research reconciliation and independent review. This ADR does not authorize starting foundation before slice 02 acceptance.
+Disposition: proposed, final research reconciled, pending independent review. This ADR does not authorize starting foundation before slice 02 acceptance.
 
 ## Context
 

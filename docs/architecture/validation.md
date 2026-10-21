@@ -59,9 +59,9 @@ Checked 2026-10-21. A source revision or published version confirms inspected te
 | --- | --- | --- |
 | Toolkit | `docs/research/toolkit.md`, PR #1 `bccd089`, now in local main | GPUI remains conditional. Choose one coherent published/git API family and run native spike. Do not mix Zeron zui, upstream stable and gpui-pre components. |
 | Shell, takeover, inbox | PR #2, merged `05444ab`; all three docs read | Incorporated effective guard before writable control, quiescence, no held replay, revisioned answers and distinct receipt/delivery states. Reviewer checks join against runtime contracts. |
-| Harness, optional work, user model | Research-owner worktree read, owner reports committed `7421060` | Reconcile final PR revision before acceptance. Files own authored intent, SQLite operational history. Source hashes pinned at run start. No checkpoint can regress lifecycle/effect/acceptance. |
-| Providers, MCP, routines, away, persistence, voice | Six research-owner docs read; PR #3 | Reconcile final merged revision. Independent primary checks confirmed RMCP 3.6.0/modern protocol vs removed old SSE and SQLite WAL fixes. No crate compatibility build yet. |
-| Source provenance | Peer reports exact Zeron manifest fork revisions; existing `docs/PROVENANCE.md` | Join final `sources.md` before acceptance. Omnigel bundle stays concept-only. No code copied by these docs. |
+| Harness, optional work, user model | Final PR #5 merged `e014de3`, all three docs read | Join complete: files own authored intent, SQLite operational history. Source hashes pinned at run start. No checkpoint can regress lifecycle/effect/acceptance. Independent domain review remains. |
+| Providers, MCP, routines, away, persistence, voice | Final PR #3 merged `eb1e7af`, all six docs read | Join complete: independent primary checks confirmed RMCP 3.6.0/modern protocol vs removed old SSE and SQLite WAL fixes. App-wide away presence with scoped authority, no invented mandatory expiry. No crate compatibility build yet. |
+| Source provenance | Final PR #4 merged `21712ab`, `sources.md` read | Join complete: local study SHAs are not port baselines. Use committed owner forks jcode `9aad73a` and OpenRig/openjig `e69be7b`, re-read exact paths before port. Omnigel bundle stays concept-only. No code copied by these docs. |
 
 ### Dependency decisions still requiring implementation evidence
 
@@ -70,4 +70,4 @@ Checked 2026-10-21. A source revision or published version confirms inspected te
 - SQLite: select Rust adapter after dependency review. Verify actual linked SQLite at least 3.51.3 by default, not just adapter semver. Document any deliberate fixed backport exception with evidence.
 - Native engines: Rust orchestration plus thin FFI is the lead-approved interim interpretation, not a voice engine choice. Every runtime/model asset retains separate licensing and packaging review.
 
-This documentation task can deliver a draft while final research merges. The lead owns acceptance and a separately assigned implementer owns workspace/CI. Open joins are visible work, not permission to call the entire slice complete.
+Research document joins are complete. The lead owns acceptance, core.impl owns the separately assigned workspace, and core.qa owns macOS CI. Dependency compatibility, independent review and real feature/native checks remain explicit open work, not permission to call the entire slice complete.

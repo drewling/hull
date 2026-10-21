@@ -52,9 +52,11 @@ flowchart TB
 - [ADR 0005](../adr/0005-mcp-client-boundary.md): MCP version negotiation without protocol-shaped product state.
 - [ADR 0006](../adr/0006-native-dependencies-and-voice.md): Rust-owned architecture with isolated native engines.
 
-## Research joins before acceptance
+## Research inputs and remaining acceptance
 
-The current toolkit input is PR #1 at `bccd089`. Preliminary `harness.md`, `missions-adhoc-work.md` and `user-model.md` were read from the research owner's worktree on 2026-10-21. They are **not accepted source contracts yet**. Their final relative paths belong under `docs/research/`, and the validation document tracks unresolved joins. Protocol/version hints from the lead are not treated as independently verified API compatibility.
+All slice 01 inputs are now merged and reconciled: toolkit PR #1, UX PR #2 at `05444ab`, six integration/lifecycle studies PR #3 at `eb1e7af`, source map PR #4 at `21712ab`, and harness/domain/user-model PR #5 at `e014de3`. Their researched mechanisms inform these original Hull contracts, not inherited runtime guarantees. [Validation](validation.md) separates completed document joins from unresolved dependency/build/native acceptance. Protocol/version hints were independently checked against primary documentation, not treated as compiled compatibility.
+
+[Source map](../research/sources.md) distinguishes local study revisions from the required port baselines: owner-fork jcode `9aad73a2ce973c0c9e3be575b6e77cad317b5055` and OpenRig/openjig `e69be7b8bd72daefda1cc638d7d0c30fba8b07d3`. Implementation re-reads those committed files, not dirty local HEADs. The earlier local study SHAs retained in domain/ADR evidence are not instructions to port from them.
 
 The existing project decision log permits thin native inference FFI behind a trait and a fallback path, while Hull's own code stays Rust. It also makes Omnigel/Crews/Instant-SME concept-only until reuse rights are established. These are project constraints, not new permissions to copy dependencies or incur costs. [DECISIONS.md](../../DECISIONS.md), [PROVENANCE.md](../PROVENANCE.md).
 
