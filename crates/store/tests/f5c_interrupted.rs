@@ -202,6 +202,42 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
 }
 
 #[test]
+fn interrupted_attempt_with_running_run_remains_recoverable_after_reopen() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let (project, run, fence, route) = setup(&store);
+    let attempt = AttemptId::new();
+    store
+        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .unwrap();
+
+    // Simulate a crash after the attempt transition commits but before the run transition.
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Interrupted,
+            fence,
+        )
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&database).unwrap();
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
+    assert!(
+        snapshot
+            .runs
+            .iter()
+            .any(|record| { record.context.run == run && record.state == RunState::Running })
+    );
+    assert!(snapshot.attempts.iter().any(|record| {
+        record.run == run && record.attempt == attempt && record.state == AttemptState::Interrupted
+    }));
+}
+
+#[test]
 fn version_eight_schema_migrates_runs_with_existing_attempts() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -234,10 +270,17 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
              CREATE TABLE effects(effect_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), attempt_id TEXT NOT NULL);
              CREATE TABLE staged_writes(command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id));
              CREATE TABLE generate_admissions(command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id));
+             CREATE TABLE transcripts(
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 sequence INTEGER NOT NULL CHECK(sequence >= 0),
+                 artifact_json TEXT NOT NULL,
+                 PRIMARY KEY(run_id,sequence)
+             );
              INSERT INTO projects VALUES('project-1','migration fixture');
              INSERT INTO tasks VALUES('task-1','project-1','migration fixture');
              INSERT INTO runs VALUES('run-1','project-1','task-1','{}','running','seat-1',1);
              INSERT INTO attempts VALUES('run-1','attempt-1','running','{}','seat-1',1);
+             INSERT INTO transcripts VALUES('run-1',0,'{\"text\":\"committed artifact\"}');
              PRAGMA user_version=8;",
         )
         .unwrap();
@@ -256,6 +299,14 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
         })
         .unwrap();
     assert_eq!(run_state, "running");
+    let artifact: String = migrated
+        .query_row(
+            "SELECT artifact_json FROM transcripts WHERE run_id='run-1' AND sequence=0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(artifact, r#"{"text":"committed artifact"}"#);
     let attempts: i64 = migrated
         .query_row(
             "SELECT COUNT(*) FROM attempts WHERE run_id='run-1'",
