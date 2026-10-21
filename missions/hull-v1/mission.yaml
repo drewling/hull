@@ -1,0 +1,32 @@
+schema: openrig.mission/v0alpha1
+kind: mission
+composition:
+  mission_markdown:
+    spec: SPEC.md
+  slices:
+    - ref: slices/01-research-and-spec/slice.yaml
+      order: 10
+      active: true
+    - ref: slices/02-architecture/slice.yaml
+      order: 20
+      active: true
+    - ref: slices/03-foundation/slice.yaml
+      order: 30
+      active: true
+    - ref: slices/04-ui-and-seat-view/slice.yaml
+      order: 40
+      active: true
+    - ref: slices/05-doing-the-work/slice.yaml
+      order: 50
+      active: true
+    - ref: slices/06-user-model/slice.yaml
+      order: 60
+      active: true
+    - ref: slices/07-autonomy/slice.yaml
+      order: 70
+      active: true
+    - ref: slices/08-voice/slice.yaml
+      order: 80
+      active: true
+
+# Optional team and SDLC sections are added here.
