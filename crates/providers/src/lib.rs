@@ -4,20 +4,26 @@ mod fallback;
 mod sse;
 
 pub use fallback::{
-    Attempt, CredentialRef, FailureKind, FallbackPolicy, ProviderId, Route, RouteId,
+    Attempt, CredentialRef, FailureKind, FallbackPolicy, ProviderId, RetryBudget, RetryDecision,
+    Route, RouteId, parse_retry_after,
 };
 pub use sse::{SseDecoder, SseError};
 
 #[cfg(test)]
 mod tests {
     use super::{Attempt, CredentialRef, FailureKind, FallbackPolicy, ProviderId, Route, RouteId};
+    use hull_core::AttemptId;
 
     fn route(id: &str, provider: &str, credential: Option<&str>) -> Route {
-        Route {
-            id: RouteId::from(id),
-            provider: ProviderId::from(provider),
-            credential: credential.map(CredentialRef::from),
-        }
+        Route::new(
+            RouteId::from(id),
+            ProviderId::from(provider),
+            format!("https://{provider}.example/v1"),
+            "model-a",
+            credential.map(CredentialRef::from),
+            ["stream".to_owned()].into_iter().collect(),
+            ["project".to_owned()].into_iter().collect(),
+        )
     }
 
     #[test]
@@ -28,6 +34,7 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
+            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::Authentication,
         }];
@@ -45,10 +52,12 @@ mod tests {
         ];
         let attempts = [
             Attempt {
+                id: AttemptId::new(),
                 route: RouteId::from("openai-primary"),
                 failure: FailureKind::Transient,
             },
             Attempt {
+                id: AttemptId::new(),
                 route: RouteId::from("anthropic-alt"),
                 failure: FailureKind::Transient,
             },
@@ -64,6 +73,7 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
+            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::InvalidRequest,
         }];
@@ -78,6 +88,7 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
+            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::RateLimited,
         }];
@@ -95,6 +106,7 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
+            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::UnsupportedCapability,
         }];
@@ -113,6 +125,7 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
+            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::Authentication,
         }];
@@ -132,10 +145,12 @@ mod tests {
         ];
         let attempts = [
             Attempt {
+                id: AttemptId::new(),
                 route: RouteId::from("openai-primary"),
                 failure: FailureKind::Authentication,
             },
             Attempt {
+                id: AttemptId::new(),
                 route: RouteId::from("anthropic-primary"),
                 failure: FailureKind::Transient,
             },
@@ -144,6 +159,226 @@ mod tests {
         let next = FallbackPolicy::next_route(&routes, &attempts);
 
         assert_eq!(next.map(|route| route.id.as_str()), Some("gemini-alt"));
+    }
+
+    #[test]
+    fn fallback_does_not_widen_disclosure_or_drop_required_capabilities() {
+        let routes = [
+            route("primary", "alpha", Some("credential-a")),
+            Route::new(
+                RouteId::from("wider-disclosure"),
+                ProviderId::from("beta"),
+                "https://beta.example/v1",
+                "model-b",
+                Some(CredentialRef::from("credential-b")),
+                ["stream".to_owned()].into_iter().collect(),
+                ["project".to_owned(), "private".to_owned()]
+                    .into_iter()
+                    .collect(),
+            ),
+            Route::new(
+                RouteId::from("missing-capability"),
+                ProviderId::from("gamma"),
+                "https://gamma.example/v1",
+                "model-c",
+                Some(CredentialRef::from("credential-c")),
+                std::collections::BTreeSet::new(),
+                ["project".to_owned()].into_iter().collect(),
+            ),
+            route("safe", "delta", Some("credential-d")),
+        ];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::Transient,
+        }];
+
+        let next = FallbackPolicy::next_route(&routes, &attempts);
+        assert_eq!(next.map(|route| route.id.as_str()), Some("safe"));
+    }
+
+    #[test]
+    fn route_keeps_endpoint_and_model_identity() {
+        let candidate = route("primary", "alpha", None);
+        assert_eq!(candidate.endpoint, "https://alpha.example/v1");
+        assert_eq!(candidate.model, "model-a");
+    }
+
+    #[test]
+    fn retry_after_parses_delta_seconds_and_http_dates_with_bounds() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        assert_eq!(
+            super::parse_retry_after("12", now),
+            Some(Duration::from_secs(12))
+        );
+        assert_eq!(
+            super::parse_retry_after(" 12 ", now),
+            Some(Duration::from_secs(12))
+        );
+        assert_eq!(
+            super::parse_retry_after("999999999999999999999999", now),
+            Some(Duration::from_secs(u64::MAX))
+        );
+        let later = now + Duration::from_secs(25);
+        assert_eq!(
+            super::parse_retry_after(&httpdate::fmt_http_date(later), now),
+            Some(Duration::from_secs(25))
+        );
+        assert_eq!(
+            super::parse_retry_after(&httpdate::fmt_http_date(now - Duration::from_secs(25)), now),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(super::parse_retry_after("not-a-date", now), None);
+    }
+
+    #[test]
+    fn retry_decision_stops_when_budget_deadline_would_be_exceeded() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let routes = [route("primary", "alpha", Some("credential-a"))];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::Transient,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(3, now + Duration::from_secs(5), Duration::from_secs(60));
+        assert_eq!(
+            FallbackPolicy::decide(
+                &routes,
+                &attempts,
+                &budget,
+                now,
+                Some(Duration::from_secs(6)),
+                Duration::ZERO
+            ),
+            RetryDecision::Stop
+        );
+    }
+
+    #[test]
+    fn retry_decision_stops_for_unapproved_route() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("not-approved"),
+            failure: FailureKind::Transient,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(3, now + Duration::from_secs(30), Duration::from_secs(10));
+
+        assert_eq!(
+            FallbackPolicy::decide(&[], &attempts, &budget, now, None, Duration::ZERO),
+            RetryDecision::Stop
+        );
+    }
+
+    #[test]
+    fn retry_decision_respects_attempt_and_delay_budgets() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let routes = [route("primary", "alpha", Some("credential-a"))];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::RateLimited,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(2, now + Duration::from_secs(30), Duration::from_secs(10));
+        assert_eq!(
+            FallbackPolicy::decide(
+                &routes,
+                &attempts,
+                &budget,
+                now,
+                Some(Duration::from_secs(20)),
+                Duration::from_secs(2)
+            ),
+            RetryDecision::Stop
+        );
+        let exhausted = [
+            attempts[0].clone(),
+            Attempt {
+                id: AttemptId::new(),
+                route: RouteId::from("primary"),
+                failure: FailureKind::RateLimited,
+            },
+        ];
+        assert_eq!(
+            FallbackPolicy::decide(&routes, &exhausted, &budget, now, None, Duration::ZERO),
+            RetryDecision::Stop
+        );
+    }
+
+    #[test]
+    fn retry_after_above_cap_uses_next_approved_route_instead_of_retrying_early() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let routes = [
+            route("primary", "alpha", Some("credential-a")),
+            route("fallback", "beta", Some("credential-b")),
+        ];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::RateLimited,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(3, now + Duration::from_secs(4_000), Duration::from_secs(10));
+
+        assert_eq!(
+            FallbackPolicy::decide(
+                &routes,
+                &attempts,
+                &budget,
+                now,
+                Some(Duration::from_secs(3_600)),
+                Duration::ZERO
+            ),
+            RetryDecision::NextRoute(RouteId::from("fallback"))
+        );
+    }
+
+    #[test]
+    fn retry_budget_also_bounds_route_fallback_attempts() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let routes = [
+            route("primary", "alpha", Some("credential-a")),
+            route("fallback", "beta", Some("credential-b")),
+        ];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::Authentication,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(1, now + Duration::from_secs(30), Duration::from_secs(10));
+        assert_eq!(
+            FallbackPolicy::decide(&routes, &attempts, &budget, now, None, Duration::ZERO),
+            RetryDecision::Stop
+        );
+        let expired_budget =
+            RetryBudget::new(3, now - Duration::from_secs(1), Duration::from_secs(10));
+        assert_eq!(
+            FallbackPolicy::decide(
+                &routes,
+                &attempts,
+                &expired_budget,
+                now,
+                None,
+                Duration::ZERO
+            ),
+            RetryDecision::Stop
+        );
     }
 
     #[test]

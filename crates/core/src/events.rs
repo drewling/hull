@@ -1,6 +1,6 @@
 use crate::{
-    ArtifactRef, AttemptId, CommandId, EffectId, EventCursor, EventId, ProjectRelativePath, RunId,
-    Scope, Timestamp, ToolCallId,
+    ArtifactRef, AttemptId, CommandId, EffectId, EventCursor, EventId, ProjectRelativePath,
+    QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +55,25 @@ pub enum DomainEvent {
         task: crate::TaskId,
         title: String,
     },
+    QueueItemCreated {
+        task: TaskId,
+        item: QueueItemId,
+        owner: SeatId,
+        predecessor: Option<QueueItemId>,
+    },
+    QueueItemClosed {
+        task: TaskId,
+        item: QueueItemId,
+        reason: QueueItemCloseReason,
+        successor: Option<QueueItemId>,
+    },
+    QueueItemHandedOff {
+        task: TaskId,
+        source: QueueItemId,
+        successor: QueueItemId,
+        from_owner: SeatId,
+        to_owner: SeatId,
+    },
     OwnershipGenerationChanged {
         seat: crate::SeatId,
         generation: crate::Generation,
@@ -100,6 +119,14 @@ pub enum DomainEvent {
         expected_hash: Option<crate::ContentHash>,
         new_hash: crate::ContentHash,
     },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueItemCloseReason {
+    Completed,
+    HandedOff,
+    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
