@@ -46,6 +46,45 @@ struct ShellUiState {
 struct RosterUiState {
     keyboard_navigation_active: bool,
     sidebar_overlay: bool,
+    wide_focus_target: Option<WideFocusTarget>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WideFocusTarget {
+    ProjectSwitcher,
+    Roster,
+    Detail,
+}
+
+fn step_wide_focus_target(
+    current: Option<WideFocusTarget>,
+    reverse: bool,
+    has_roster: bool,
+) -> WideFocusTarget {
+    let targets = if has_roster {
+        [
+            Some(WideFocusTarget::ProjectSwitcher),
+            Some(WideFocusTarget::Roster),
+            Some(WideFocusTarget::Detail),
+        ]
+    } else {
+        [
+            Some(WideFocusTarget::ProjectSwitcher),
+            Some(WideFocusTarget::Detail),
+            None,
+        ]
+    };
+    let length = if has_roster { 3 } else { 2 };
+    let current_index = targets[..length]
+        .iter()
+        .position(|target| *target == current)
+        .unwrap_or(if reverse { 0 } else { length - 1 });
+    let next_index = if reverse {
+        (current_index + length - 1) % length
+    } else {
+        (current_index + 1) % length
+    };
+    targets[next_index].expect("focus target exists within the active target list")
 }
 
 impl AppShell {
@@ -320,12 +359,14 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
+        let wide_mode = window.bounds().size.width >= px(960.);
         if event.keystroke.modifiers.platform
             && key == TOGGLE_SIDEBAR_SHORTCUT.key
             && !event.is_held
         {
             self.ui.roster.sidebar_overlay = !self.ui.roster.sidebar_overlay;
             self.ui.roster.keyboard_navigation_active = true;
+            self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
             if self.ui.roster.sidebar_overlay {
                 self.overlay_focus_handle.focus(window);
             } else {
@@ -339,6 +380,9 @@ impl AppShell {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), false);
                 self.ui.roster.keyboard_navigation_active = true;
+                if wide_mode && !self.ui.roster.sidebar_overlay {
+                    self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+                }
                 if self.ui.roster.sidebar_overlay {
                     self.overlay_focus_handle.focus(window);
                 }
@@ -348,22 +392,47 @@ impl AppShell {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), true);
                 self.ui.roster.keyboard_navigation_active = true;
+                if wide_mode && !self.ui.roster.sidebar_overlay {
+                    self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+                }
                 if self.ui.roster.sidebar_overlay {
                     self.overlay_focus_handle.focus(window);
                 }
                 cx.notify();
             }
-            "tab" if self.ui.roster.sidebar_overlay && !self.snapshot.seats.is_empty() => {
-                self.rail_index = step_roster_index(
-                    self.rail_index,
-                    self.snapshot.seats.len(),
-                    !event.keystroke.modifiers.shift,
-                );
-                self.ui.roster.keyboard_navigation_active = true;
-                self.overlay_focus_handle.focus(window);
+            "tab" if self.ui.roster.sidebar_overlay => {
+                if !self.snapshot.seats.is_empty() {
+                    self.rail_index = step_roster_index(
+                        self.rail_index,
+                        self.snapshot.seats.len(),
+                        !event.keystroke.modifiers.shift,
+                    );
+                    self.ui.roster.keyboard_navigation_active = true;
+                    self.overlay_focus_handle.focus(window);
+                    cx.notify();
+                }
+            }
+            "tab" if wide_mode => {
+                self.ui.roster.wide_focus_target = Some(step_wide_focus_target(
+                    self.ui.roster.wide_focus_target,
+                    event.keystroke.modifiers.shift,
+                    !self.snapshot.seats.is_empty(),
+                ));
+                self.ui.roster.keyboard_navigation_active =
+                    self.ui.roster.wide_focus_target == Some(WideFocusTarget::Roster);
+                self.focus_handle.focus(window);
                 cx.notify();
             }
             "enter" if !self.snapshot.seats.is_empty() => {
+                if wide_mode
+                    && self
+                        .ui
+                        .roster
+                        .wide_focus_target
+                        .is_some_and(|target| target != WideFocusTarget::Roster)
+                {
+                    return;
+                }
                 self.selected_index = Some(self.rail_index);
                 if self.ui.roster.sidebar_overlay {
                     self.ui.roster.sidebar_overlay = false;
@@ -418,6 +487,7 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
+    project_switcher_focused: bool,
 }
 
 impl Render for AppShell {
@@ -427,6 +497,15 @@ impl Render for AppShell {
             self.ui.increase_contrast,
         );
         let narrow = window.bounds().size.width < px(960.);
+        let project_switcher_focused =
+            self.ui.roster.wide_focus_target == Some(WideFocusTarget::ProjectSwitcher);
+        let roster_focused = if narrow {
+            self.ui.roster.keyboard_navigation_active
+        } else {
+            (self.ui.roster.sidebar_overlay && self.ui.roster.keyboard_navigation_active)
+                || self.ui.roster.wide_focus_target == Some(WideFocusTarget::Roster)
+        };
+        let detail_focused = self.ui.roster.wide_focus_target == Some(WideFocusTarget::Detail);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -443,7 +522,12 @@ impl Render for AppShell {
             .font_family(".AppleSystemUIFont");
 
         if self.snapshot.screen == FixtureScreen::NoProject {
-            root = root.child(project_switcher_only(sidebar_width, &self.snapshot, &theme));
+            root = root.child(project_switcher_only(
+                sidebar_width,
+                &self.snapshot,
+                &theme,
+                project_switcher_focused,
+            ));
         } else if !self.ui.roster.sidebar_overlay {
             root = root.child(sidebar(
                 sidebar_width,
@@ -452,18 +536,20 @@ impl Render for AppShell {
                 &theme,
                 SidebarSelection {
                     rail_index: self.rail_index,
-                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
+                    keyboard_navigation_active: roster_focused,
                     selected_index: self.selected_index,
                     overlay_focus: None,
+                    project_switcher_focused,
                 },
                 cx.entity().downgrade(),
             ));
         }
 
         let content = if let Some(index) = self.selected_index {
-            selected_seat_placeholder(&self.snapshot, index, &theme).into_any_element()
+            selected_seat_placeholder(&self.snapshot, index, &theme, detail_focused)
+                .into_any_element()
         } else {
-            main_region(&self.snapshot, &theme, cx).into_any_element()
+            main_region(&self.snapshot, &theme, detail_focused, cx).into_any_element()
         };
         let mut root = root.child(content);
         if self.ui.roster.sidebar_overlay {
@@ -488,6 +574,7 @@ impl Render for AppShell {
                                 self.rail_index,
                                 self.overlay_focus_handle.clone(),
                             )),
+                            project_switcher_focused: false,
                         },
                         cx.entity().downgrade(),
                     )),
@@ -938,7 +1025,11 @@ fn sidebar(
     }
 
     let project_name = snapshot.project_name.unwrap_or("No project");
-    sidebar = sidebar.child(project_header(project_name, theme));
+    sidebar = sidebar.child(project_header(
+        project_name,
+        theme,
+        selection.project_switcher_focused,
+    ));
 
     if snapshot.screen == FixtureScreen::Loading {
         sidebar = sidebar.child(loading_sidebar(theme));
@@ -997,6 +1088,7 @@ fn sidebar(
                                         shell.selected_index = Some(seat_index);
                                         shell.rail_index = seat_index;
                                         shell.ui.roster.keyboard_navigation_active = false;
+                                        shell.ui.roster.wide_focus_target = None;
                                         cx.notify();
                                     });
                                 },
@@ -1077,6 +1169,7 @@ fn narrow_sidebar(
                                     shell.selected_index = Some(index);
                                     shell.rail_index = index;
                                     shell.ui.roster.keyboard_navigation_active = false;
+                                    shell.ui.roster.wide_focus_target = None;
                                     cx.notify();
                                 });
                             })
@@ -1118,8 +1211,8 @@ fn rail_project_switcher(project_name: &'static str, theme: &Theme) -> impl Into
         })
 }
 
-fn project_header(project_name: &str, theme: &Theme) -> impl IntoElement {
-    div()
+fn project_header(project_name: &str, theme: &Theme, focused: bool) -> impl IntoElement {
+    let mut header = div()
         .h(px(56.))
         .px(px(16.))
         .pt(px(24.))
@@ -1132,7 +1225,11 @@ fn project_header(project_name: &str, theme: &Theme) -> impl IntoElement {
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(format!("{project_name}  ⌄")),
-        )
+        );
+    if focused {
+        header = header.border_2().border_color(theme.focus);
+    }
+    header
 }
 
 fn sidebar_entries(seats: &[SeatFixture]) -> Vec<SidebarEntry> {
@@ -1322,6 +1419,7 @@ fn project_switcher_only(
     width: f32,
     snapshot: &FixtureSnapshot,
     theme: &Theme,
+    focused: bool,
 ) -> impl IntoElement {
     div()
         .w(px(width))
@@ -1331,8 +1429,8 @@ fn project_switcher_only(
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
-        .child(
-            div()
+        .child({
+            let mut header = div()
                 .h(px(56.))
                 .px(px(16.))
                 .pt(px(24.))
@@ -1340,8 +1438,12 @@ fn project_switcher_only(
                 .items_center()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(snapshot.project_name.unwrap_or("No project")),
-        )
+                .child(snapshot.project_name.unwrap_or("No project"));
+            if focused {
+                header = header.border_2().border_color(theme.focus);
+            }
+            header
+        })
         .child(
             div()
                 .px(px(16.))
@@ -1380,7 +1482,12 @@ fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
         .bg(theme.hover)
 }
 
-fn main_region(snapshot: &FixtureSnapshot, theme: &Theme, cx: &mut Context<AppShell>) -> gpui::Div {
+fn main_region(
+    snapshot: &FixtureSnapshot,
+    theme: &Theme,
+    focused: bool,
+    cx: &mut Context<AppShell>,
+) -> gpui::Div {
     let content = match snapshot.screen {
         FixtureScreen::NoProject => {
             empty_state("No project open", "Open a folder to see its seats.", theme).child(
@@ -1457,25 +1564,30 @@ fn main_region(snapshot: &FixtureSnapshot, theme: &Theme, cx: &mut Context<AppSh
             theme,
         ),
     };
-    div()
+    let mut region = div()
         .flex_1()
         .h_full()
         .flex()
         .flex_col()
         .bg(theme.bg)
-        .child(content)
+        .child(content);
+    if focused {
+        region = region.border_2().border_color(theme.focus);
+    }
+    region
 }
 
 fn selected_seat_placeholder(
     snapshot: &FixtureSnapshot,
     index: usize,
     theme: &Theme,
-) -> impl IntoElement {
+    focused: bool,
+) -> gpui::Div {
     let name = snapshot
         .seats
         .get(index)
         .map_or_else(|| "Seat".to_owned(), |seat| seat.name.clone());
-    div()
+    let mut detail = div()
         .flex_1()
         .w_full()
         .flex()
@@ -1494,7 +1606,11 @@ fn selected_seat_placeholder(
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
                 .child("Seat details are coming in the next UI increment."),
-        )
+        );
+    if focused {
+        detail = detail.border_2().border_color(theme.focus);
+    }
+    detail
 }
 
 struct TooltipText(String, Theme);
@@ -1616,10 +1732,11 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        SidebarEntry, appearance_override, keyboard_row_is_focused, palette_row_child_index,
-        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
-        sidebar_entries, status_glyph_font_size, swallow_held_palette_enter,
-        truncate_palette_query, truncate_seat_name,
+        SidebarEntry, WideFocusTarget, appearance_override, keyboard_row_is_focused,
+        palette_row_child_index, seat_accessibility_label, seat_name_has_id_suffix,
+        selected_seat_unavailability, sidebar_entries, status_glyph_font_size,
+        step_wide_focus_target, swallow_held_palette_enter, truncate_palette_query,
+        truncate_seat_name,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -1704,6 +1821,55 @@ mod tests {
         assert!(!keyboard_row_is_focused(false, 0, 0));
         assert!(keyboard_row_is_focused(true, 0, 0));
         assert!(!keyboard_row_is_focused(true, 0, 1));
+    }
+
+    #[test]
+    fn wide_focus_traversal_cycles_project_roster_detail_and_reverses() {
+        assert_eq!(
+            step_wide_focus_target(None, false, true),
+            WideFocusTarget::ProjectSwitcher
+        );
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, true),
+            WideFocusTarget::Roster
+        );
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::Roster), false, true),
+            WideFocusTarget::Detail
+        );
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::Detail), false, true),
+            WideFocusTarget::ProjectSwitcher
+        );
+        assert_eq!(
+            step_wide_focus_target(None, true, true),
+            WideFocusTarget::Detail
+        );
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::Detail), true, true),
+            WideFocusTarget::Roster
+        );
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), true, true),
+            WideFocusTarget::Detail
+        );
+    }
+
+    #[test]
+    fn wide_focus_skips_an_empty_roster_and_launch_has_no_target() {
+        assert_eq!(
+            step_wide_focus_target(None, false, false),
+            WideFocusTarget::ProjectSwitcher
+        );
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, false),
+            WideFocusTarget::Detail
+        );
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::Detail), false, false),
+            WideFocusTarget::ProjectSwitcher
+        );
+        assert_eq!(super::RosterUiState::default().wide_focus_target, None);
     }
 
     #[test]
