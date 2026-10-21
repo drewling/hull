@@ -33,3 +33,6 @@ Research docs mixed local-only SHAs (jcode bbdca49, openrig 3ac2864) and remote 
 
 ## 2026-10-21 CI is advisory
 Branch protection returns 403 on this private plan, so green CI and reviewer verdict are enforced by process, not GitHub. Lead merges only with both. REVISIT: enable protection if the plan changes.
+
+## 2026-10-21 Start core/store before PLAN.md
+Advisor directive: no idle seats. core.impl starts hull-core and hull-store from the merged architecture docs while the architect finishes foundation-interfaces.md. Interface drift is reconciled early, not after. REVISIT: none.
