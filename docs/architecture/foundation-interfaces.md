@@ -2,6 +2,14 @@
 
 Status: slice 03 implementation contract proposal, 2026-10-21. Read with [domain](domain.md), [durability](durability-and-events.md), [ADRs](../adr/) and [implementation plan](../../missions/hull-v1/slices/03-foundation/PLAN.md). Rust signatures describe ownership and ordering, not an already implemented SDK or new dependency requirements. Implementers may simplify names together before their first dependent PR. No product UI, scheduler, user model, away policy or voice implementation belongs here.
 
+## Inspected implementation status
+
+Checked main `cf39a2f` on 2026-10-21: F1 core values and the PR #23 provider fallback/SSE primitives are merged. The actual current policy entrypoint is `FallbackPolicy::next_route<'a>(routes: &'a [Route], attempts: &[Attempt]) -> Option<&'a Route>` in `crates/providers/src/fallback.rs`; it selects an unattempted approved route and quarantines an authentication-failed credential across routes. It is not yet the full budget/deadline-aware `decide` proposal below, a network provider stream, a persisted runtime fallback decision or a completed provider portfolio. `Route` currently contains only routing-policy identity/provider/credential fields. The richer immutable dispatch request remains implementation work.
+
+At that inspected revision, `crates/store/src/lib.rs`, `crates/mcp/src/lib.rs` and `crates/runtime/src/lib.rs` expose no production facade. Their signatures below remain contracts, not callable APIs or acceptance evidence. F2a/F3a/F4 owners notify design.architect and reviewer with final PR SHA and exact public signatures on readiness/merge. Align agreed names in a small documentation PR, flag authority/order/replay deviations before dependent integration, and verify actual public-facade tests rather than inferring completion from a merged type definition. This dated status does not block independent owner work or authorize app-side substitutes.
+
+F4 subsequently opened [PR #27](https://github.com/tayoonabule/hull/pull/27) at `323f008747761eab60f27679125bafaf68aba56c`. Its candidate uses concrete `McpSession`/pool APIs and a mandatory per-invocation `EffectBroker`, not the illustrative trait/constructor-bound callback below. The private transport is dispatched only after that callback returns approval. Do not treat the candidate as accepted contract drift: reviewer/owner were notified that its initial pool key lacks explicit endpoint/transport identity, and that cancellation while a possibly committed broker future is pending needs an explicit reconciliation contract. The adapter can know no transport request was issued while runtime may still need to recover a committed dispatch intent. Inspect the final fix SHA and public-facade tests before aligning this candidate's complete MCP signatures or claiming isolation/cancellation acceptance.
+
 ## Ownership and dependency direction
 
 Preserve the approved boundaries: core has plain types, store owns durable operations, providers owns wire adapters, MCP owns protocol clients, runtime owns orchestration and authorization, app owns native presentation. Store/providers/MCP depend on core, runtime depends on those four, app depends on runtime/core. Never introduce a cycle to share callbacks. Callbacks use core requests and a caller-supplied response channel/future, not a runtime dependency. Use the scaffold's actual directory names if they differ from `crates/{core,store,providers,mcp,runtime,app}`. Six crates are a ceiling, not permission to introduce more.
@@ -87,21 +95,39 @@ F2a acceptance uses the production public store facade over real temporary SQLit
 
 ## 2. hull-store: durable commands, fencing and replay
 
-Concrete store methods, not an arbitrary public SQL transaction closure:
+Concrete **synchronous** store methods, not an arbitrary public SQL transaction closure. Lead approved this blocking SQLite boundary on 2026-10-21. The following initial F2a signatures were inspected in core.impl's `slice-03/store-f2a` candidate worktree and acknowledged by its owner, not yet merged at the status revision above:
 
 ```rust
 impl Store {
-    pub async fn apply(&self, command: DurableCommand) -> Result<CommitReceipt, StoreError>;
-    pub async fn acquire_owner(&self, request: AcquireOwner) -> Result<OwnerLease, StoreError>;
-    pub async fn renew_owner(&self, lease: OwnerLease) -> Result<OwnerLease, StoreError>;
-    pub async fn snapshot(&self, scope: ProjectId) -> Result<SnapshotWithCursor, StoreError>;
-    pub async fn events_after(&self, scope: ProjectId, cursor: EventCursor,
-                              limit: usize) -> Result<EventPage, StoreError>;
-    pub async fn pending_wakes(&self, scope: ProjectId) -> Result<Vec<WakeIntent>, StoreError>;
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError>;
+    pub fn database_path(&self) -> &Path;
+    pub fn linked_sqlite_version() -> &'static str;
+    pub fn verify_durability(&self) -> Result<(), StoreError>;
+    pub fn create_project(&self, command_id: CommandId, project: ProjectId,
+                          name: &str) -> Result<CommitReceipt, StoreError>;
+    pub fn create_task(&self, command_id: CommandId, project: ProjectId, task: TaskId,
+                       title: &str, queue_item: QueueItemId, owner: SeatId)
+                       -> Result<CommitReceipt, StoreError>;
+    pub fn handoff(&self, command_id: CommandId, task: TaskId, source: QueueItemId,
+                   successor: QueueItemId, from_owner: SeatId, to_owner: SeatId,
+                   fence: OwnerFence) -> Result<CommitReceipt, StoreError>;
+    pub fn acquire_owner(&self, seat: SeatId, holder: &str, expires_at: Timestamp)
+                         -> Result<OwnerLease, StoreError>;
+    pub fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, StoreError>;
+    pub fn events_after(&self, project: ProjectId, cursor: EventCursor,
+                        limit: usize) -> Result<EventPage, StoreError>;
+    pub fn pending_wakes(&self, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError>;
+    pub fn mark_wake_delivered(&self, wake: WakeId) -> Result<(), StoreError>;
 }
 ```
 
-`DurableCommand` carries CommandId, a canonical payload hash, expected aggregate version and OwnerFence where ownership is required. Foundation operations include create project/rig/seat/task, create run pinned to source revisions, begin attempt, record attempt completion/usage, prepare effect, settle effect, mark uncertain, hand off task, request/consume wake, enter dormant and cancel run. A commit returns original command receipt plus committed cursor range. A repeated CommandId with the same payload returns that receipt, with no second mutation. A different payload for the same ID fails. Validation failure leaves no partial state.
+Canonical payload hashing is internal to the command implementation (canonical JSON through core's SHA-256 ContentHash in the current candidate). The initial snapshot projects that project's tasks/queue items and a coherent cursor, not a full seat/rig/control projection. `events_after` filters the project while cursors may span other projects, so numeric cursor gaps alone do not establish lost history. Initial events are retained; retention-expired and lag-overflow handling must be explicit when implemented. `pending_wakes` filters pending intents by project; marking delivered does not accept a task. No owner renewal or in-place queue-close command is exposed yet, even though close reason/event values exist. Their lifecycle semantics and the broader U1 projection remain follow-up interfaces, not completed behavior.
+
+Callers supply CommandId and typed command arguments, not a trusted caller-asserted payload hash. No generic `apply(DurableCommand)` or `renew_owner` is available in this initial facade. Additional run/attempt/effect/cancel/dormancy commands remain required foundation work, not APIs invented by this block. A commit returns the command identity and committed cursor range; same-ID/same-canonical-payload replay returns its original receipt, while conflicting payload fails. Validation failure leaves no partial state.
+
+Runtime remains async and owns a bounded blocking-store execution boundary. It must not perform SQLite waits on Tokio worker or GPUI UI threads, spawn unbounded blocking tasks, or hold a database transaction/connection guard across provider/network awaits. Once admitted, a blocking command may commit even if its awaiting future is cancelled: reconcile by CommandId and committed state rather than treating future cancellation as rollback or blindly resubmitting with a new ID. Admission backpressure and shutdown draining belong to runtime, not a second store process. core.impl-2 owns this wrapper and its public-facade cancellation/replay tests; exact mechanism and bounds are acknowledged with consumers before integration. Store keeps atomic fence/cancel checks at dispatch and short transactions.
+
+Foundation operations ultimately include create project/rig/seat/task, create run pinned to source revisions, begin attempt, record attempt completion/usage, prepare effect, settle effect, mark uncertain, hand off task, request/consume wake, enter dormant and cancel run. Only one active ownership leaf per task.
 
 One local SQLite authority uses WAL, foreign keys and FULL synchronous durability. Verify the linked SQLite version against the fixed floor in ADR 0002, not merely the Rust dependency version. A bounded writer owns connection transactions, readers get coherent snapshots. SQL transactions never span provider/network/filesystem work. Commit mutation + typed event + dedup receipt + wake intent together, then acknowledge. Closing a handoff and creating its successor plus transition/wake is one transaction. Only one active ownership leaf per task.
 
