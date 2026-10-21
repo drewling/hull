@@ -179,13 +179,18 @@ mod tests {
             IdleDecision::Dormant
         );
         assert_eq!(
-            decide_idle(now, IdlePolicy { enabled: false, ..policy }, Some(last), clear()),
+            decide_idle(
+                now,
+                IdlePolicy {
+                    enabled: false,
+                    ..policy
+                },
+                Some(last),
+                clear()
+            ),
             IdleDecision::Awake
         );
-        assert_eq!(
-            decide_idle(now, policy, None, clear()),
-            IdleDecision::Awake
-        );
+        assert_eq!(decide_idle(now, policy, None, clear()), IdleDecision::Awake);
         assert_eq!(
             decide_idle(
                 now,
@@ -278,8 +283,14 @@ mod tests {
             ),
             WakeRetryDecision::RetryAt(shift(now, Duration::seconds(12)))
         );
-        assert_eq!(decide_wake_retry(now, 4, true, policy), WakeRetryDecision::Stop);
-        assert_eq!(decide_wake_retry(now, 1, false, policy), WakeRetryDecision::Stop);
+        assert_eq!(
+            decide_wake_retry(now, 4, true, policy),
+            WakeRetryDecision::Stop
+        );
+        assert_eq!(
+            decide_wake_retry(now, 1, false, policy),
+            WakeRetryDecision::Stop
+        );
         assert_eq!(
             decide_wake_retry(
                 now,
