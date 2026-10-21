@@ -2647,10 +2647,17 @@ dependencies = [
 name = "hull-runtime"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "futures-util",
  "hull-core",
  "hull-mcp",
  "hull-providers",
  "hull-store",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

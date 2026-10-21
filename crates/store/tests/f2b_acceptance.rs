@@ -4,7 +4,8 @@ use hull_core::{
     QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
     TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
-use hull_store::{Store, StoreError};
+use hull_store::{GeneratePayloadHashV1, Store, StoreError};
+use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -106,6 +107,108 @@ fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> U
         status: UsageStatus::Estimated,
         terminal_reason: TerminalReason::Completed,
     }
+}
+
+#[test]
+fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Generate admission",
+            QueueItemId::new(),
+            owner,
+        )
+        .unwrap();
+    let command = CommandId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let payload = GeneratePayloadHashV1(ContentHash::sha256(b"canonical generate v1"));
+    let scope = Scope::new(project, None, None).unwrap();
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"route source"),
+    );
+    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
+    let barrier = Arc::new(Barrier::new(3));
+
+    let spawn_admission = |store: Store, barrier: Arc<Barrier>| {
+        let scope = scope.clone();
+        let source = source.clone();
+        let payload = payload.clone();
+        std::thread::spawn(move || {
+            barrier.wait();
+            store.admit_generate(
+                command,
+                &payload,
+                run,
+                attempt,
+                task,
+                &scope,
+                vec![source],
+                owner,
+                "runtime-generate",
+                expires_at,
+            )
+        })
+    };
+    let first_worker = spawn_admission(store.clone(), barrier.clone());
+    let second_worker = spawn_admission(store.clone(), barrier.clone());
+    barrier.wait();
+    let first = first_worker.join().unwrap().unwrap();
+    let second = second_worker.join().unwrap().unwrap();
+
+    assert_ne!(first.newly_admitted, second.newly_admitted);
+    assert_eq!(first.receipt, second.receipt);
+    assert_eq!(first.context, second.context);
+    let cursor_after_admission = store.snapshot(project).unwrap().cursor;
+    let duplicate = store
+        .admit_generate(
+            command,
+            &payload,
+            run,
+            attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![source.clone()],
+            owner,
+            "runtime-generate",
+            expires_at,
+        )
+        .unwrap();
+    assert!(!duplicate.newly_admitted);
+    assert_eq!(duplicate.receipt, first.receipt);
+    assert_eq!(duplicate.context.owner, first.context.owner);
+    assert_eq!(
+        store.snapshot(project).unwrap().cursor,
+        cursor_after_admission
+    );
+
+    store
+        .release_owner(first.context.owner, "runtime-generate")
+        .unwrap();
+    let next = store
+        .admit_generate(
+            CommandId::new(),
+            &GeneratePayloadHashV1(ContentHash::sha256(b"next generate v1")),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![source],
+            owner,
+            "runtime-next",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        )
+        .unwrap();
+    assert!(next.newly_admitted);
+    assert!(next.context.owner.generation.get() > first.context.owner.generation.get());
 }
 
 #[test]
