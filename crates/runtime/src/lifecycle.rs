@@ -4,7 +4,7 @@
 //! restart. This module does not read or mutate `Store` state. `Runtime` must remain awake whenever
 //! the startup observation is incomplete or any work/control blocker exists.
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use hull_core::Timestamp;
 
 /// Reasons a seat or rig cannot safely enter dormancy.
@@ -135,14 +135,13 @@ pub fn decide_wake_retry(
     now.as_utc()
         .checked_add_signed(delay)
         .map(Timestamp::from_utc)
-        .map(WakeRetryDecision::RetryAt)
-        .unwrap_or(WakeRetryDecision::Stop)
+        .map_or(WakeRetryDecision::Stop, WakeRetryDecision::RetryAt)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use chrono::{TimeZone, Utc};
 
     fn now() -> Timestamp {
         Timestamp::from_utc(Utc.timestamp_opt(1_800_000_000, 0).single().unwrap())
