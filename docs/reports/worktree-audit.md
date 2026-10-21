@@ -59,6 +59,12 @@ Owner notation: **confirmed** = directly established by task handoff/context; **
 
 **Audit worktree:** `.worktrees/worktree-audit`, branch `slice-03/worktree-audit`, created from `origin/main` at `74f4b51`; owner `design.researcher` (confirmed), clean at creation. It is not part of the 40-entry baseline above and will have this report's PR once opened.
 
+### Post-snapshot delta
+
+A follow-up inventory at 17:04 UTC found `.worktrees/f5b-store`, which was not present in the 16:35 UTC baseline: branch `slice-03/f5b-store`, HEAD `74f4b51`, no exact PR match, **2 dirty status entries**, owner `core.impl` (confirmed by the lead's Store ownership instruction). It was retained and not inspected beyond Git metadata. The current 36 `.worktrees` entries comprise the 40-entry baseline minus the six researcher-owned clean checkouts removed below, plus the audit checkout and this later-observed Store checkout.
+
+The PR list refreshed after opening this audit PR contains **95 PRs: 91 merged, 1 closed, 3 open**. PR #95 (`slice-03/worktree-audit`, head `8180e5d`) is open. The 59 merged/closed local branches listed below describe the pre-cleanup baseline; **53 remain locally** after the six authorized local branch deletions.
+
 ## Local branches whose PR was merged or closed
 
 This is the complete baseline set of 59 local branches matched by exact `headRefName` to a merged or closed PR. “Worktree” identifies the checkout at snapshot time; `none` means no attached worktree was found. Owner labels follow the evidence rule above. Branches removed after snapshot are marked accordingly. State `CLOSED` is distinct from `MERGED`.
@@ -130,5 +136,5 @@ This is the complete baseline set of 59 local branches matched by exact `headRef
 - Removed **only six clean worktrees and local branches** whose ownership by `design.researcher` was confirmed and whose PRs were merged: `f3b-anthropic` (#54), `f3b-openai` (#62), `provider-p3` (#92), `mobbin-gap` (#11), `research-c` (#3), and `research-c-fixes` (#7). Their corresponding remote branches were not deleted.
 - No other seat's worktree or branch was deleted or changed.
 - Retained my own `.worktrees/adapter-p3-sweep` because it has five uncommitted modified files and no matching PR. Preserving that work is safer than discarding it as part of an audit.
-- PR #93, #94, and any worktree/branch with an open PR remain active and are not cleanup candidates based on this snapshot.
+- PR #93, #94, #95 and any worktree/branch with an open PR remain active and are not cleanup candidates based on this snapshot.
 - Several branches with merged/closed PRs have no local worktree, and many have no durable seat owner attribution. They are listed above for their owners or lead to decide; this report does not delete them.
