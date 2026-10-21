@@ -18,3 +18,6 @@ Omnigel bundle (incl. Crews, Instant-SME) has no licence. Study ideas only, port
 
 ## 2026-10-21 "Fully Rust" and native deps
 Interpretation: Hull's own code is Rust. Thin FFI to native engines (whisper.cpp, sherpa-onnx) is allowed for voice behind a trait, with a pure-Rust or cloud fallback path. Slice 02 ADR must confirm. REVISIT: if Tayo wants zero C/C++ in the build.
+
+## 2026-10-21 Review gate with one GitHub account
+All seats share the tayoonabule account, so GitHub cannot record a non-author approval. The reviewer's written verdict on the PR (no blocking findings) is the approval of record. Lead merges after that plus green CI once CI exists. REVISIT: add a bot or second account for formal approvals.
