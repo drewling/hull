@@ -9,7 +9,7 @@
 
 ## Current state
 
-Research PRs #1 to #5 and fixes PR #7 merged with independent review. SUMMARY.md on main. Open: pin-baseline sweep across docs/research (core.impl) and reviewer confirmation that SUMMARY.md covers GOAL.md. Mobbin evidence for persistence-idle-shutdown.md is still missing.
+CLOSED, proof state `ready` (judged by review-reviewer, see [report](../../../../docs/reports/slice-01.md)). Research PRs #1 to #5, fixes #7, #9 and #11 merged with independent review. Mobbin evidence for persistence-idle-shutdown is carried in #11.
 
 ## Outcomes
 

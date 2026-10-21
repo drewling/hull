@@ -9,7 +9,7 @@
 
 ## Current state
 
-Architecture and six ADRs merged to main via PR #6 (c973d4a) on 2026-10-21 after independent review (verdict: Merge OK). Remaining for this slice: Cargo workspace with six empty crates (core.impl-2, branch slice-02/workspace) and macOS CI plus test plan (core.qa, branch slice-02/ci). ADRs are still marked draft and move to accepted once workspace and CI merge. Scheduling after Quit or during sleep is an approved gap in ADR 0002 and DECISIONS.md.
+CLOSED, proof state `ready` (judged by review-reviewer, see [report](../../../../docs/reports/slice-02.md)). Architecture and six ADRs (#6), workspace skeleton (#12), CI and test plan (#8), accepted decisions (#13). ADR bodies still say "Proposed" (known P3). Scheduling after Quit or during sleep is an approved gap in ADR 0002 and DECISIONS.md.
 
 ## Outcomes
 
