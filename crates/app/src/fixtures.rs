@@ -74,9 +74,9 @@ pub struct FixtureSnapshot {
     pub seats: Vec<SeatFixture>,
 }
 
-/// App-local stand-in for the not-yet-available production Runtime facade.
-/// Keep fixture construction here so the shell can switch to `hull_runtime` without
-/// teaching UI components about fixture state or inventing production DTOs.
+/// App-local fixture adapter for deterministic shell snapshots while real-runtime wiring is pending.
+/// Runtime now provides the production facade; keep fixture construction isolated so shell UI does
+/// not depend on fixture state or production DTOs.
 pub trait FixtureRuntime {
     fn snapshot(&self) -> FixtureSnapshot;
 }
