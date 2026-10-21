@@ -17,6 +17,7 @@ pub struct AppShell {
     focus_handle: FocusHandle,
     overlay_focus_handle: FocusHandle,
     rail_index: usize,
+    keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     sidebar_overlay: bool,
 }
@@ -36,6 +37,7 @@ impl AppShell {
             focus_handle,
             overlay_focus_handle,
             rail_index: 0,
+            keyboard_navigation_active: false,
             selected_index: None,
             sidebar_overlay: false,
         }
@@ -60,6 +62,7 @@ impl AppShell {
         let key = event.keystroke.key.as_str();
         if event.keystroke.modifiers.platform && key == "\\" {
             self.sidebar_overlay = !self.sidebar_overlay;
+            self.keyboard_navigation_active = true;
             if self.sidebar_overlay {
                 self.overlay_focus_handle.focus(window);
             } else {
@@ -72,6 +75,7 @@ impl AppShell {
             "up" if !self.snapshot.seats.is_empty() => {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), false);
+                self.keyboard_navigation_active = true;
                 if self.sidebar_overlay {
                     self.overlay_focus_handle.focus(window);
                 }
@@ -80,6 +84,7 @@ impl AppShell {
             "down" if !self.snapshot.seats.is_empty() => {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), true);
+                self.keyboard_navigation_active = true;
                 if self.sidebar_overlay {
                     self.overlay_focus_handle.focus(window);
                 }
@@ -91,6 +96,7 @@ impl AppShell {
                     self.snapshot.seats.len(),
                     !event.keystroke.modifiers.shift,
                 );
+                self.keyboard_navigation_active = true;
                 self.overlay_focus_handle.focus(window);
                 cx.notify();
             }
@@ -126,6 +132,7 @@ enum SidebarEntry {
 
 struct SidebarSelection {
     rail_index: usize,
+    keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
 }
@@ -159,6 +166,7 @@ impl Render for AppShell {
                 &theme,
                 SidebarSelection {
                     rail_index: self.rail_index,
+                    keyboard_navigation_active: self.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     overlay_focus: None,
                 },
@@ -188,6 +196,7 @@ impl Render for AppShell {
                         &theme,
                         SidebarSelection {
                             rail_index: self.rail_index,
+                            keyboard_navigation_active: self.keyboard_navigation_active,
                             selected_index: self.selected_index,
                             overlay_focus: Some((
                                 self.rail_index,
@@ -228,6 +237,7 @@ fn sidebar(
             snapshot,
             theme,
             selection.rail_index,
+            selection.keyboard_navigation_active,
             selection.selected_index,
             shell,
         );
@@ -282,12 +292,17 @@ fn sidebar(
                                 seat.clone(),
                                 &theme,
                                 selection.selected_index == Some(seat_index),
-                                selection.rail_index == seat_index,
+                                keyboard_row_is_focused(
+                                    selection.keyboard_navigation_active,
+                                    selection.rail_index,
+                                    seat_index,
+                                ),
                                 focus_handle,
                                 move |_, _, cx| {
                                     let _ = weak_shell.update(cx, |shell, cx| {
                                         shell.selected_index = Some(seat_index);
                                         shell.rail_index = seat_index;
+                                        shell.keyboard_navigation_active = false;
                                         cx.notify();
                                     });
                                 },
@@ -308,6 +323,7 @@ fn narrow_sidebar(
     snapshot: &FixtureSnapshot,
     theme: &Theme,
     rail_index: usize,
+    keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
@@ -334,7 +350,8 @@ fn narrow_sidebar(
                     .map(|index| {
                         let (status_glyph, name) = &symbols[index];
                         let selected = selected_index == Some(index);
-                        let rail_focus = rail_index == index;
+                        let rail_focus =
+                            keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
                         let tooltip_name = name.clone();
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
@@ -363,6 +380,7 @@ fn narrow_sidebar(
                                 let _ = weak_shell.update(cx, |shell, cx| {
                                     shell.selected_index = Some(index);
                                     shell.rail_index = index;
+                                    shell.keyboard_navigation_active = false;
                                     cx.notify();
                                 });
                             })
@@ -555,6 +573,10 @@ fn seat_accessibility_label(name: &str, primary_status: &str, held: usize, age: 
     } else {
         format!("{name}, {primary_status}, last active {age}")
     }
+}
+
+fn keyboard_row_is_focused(navigation_active: bool, rail_index: usize, row_index: usize) -> bool {
+    navigation_active && rail_index == row_index
 }
 
 fn step_roster_index(index: usize, count: usize, forward: bool) -> usize {
@@ -862,7 +884,10 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    use super::{SidebarEntry, seat_accessibility_label, sidebar_entries, truncate_seat_name};
+    use super::{
+        SidebarEntry, keyboard_row_is_focused, seat_accessibility_label, sidebar_entries,
+        truncate_seat_name,
+    };
     use crate::fixtures::{FixtureScreen, fixture_snapshot};
     use crate::theme::{GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT};
 
@@ -918,6 +943,13 @@ mod tests {
         assert_eq!(super::step_roster_index(2, 3, true), 2);
         assert_eq!(super::step_roster_index(2, 3, false), 1);
         assert_eq!(super::step_roster_index(0, 0, true), 0);
+    }
+
+    #[test]
+    fn roster_focus_ring_is_hidden_until_keyboard_navigation_starts() {
+        assert!(!keyboard_row_is_focused(false, 0, 0));
+        assert!(keyboard_row_is_focused(true, 0, 0));
+        assert!(!keyboard_row_is_focused(true, 0, 1));
     }
 
     #[test]
