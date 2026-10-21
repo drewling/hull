@@ -4,14 +4,18 @@ mod fallback;
 mod sse;
 
 pub use fallback::{
-    Attempt, CredentialRef, FailureKind, FallbackPolicy, ProviderId, RetryBudget, RetryDecision,
-    Route, RouteId, parse_retry_after,
+    Attempt, Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef,
+    DisclosureApprovals, FailureKind, FallbackPolicy, ProviderId, RetryBudget, RetryDecision,
+    Route, RouteCapabilities, RouteId, parse_retry_after,
 };
 pub use sse::{SseDecoder, SseError};
 
 #[cfg(test)]
 mod tests {
-    use super::{Attempt, CredentialRef, FailureKind, FallbackPolicy, ProviderId, Route, RouteId};
+    use super::{
+        Attempt, Capability, CredentialRef, FailureKind, FallbackPolicy, ProviderId, Route,
+        RouteCapabilities, RouteId,
+    };
     use hull_core::AttemptId;
 
     fn route(id: &str, provider: &str, credential: Option<&str>) -> Route {
@@ -21,7 +25,10 @@ mod tests {
             format!("https://{provider}.example/v1"),
             "model-a",
             credential.map(CredentialRef::from),
-            ["stream".to_owned()].into_iter().collect(),
+            RouteCapabilities {
+                required: [Capability::Streaming].into_iter().collect(),
+                available: [Capability::Streaming].into_iter().collect(),
+            },
             ["project".to_owned()].into_iter().collect(),
         )
     }
@@ -171,7 +178,10 @@ mod tests {
                 "https://beta.example/v1",
                 "model-b",
                 Some(CredentialRef::from("credential-b")),
-                ["stream".to_owned()].into_iter().collect(),
+                RouteCapabilities {
+                    required: [Capability::Streaming].into_iter().collect(),
+                    available: [Capability::Streaming].into_iter().collect(),
+                },
                 ["project".to_owned(), "private".to_owned()]
                     .into_iter()
                     .collect(),
@@ -182,7 +192,10 @@ mod tests {
                 "https://gamma.example/v1",
                 "model-c",
                 Some(CredentialRef::from("credential-c")),
-                std::collections::BTreeSet::new(),
+                RouteCapabilities {
+                    required: [Capability::Streaming].into_iter().collect(),
+                    available: std::collections::BTreeSet::new().into_iter().collect(),
+                },
                 ["project".to_owned()].into_iter().collect(),
             ),
             route("safe", "delta", Some("credential-d")),
@@ -279,6 +292,16 @@ mod tests {
     }
 
     #[test]
+    fn route_debug_redacts_endpoint() {
+        let mut candidate = route("primary", "alpha", None);
+        candidate.endpoint = "https://user:secret@example.com/path?token=secret".to_owned();
+
+        let debug = format!("{candidate:?}");
+        assert!(!debug.contains("secret"));
+        assert!(debug.contains("[REDACTED]"));
+    }
+
+    #[test]
     fn retry_decision_respects_attempt_and_delay_budgets() {
         use super::{RetryBudget, RetryDecision};
         use std::time::{Duration, UNIX_EPOCH};
@@ -313,6 +336,33 @@ mod tests {
         assert_eq!(
             FallbackPolicy::decide(&routes, &exhausted, &budget, now, None, Duration::ZERO),
             RetryDecision::Stop
+        );
+    }
+
+    #[test]
+    fn retry_delay_adds_jitter_to_retry_after() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let routes = [route("primary", "alpha", Some("credential-a"))];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::RateLimited,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(3, now + Duration::from_secs(30), Duration::from_secs(20));
+
+        assert_eq!(
+            FallbackPolicy::decide(
+                &routes,
+                &attempts,
+                &budget,
+                now,
+                Some(Duration::from_secs(7)),
+                Duration::from_secs(3)
+            ),
+            RetryDecision::RetryAt(now + Duration::from_secs(10))
         );
     }
 
