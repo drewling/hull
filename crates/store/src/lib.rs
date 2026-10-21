@@ -2455,7 +2455,7 @@ impl Store {
     ///
     /// Returns a typed store error if the run/fence is invalid, the route source is not pinned,
     /// the attempt already exists, or persistence fails.
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn start_attempt(
         &self,
         command_id: CommandId,
@@ -2470,7 +2470,8 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            let project = validate_run_owner_fence(&transaction, run, fence)?;
+            let (project, retrying_interrupted_run) =
+                validate_run_owner_fence_for_attempt_start(&transaction, run, fence)?;
             let human_controlled: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
                 params![project.to_string(), fence.seat.to_string(), chrono::Utc::now().to_rfc3339()],
@@ -2490,6 +2491,46 @@ impl Store {
             )?;
             if existing {
                 return Err(StoreError::InvalidTransition);
+            }
+            let has_unsettled_effect: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            if has_unsettled_effect {
+                return Err(StoreError::InvalidTransition);
+            }
+            let mut first_cursor = None;
+            if retrying_interrupted_run {
+                let has_running_attempt: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )?;
+                let has_interrupted_attempt: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='interrupted')",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )?;
+                if has_running_attempt || !has_interrupted_attempt {
+                    return Err(StoreError::InvalidTransition);
+                }
+                transaction.execute(
+                    "UPDATE runs SET state='running' WHERE id=?1 AND state='interrupted'",
+                    [run.to_string()],
+                )?;
+                first_cursor = Some(append_event(
+                    &transaction,
+                    &context.scope,
+                    AggregateId::Run(run),
+                    next_aggregate_version(&transaction, "run", &run.to_string())?,
+                    command_id,
+                    Actor::Seat(fence.seat),
+                    DomainEvent::RunTransitioned {
+                        run,
+                        state: RunState::Running,
+                    },
+                )?);
             }
             transaction.execute(
                 "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation) VALUES(?1,?2,'running',?3,?4,?5)",
@@ -2516,7 +2557,7 @@ impl Store {
             )?;
             let receipt = CommitReceipt {
                 command_id,
-                first_cursor: Some(cursor),
+                first_cursor: Some(first_cursor.unwrap_or(cursor)),
                 last_cursor: Some(cursor),
                 task: Some(context.task),
                 queue_item: None,
@@ -2709,6 +2750,21 @@ impl Store {
             if state == RunState::Running {
                 return Err(StoreError::InvalidTransition);
             }
+            if state == RunState::Interrupted {
+                let has_running_attempt: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )?;
+                let has_unsettled_effect: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )?;
+                if has_running_attempt || has_unsettled_effect {
+                    return Err(StoreError::InvalidTransition);
+                }
+            }
             let context = load_run_context(&transaction, run)?;
             if state == RunState::Cancelled {
                 let has_running_attempt: bool = transaction.query_row(
@@ -2759,7 +2815,7 @@ impl Store {
             let cursor = current_cursor(&transaction)?;
             let runs = {
                 let mut statement = transaction.prepare(
-                    "SELECT context_json,state FROM runs WHERE project_id=?1 AND state='running' ORDER BY rowid LIMIT 10001",
+                    "SELECT context_json,state FROM runs WHERE project_id=?1 AND state IN ('running','interrupted') ORDER BY rowid LIMIT 10001",
                 )?;
                 let rows = statement.query_map([project.to_string()], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -3849,7 +3905,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 8 {
+    if version > 9 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -4034,6 +4090,44 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              PRAGMA user_version=8;",
         )?;
         transaction.commit()?;
+        version = 8;
+    }
+    if version == 8 {
+        connection.pragma_update(None, "foreign_keys", "OFF")?;
+        let migration_result = (|| -> Result<(), StoreError> {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            transaction.execute_batch(
+                "CREATE TABLE runs_with_interrupted(
+                     id TEXT PRIMARY KEY,
+                     project_id TEXT NOT NULL REFERENCES projects(id),
+                     task_id TEXT NOT NULL REFERENCES tasks(id),
+                     context_json TEXT NOT NULL,
+                     state TEXT NOT NULL CHECK(state IN ('running','interrupted','completed','failed','cancelled','uncertain')),
+                     owner_seat TEXT NOT NULL,
+                     owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
+                     UNIQUE(project_id,id)
+                 );
+                 INSERT INTO runs_with_interrupted(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
+                     SELECT id,project_id,task_id,context_json,state,owner_seat,owner_generation FROM runs;
+                 DROP TABLE runs;
+                 ALTER TABLE runs_with_interrupted RENAME TO runs;
+                 CREATE INDEX runs_by_project_state ON runs(project_id,state);
+                 PRAGMA user_version=9;",
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        migration_result?;
+        let has_foreign_key_violations: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_foreign_key_violations {
+            return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
+        }
     }
     Ok(())
 }
@@ -4157,6 +4251,40 @@ fn validate_run_owner_fence(
     parse_id(&project)
 }
 
+fn validate_run_owner_fence_for_attempt_start(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    fence: OwnerFence,
+) -> Result<(ProjectId, bool), StoreError> {
+    validate_fence(transaction, fence)?;
+    let row: Option<(String, String, String)> = transaction
+        .query_row(
+            "SELECT project_id,state,task_id FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((project, state, task)) = row else {
+        return Err(StoreError::RunNotFound);
+    };
+    let interrupted = match state.as_str() {
+        "running" => false,
+        "interrupted" => true,
+        _ => return Err(StoreError::InvalidTransition),
+    };
+    let owner: Option<String> = transaction
+        .query_row(
+            "SELECT owner FROM queue_items WHERE task_id=?1 AND state='pending'",
+            [task],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if owner.as_deref() != Some(&fence.seat.to_string()) {
+        return Err(StoreError::WrongOwner);
+    }
+    Ok((parse_id(&project)?, interrupted))
+}
+
 fn validate_transcript_fence(fence: OwnerFence, context: &RunContext) -> Result<(), StoreError> {
     if context.owner == fence {
         Ok(())
@@ -4206,6 +4334,7 @@ fn next_aggregate_version(
 fn run_state_text(state: RunState) -> &'static str {
     match state {
         RunState::Running => "running",
+        RunState::Interrupted => "interrupted",
         RunState::Completed => "completed",
         RunState::Failed => "failed",
         RunState::Cancelled => "cancelled",
@@ -4216,6 +4345,7 @@ fn run_state_text(state: RunState) -> &'static str {
 fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
     match value {
         "running" => Ok(RunState::Running),
+        "interrupted" => Ok(RunState::Interrupted),
         "completed" => Ok(RunState::Completed),
         "failed" => Ok(RunState::Failed),
         "cancelled" => Ok(RunState::Cancelled),
