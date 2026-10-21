@@ -17,6 +17,7 @@ pub struct AppShell {
     focus_handle: FocusHandle,
     overlay_focus_handle: FocusHandle,
     rail_index: usize,
+    keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     sidebar_overlay: bool,
 }
@@ -36,6 +37,7 @@ impl AppShell {
             focus_handle,
             overlay_focus_handle,
             rail_index: 0,
+            keyboard_navigation_active: false,
             selected_index: None,
             sidebar_overlay: false,
         }
@@ -49,6 +51,70 @@ impl AppShell {
     fn show_no_project(&mut self, cx: &mut Context<Self>) {
         self.snapshot = crate::fixtures::fixture_snapshot(FixtureScreen::NoProject);
         cx.notify();
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.platform && key == "\\" {
+            self.sidebar_overlay = !self.sidebar_overlay;
+            self.keyboard_navigation_active = true;
+            if self.sidebar_overlay {
+                self.overlay_focus_handle.focus(window);
+            } else {
+                self.focus_handle.focus(window);
+            }
+            cx.notify();
+            return;
+        }
+        match key {
+            "up" if !self.snapshot.seats.is_empty() => {
+                self.rail_index =
+                    step_roster_index(self.rail_index, self.snapshot.seats.len(), false);
+                self.keyboard_navigation_active = true;
+                if self.sidebar_overlay {
+                    self.overlay_focus_handle.focus(window);
+                }
+                cx.notify();
+            }
+            "down" if !self.snapshot.seats.is_empty() => {
+                self.rail_index =
+                    step_roster_index(self.rail_index, self.snapshot.seats.len(), true);
+                self.keyboard_navigation_active = true;
+                if self.sidebar_overlay {
+                    self.overlay_focus_handle.focus(window);
+                }
+                cx.notify();
+            }
+            "tab" if self.sidebar_overlay && !self.snapshot.seats.is_empty() => {
+                self.rail_index = step_roster_index(
+                    self.rail_index,
+                    self.snapshot.seats.len(),
+                    !event.keystroke.modifiers.shift,
+                );
+                self.keyboard_navigation_active = true;
+                self.overlay_focus_handle.focus(window);
+                cx.notify();
+            }
+            "enter" if !self.snapshot.seats.is_empty() => {
+                self.selected_index = Some(self.rail_index);
+                if self.sidebar_overlay {
+                    self.sidebar_overlay = false;
+                    self.focus_handle.focus(window);
+                }
+                cx.notify();
+            }
+            "escape" if self.sidebar_overlay => {
+                self.sidebar_overlay = false;
+                self.focus_handle.focus(window);
+                cx.notify();
+            }
+            _ => {}
+        }
     }
 }
 
@@ -66,6 +132,7 @@ enum SidebarEntry {
 
 struct SidebarSelection {
     rail_index: usize,
+    keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
 }
@@ -99,6 +166,7 @@ impl Render for AppShell {
                 &theme,
                 SidebarSelection {
                     rail_index: self.rail_index,
+                    keyboard_navigation_active: self.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     overlay_focus: None,
                 },
@@ -128,6 +196,7 @@ impl Render for AppShell {
                         &theme,
                         SidebarSelection {
                             rail_index: self.rail_index,
+                            keyboard_navigation_active: self.keyboard_navigation_active,
                             selected_index: self.selected_index,
                             overlay_focus: Some((
                                 self.rail_index,
@@ -140,36 +209,7 @@ impl Render for AppShell {
         }
         root.track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let key = event.keystroke.key.as_str();
-                if event.keystroke.modifiers.platform && key == "\\" {
-                    this.sidebar_overlay = !this.sidebar_overlay;
-                    if this.sidebar_overlay {
-                        this.overlay_focus_handle.focus(window);
-                    } else {
-                        this.focus_handle.focus(window);
-                    }
-                    cx.notify();
-                    return;
-                }
-                match key {
-                    "up" if !this.snapshot.seats.is_empty() => {
-                        this.rail_index = this.rail_index.saturating_sub(1);
-                        cx.notify();
-                    }
-                    "down" if !this.snapshot.seats.is_empty() => {
-                        this.rail_index = (this.rail_index + 1).min(this.snapshot.seats.len() - 1);
-                        cx.notify();
-                    }
-                    "enter" if !this.snapshot.seats.is_empty() => {
-                        this.selected_index = Some(this.rail_index);
-                        cx.notify();
-                    }
-                    "escape" if this.sidebar_overlay => {
-                        this.sidebar_overlay = false;
-                        cx.notify();
-                    }
-                    _ => {}
-                }
+                this.handle_key_down(event, window, cx);
             }))
     }
 }
@@ -197,6 +237,7 @@ fn sidebar(
             snapshot,
             theme,
             selection.rail_index,
+            selection.keyboard_navigation_active,
             selection.selected_index,
             shell,
         );
@@ -251,11 +292,17 @@ fn sidebar(
                                 seat.clone(),
                                 &theme,
                                 selection.selected_index == Some(seat_index),
+                                keyboard_row_is_focused(
+                                    selection.keyboard_navigation_active,
+                                    selection.rail_index,
+                                    seat_index,
+                                ),
                                 focus_handle,
                                 move |_, _, cx| {
                                     let _ = weak_shell.update(cx, |shell, cx| {
                                         shell.selected_index = Some(seat_index);
                                         shell.rail_index = seat_index;
+                                        shell.keyboard_navigation_active = false;
                                         cx.notify();
                                     });
                                 },
@@ -276,6 +323,7 @@ fn narrow_sidebar(
     snapshot: &FixtureSnapshot,
     theme: &Theme,
     rail_index: usize,
+    keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
@@ -302,7 +350,8 @@ fn narrow_sidebar(
                     .map(|index| {
                         let (status_glyph, name) = &symbols[index];
                         let selected = selected_index == Some(index);
-                        let rail_focus = rail_index == index;
+                        let rail_focus =
+                            keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
                         let tooltip_name = name.clone();
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
@@ -331,6 +380,7 @@ fn narrow_sidebar(
                                 let _ = weak_shell.update(cx, |shell, cx| {
                                     shell.selected_index = Some(index);
                                     shell.rail_index = index;
+                                    shell.keyboard_navigation_active = false;
                                     cx.notify();
                                 });
                             })
@@ -422,6 +472,7 @@ fn seat_row(
     seat: SeatFixture,
     theme: &Theme,
     selected: bool,
+    keyboard_focused: bool,
     focus_handle: Option<&FocusHandle>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
@@ -432,18 +483,11 @@ fn seat_row(
         held,
         pod: _,
     } = seat;
-    let status_color = theme.status_color(status);
-    let secondary = if held > 0 {
-        format!("{held} held")
-    } else {
-        String::new()
-    };
-    let mut row = div();
-    if let Some(focus_handle) = focus_handle {
-        row = row.track_focus(focus_handle);
-    }
-    row.id(("seat-row", index))
-        .on_click(on_click)
+    let row_theme = *theme;
+    let status_color = row_theme.status_color(status);
+    let visible_name = truncate_seat_name(&name, 24);
+    let tooltip_text = seat_accessibility_label(&name, status.label(), usize::from(held), age);
+    let mut row = div()
         .h(px(SEAT_ROW_HEIGHT))
         .px(px(8.))
         .mx(px(4.))
@@ -454,33 +498,93 @@ fn seat_row(
         .rounded(px(6.))
         .bg(if selected {
             theme.selected
+        } else if keyboard_focused {
+            theme.hover
         } else {
             theme.surface
         })
-        .child(div().text_color(status_color).child(status.glyph()))
+        .child(
+            div()
+                .w(px(16.))
+                .flex_shrink_0()
+                .flex()
+                .justify_center()
+                .text_color(status_color)
+                .child(status.glyph()),
+        )
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .overflow_hidden()
                 .text_size(px(BODY_SIZE))
-                .child(name),
+                .child(visible_name),
         )
         .child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child(if secondary.is_empty() {
-                    status.label().to_owned()
+                .flex_shrink_0()
+                .child(if held > 0 {
+                    format!("{} · {held} held", status.label())
                 } else {
-                    format!("{} · {secondary}", status.label())
+                    status.label().to_owned()
                 }),
         )
         .child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_faint)
+                .flex_shrink_0()
                 .child(age),
-        )
+        );
+    if keyboard_focused {
+        row = row.border_2().border_color(theme.focus);
+    }
+    if let Some(focus_handle) = focus_handle {
+        row = row.track_focus(focus_handle);
+    }
+    let row = row.id(("seat-row", index)).on_click(on_click);
+    row.tooltip(move |_window, cx| {
+        cx.new(|_| TooltipText(tooltip_text.clone(), row_theme))
+            .into()
+    })
+}
+
+fn truncate_seat_name(name: &str, max_chars: usize) -> String {
+    let chars = name.chars().collect::<Vec<_>>();
+    if chars.len() <= max_chars || max_chars < 2 {
+        return name.to_owned();
+    }
+
+    let visible_chars = max_chars - 1;
+    let prefix_chars = visible_chars.div_ceil(2);
+    let suffix_chars = visible_chars - prefix_chars;
+    let prefix = chars[..prefix_chars].iter().collect::<String>();
+    let suffix = chars[chars.len() - suffix_chars..]
+        .iter()
+        .collect::<String>();
+    format!("{prefix}…{suffix}")
+}
+
+fn seat_accessibility_label(name: &str, primary_status: &str, held: usize, age: &str) -> String {
+    if held > 0 {
+        format!("{name}, {primary_status}, {held} held, last active {age}")
+    } else {
+        format!("{name}, {primary_status}, last active {age}")
+    }
+}
+
+fn keyboard_row_is_focused(navigation_active: bool, rail_index: usize, row_index: usize) -> bool {
+    navigation_active && rail_index == row_index
+}
+
+fn step_roster_index(index: usize, count: usize, forward: bool) -> usize {
+    if forward {
+        index.saturating_add(1).min(count.saturating_sub(1))
+    } else {
+        index.saturating_sub(1)
+    }
 }
 
 fn project_switcher_only(
@@ -559,27 +663,48 @@ fn main_region(snapshot: &FixtureSnapshot, theme: &Theme, cx: &mut Context<AppSh
             )
         }
         FixtureScreen::Loading => div().size_full(),
-        FixtureScreen::LoadError => empty_state(
-            "Couldn't load Hull",
-            "The project directory is unavailable.",
-            theme,
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(8.))
-                .child(action_button(
-                    "Retry",
-                    theme,
-                    cx.listener(|this, _, _, cx| this.show_project(cx)),
-                ))
-                .child(action_button(
-                    "Choose another project",
-                    theme,
-                    cx.listener(|this, _, _, cx| this.show_no_project(cx)),
-                )),
-        ),
+        FixtureScreen::LoadError => div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_size(px(TITLE_SIZE))
+                    .text_color(theme.status_error)
+                    .child("×"),
+            )
+            .child(
+                div()
+                    .text_size(px(TITLE_SIZE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Couldn't load Hull"),
+            )
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("The project directory is unavailable."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.))
+                    .child(action_button(
+                        "Retry",
+                        theme,
+                        cx.listener(|this, _, _, cx| this.show_project(cx)),
+                    ))
+                    .child(secondary_action_button(
+                        "Choose another project",
+                        theme,
+                        cx.listener(|this, _, _, cx| this.show_no_project(cx)),
+                    )),
+            ),
         FixtureScreen::NoSeats => empty_state(
             "No seats yet",
             "Seats appear here after they join this project.",
@@ -697,11 +822,35 @@ fn action_button(
         .child(label)
 }
 
+fn secondary_action_button(
+    label: &'static str,
+    theme: &Theme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(label)
+        .focusable()
+        .focus(|style| style.border_2().border_color(theme.focus))
+        .on_click(on_click)
+        .h(px(28.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .rounded(px(CONTROL_RADIUS))
+        .bg(theme.surface)
+        .border_1()
+        .border_color(theme.border_strong)
+        .text_color(theme.text)
+        .child(label)
+}
+
 fn disconnected_banner(theme: &Theme) -> impl IntoElement {
     div()
         .h(px(28.))
         .w_full()
         .px(px(12.))
+        .border_l_2()
+        .border_color(theme.status_waiting)
         .flex()
         .items_center()
         .bg(theme.surface)
@@ -735,7 +884,10 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    use super::{SidebarEntry, sidebar_entries};
+    use super::{
+        SidebarEntry, keyboard_row_is_focused, seat_accessibility_label, sidebar_entries,
+        truncate_seat_name,
+    };
     use crate::fixtures::{FixtureScreen, fixture_snapshot};
     use crate::theme::{GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT};
 
@@ -757,7 +909,58 @@ mod tests {
 
     #[test]
     fn uniform_roster_entries_share_the_same_height() {
-        assert_eq!(GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT);
-        assert_eq!(SEAT_ROW_HEIGHT, 28.0);
+        assert!((GROUP_LABEL_HEIGHT - SEAT_ROW_HEIGHT).abs() < f32::EPSILON);
+        assert!((SEAT_ROW_HEIGHT - 28.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn long_seat_names_are_middle_ellipsized_without_splitting_unicode() {
+        let name = "provider-agent-20261021-very-long-name";
+        let truncated = truncate_seat_name(name, 24);
+        assert_eq!(truncated.chars().count(), 24);
+        assert!(truncated.contains('…'));
+        assert!(truncated.starts_with("provider-ag"));
+        assert!(truncated.ends_with("-long-name"));
+        assert_eq!(truncate_seat_name("短い名前", 24), "短い名前");
+    }
+
+    #[test]
+    fn accessibility_label_helper_preserves_full_name_and_status_details() {
+        assert_eq!(
+            seat_accessibility_label("helper-123456", "Waiting", 2, "12s"),
+            "helper-123456, Waiting, 2 held, last active 12s"
+        );
+        assert_eq!(
+            seat_accessibility_label("worker", "Idle", 0, "3m"),
+            "worker, Idle, last active 3m"
+        );
+    }
+
+    #[test]
+    fn roster_keyboard_navigation_stays_within_bounds() {
+        assert_eq!(super::step_roster_index(0, 3, false), 0);
+        assert_eq!(super::step_roster_index(0, 3, true), 1);
+        assert_eq!(super::step_roster_index(2, 3, true), 2);
+        assert_eq!(super::step_roster_index(2, 3, false), 1);
+        assert_eq!(super::step_roster_index(0, 0, true), 0);
+    }
+
+    #[test]
+    fn roster_focus_ring_is_hidden_until_keyboard_navigation_starts() {
+        assert!(!keyboard_row_is_focused(false, 0, 0));
+        assert!(keyboard_row_is_focused(true, 0, 0));
+        assert!(!keyboard_row_is_focused(true, 0, 1));
+    }
+
+    #[test]
+    fn disconnected_roster_marks_every_seat_stale() {
+        let snapshot = fixture_snapshot(FixtureScreen::Disconnected);
+        assert!(!snapshot.seats.is_empty());
+        assert!(
+            snapshot
+                .seats
+                .iter()
+                .all(|seat| seat.status.label() == "Stale")
+        );
     }
 }
