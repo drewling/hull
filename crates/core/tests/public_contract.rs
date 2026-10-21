@@ -235,17 +235,19 @@ fn attempt_route_snapshot_pins_the_configuration_source_without_endpoint_or_secr
 }
 
 #[test]
-fn file_write_settlement_round_trips_only_typed_status_and_observed_metadata() {
+fn file_write_settlement_round_trips_expected_and_observed_hash_metadata() {
     let command = hull_core::CommandId::new();
     let project = ProjectId::new();
     let run = RunId::new();
     let path = ProjectRelativePath::new(".hull/checkpoints/run.json").unwrap();
+    let new_hash = ContentHash::new("e".repeat(64)).unwrap();
     let observed_hash = ContentHash::new("d".repeat(64)).unwrap();
     let event = DomainEvent::FileWriteSettled {
         command,
         project,
         run,
         path,
+        new_hash,
         status: FileWriteStatus::Conflict,
         observed_hash: Some(observed_hash.clone()),
         conflict_reason: Some(FileWriteConflictReason::TargetChanged),

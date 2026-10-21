@@ -124,6 +124,7 @@ pub enum DomainEvent {
         project: crate::ProjectId,
         run: RunId,
         path: ProjectRelativePath,
+        new_hash: crate::ContentHash,
         status: FileWriteStatus,
         observed_hash: Option<crate::ContentHash>,
         conflict_reason: Option<FileWriteConflictReason>,
