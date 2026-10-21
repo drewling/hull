@@ -12,9 +12,11 @@ Graded by design.designer against [the U2a brief](../../../../../docs/design/sli
 | --- | --- | --- |
 | P2-7 overlay ring | **Pass** | At 760x480, Cmd-\ opens the overlay with focus and the ring on the selected row. Down moves the ring to seat-003. Escape closes the overlay and the ring returns to the matching rail glyph |
 | P2-1 wide mode, Up/Down and Return | Pass | At 1280x800, Down draws the 2 px ring on the selected row. Return opens that seat in the detail pane |
-| P2-1 wide mode, Tab traversal (C4) | **Not met** | The capture after Tab is pixel-identical to the launch capture (PIL difference bbox is None). `crates/app/src/shell.rs` (line 121 on main, 317 at 1f26e1c) handles `tab` only while `sidebar_overlay` is true, so in wide mode the project switcher, roster and detail are never reached by Tab |
+| P2-1 wide mode, Tab traversal (C4) | **Not met** | The capture after Tab (`wide-tab.png`) is pixel-identical to the launch capture (`wide-launch.png`). PIL difference bbox is None. `crates/app/src/shell.rs` (line 121 on main, 317 at 1f26e1c) handles `tab` only while `sidebar_overlay` is true, so in wide mode the project switcher, roster and detail are never reached by Tab |
 
-![](u2-kbd/wide-tab.png) ![](u2-kbd/wide-down.png) ![](u2-kbd/wide-return.png)
+Wide captures in order: launch, Tab, Down twice, Return.
+
+![](u2-kbd/wide-launch.png) ![](u2-kbd/wide-tab.png) ![](u2-kbd/wide-down.png) ![](u2-kbd/wide-return.png)
 
 ![](u2-kbd/rail-overlay.png)
 
