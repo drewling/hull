@@ -8,7 +8,9 @@ pub mod scope;
 pub mod usage;
 
 pub use context::{OwnerFence, RunContext};
-pub use events::{Actor, AggregateId, AttemptState, DomainEvent, EventEnvelope, RunState};
+pub use events::{
+    Actor, AggregateId, AttemptState, DomainEvent, EventEnvelope, QueueItemCloseReason, RunState,
+};
 pub use ids::{
     AttemptId, CommandId, EffectId, EventCursor, EventId, Generation, InvalidGeneration,
     InvalidProviderCallId, MessageId, MissionId, PodId, ProjectId, ProviderCallId, QueueItemId,

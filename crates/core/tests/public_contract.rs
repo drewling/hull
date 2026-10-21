@@ -1,9 +1,9 @@
 use hull_core::{
     Actor, AggregateId, ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId,
     EventCursor, EventEnvelope, EventId, Generation, McpCall, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, Role, RunContext, RunId, Scope, SeatId, SliceId,
-    TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome,
-    ToolResult, UsageRecord, UsageRoute, UsageStatus,
+    ProjectRelativePath, ProviderCallId, QueueItemCloseReason, QueueItemId, Role, RunContext,
+    RunId, Scope, SeatId, SliceId, TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -209,6 +209,49 @@ fn event_envelope_round_trips_with_cursor_and_correlation() {
 
     assert_eq!(decoded, envelope);
     assert_eq!(decoded.cursor.get(), 4);
+}
+
+#[test]
+fn queue_lifecycle_events_round_trip_task_owner_and_lineage() {
+    let task = TaskId::new();
+    let source = QueueItemId::new();
+    let successor = QueueItemId::new();
+    let from_owner = SeatId::new();
+    let to_owner = SeatId::new();
+
+    let events = [
+        DomainEvent::QueueItemCreated {
+            task,
+            item: source,
+            owner: from_owner,
+            predecessor: None,
+        },
+        DomainEvent::QueueItemClosed {
+            task,
+            item: source,
+            reason: QueueItemCloseReason::HandedOff,
+            successor: Some(successor),
+        },
+        DomainEvent::QueueItemHandedOff {
+            task,
+            source,
+            successor,
+            from_owner,
+            to_owner,
+        },
+        DomainEvent::QueueItemCreated {
+            task,
+            item: successor,
+            owner: to_owner,
+            predecessor: Some(source),
+        },
+    ];
+
+    for event in events {
+        let encoded = serde_json::to_string(&event).unwrap();
+        let decoded: DomainEvent = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, event);
+    }
 }
 
 #[test]
