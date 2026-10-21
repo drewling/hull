@@ -2655,7 +2655,7 @@ dependencies = [
  "hull-store",
  "serde_json",
  "tempfile",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
 ]
