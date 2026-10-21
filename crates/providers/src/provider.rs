@@ -3,7 +3,7 @@ use hull_core::{AttemptId, Message, RunId, TokenUsage, ToolSchema};
 use std::{future::Future, pin::Pin, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-use crate::{CapabilityAvailability, Route};
+use crate::{CapabilityAvailability, FailureKind, Route};
 
 /// Boxed future used to keep [`Provider`] object-safe without an async-trait dependency.
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -121,6 +121,13 @@ pub enum ProviderError {
 }
 
 /// Provider adapter boundary. Implementations are immutable and may be shared across routes.
+///
+/// Route availability is the validated catalog snapshot used for routing. This method reports
+/// what this adapter can actually serve for that route. Runtime must require both values to
+/// satisfy the request and fail closed on disagreement. A provider must honor cancellation before
+/// returning the stream with [`ProviderError::Cancelled`]. If cancellation occurs while streaming,
+/// it must stop promptly, emit at most one `Cancelled` error, and discard any incomplete tool-call
+/// fragments rather than emitting a complete proposal for them.
 pub trait Provider: Send + Sync {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability;
 
@@ -129,4 +136,158 @@ pub trait Provider: Send + Sync {
         request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>>;
+}
+
+impl ProviderError {
+    /// Converts a safe provider error class into the retry-policy class.
+    #[must_use]
+    pub const fn failure_kind(&self) -> FailureKind {
+        match self {
+            Self::Authentication => FailureKind::Authentication,
+            Self::RateLimited { .. } => FailureKind::RateLimited,
+            Self::Transient => FailureKind::Transient,
+            Self::InvalidRequest => FailureKind::InvalidRequest,
+            Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
+            Self::Cancelled => FailureKind::Cancelled,
+            Self::Protocol => FailureKind::Other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CapabilityAvailability, Provider, ProviderEvent, ProviderRequest, ProviderStream};
+    use futures_util::{StreamExt, stream};
+    use hull_core::{AttemptId, ProviderCallId, RunId};
+
+    struct ScriptedProvider;
+
+    impl Provider for ScriptedProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            CapabilityAvailability::default()
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async {
+                let events = vec![
+                    Ok(ProviderEvent::TextDelta("answer".to_owned())),
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: ProviderCallId::new("native-call-1").unwrap(),
+                        name: "lookup".to_owned(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 0,
+                        fragment: "{\"id\":".to_owned(),
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id: ProviderCallId::new("native-call-1").unwrap(),
+                        name: "lookup".to_owned(),
+                        arguments: serde_json::json!({"id": 7}),
+                    }),
+                    Ok(ProviderEvent::Usage(TokenUsage {
+                        input: 3,
+                        output: 2,
+                        cache_read: 0,
+                        cache_write: 0,
+                    })),
+                    Ok(ProviderEvent::Completed),
+                ];
+                Ok(Box::pin(stream::iter(events)) as ProviderStream)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn scripted_provider_streams_in_order_through_complete_call_and_usage() {
+        let route = Route::new(
+            crate::RouteId::from("scripted"),
+            crate::ProviderId::from("scripted"),
+            "https://example.invalid",
+            "scripted-model",
+            None,
+            crate::RouteCapabilities::default(),
+            crate::DisclosureApprovals::default(),
+        );
+        let request = ProviderRequest::new(
+            RunId::new(),
+            AttemptId::new(),
+            route,
+            Vec::new(),
+            Vec::new(),
+            None,
+        );
+        let mut events = ScriptedProvider
+            .stream(request, CancellationToken::new())
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(ProviderEvent::TextDelta(_)))
+        ));
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(ProviderEvent::ToolCallStarted { .. }))
+        ));
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(ProviderEvent::ToolCallArgumentsDelta { .. }))
+        ));
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(ProviderEvent::ToolCallComplete { .. }))
+        ));
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(ProviderEvent::Usage(_)))
+        ));
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(ProviderEvent::Completed))
+        ));
+        assert!(events.next().await.is_none());
+    }
+
+    #[test]
+    fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
+        assert_eq!(
+            ProviderError::Authentication.failure_kind(),
+            FailureKind::Authentication
+        );
+        assert_eq!(
+            ProviderError::RateLimited {
+                retry_after: Some(Duration::MAX)
+            }
+            .failure_kind(),
+            FailureKind::RateLimited
+        );
+        assert_eq!(
+            ProviderError::Transient.failure_kind(),
+            FailureKind::Transient
+        );
+        assert_eq!(
+            ProviderError::InvalidRequest.failure_kind(),
+            FailureKind::InvalidRequest
+        );
+        assert_eq!(
+            ProviderError::UnsupportedCapability.failure_kind(),
+            FailureKind::UnsupportedCapability
+        );
+        assert_eq!(
+            ProviderError::Cancelled.failure_kind(),
+            FailureKind::Cancelled
+        );
+        assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
+        assert_eq!(
+            ProviderError::Protocol.to_string(),
+            "provider returned an invalid response"
+        );
+    }
 }
