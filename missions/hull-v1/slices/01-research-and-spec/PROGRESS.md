@@ -9,8 +9,8 @@
 
 ## Current state
 
-[Record the current delivery state and the next action.]
+Research PRs #1 to #5 and fixes PR #7 merged with independent review. SUMMARY.md on main. Open: pin-baseline sweep across docs/research (core.impl) and reviewer confirmation that SUMMARY.md covers GOAL.md. Mobbin evidence for persistence-idle-shutdown.md is still missing.
 
 ## Outcomes
 
-[Log material outcomes with links to the supporting proof. Retain historical entries.]
+- 14 research docs and SUMMARY.md in `docs/research/`, reviewed by review.reviewer per PR.

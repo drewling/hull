@@ -9,10 +9,8 @@
 
 ## Current state
 
-Architecture draft prepared on `slice-02/architecture`: six proposed boundaries, domain/authority, durability/events, six ADRs and a GOAL 1 to 12 validation map. Lead approved the six-boundary skeleton and awake-only lifecycle on 2026-10-21. No foundation implementation or full slice acceptance is claimed.
-
-Final research PRs #1 to #5 are merged and reconciled. Ready architecture PR #6 is under lead routing for independent domain/ADR review. Empty Cargo workspace is assigned to core.impl after ADR merge, macOS CI to core.qa. Scheduling after Quit or during sleep remains an explicitly approved gap in ADR 0002 and root DECISIONS.md. Runtime/native checks are future phase evidence, not documentation proof.
+Architecture and six ADRs merged to main via PR #6 (c973d4a) on 2026-10-21 after independent review (verdict: Merge OK). Remaining for this slice: Cargo workspace with six empty crates (core.impl-2, branch slice-02/workspace) and macOS CI plus test plan (core.qa, branch slice-02/ci). ADRs are still marked draft and move to accepted once workspace and CI merge. Scheduling after Quit or during sleep is an approved gap in ADR 0002 and DECISIONS.md.
 
 ## Outcomes
 
-- Draft contracts: [architecture](../../../../docs/architecture/README.md), [validation map](../../../../docs/architecture/validation.md), [ADRs](../../../../docs/adr/0001-runtime-and-domain-boundaries.md). Author checks and PR proof will be attached through `rig proof add` after the documentation commit. No Cargo or native-app proof exists for this draft.
+- Merged contracts (PR #6): [architecture](../../../../docs/architecture/README.md), [validation map](../../../../docs/architecture/validation.md), [ADRs](../../../../docs/adr/0001-runtime-and-domain-boundaries.md). Author checks and PR proof will be attached through `rig proof add` after the documentation commit. No Cargo or native-app proof exists for this draft.
