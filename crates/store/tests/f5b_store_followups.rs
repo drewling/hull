@@ -126,10 +126,18 @@ fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
                 project,
                 wake,
                 0,
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
+                Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::minutes(1)),
                 WakeFailure::Transient,
             )
             .unwrap();
+        assert_eq!(
+            store
+                .pending_wakes_due(project, Timestamp::now(), 10)
+                .unwrap()
+                .len(),
+            1,
+            "the wake must be due before stop filtering is tested"
+        );
         receipt = store
             .stop_wake(
                 stop_command,
@@ -349,6 +357,7 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -402,7 +411,7 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     reopened
         .release_owner(old_fence, "staged-reconcile-old")
         .unwrap();
-    let _new_fence = acquire(&reopened, old_fence.seat, "staged-reconcile-new");
+    let new_fence = acquire(&reopened, old_fence.seat, "staged-reconcile-new");
     let records = reopened
         .reconcile_staged_writes_for_project(&project_root, project, 10)
         .unwrap();
@@ -412,6 +421,23 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     assert_eq!(
         std::fs::read(project_root.join("notes/result.md")).unwrap(),
         b"recovered bytes"
+    );
+    let target = project_root.join("notes/result.md");
+    std::fs::remove_file(&target).unwrap();
+    let stage = project_root
+        .join(".hull/staging")
+        .join(format!("{command}.stage"));
+    std::fs::write(&stage, b"recovered bytes").unwrap();
+    assert_eq!(
+        reopened
+            .reconcile_staged_writes(&project_root, project, new_fence)
+            .unwrap(),
+        records,
+        "reconciliation should replay the original settled record"
+    );
+    assert!(
+        !target.exists(),
+        "reconciliation must not reinstall a settled file"
     );
     assert_eq!(
         reopened
@@ -430,12 +456,16 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     );
     drop(reopened);
     let reopened_again = Store::open(&database).unwrap();
+    std::fs::write(&stage, b"recovered bytes").unwrap();
     assert_eq!(
         reopened_again
-            .reconcile_staged_writes_for_project(&project_root, project, 10)
-            .unwrap()
-            .len(),
-        0
+            .reconcile_staged_writes(&project_root, project, new_fence)
+            .unwrap(),
+        records
+    );
+    assert!(
+        !target.exists(),
+        "reopened reconciliation must not reinstall a settled file"
     );
     let settlements = reopened_again
         .events_after(project, hull_core::EventCursor::ZERO, 100)
@@ -608,7 +638,8 @@ fn pending_staged_write_blocks_dormancy_until_reconciled() {
 }
 
 #[test]
-fn future_retry_wake_blocks_dormancy_until_the_obligation_is_stopped() {
+#[allow(clippy::too_many_lines)]
+fn only_due_retry_wakes_block_dormancy() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -659,13 +690,59 @@ fn future_retry_wake_blocks_dormancy_until_the_obligation_is_stopped() {
         )
         .unwrap();
     let snapshot = store.startup_snapshot(project, 100).unwrap();
+    store
+        .set_seat_lifecycle_checked(
+            CommandId::new(),
+            project,
+            target_seat,
+            0,
+            SeatLifecycleState::Dormant,
+            Timestamp::now(),
+            source_revision(),
+            target_fence,
+            LifecyclePreconditions {
+                expected_snapshot_cursor: snapshot.cursor,
+                expected_control_revision: 0,
+                now: Timestamp::now(),
+            },
+        )
+        .expect("a future retry must not block dormancy");
 
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
+    store
+        .set_seat_lifecycle_checked(
+            CommandId::new(),
+            project,
+            target_seat,
+            1,
+            SeatLifecycleState::Awake,
+            Timestamp::now(),
+            source_revision(),
+            target_fence,
+            LifecyclePreconditions {
+                expected_snapshot_cursor: snapshot.cursor,
+                expected_control_revision: 0,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap();
+    store
+        .defer_wake(
+            CommandId::new(),
+            project,
+            wake,
+            1,
+            Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::minutes(1)),
+            WakeFailure::Transient,
+        )
+        .unwrap();
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert!(matches!(
         store.set_seat_lifecycle_checked(
             CommandId::new(),
             project,
             target_seat,
-            0,
+            2,
             SeatLifecycleState::Dormant,
             Timestamp::now(),
             source_revision(),
