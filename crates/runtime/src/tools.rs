@@ -1,4 +1,7 @@
-use hull_core::{AttemptId, EffectId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{
+    AttemptId, ContentHash, EffectId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema,
+};
+use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -15,6 +18,11 @@ pub struct ToolFailure;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("bounded process registration is invalid")]
 pub struct ToolRegistrationError;
+
+/// A connection registration failed before the Runtime could admit any tool calls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("MCP server registration is invalid")]
+pub struct McpRegistrationError;
 
 /// The durable identities and scope for one authorized tool invocation.
 #[derive(Clone, Debug)]
@@ -43,6 +51,87 @@ pub struct ToolRegistration {
     schema: ToolSchema,
 }
 
+/// Transport configuration for one Runtime-owned MCP session.
+///
+/// HTTP bearer values and stdio environment values are deliberately not formatted or logged.
+pub enum McpTransportConfig {
+    Stdio(StdioServer),
+    StreamableHttp {
+        endpoint: String,
+        bearer_token: Option<String>,
+    },
+}
+
+/// Project-scoped MCP server configuration consumed by `Runtime::new_with_mcp_servers`.
+///
+/// The Runtime owns the resulting session and never returns its handle to the caller.
+pub struct McpServerRegistration {
+    pub(crate) key: SessionKey,
+    pub(crate) transport: McpTransportConfig,
+}
+
+impl McpServerRegistration {
+    /// Register a stdio server with explicit project, root, and auth-profile identities.
+    ///
+    /// # Errors
+    /// Returns [`McpRegistrationError`] when the project root cannot be canonicalized.
+    pub fn stdio(
+        project: ProjectId,
+        root: impl AsRef<std::path::Path>,
+        server: StdioServer,
+        credential_reference: ContentHash,
+        credential_revision: ContentHash,
+        authorization_context: ContentHash,
+    ) -> Result<Self, McpRegistrationError> {
+        let endpoint = TransportIdentity::stdio(&server);
+        let key = SessionKey::new(
+            project,
+            root,
+            endpoint,
+            credential_reference,
+            credential_revision,
+            authorization_context,
+        )
+        .map_err(|_| McpRegistrationError)?;
+        Ok(Self {
+            key,
+            transport: McpTransportConfig::Stdio(server),
+        })
+    }
+
+    /// Register a Streamable HTTP server with explicit project and auth-profile identities.
+    ///
+    /// # Errors
+    /// Returns [`McpRegistrationError`] when the project root cannot be canonicalized.
+    pub fn streamable_http(
+        project: ProjectId,
+        root: impl AsRef<std::path::Path>,
+        endpoint: String,
+        bearer_token: Option<String>,
+        credential_reference: ContentHash,
+        credential_revision: ContentHash,
+        authorization_context: ContentHash,
+    ) -> Result<Self, McpRegistrationError> {
+        let identity = TransportIdentity::streamable_http(&endpoint);
+        let key = SessionKey::new(
+            project,
+            root,
+            identity,
+            credential_reference,
+            credential_revision,
+            authorization_context,
+        )
+        .map_err(|_| McpRegistrationError)?;
+        Ok(Self {
+            key,
+            transport: McpTransportConfig::StreamableHttp {
+                endpoint,
+                bearer_token,
+            },
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
@@ -62,6 +151,11 @@ pub(crate) enum ToolBackend {
         timeout: Duration,
         max_input_bytes: usize,
         max_output_bytes: usize,
+    },
+    Mcp {
+        project: ProjectId,
+        session: Arc<McpSession>,
+        catalog_revision: ContentHash,
     },
 }
 
@@ -83,6 +177,22 @@ impl ToolRegistration {
         let schema = tool.schema().clone();
         Self {
             backend: ToolBackend::Host(tool),
+            schema,
+        }
+    }
+
+    pub(crate) fn mcp(
+        project: ProjectId,
+        session: Arc<McpSession>,
+        catalog_revision: ContentHash,
+        schema: ToolSchema,
+    ) -> Self {
+        Self {
+            backend: ToolBackend::Mcp {
+                project,
+                session,
+                catalog_revision,
+            },
             schema,
         }
     }
@@ -138,6 +248,9 @@ impl ToolRegistration {
     /// The model supplies only bounded stdin data. It cannot select an executable, add
     /// arguments, alter environment variables, or choose a working directory. `timeout` and
     /// byte limits are additionally capped by Runtime hard limits.
+    /// On Unix, Runtime kills the owned process group and bounds the final output drain. A
+    /// descendant that calls `setsid` and escapes that group may outlive the timeout; Runtime
+    /// reports an uncertain effect rather than treating that execution as successful.
     ///
     /// # Errors
     ///
