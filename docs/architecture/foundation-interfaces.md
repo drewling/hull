@@ -4,13 +4,13 @@ Status: slice 03 implementation contract proposal, 2026-10-21. Read with [domain
 
 ## Inspected implementation status
 
-Checked main `09288a4` on 2026-10-21: F1 core values, F2a's synchronous Store facade and the PR #23/#30/#32 provider fallback/SSE/routing primitives are merged. The provider policy now exposes both `next_route` and budget/deadline-aware `decide`, detailed in section 3. It is still not a network provider stream, a persisted Runtime fallback decision or a completed provider portfolio.
+Checked main `5b5aa23` on 2026-10-21: F1 core values, F2a's synchronous Store facade, provider routing/SSE primitives including PR #35's typed capability refinements, and PR #27's concrete MCP facade are merged. The provider policy exposes both `next_route` and budget/deadline-aware `decide`, detailed in section 3. It is still not a network provider stream, a persisted Runtime fallback decision or a completed provider portfolio.
 
-At that revision, `crates/mcp/src/lib.rs` and `crates/runtime/src/lib.rs` expose no production facade. Their signatures below remain contracts, not callable APIs or acceptance evidence. F2a/F3a/F4 owners notify design.architect and reviewer with final PR SHA and exact public signatures on readiness/merge. Align agreed names in a small documentation PR, flag authority/order/replay deviations before dependent integration, and verify actual public-facade tests rather than inferring completion from a merged type definition. This dated status does not block independent owner work or authorize app-side substitutes.
+At that revision, `crates/runtime/src/lib.rs` exposes no production facade. Runtime signatures below remain contracts, not callable APIs or acceptance evidence. F2a/F3a/F4 owners notify design.architect and reviewer with final PR SHA and exact public signatures on readiness/merge. Align agreed names in a small documentation PR, flag authority/order/replay deviations before dependent integration, and verify actual public-facade tests rather than inferring completion from a merged type definition. This dated status does not block independent owner work or authorize app-side substitutes.
 
 F3a routing increment [PR #30](https://github.com/tayoonabule/hull/pull/30), originally inspected at `08d5751ff33a0f743b59f2f1885b74c8ea2b001e`, merged as `555199c`. This is not completed F3a: it adds endpoint/model and capability/disclosure sets to `Route`, a core `AttemptId` to each policy `Attempt`, and pure retry-budget decisions. Follow-up [PR #32](https://github.com/tayoonabule/hull/pull/32), inspected at `30410bd79016ac564499745e831a4f71899d6b8e`, corrects retry admission and Retry-After handling and merged as `1d989f0`. Section 3 records those merged signatures. At that exact SHA, an independent run passed all 21 provider library tests, the unchanged public-API regression that failed at the original PR #30 candidate, and strict locked all-targets provider clippy under Rust 1.99.1. Provider wire adapters, the asynchronous `Provider` trait, normalized request/delta types, durable attempt persistence and usage/pricing remain separate implementation work.
 
-F4 subsequently opened [PR #27](https://github.com/tayoonabule/hull/pull/27) at `323f008747761eab60f27679125bafaf68aba56c`. Its candidate uses concrete `McpSession`/pool APIs and a mandatory per-invocation `EffectBroker`, not the illustrative trait/constructor-bound callback below. The private transport is dispatched only after that callback returns approval. Do not treat the candidate as accepted contract drift: reviewer/owner were notified that its initial pool key lacks explicit endpoint/transport identity, and that cancellation while a possibly committed broker future is pending needs an explicit reconciliation contract. The adapter can know no transport request was issued while runtime may still need to recover a committed dispatch intent. Inspect the final fix SHA and public-facade tests before aligning this candidate's complete MCP signatures or claiming isolation/cancellation acceptance.
+F4 [PR #27](https://github.com/tayoonabule/hull/pull/27) merged as `5b5aa23` after fixes at `9f58a1047f39fc12c5193e582cca3d46b8688231`. Section 4 records its concrete public facade, replacing the original illustrative trait. Independent verification at that exact fix SHA passed three unit tests, three real stdio/Streamable HTTP protocol tests and strict locked all-targets MCP clippy. The real server logs showed zero invocations after cancellation during a successful broker callback and the client returned `Uncertain` with the EffectId. Modern `2026-07-28` negotiated over both transports and legacy `2025-11-25` initialization fallback passed. A separate downstream public-API regression rejected retargeting an HTTP key to another endpoint. These are adapter/protocol results using a test broker, not proof of the pending Runtime/SQLite authority integration.
 
 ## Ownership and dependency direction
 
@@ -137,7 +137,7 @@ Foundation operations ultimately include create project/rig/seat/task, create ru
 
 One local SQLite authority uses WAL, foreign keys and FULL synchronous durability. Verify the linked SQLite version against the fixed floor in ADR 0002, not merely the Rust dependency version. A bounded writer owns connection transactions, readers get coherent snapshots. SQL transactions never span provider/network/filesystem work. Commit mutation + typed event + dedup receipt + wake intent together, then acknowledge. Closing a handoff and creating its successor plus transition/wake is one transaction. Only one active ownership leaf per task.
 
-`OwnerLease` contains a fenced generation, holder identity and expiry. All run/effect writes compare the current fence inside their transaction. Acquisition increments generation atomically only when eligible. An expiry alone never allows an old holder to continue writing. For the initial single-process database, hold an OS-exclusive coordinator lock for the database lifetime and reject a second coordinator. After a process dies, the new lock holder can reconcile stale persisted ownership, then issue a new generation before dispatch. Lease timeouts are liveness hints, not evidence an external operation stopped. Sleep or a long pause requires fence revalidation before any next dispatch.
+`OwnerLease` contains a fenced generation, holder identity and expiry. All new run/effect admission writes compare the current fence inside their transaction. A late result for an already admitted effect instead validates the recorded dispatch identity as specified below and cannot advance ownership or authorize further work. Acquisition increments generation atomically only when eligible. An expiry alone never allows an old holder to continue writing. For the initial single-process database, hold an OS-exclusive coordinator lock for the database lifetime and reject a second coordinator. After a process dies, the new lock holder can reconcile stale persisted ownership, then issue a new generation before dispatch. Lease timeouts are liveness hints, not evidence an external operation stopped. Sleep or a long pause requires fence revalidation before any next dispatch.
 
 `SnapshotWithCursor` is a coherent projection and its committed cursor. Replay requests are ordered by cursor, not time. `EventPage` distinguishes empty from `CursorExpired { earliest_available }`; consumers resnapshot on a gap. Foundation may retain all events. Publication notifications are hints: reconnect reads committed events. Bound provisional streaming buffers and coalesce text; never drop terminal state, effect outcomes or usage to keep a viewer responsive.
 
@@ -172,7 +172,7 @@ prepare_staged_write(CommandId, project_root, ProjectId, RunId,
                      ProjectRelativePath, expected_hash, bytes, OwnerFence)
                      -> FileWriteReceipt
 install_staged_write(project_root, CommandId, OwnerFence) -> FileWriteStatus
-reconcile_staged_writes(project_root, ProjectId, OwnerFence) -> Vec<FileWriteStatus>
+reconcile_staged_writes(project_root, ProjectId, OwnerFence) -> Vec<StagedWriteRecord>
 claim_wake(CommandId, ProjectId, WakeId, holder, expires_at) -> WakeClaim
 ```
 
@@ -190,7 +190,7 @@ The lead approved this additive core event in the first F2b implementation commi
 ```rust
 FileWriteSettled {
     command: CommandId, project: ProjectId, run: RunId,
-    path: ProjectRelativePath, status: FileWriteStatus,
+    path: ProjectRelativePath, status: FileWriteStatus, new_hash: ContentHash,
     observed_hash: Option<ContentHash>,
     conflict_reason: Option<FileWriteConflictReason>,
 }
@@ -199,6 +199,8 @@ pub enum FileWriteConflictReason {
     TargetChanged, PostInstallHashMismatch, ProjectRootChanged,
 }
 ```
+
+`StagedWriteRecord` carries `{ command_id: CommandId, path: ProjectRelativePath, status: FileWriteStatus, new_hash: ContentHash, observed_hash: Option<ContentHash>, conflict_reason: Option<FileWriteConflictReason> }`. Batch reconciliation must preserve per-intent identity and evidence, not return an ambiguous list of statuses. These argument lists remain coordinated method shapes rather than compiler-ready declarations; concrete borrowed types and `Result` wrappers are defined by the implementation PR.
 
 Validate explicit project/run/path against the originating intent and envelope scope. `Conflict` requires a reason, and non-conflict outcomes must not carry one. `Installed` requires an observed target hash equal to the intent's new hash. Events contain no file contents. `Pending` is an unsettled intent, not a settlement outcome. A diagnostic settlement records an observed failure, not successful installation or task acceptance. Settlement state, matching event and dedup receipt commit together, recognizing that the preceding filesystem operation is a separate resource.
 
@@ -220,14 +222,14 @@ These are object-safe shape proposals. `Cancellation` in these adapter signature
 
 `Route` pins provider kind, endpoint, model, credential reference/revision, capability requirements and allowed disclosure scope. Seat default and optional task-type route override produce an approved ordered route list. Fallback cannot silently send context to a destination outside that list.
 
-The merged PR #32 routing fix exposes the following concrete API. The `Provider` trait above remains a shape proposal and is not exported by this candidate.
+The merged PR #35 refinement (candidate `4c15ecf`, merge `f2b0c01`) exposes these concrete routing signatures. The `Provider` trait above remains a shape proposal. Independent verification passed all 23 provider library tests, the unchanged downstream unapproved-route retry regression and strict locked all-targets provider clippy.
 
 ```rust
 impl Route {
     pub fn new(id: RouteId, provider: ProviderId, endpoint: impl Into<String>,
                model: impl Into<String>, credential: Option<CredentialRef>,
-               required_capabilities: BTreeSet<String>,
-               allowed_disclosures: BTreeSet<String>) -> Self;
+               capabilities: RouteCapabilities,
+               allowed_disclosures: DisclosureApprovals) -> Self;
 }
 pub struct Attempt {
     pub id: hull_core::AttemptId,
@@ -248,7 +250,7 @@ impl FallbackPolicy {
 pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration>;
 ```
 
-Failure classification is carried on each `Attempt`, not a separate `decide` error argument. `decide` takes the approved ordered routes and injected clock/jitter values rather than reading time, sleeping or dispatching. The merged policy compares a fallback's capability set as a superset of the first attempted route's requirements, and its disclosure set as a subset of that route's approval bounds. The configuration owner must supply verified capability information and policy-approved disclosure sets, not infer permission from arbitrary strings or these constructors. `Route` fields are public in this increment, so immutability is enforced by Runtime capturing a validated route snapshot per attempt, not by a private-field capability type. `AttemptId` in a policy value does not establish database durability. Runtime must persist the decision and next AttemptId before dispatch, using the final reviewed policy and committed route snapshot. Generation retry must validate approved-route membership too, not only fallback selection. PR #32 checks current-route membership before either branch. `parse_retry_after` preserves the requested delay rather than shortening it to a configured cap; when that delay exceeds `RetryBudget`'s `max_retry_after`, the fixed policy chooses an eligible approved fallback or stops, never retries the same route early merely to fit the cap.
+Failure classification is carried on each `Attempt`, not a separate `decide` error argument. `decide` takes the approved ordered routes and injected clock/jitter values rather than reading time, sleeping or dispatching. The merged policy compares a fallback's validated availability against the first attempted route's requirements and its disclosure approvals against that route's bounds. Provider-owned `Capability::{Streaming, ToolCalls}` is non-exhaustive. `RouteCapabilities` separates `required: CapabilityRequirements` from `available: CapabilityAvailability`; both wrap typed capability sets. `DisclosureApprovals` separately wraps approved data-category strings. Configuration owners supply verified adapter availability and policy approvals: these constructors do not discover capabilities or grant authorization. `Route` fields are public in this increment, so immutability is enforced by Runtime capturing a validated route snapshot per attempt, not by a private-field capability type. `AttemptId` in a policy value does not establish database durability. Runtime must persist the decision and next AttemptId before dispatch, using the final reviewed policy and committed route snapshot. Generation retry must validate approved-route membership too, not only fallback selection. PR #32 checks current-route membership before either branch. `parse_retry_after` preserves the requested delay rather than shortening it to a configured cap; when that delay exceeds `RetryBudget`'s `max_retry_after`, the fixed policy chooses an eligible approved fallback or stops, never retries the same route early merely to fit the cap.
 
 Classify rate limit with Retry-After, transient transport/5xx, authentication, invalid request, unsupported capability and cancellation separately. Use bounded attempt/deadline budgets and jitter for transient retry. Auth failure quarantines the credential across sibling models; bad input is not an endless fallback loop. Failed/partial generations are separate attempts. Uncommitted partial text may be discarded or visibly marked interrupted, never merged into a fabricated completion.
 
@@ -259,20 +261,55 @@ Fallback retries generation only. Completed tools feed their existing results in
 ## 4. hull-mcp: protocol boundary, not tool authority
 
 ```rust
-pub trait McpClient: Send + Sync {
-    fn tools<'a>(&'a self, key: SessionKey)
-        -> CallFuture<'a, Result<ToolCatalog, McpError>>;
-    fn invoke<'a>(&'a self, call: McpCall, cancel: Cancellation)
-        -> CallFuture<'a, Result<McpToolOutcome, McpError>>;
-    fn close<'a>(&'a self, key: SessionKey) -> CallFuture<'a, Result<(), McpError>>;
+impl SessionKey {
+    pub fn new(project: ProjectId, root: impl AsRef<Path>, endpoint: TransportIdentity,
+               credential_reference: ContentHash, credential_revision: ContentHash,
+               authorization_context: ContentHash) -> Result<Self, std::io::Error>;
+    pub const fn project(&self) -> ProjectId;
+}
+impl TransportIdentity {
+    pub fn stdio(server: &StdioServer) -> Self;
+    pub fn streamable_http(endpoint: &str) -> Self;
+}
+pub struct StdioServer {
+    pub program: PathBuf, pub arguments: Vec<OsString>,
+    pub working_directory: PathBuf, pub environment: Vec<(OsString, OsString)>,
+}
+pub type EffectBroker = dyn Fn(&McpCall)
+    -> Pin<Box<dyn Future<Output = Result<(), McpError>> + Send + '_>> + Send + Sync;
+impl McpSession {
+    pub async fn connect_stdio(key: SessionKey, server: StdioServer,
+                               cancellation: CancellationToken) -> Result<Self, McpError>;
+    pub async fn connect_http(key: SessionKey, endpoint: impl Into<Arc<str>>,
+                              bearer_token: Option<String>, cancellation: CancellationToken)
+                              -> Result<Self, McpError>;
+    pub fn key(&self) -> &SessionKey;
+    pub fn negotiated_protocol_version(&self) -> &str;
+    pub async fn discover_tools(&self) -> Result<Vec<ToolSchema>, McpError>;
+    pub async fn invoke(&self, call: &McpCall, broker: &EffectBroker,
+                        cancellation: &CancellationToken) -> Result<ToolResult, InvocationError>;
+    pub async fn close(&self) -> Result<(), McpError>;
+}
+impl McpSessionPool {
+    pub async fn get(&self, key: &SessionKey) -> Option<Arc<McpSession>>;
+    pub async fn insert(&self, session: Arc<McpSession>) -> Result<(), Arc<McpSession>>;
+    pub async fn close(&self, key: &SessionKey) -> Result<bool, McpError>;
+}
+pub enum InvocationError {
+    BeforeDispatch(McpError),
+    Uncertain { effect_id: EffectId, reason: String },
 }
 ```
 
-Use official RMCP candidate 3.6.0 per [MCP research](../research/mcp.md); verify actual features/MSRV in its implementation PR. These signatures wrap RMCP instead of promising exact upstream types. Stdio and Streamable HTTP are required. Old two-endpoint HTTP+SSE is not included. Protocol version negotiation is distinct from transport support.
+These signatures match merged PR #27 and wrap RMCP 3.6.0 rather than exporting upstream protocol types. Stdio and Streamable HTTP passed real local protocol tests. Old two-endpoint HTTP+SSE is not included. Legacy initialization over a supported transport is not support for that old transport. `CancellationToken` is the same tokio-util primitive used by Runtime/providers.
 
-SessionKey includes project/root, endpoint/transport, credential reference/revision and authorization context. Different projects or roots do not share an accidentally privileged session. `McpCall` is ordinary untrusted request data containing RunContext, EffectId, tool schema/catalog revision, arguments and deadline, not an authorization capability. The production MCP constructor requires the runtime authorization-broker callback. Before every actual invocation the adapter calls that broker, which verifies current policy, persisted intent, scope, fence and committed cancellation state and records the dispatch transition. Only then does the private transport implementation send the request. There is no public grant constructor or `invoke_unchecked` path, and runtime never exposes its configured client/session handle through its app facade. The callback returns approval for that one EffectId, not a transferable/deserializable grant. Tests must attempt an unauthorized call through the public facade and show zero server invocations. MCP never treats server annotations as trusted permission.
+SessionKey includes project/canonical root, endpoint/transport, credential-reference/revision hashes and authorization-context hash. `TransportIdentity::stdio` hashes executable, arguments, working directory and explicit environment; HTTP identity hashes the exact endpoint. Debug output hides endpoint/auth identity. Different dimensions produce different pool keys, and connect rejects a key/configured endpoint mismatch. Credential/profile hashes identify policy configuration, never substitute credential values. Pool insertion rejects a duplicate key and returns the unused session for the caller to close.
 
-List all pages, preserve schema versions, and invalidate catalog on change notifications. Sampling/elicitation/roots callbacks return scoped requests to the invoking runtime policy broker with a timeout/cancellation response. Unsolicited or uncorrelated callbacks are rejected, never assigned to the last selected seat. No auth/login loop on background failure. Reconnect may refresh discovery but never reissue an ambiguous tool call. A tool error result is distinct from a transport failure that leaves the effect outcome unknown. Close/drop must reap owned stdio children without killing unrelated processes.
+`McpCall` is ordinary untrusted request data containing RunContext, EffectId, tool schema/catalog revision, arguments and deadline, not an authorization capability. Every production `invoke` requires the Runtime-owned `EffectBroker` callback. It validates policy, scope, persisted intent, fence and committed cancellation state and records admission before the private transport sends once. The callback's `Ok(())` admits only that invocation, not a transferable grant. Runtime must never expose its configured session handle or a permissive callback through the app facade. The MCP crate itself does not persist authority.
+
+The broker future is awaited rather than discarded on token cancellation/deadline. After broker success, cancellation, expiry or close returns `Uncertain { effect_id, .. }` even before a remote send, since durable admission may already exist. Before admission, validation/denial errors use `BeforeDispatch`. The broker must not return a safe-denial error after committing admission: ambiguous Store completion must reconcile by CommandId/EffectId. If a caller drops the invoke future during broker execution, Runtime owns that reconciliation and cannot infer rollback. No adapter retry resolves an ambiguous effect. Real protocol tests cover denial with zero server invocations: `crates/mcp/tests/protocol.rs:165-172` (`verify_http_contract`, exercised by `real_streamable_http_initializes_discovers_and_invokes`) and `:254-265` (`verify_stdio_contract`, exercised by `real_stdio_negotiates_paginates_brokers_and_closes_child`) at `9f58a10` assert `BeforeDispatch(Broker)` plus zero lines in the real server call log. Both top-level tests passed in the independent run noted above. Those helpers also exercise post-broker cancellation with zero invocations but an uncertain result, and timeout after send without a duplicate call.
+
+The merged adapter lists every discovery page and rejects invocation against a stale catalog/schema hash after rediscovery. Automatic change-notification invalidation and policy-routed sampling/elicitation/roots callbacks remain follow-up integration requirements, not behavior proved by this facade. Unsolicited callbacks must not be assigned to the selected seat. MCP server annotations never grant permission. No background auth/login loop is authorized. HTTP expired-session POST replay is disabled; reconnect/discovery must not reissue an ambiguous tool call. A tool error is distinct from a transport-unknown effect. Explicit session close reaped the owned child in the real stdio test. Caller-drop, shutdown and durable broker races still need Runtime acceptance.
 
 ## 5. hull-runtime: one owner of the run loop
 
