@@ -37,14 +37,14 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 use thiserror::Error;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command as TokioCommand,
-    sync::{Mutex as AsyncMutex, Semaphore, broadcast},
+    sync::{Mutex as AsyncMutex, Notify, Semaphore, broadcast},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -162,16 +162,19 @@ pub enum RuntimeCommand {
 /// Shutdown behavior for active provider streams.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShutdownMode {
-    /// Persist cancellation for every active run, then signal its provider token.
+    /// Persist cancellation for every active run, signal tokens only after commit, and wait for
+    /// accepted work to terminate before returning.
     CancelActive,
-    /// Stop accepting new commands and wait for current generations to finish.
+    /// Stop accepting new commands and wait for accepted work to finish before returning.
     Drain,
 }
 
 /// Result of an orderly shutdown request.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ShutdownReport {
+    /// Number of active runs for which cancellation was durably committed.
     pub cancelled: usize,
+    /// Number of runs still active when a successful shutdown completed. Normally zero.
     pub still_running: usize,
 }
 
@@ -198,6 +201,7 @@ struct ActiveRun {
     fence: OwnerFence,
     attempt: Option<AttemptId>,
     cancellation_committed: Arc<AtomicBool>,
+    terminal_persisted: Arc<AtomicBool>,
     finalization: Arc<AsyncMutex<()>>,
 }
 
@@ -211,12 +215,39 @@ impl Drop for RunReservation {
         if let Ok(mut reservations) = self.inner.reservations.lock() {
             reservations.remove(&self.run);
         }
+        self.inner.changed.notify_waiters();
     }
 }
 
 struct ActiveRunGuard {
     inner: Arc<RuntimeInner>,
     run: RunId,
+}
+
+struct StoreCallGuard {
+    inner: Arc<RuntimeInner>,
+}
+
+impl Drop for StoreCallGuard {
+    fn drop(&mut self) {
+        self.inner
+            .in_flight_store_calls
+            .fetch_sub(1, Ordering::AcqRel);
+        self.inner.store_calls_changed.notify_waiters();
+    }
+}
+
+struct RuntimeOperationGuard {
+    inner: Arc<RuntimeInner>,
+}
+
+impl Drop for RuntimeOperationGuard {
+    fn drop(&mut self) {
+        self.inner
+            .active_public_operations
+            .fetch_sub(1, Ordering::AcqRel);
+        self.inner.changed.notify_waiters();
+    }
 }
 
 struct LeaseHeartbeat {
@@ -293,6 +324,10 @@ struct RuntimeInner {
     provisional: broadcast::Sender<ProvisionalOutput>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
+    in_flight_store_calls: AtomicUsize,
+    store_calls_changed: Notify,
+    active_public_operations: AtomicUsize,
+    admission_gate: Mutex<()>,
 }
 
 /// The only owner of the initial headless run loop.
@@ -476,6 +511,10 @@ impl Runtime {
                 provisional,
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
+                in_flight_store_calls: AtomicUsize::new(0),
+                store_calls_changed: Notify::new(),
+                active_public_operations: AtomicUsize::new(0),
+                admission_gate: Mutex::new(()),
             }),
         })
     }
@@ -494,9 +533,7 @@ impl Runtime {
     /// Returns a Store, provider, routing, shutdown, or artifact error when the command cannot be
     /// safely accepted or finalized.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<CommandReceipt, RuntimeError> {
-        if self.inner.shutting_down.load(Ordering::Acquire) {
-            return Err(RuntimeError::ShuttingDown);
-        }
+        let _operation = self.begin_public_operation()?;
         match command {
             RuntimeCommand::CreateProject {
                 command_id,
@@ -558,6 +595,7 @@ impl Runtime {
     ///
     /// Returns a Store or blocking-worker error if the project snapshot cannot be read.
     pub async fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.snapshot(project)).await
     }
 
@@ -571,51 +609,83 @@ impl Runtime {
         project: ProjectId,
         cursor: EventCursor,
     ) -> Result<EventPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.events_after(project, cursor, 1_000))
             .await
     }
 
-    /// Stops new work, cancels or drains active generations, and closes Runtime-owned MCP sessions.
+    /// Stops new work, cancels or drains active generations, waits for all admitted Store calls
+    /// and their blocking workers to finish, then closes Runtime-owned MCP sessions.
+    ///
+    /// After this method returns, no Runtime-owned `spawn_blocking` Store worker still holds a
+    /// Store clone. This makes dropping the Runtime and reopening its `SQLite` coordinator safe.
     ///
     /// # Errors
     ///
     /// Returns a Store or blocking-worker error if cancellation persistence or active-run
     /// bookkeeping fails, or an MCP shutdown error if a session cannot close.
     pub async fn shutdown(&self, mode: ShutdownMode) -> Result<ShutdownReport, RuntimeError> {
-        self.inner.shutting_down.store(true, Ordering::Release);
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .iter()
-            .map(|(run, active)| (*run, active.clone()))
-            .collect::<Vec<_>>();
-        let mut cancelled = 0;
-        if mode == ShutdownMode::CancelActive {
-            for (run, active) in &active {
-                let _finalization = active.finalization.lock().await;
-                if self.cancel_persisted(*run, active).await.is_ok() {
-                    cancelled += 1;
-                }
-            }
+        {
+            let _admission = self
+                .inner
+                .admission_gate
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            self.inner.shutting_down.store(true, Ordering::Release);
         }
-        if mode == ShutdownMode::Drain {
-            loop {
-                let changed = self.inner.changed.notified();
-                tokio::pin!(changed);
-                changed.as_mut().enable();
-                if self
+        let mut cancelled = 0;
+        loop {
+            let changed = self.inner.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+
+            if mode == ShutdownMode::CancelActive {
+                let active = self
                     .inner
                     .active
                     .lock()
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                    .is_empty()
-                {
-                    break;
+                    .iter()
+                    .map(|(run, active)| (*run, active.clone()))
+                    .collect::<Vec<_>>();
+                for (run, active) in active {
+                    if active.cancellation_committed.load(Ordering::Acquire)
+                        || active.terminal_persisted.load(Ordering::Acquire)
+                    {
+                        continue;
+                    }
+                    let _finalization = active.finalization.lock().await;
+                    if active.cancellation_committed.load(Ordering::Acquire)
+                        || active.terminal_persisted.load(Ordering::Acquire)
+                    {
+                        continue;
+                    }
+                    if let Err(error) = self.cancel_persisted(run, &active).await {
+                        self.wait_for_store_calls().await;
+                        return Err(error);
+                    }
+                    cancelled += 1;
                 }
-                changed.await;
             }
+
+            let active_empty = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .is_empty();
+            let reservations_empty = self
+                .inner
+                .reservations
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .is_empty();
+            let operations_finished =
+                self.inner.active_public_operations.load(Ordering::Acquire) == 0;
+            if active_empty && reservations_empty && operations_finished {
+                break;
+            }
+            changed.await;
         }
         let still_running = self
             .inner
@@ -623,6 +693,7 @@ impl Runtime {
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .len();
+        self.wait_for_store_calls().await;
         close_mcp_sessions(&self.inner.mcp_sessions)
             .await
             .map_err(|_| RuntimeError::McpShutdown)?;
@@ -674,6 +745,7 @@ impl Runtime {
             })
             .await?;
         active.cancellation_committed.store(true, Ordering::Release);
+        active.terminal_persisted.store(true, Ordering::Release);
         active.cancellation.cancel();
         Ok(receipt)
     }
@@ -806,6 +878,7 @@ impl Runtime {
                 return Err(RuntimeError::RunNotActive);
             }
         }
+        self.inner.changed.notify_waiters();
         let reservation = RunReservation {
             inner: self.inner.clone(),
             run,
@@ -849,6 +922,7 @@ impl Runtime {
             fence: lease.fence,
             attempt: Some(attempt),
             cancellation_committed: Arc::new(AtomicBool::new(false)),
+            terminal_persisted: Arc::new(AtomicBool::new(false)),
             finalization: finalization.clone(),
         };
         {
@@ -861,6 +935,7 @@ impl Runtime {
                 return Err(RuntimeError::RunNotActive);
             }
         }
+        self.inner.changed.notify_waiters();
         drop(reservation);
         let _active_guard = ActiveRunGuard {
             inner: self.inner.clone(),
@@ -1106,7 +1181,10 @@ impl Runtime {
                         })
                         .await
                     {
-                        Ok(run_receipt) => Some((attempt_receipt, run_receipt)),
+                        Ok(run_receipt) => {
+                            active_run.terminal_persisted.store(true, Ordering::Release);
+                            Some((attempt_receipt, run_receipt))
+                        }
                         Err(error) => {
                             finalization_error.get_or_insert(error);
                             None
@@ -1797,6 +1875,12 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
+        self.inner
+            .in_flight_store_calls
+            .fetch_add(1, Ordering::AcqRel);
+        let store_call_guard = StoreCallGuard {
+            inner: self.inner.clone(),
+        };
         let permit = self
             .inner
             .store_permits
@@ -1806,12 +1890,43 @@ impl Runtime {
             .map_err(|_| RuntimeError::ShuttingDown)?;
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || {
+            let _store_call_guard = store_call_guard;
             let _permit = permit;
             operation(store)
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
         .map_err(RuntimeError::Store)
+    }
+
+    fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {
+        let _admission = self
+            .inner
+            .admission_gate
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if self.inner.shutting_down.load(Ordering::Acquire) {
+            return Err(RuntimeError::ShuttingDown);
+        }
+        self.inner
+            .active_public_operations
+            .fetch_add(1, Ordering::AcqRel);
+        let guard = RuntimeOperationGuard {
+            inner: self.inner.clone(),
+        };
+        Ok(guard)
+    }
+
+    async fn wait_for_store_calls(&self) {
+        loop {
+            let changed = self.inner.store_calls_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.inner.in_flight_store_calls.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            changed.await;
+        }
     }
 
     async fn run_terminal_state(
@@ -3336,6 +3451,7 @@ mod tests {
         assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
         assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
 
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(runtime);
         let reopened = Runtime::new(
             Store::open(root.path().join("store.sqlite")).unwrap(),
@@ -3361,6 +3477,7 @@ mod tests {
         assert_eq!(replay_after_reopen, receipt);
         assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
         assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+        reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
@@ -4263,6 +4380,7 @@ mod tests {
             .unwrap();
         let cursor_after_first = runtime.snapshot(project).await.unwrap().cursor;
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(runtime);
 
         // Reopening the same SQLite database proves replay state is durable, not an in-memory cache.
@@ -4340,6 +4458,7 @@ mod tests {
         );
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
 
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(runtime);
         let runtime = test_runtime_with(
             root.path(),
@@ -4362,6 +4481,8 @@ mod tests {
             .await;
         assert!(next.is_ok(), "subsequent run failed after replay: {next:?}");
         assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(runtime);
     }
 
     #[tokio::test]
@@ -4661,5 +4782,141 @@ mod tests {
         assert!(generation.await.unwrap().is_ok());
         let report = shutdown.await.unwrap().unwrap();
         assert_eq!(report.still_running, 0);
+    }
+
+    #[tokio::test]
+    async fn cancel_active_shutdown_waits_for_cancelled_provider_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let started = Arc::new(Notify::new());
+        let runtime = test_runtime_with(
+            root.path(),
+            Arc::new(HangingProvider {
+                started: started.clone(),
+            }),
+        );
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let generation = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move {
+                runtime
+                    .submit(generate_command(
+                        CommandId::new(),
+                        RunId::new(),
+                        AttemptId::new(),
+                        task,
+                        Scope::new(project, None, None).unwrap(),
+                        seat,
+                        MessageId::new(),
+                        "cancel on shutdown",
+                        Some(16),
+                    ))
+                    .await
+            })
+        };
+        started.notified().await;
+
+        let report = runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
+        assert_eq!(report.cancelled, 1);
+        assert_eq!(report.still_running, 0);
+        assert!(matches!(
+            generation.await.unwrap(),
+            Err(RuntimeError::Provider(ProviderError::Cancelled))
+        ));
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_in_flight_store_worker_before_returning() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let worker = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move {
+                runtime
+                    .store_call(move |_store| {
+                        let _ = started_tx.send(());
+                        release_rx.recv().unwrap();
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        started_rx.await.expect("blocking Store worker started");
+
+        let shutdown = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move { runtime.shutdown(ShutdownMode::Drain).await })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while !runtime.inner.shutting_down.load(Ordering::Acquire) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("shutdown begins accepting no further operations");
+        tokio::task::yield_now().await;
+        let shutdown_returned_early = shutdown.is_finished();
+        release_tx.send(()).unwrap();
+        worker.await.unwrap().unwrap();
+        shutdown.await.unwrap().unwrap();
+        assert!(
+            !shutdown_returned_early,
+            "shutdown returned while a Store worker still held a Store clone"
+        );
+        assert!(matches!(
+            runtime.snapshot(ProjectId::new()).await,
+            Err(RuntimeError::ShuttingDown)
+        ));
+
+        drop(runtime);
+        Store::open(root.path().join("store.sqlite")).unwrap();
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This stress test repeats the complete public Runtime generate/shutdown/reopen path."
+    )]
+    async fn runtime_shutdown_reopens_coordinator_after_two_hundred_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+
+        for iteration in 0..200 {
+            let runtime = test_runtime_with(
+                root.path(),
+                Arc::new(ScriptedProvider {
+                    calls: Some(provider_calls.clone()),
+                }),
+            );
+            if iteration == 0 {
+                create_project_and_task(&runtime, project, seat, task).await;
+            }
+            runtime
+                .submit(generate_command(
+                    CommandId::new(),
+                    RunId::new(),
+                    AttemptId::new(),
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    seat,
+                    MessageId::new(),
+                    "stress coordinator shutdown",
+                    Some(8),
+                ))
+                .await
+                .unwrap();
+            runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            drop(runtime);
+            drop(Store::open(root.path().join("store.sqlite")).unwrap());
+        }
+
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 200);
     }
 }

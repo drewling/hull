@@ -9,7 +9,7 @@ use hull_providers::{
     DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
     ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
-use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ToolRegistration};
+use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
 use hull_store::Store;
 use std::{
     fs,
@@ -166,6 +166,7 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
         attempt,
         message_id,
     } = acceptance;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store_observer);
     let reopened = Runtime::new(
@@ -194,6 +195,7 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
         fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
         "external edit after first execution"
     );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(root);
 }
 
