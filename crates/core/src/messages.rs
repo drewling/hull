@@ -20,13 +20,39 @@ pub enum ContentBlock {
     ToolResult(ToolResult),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ToolCall {
     id: ToolCallId,
     name: String,
     arguments: JsonValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provider_call_id: Option<ProviderCallId>,
+}
+
+#[derive(Deserialize)]
+struct ToolCallRepr {
+    id: ToolCallId,
+    name: String,
+    arguments: JsonValue,
+    #[serde(default)]
+    provider_call_id: Option<ProviderCallId>,
+}
+
+impl<'de> Deserialize<'de> for ToolCall {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let representation = ToolCallRepr::deserialize(deserializer)?;
+        let mut call = Self::new(
+            representation.id,
+            representation.name,
+            representation.arguments,
+        )
+        .map_err(serde::de::Error::custom)?;
+        call.provider_call_id = representation.provider_call_id;
+        Ok(call)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
