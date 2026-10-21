@@ -16,18 +16,27 @@ concurrency:
 jobs:
   rust:
     name: fmt, clippy, test
-    runs-on: macos-latest
+    # Self-hosted macOS runner on the owner's Mac (label hull-local). GitHub-hosted
+    # minutes for this private repo hit the account spending limit on 2026-10-21;
+    # self-hosted runs are free. Each run uses a fresh checkout. Switch back to
+    # macos-latest once billing allows. See DECISIONS.md.
+    runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 30
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install stable Rust and cache Cargo
-        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
-          cache: true
+      # The setup-rust-toolchain action runs `brew install bash` on macOS, which
+      # fails on a self-hosted Mac. Use the runner's own rustup instead. Each job
+      # still gets a fresh checkout, and target/ is cleaned per job by checkout.
+      - name: Install Rust (rust-toolchain.toml)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version && cargo --version
 
       - name: Check formatting
         run: cargo fmt --all -- --check
