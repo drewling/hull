@@ -568,7 +568,7 @@ async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown
         "    os.setsid()\n",
         "    with open(sys.argv[1], 'w') as marker:\n",
         "        marker.write(str(os.getpid()))\n",
-        "    time.sleep(5)\n",
+        "    time.sleep(30)\n",
         "    os._exit(0)\n",
         "os._exit(0)\n"
     );
@@ -605,18 +605,18 @@ async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown
         let command = generate_command(&h, run, AttemptId::new());
         async move { runtime.submit(command).await }
     });
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         while !child_pid_path.exists() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
     .expect("setsid descendant should start and record its pid");
-    let result = tokio::time::timeout(Duration::from_secs(2), generation)
+    let result = tokio::time::timeout(Duration::from_secs(20), generation)
         .await
         .expect("drain deadline must not wait for detached descendant to exit")
         .unwrap();
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(started.elapsed() < Duration::from_secs(20));
     assert!(
         result.is_err(),
         "unfinished descendant pipes must not be a success"

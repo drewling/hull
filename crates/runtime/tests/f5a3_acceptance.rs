@@ -652,6 +652,7 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
         "disconnect after server receipt must persist Unknown settlement"
     );
     assert_eq!(call_log_lines(&call_log), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store_observer);
 
@@ -672,6 +673,7 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
         1,
         "replay must not invoke server again"
     );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -795,6 +797,7 @@ async fn runtime_cancel_after_mcp_receipt_persists_unknown_and_prevents_replay()
         "fixture received one tools/call"
     );
 
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store_observer);
     let reopened =
@@ -817,6 +820,7 @@ async fn runtime_cancel_after_mcp_receipt_persists_unknown_and_prevents_replay()
         1,
         "cancelled replay must not invoke MCP server again"
     );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     child.kill().await.unwrap();
     let _ = child.wait().await;
 }
