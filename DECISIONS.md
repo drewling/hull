@@ -9,3 +9,6 @@ Calls made without asking the owner, newest first. Each entry: date, decision, r
 
 ## 2026-10-21 Startup files and slice 01 split
 Commit AGENTS.md, .agents/ and .rig-handoffs/ ? No: ignore all three (seat startup/handoff scratch, machine-specific). Slice 01 research split across 5 seats per advisor brief. REVISIT: none.
+
+## 2026-10-21 Mobbin unavailable
+Mobbin MCP not authenticated (interactive login needed). Slice 01 docs mark Mobbin patterns UNVERIFIED and cite OSS/local evidence. REVISIT: rerun Mobbin pass for UI docs once logged in.
