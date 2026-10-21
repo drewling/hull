@@ -7,3 +7,15 @@ composition:
     progress: PROGRESS.md
     proof: PROOF.md
 # Optional assignment, SDLC, and evidence sections are added here.
+sdlc:
+  components:
+    - id: m1-m2-core-store
+      owner: core-impl@hull
+    - id: m3-runtime
+      owner: core-impl-2@hull
+    - id: m4-design
+      owner: design-designer@hull
+    - id: m5-ui
+      owner: ui-impl@hull
+    - id: m6-evaluation
+      owner: core-qa@hull

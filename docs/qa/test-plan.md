@@ -45,3 +45,11 @@ Checked 2026-10-21. The workflow pins `actions/checkout` v7.0.1 to `3d3c42e5aac5
 - GitHub Actions documentation, **Dependency caching reference**: https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows (accessed 2026-10-21).
 - `actions/checkout` v7.0.1 official release/tag: https://github.com/actions/checkout/releases/tag/v7.0.1 (accessed 2026-10-21).
 - `actions-rust-lang/setup-rust-toolchain` v2.0.0 official release/tag and README: https://github.com/actions-rust-lang/setup-rust-toolchain/releases/tag/v2.0.0 and https://github.com/actions-rust-lang/setup-rust-toolchain (accessed 2026-10-21).
+
+## Build load rules for seats (2026-10-21)
+
+Several seats building at once pushed host load above 200 and starved CI and the daemon. Rules:
+- Set `CARGO_BUILD_JOBS=4` at most, and `2` while another build is running.
+- One heavy cargo command (test, clippy, check) at a time outside CI. Serialize with `until mkdir /tmp/hull-cargo.lock 2>/dev/null; do sleep 5; done; <cmd>; rmdir /tmp/hull-cargo.lock`.
+- Do not start a build while load is above 60. Review, read and write docs while someone else builds.
+- A lock with no live holder is stale. Anyone may remove it.
