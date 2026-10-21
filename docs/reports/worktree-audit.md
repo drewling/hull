@@ -61,9 +61,9 @@ Owner notation: **confirmed** = directly established by task handoff/context; **
 
 ### Post-snapshot delta
 
-A follow-up inventory at 17:04 UTC found `.worktrees/f5b-store`, which was not present in the 16:35 UTC baseline: branch `slice-03/f5b-store`, HEAD `74f4b51`, no exact PR match, **2 dirty status entries**, owner `core.impl` (confirmed by the lead's Store ownership instruction). It was retained and not inspected beyond Git metadata. The current 36 `.worktrees` entries comprise the 40-entry baseline minus the six researcher-owned clean checkouts removed below, plus the audit checkout and this later-observed Store checkout.
+A follow-up inventory at 17:05 UTC found `.worktrees/f5b-store`, which was not present in the 16:35 UTC baseline: branch `slice-03/f5b-store`, HEAD `74f4b51`, no exact PR match, **2 dirty status entries** at that observation, owner `core.impl` (confirmed by the lead's Store ownership instruction). Final verification at 17:10 UTC saw **3 dirty status entries** as work continued. The checkout was retained and not inspected beyond Git metadata. The current 36 `.worktrees` entries comprise the 40-entry baseline minus the six researcher-owned clean checkouts removed below, plus the audit checkout and this later-observed Store checkout.
 
-The PR list refreshed after opening this audit PR contains **95 PRs: 91 merged, 1 closed, 3 open**. PR #95 (`slice-03/worktree-audit`, head `8180e5d`) is open. The 59 merged/closed local branches listed below describe the pre-cleanup baseline; **53 remain locally** after the six authorized local branch deletions.
+The PR list refreshed after opening this audit PR contains **95 PRs: 91 merged, 1 closed, 3 open**. PR #95 (`slice-03/worktree-audit`) is open. The 59 merged/closed local branches listed below describe the pre-cleanup baseline; **53 remain locally** after the six authorized local branch deletions.
 
 ## Local branches whose PR was merged or closed
 
