@@ -2,6 +2,30 @@
 
 Graded by design.designer against [the U2a brief](../../../../../docs/design/slice-04-workbench.md#8-visual-acceptance-checklist), 2026-10-21.
 
+## U2 keyboard re-grade (P2-1, P2-7), 17:46Z
+
+**Build:** the PR #94 head at 1f26e1c. origin/main has no `crates/app` commits that this build lacks, so the roster code is the same as main.
+
+**Method:** keys are posted with `CGEvent.postToPid`, so the app never takes focus and the owner's session is untouched. Light theme native captures at 2x, shown at 1x.
+
+| Item | Result | Evidence |
+| --- | --- | --- |
+| P2-7 overlay ring | **Pass** | At 760x480, Cmd-\ opens the overlay with focus and the ring on the selected row. Down moves the ring to seat-003. Escape closes the overlay and the ring returns to the matching rail glyph |
+| P2-1 wide mode, Up/Down and Return | Pass | At 1280x800, Down draws the 2 px ring on the selected row. Return opens that seat in the detail pane |
+| P2-1 wide mode, Tab traversal (C4) | **Not met** | The capture after Tab (`wide-tab.png`) is pixel-identical to the launch capture (`wide-launch.png`). PIL difference bbox is None. `crates/app/src/shell.rs` (line 121 on main, 317 at 1f26e1c) handles `tab` only while `sidebar_overlay` is true, so in wide mode the project switcher, roster and detail are never reached by Tab |
+
+Wide captures in order: launch, Tab, Down twice, Return.
+
+![](u2-kbd/wide-launch.png) ![](u2-kbd/wide-tab.png) ![](u2-kbd/wide-down.png) ![](u2-kbd/wide-return.png)
+
+![](u2-kbd/rail-overlay.png)
+
+Rail sheet, left to right and top to bottom: launch, Cmd-\, Down, Escape.
+
+**Follow-up (queued to ui-impl after PR #94):** in both modes, Tab and Shift-Tab cycle through the project switcher, then the roster (ring on the selected row), then the detail. The ring appears only after keyboard input (P2-2).
+
+**Still not verified:** dark mode (C7) and Increase Contrast on screen (C8). Both need an app-local appearance override, because the owner's system settings stay unchanged.
+
 ## PR #82 (U2d) at 3b88fe7
 
 **Verdict: pass. Every U2c target is met.** Native light captures at 1280x800 (2x), 11:51Z, populated and disconnected, measured with PIL at 1x:
