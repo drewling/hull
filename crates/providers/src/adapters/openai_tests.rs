@@ -124,6 +124,11 @@ fn sse(event: &Value) -> String {
     format!("data: {event}\n\n")
 }
 
+fn captured_body(request: &str) -> Value {
+    let (_, body) = request.split_once("\r\n\r\n").expect("request body");
+    serde_json::from_str(body).expect("JSON request body")
+}
+
 #[tokio::test]
 async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
     let body = format!(
@@ -134,7 +139,11 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
         )
     );
     let (endpoint, received, server) = fixture("200 OK", "", &body);
-    let adapter = OpenAiAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let stream = adapter
         .stream(
             request(endpoint, "openai", vec![text(Role::User, "hi")]),
@@ -162,7 +171,11 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
 async fn route_provider_and_endpoint_mismatch_are_rejected_before_network() {
     let wrong_provider = TcpListener::bind("127.0.0.1:0").expect("bind provider listener");
     let endpoint = format!("http://{}", wrong_provider.local_addr().expect("address"));
-    let adapter = OpenAiAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let result = adapter
         .stream(
             request(
@@ -183,7 +196,11 @@ async fn route_provider_and_endpoint_mismatch_are_rejected_before_network() {
         "http://{}",
         adapter_target.local_addr().expect("adapter address")
     );
-    let adapter = OpenAiAdapter::new(adapter_url, Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        adapter_url,
+        Arc::new(FixtureCredentials),
+    );
     let result = adapter
         .stream(
             request(pinned_url, "openai", vec![text(Role::User, "secret")]),
@@ -209,7 +226,11 @@ async fn missing_native_id_or_orphan_tool_result_is_rejected_before_network() {
             vec![ContentBlock::ToolCall(call)],
         )],
     );
-    let adapter = OpenAiAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     assert!(matches!(
         adapter
             .stream(provider_request, CancellationToken::new())
@@ -234,7 +255,11 @@ async fn missing_native_id_or_orphan_tool_result_is_rejected_before_network() {
             vec![ContentBlock::ToolResult(result)],
         )],
     );
-    let adapter = OpenAiAdapter::new(endpoint, Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint,
+        Arc::new(FixtureCredentials),
+    );
     assert!(matches!(
         adapter
             .stream(provider_request, CancellationToken::new())
@@ -297,7 +322,11 @@ async fn duplicate_native_tool_ids_are_rejected_before_network() {
         Role::Assistant,
         calls.into_iter().map(ContentBlock::ToolCall).collect(),
     );
-    let adapter = OpenAiAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     assert!(matches!(
         adapter
             .stream(
@@ -318,7 +347,11 @@ async fn empty_tool_arguments_complete_as_empty_object() {
         json!({"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}),
     ].into_iter().map(|event| sse(&event)).collect::<String>();
     let (endpoint, _received, server) = fixture("200 OK", "", &body);
-    let adapter = OpenAiAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let stream = adapter
         .stream(
             request(endpoint, "openai", vec![text(Role::User, "call")]),
@@ -338,7 +371,11 @@ async fn duplicate_response_call_ids_fail_as_protocol_error() {
         json!({"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"duplicate","name":"two"}}),
     ].into_iter().map(|event| sse(&event)).collect::<String>();
     let (endpoint, _received, server) = fixture("200 OK", "", &body);
-    let adapter = OpenAiAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let stream = adapter
         .stream(
             request(endpoint, "openai", vec![text(Role::User, "hi")]),
@@ -365,7 +402,11 @@ async fn cancellation_discards_queued_text_usage_and_completed() {
         )
     );
     let (endpoint, _received, server) = fixture("200 OK", "", &body);
-    let adapter = OpenAiAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let cancellation = CancellationToken::new();
     let stream = adapter
         .stream(
@@ -403,7 +444,11 @@ async fn cross_host_redirect_is_not_followed() {
         &format!("location: {target_url}\r\n"),
         "",
     );
-    let adapter = OpenAiAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let result = adapter
         .stream(
             request(endpoint, "openai", vec![text(Role::User, "private prompt")]),
@@ -421,4 +466,149 @@ async fn cross_host_redirect_is_not_followed() {
     assert!(matches!(result, Err(ProviderError::Protocol)));
     std::thread::sleep(Duration::from_millis(100));
     no_request(&target);
+}
+
+#[tokio::test]
+async fn skips_unknown_sse_events_and_continues_streaming() {
+    let body = [
+        json!({"type":"response.queued"}),
+        json!({"type":"response.output_text.delta","delta":"still streaming"}),
+        json!({"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":2}}}),
+    ]
+    .into_iter()
+    .map(|event| sse(&event))
+    .collect::<String>();
+    let (endpoint, _received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let events = adapter
+        .stream(
+            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+
+    assert!(events.iter().any(
+        |event| matches!(event, Ok(ProviderEvent::TextDelta(text)) if text == "still streaming")
+    ));
+    assert!(matches!(events.last(), Some(Ok(ProviderEvent::Completed))));
+    assert!(events.iter().all(Result::is_ok));
+}
+
+#[tokio::test]
+async fn response_storage_is_disabled_by_default() {
+    let body = sse(&json!({
+        "type":"response.completed",
+        "response":{"usage":{"input_tokens":1,"output_tokens":1}}
+    }));
+    let (endpoint, received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    adapter
+        .stream(
+            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+
+    let request = received.recv().expect("request captured");
+    assert_eq!(captured_body(&request)["store"], false);
+}
+
+#[tokio::test]
+async fn response_storage_can_be_explicitly_enabled() {
+    let body = sse(&json!({
+        "type":"response.completed",
+        "response":{"usage":{"input_tokens":1,"output_tokens":1}}
+    }));
+    let (endpoint, received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    )
+    .with_storage(true);
+    adapter
+        .stream(
+            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+
+    let request = received.recv().expect("request captured");
+    assert_eq!(captured_body(&request)["store"], true);
+}
+
+#[tokio::test]
+async fn configured_provider_id_is_used_for_route_validation() {
+    let body = sse(&json!({
+        "type":"response.completed",
+        "response":{"usage":{"input_tokens":1,"output_tokens":1}}
+    }));
+    let (endpoint, _received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai-compatible"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let events = adapter
+        .stream(
+            request(endpoint, "openai-compatible", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("configured provider id is accepted")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+    assert!(matches!(events.last(), Some(Ok(ProviderEvent::Completed))));
+}
+
+#[tokio::test]
+async fn incomplete_response_emits_typed_incomplete_event() {
+    let body = sse(&json!({
+        "type":"response.incomplete",
+        "response":{
+            "usage":{"input_tokens":5,"output_tokens":3},
+            "incomplete_details":{"reason":"max_output_tokens"}
+        }
+    }));
+    let (endpoint, _received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let events = adapter
+        .stream(
+            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+
+    assert!(
+        matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Ok(ProviderEvent::Incomplete)] if usage.input == 5 && usage.output == 3)
+    );
 }

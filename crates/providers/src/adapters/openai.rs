@@ -1,7 +1,7 @@
 use super::{CredentialSource, EnvCredentialSource};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderRequest, ProviderStream, SseDecoder,
+    ProviderId, ProviderRequest, ProviderStream, SseDecoder,
 };
 use futures_util::{
     StreamExt,
@@ -21,31 +21,50 @@ use tokio_util::sync::CancellationToken;
 /// `OpenAI` Responses API adapter using HTTP and server-sent events.
 pub struct OpenAiAdapter {
     client: Client,
+    provider_id: ProviderId,
     base_url: String,
     credentials: Arc<dyn CredentialSource>,
+    store: bool,
 }
 
 impl OpenAiAdapter {
-    /// Creates an adapter with injected credentials and a transport base URL.
+    /// Creates an adapter for the configured provider id with injected credentials and base URL.
     ///
     /// # Panics
     /// Panics only if static HTTP client configuration cannot be initialized.
     #[must_use]
-    pub fn new(base_url: impl Into<String>, credentials: Arc<dyn CredentialSource>) -> Self {
+    pub fn new(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+    ) -> Self {
         Self {
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("static reqwest client configuration is valid"),
+            provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
+            store: false,
         }
     }
 
-    /// Creates a development adapter that reads `OPENAI_API_KEY` at request time.
+    /// Creates a development adapter for the configured provider id using `OPENAI_API_KEY`.
     #[must_use]
-    pub fn from_env(base_url: impl Into<String>) -> Self {
-        Self::new(base_url, Arc::new(EnvCredentialSource::openai()))
+    pub fn from_env(provider_id: ProviderId, base_url: impl Into<String>) -> Self {
+        Self::new(
+            provider_id,
+            base_url,
+            Arc::new(EnvCredentialSource::openai()),
+        )
+    }
+
+    /// Enables or disables response storage. Storage is disabled by default.
+    #[must_use]
+    pub fn with_storage(mut self, store: bool) -> Self {
+        self.store = store;
+        self
     }
 
     fn responses_url(&self) -> String {
@@ -71,14 +90,17 @@ impl Provider for OpenAiAdapter {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let client = self.client.clone();
         let url = self.responses_url();
+        let provider_id = self.provider_id.clone();
+        let base_url = self.base_url.clone();
+        let store = self.store;
         let credentials = Arc::clone(&self.credentials);
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
-            if request.route().provider != crate::ProviderId::from("openai")
-                || request.route().endpoint().trim_end_matches('/') != self.base_url
+            if request.route().provider != provider_id
+                || request.route().endpoint().trim_end_matches('/') != base_url
             {
                 return Err(ProviderError::InvalidRequest);
             }
@@ -90,7 +112,8 @@ impl Provider for OpenAiAdapter {
             let secret = credentials
                 .resolve(credential_ref)
                 .map_err(|_| ProviderError::Authentication)?;
-            let body = request_body(&request)?;
+            let mut body = request_body(&request)?;
+            body["store"] = json!(store);
             let response = {
                 let send = client
                     .post(url)
@@ -371,7 +394,7 @@ impl OpenAiStreamState {
                 self.function_arguments_done(&event)?;
             }
             Some("response.output_item.done") => self.output_item_done(&event)?,
-            Some("response.completed") => {
+            Some("response.completed" | "response.incomplete") => {
                 if self.completed || !self.tools.is_empty() {
                     return Err(ProviderError::Protocol);
                 }
@@ -387,23 +410,17 @@ impl OpenAiStreamState {
                 }
                 self.completed = true;
                 self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-                self.pending.push_back(Ok(ProviderEvent::Completed));
+                if event.get("type").and_then(Value::as_str) == Some("response.incomplete") {
+                    self.pending.push_back(Ok(ProviderEvent::Incomplete));
+                } else {
+                    self.pending.push_back(Ok(ProviderEvent::Completed));
+                }
             }
             Some("response.failed" | "error") => {
                 return Err(map_api_error(&event));
             }
-            Some(
-                "response.created"
-                | "response.in_progress"
-                | "response.content_part.added"
-                | "response.content_part.done"
-                | "response.output_text.done"
-                | "response.refusal.delta"
-                | "response.refusal.done"
-                | "response.reasoning_summary_text.delta"
-                | "response.reasoning_summary_text.done",
-            ) => {}
-            Some(_) | None => return Err(ProviderError::Protocol),
+            Some(_) => {}
+            None => return Err(ProviderError::Protocol),
         }
         Ok(())
     }
