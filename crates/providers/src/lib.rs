@@ -4,6 +4,8 @@ mod fallback;
 mod provider;
 mod sse;
 
+pub mod adapters;
+
 pub use fallback::{
     Attempt, Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef,
     DisclosureApprovals, DisclosureCategory, FailureKind, FallbackPolicy, ProviderId, RetryBudget,

@@ -1291,7 +1291,104 @@ impl Store {
         })
     }
 
+    /// Atomically cancels a running run and its active attempt.
+    ///
+    /// The receipt is checked before state or fence validation so retries return the original
+    /// result. The run-owner fence and the persisted attempt-owner fence must both match. The
+    /// transaction emits `RunTransitioned` before `AttemptTransitioned`; callers should signal
+    /// cancellation only after this method commits. Dispatched effects are not settled here.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidTransition`] unless both the run and attempt are running,
+    /// [`StoreError::AttemptNotFound`] for an unknown attempt, or a fence/database error.
+    pub fn cancel_run_attempt(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash("cancel_run_attempt", &(run, attempt, fence))?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_run_owner_fence(&transaction, run, fence)?;
+            let attempt_row: Option<(String, String, i64)> = transaction
+                .query_row(
+                    "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    params![run.to_string(), attempt.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((attempt_state, owner_seat, owner_generation)) = attempt_row else {
+                return Err(StoreError::AttemptNotFound);
+            };
+            let attempt_fence = OwnerFence::new(
+                parse_id(&owner_seat)?,
+                Generation::new(
+                    u64::try_from(owner_generation).map_err(|_| StoreError::MalformedRecord)?,
+                )
+                .map_err(|_| StoreError::MalformedRecord)?,
+            );
+            if attempt_fence != fence || parse_attempt_state(&attempt_state)? != AttemptState::Running
+            {
+                return Err(StoreError::InvalidTransition);
+            }
+
+            let context = load_run_context(&transaction, run)?;
+            transaction.execute(
+                "UPDATE runs SET state='cancelled' WHERE id=?1 AND state='running'",
+                [run.to_string()],
+            )?;
+            let run_cursor = append_event(
+                &transaction,
+                &context.scope,
+                AggregateId::Run(run),
+                next_aggregate_version(&transaction, "run", &run.to_string())?,
+                command_id,
+                Actor::Seat(fence.seat),
+                DomainEvent::RunTransitioned {
+                    run,
+                    state: RunState::Cancelled,
+                },
+            )?;
+            transaction.execute(
+                "UPDATE attempts SET state='cancelled' WHERE run_id=?1 AND attempt_id=?2 AND state='running'",
+                params![run.to_string(), attempt.to_string()],
+            )?;
+            let attempt_cursor = append_event(
+                &transaction,
+                &context.scope,
+                AggregateId::Attempt(attempt),
+                next_aggregate_version(&transaction, "attempt", &attempt.to_string())?,
+                command_id,
+                Actor::Seat(fence.seat),
+                DomainEvent::AttemptTransitioned {
+                    run,
+                    attempt,
+                    state: AttemptState::Cancelled,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(run_cursor),
+                last_cursor: Some(attempt_cursor),
+                task: Some(context.task),
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Applies a terminal run transition under the current owner fence.
+    ///
+    /// Cancelling is rejected while any attempt is running. Use
+    /// [`Store::cancel_run_attempt`] to atomically cancel a run with its active attempt.
     ///
     /// # Errors
     ///
@@ -1316,6 +1413,16 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             let context = load_run_context(&transaction, run)?;
+            if state == RunState::Cancelled {
+                let has_running_attempt: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )?;
+                if has_running_attempt {
+                    return Err(StoreError::InvalidTransition);
+                }
+            }
             transaction.execute(
                 "UPDATE runs SET state=?2 WHERE id=?1 AND state='running'",
                 params![run.to_string(), run_state_text(state)],
