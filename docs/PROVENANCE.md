@@ -11,3 +11,7 @@ Every source Hull ports or studies, with its licence. Update when code is ported
 | Omnigel bundle (Crews, Instant-SME) | No licence granted | Concepts only. No code ported. |
 
 Ported files are listed below as they land (source path, SHA, Hull path).
+
+| Jcode source (SHA) | Hull path | Use |
+|---|---|---|
+| `jcode-provider-anthropic-runtime/src/lib.rs` (`bbdca493d97f6473b71a248764d13bc9c9b803fb`); `OAUTH.md` (same SHA) | `crates/providers/src/adapters/anthropic.rs`, `crates/providers/src/adapters/credentials.rs` | Adapted the documented Jcode Anthropic OAuth request contract and read-only local credential-file selection; no Jcode implementation code copied. |

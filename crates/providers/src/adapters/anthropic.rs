@@ -1,4 +1,4 @@
-use super::{CredentialSource, EnvCredentialSource};
+use super::{CredentialSource, EnvCredentialSource, JcodeAnthropicOAuthCredentialSource};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, SseDecoder,
@@ -24,6 +24,13 @@ pub struct AnthropicAdapter {
     provider_id: ProviderId,
     base_url: String,
     credentials: Arc<dyn CredentialSource>,
+    auth_mode: AnthropicAuthMode,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum AnthropicAuthMode {
+    ApiKey,
+    JcodeOAuth,
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -66,7 +73,30 @@ impl AnthropicAdapter {
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
+            auth_mode: AnthropicAuthMode::ApiKey,
         }
+    }
+
+    /// Creates an adapter using Jcode's existing read-only Anthropic OAuth token.
+    #[must_use]
+    pub fn from_jcode_oauth(provider_id: ProviderId, base_url: impl Into<String>) -> Self {
+        Self::with_jcode_oauth_credentials(
+            provider_id,
+            base_url,
+            Arc::new(JcodeAnthropicOAuthCredentialSource::new()),
+        )
+    }
+
+    /// Creates an OAuth-mode adapter with an injected credential source.
+    #[must_use]
+    pub fn with_jcode_oauth_credentials(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+    ) -> Self {
+        let mut adapter = Self::new(provider_id, base_url, credentials);
+        adapter.auth_mode = AnthropicAuthMode::JcodeOAuth;
+        adapter
     }
 
     /// Creates a development adapter that reads `ANTHROPIC_API_KEY` when a request is made.
@@ -105,6 +135,7 @@ impl Provider for AnthropicAdapter {
         let provider_id = self.provider_id.clone();
         let configured_base_url = self.base_url.clone();
         let credentials = Arc::clone(&self.credentials);
+        let auth_mode = self.auth_mode;
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -116,7 +147,7 @@ impl Provider for AnthropicAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
-            let url = Self::messages_url(route.endpoint());
+            let mut url = Self::messages_url(route.endpoint());
             let credential_ref = request
                 .route()
                 .credential
@@ -125,15 +156,25 @@ impl Provider for AnthropicAdapter {
             let secret = credentials
                 .resolve(credential_ref)
                 .map_err(|_| ProviderError::Authentication)?;
-            let body = request_body(&request)?;
+            let mut body = request_body(&request)?;
+            if auth_mode == AnthropicAuthMode::JcodeOAuth {
+                url.push_str("?beta=true");
+                add_jcode_oauth_system_identity(&mut body);
+            }
             let response = {
-                let send = client
+                let mut send = client
                     .post(url)
-                    .header("x-api-key", secret.expose())
                     .header("anthropic-version", "2023-06-01")
-                    .header("content-type", "application/json")
-                    .json(&body)
-                    .send();
+                    .header("content-type", "application/json");
+                send = match auth_mode {
+                    AnthropicAuthMode::ApiKey => send.header("x-api-key", secret.expose()),
+                    AnthropicAuthMode::JcodeOAuth => send
+                        .bearer_auth(secret.expose())
+                        .header("user-agent", "claude-cli/1.0.0")
+                        .header("anthropic-beta", "oauth-2025-04-20,claude-code-20250219")
+                        .header("accept", "application/json"),
+                };
+                let send = send.json(&body).send();
                 pin_mut!(send);
                 let cancellation_wait = cancellation.clone();
                 let cancelled = cancellation_wait.cancelled();
@@ -154,6 +195,18 @@ impl Provider for AnthropicAdapter {
                 );
             Ok(Box::pin(stream) as ProviderStream)
         })
+    }
+}
+
+fn add_jcode_oauth_system_identity(body: &mut Value) {
+    const IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
+    let system = body
+        .as_object_mut()
+        .expect("Anthropic request body is an object")
+        .entry("system")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if let Some(system) = system.as_array_mut() {
+        system.insert(0, json!({"type":"text", "text":IDENTITY}));
     }
 }
 
