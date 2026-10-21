@@ -1,0 +1,14 @@
+[package]
+name = "hull-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hull-core = { path = "../core" }
+hull-store = { path = "../store" }
+hull-providers = { path = "../providers" }
+hull-mcp = { path = "../mcp" }
+
+[lints]
+workspace = true
