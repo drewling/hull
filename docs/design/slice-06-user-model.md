@@ -17,7 +17,7 @@ The model is a quiet, inspectable ledger. It is not a persona and it is not a qu
 3. Where did that come from?
 4. How do I fix or remove it?
 
-Hull should never look more certain than its evaluation allows. Hull's tone stays plain throughout: "Hull thinks", not "You are".
+Hull should never look more certain than its evaluation allows. Hull's tone stays plain throughout: "When X, you usually choose Y", not "You are".
 
 ## 2. Where it lives
 
@@ -44,7 +44,7 @@ When a change touches billing, prefer asking first.                 You said thi
   - "You said this" for direct user corrections and explicit edits
   - "Hull inferred this" for everything else
 
-  The label is text, not color. Inferred rows use `text_muted` for the statement prefix "Hull thinks", while direct rows have no prefix.
+  The label is text, not color. The statement itself has no prefix, so the fact is stated once, by the label.
 - **Reason line**: `type_meta` `text_muted`. At most 2 lines, then truncated with "Show more". It must cite concrete choices, never a score.
 - **Meta line**: source count, visibility scope ("All projects", "Hull project only") and last change. All `type_meta` `text_faint`.
 - **Actions**: Correct and Remove, as compact 24 px buttons. They are visible on hover or focus and always reachable by keyboard and VoiceOver.
@@ -66,7 +66,8 @@ There is one vocabulary, used in proposals, Why this answer, Answered for you an
 | Abstain: conflicting | "Your past choices disagree here" | Conflicting evidence. Show both sides in Why this answer |
 | Abstain: hard boundary | "Hull always asks you about this" | Money, client sends, irreversible, access and credential changes, configured boundaries |
 | Abstain: stale | "Out of date, refreshing" | Model, source, policy or request changed |
-| Abstain: off | "Suggestions are off" | Stop using model, or self-answer disabled |
+| Abstain: model off | "Suggestions are off" | Use Hull's understanding is off. No suggestions and no answering for you |
+| Answer-for-you off | Nothing extra. Suggestions show with their normal confidence words, and the lead never answers for you | Let the lead answer for me is off while Use Hull's understanding is on. Manual suggestions stay available (section 6) |
 | Provider failure | "Couldn't get a suggestion. Answer as usual." | The provider call failed or timed out. Retry is a quiet text button, never automatic in a loop |
 
 Rules:
@@ -106,7 +107,7 @@ These are three separate controls on the Controls segment. Each is a row with a 
 | --- | --- | --- |
 | Learn from my answers | "Hull updates its understanding from your answers and corrections." | Off pauses learning. The current model stays usable if the next control is on: "Learning paused. Using the model from {date}." |
 | Use Hull's understanding | "Suggest answers in the inbox based on what Hull understands." | Off also turns off the next control and invalidates pending suggestions. The next row shows disabled with "Needs Use Hull's understanding". |
-| Let the lead answer for me | "Within tested topics, the lead may answer for you and log it for review." | Disabled unless the previous control is on and an evaluation has been accepted. Otherwise shows "Not available yet: Hull hasn't been tested enough." |
+| Let the lead answer for me | "Within tested topics, the lead may answer for you and log it for review." | Disabled unless the previous control is on and an evaluation has been accepted. Otherwise shows "Not available yet: Hull hasn't been tested enough." Turning it off only stops answering for you. Suggestions in the inbox keep working. |
 
 - **App-wide indicator**: when learning is paused, a quiet line "Learning paused" in `type_meta` `text_muted` appears in the inbox header. No banner, since this is not an error.
 - **Order**: switch order and Tab order follow the dependency, from top to bottom.
@@ -116,7 +117,7 @@ These are three separate controls on the Controls segment. Each is a row with a 
 This extends the existing Answered history view from slice 05. It adds no new destination.
 
 - **Filter chip**: "Answered for you · {n} to review". The count is the unreviewed count, and the inbox header shows it too.
-- **Entry**: the question, the answer given, the confidence words (section 4), "Why this answer" and the time. Unreviewed entries have an 8 px `status_waiting` status glyph (the U2a glyph size) plus the text "Not reviewed" for accessibility and grayscale.
+- **Entry**: the question, the answer given, the confidence words (section 4), "Why this answer" and the time. Unreviewed entries have an 8 px hollow circle glyph in `text_muted` (the U2a glyph size) plus the text "Not reviewed". They do not use `status_*` colors: amber means "needs input" in U2a, and an unreviewed log entry does not block anything.
 - **Actions**:
   - **Mark reviewed** turns into "Reviewed by you · {time}". It is idempotent.
   - **Correct** opens the normal answer flow pre-labeled "Correction". The entry then shows "Corrected · {time}".
@@ -159,7 +160,7 @@ These rows apply the U2a checklist (C1-C14 in [slice-04-workbench.md](slice-04-w
 | --- | --- | --- |
 | M4-1 | Tokens | Every value maps to a U2a token. No new colors, sizes or radii (C3). |
 | M4-2 | Contrast and themes | C1, C2, C7, C8 hold on the model sheet, import sheet, controls and Answered for you, in both themes. |
-| M4-3 | Not color-only | The origin label, confidence words, "Not reviewed" and import failure are all readable in grayscale (C10). Confidence never uses `status_*` colors. |
+| M4-3 | Not color-only | The origin label, confidence words, "Not reviewed" and import failure are all readable in grayscale (C10). Confidence words and Answered for you metadata never use `status_*` colors. |
 | M4-4 | Keyboard | Full keyboard path: open from Cmd-K, switch segments, Correct, Remove (Cmd-Delete), Adopt/Reject with A/R, Adopt all remaining, Mark reviewed. Focus is visible throughout (C4), and Escape returns focus to the origin. |
 | M4-5 | VoiceOver | Each belief reads as "{statement}, {origin}, {reason}, {source count}, {scope}". Each proposal reads its confidence words. Reading order matches the visual order. |
 | M4-6 | IME and editing | The Correct editor and the import file names accept IME composition (Japanese and Chinese input tested) without committing early. Text in belief rows, reasons and Answered entries can be selected and copied. |
