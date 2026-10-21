@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-21 V1 scheduling requires a running, awake app
+Lead approved a resident coordinator while windows are closed, independent dormant-seat shutdown, and no helper or LaunchAgent in v1. Full Quit stops scheduling. Launch/resume reconciles due occurrences under explicit catch-up policy, running eligible routines or surfacing them in the return briefing. Reason: deliver the simplest native lifecycle without pretending in-process scheduling can wake a quit app or sleeping machine. ADR 0002 records the boundary and real lifecycle checks still required. REVISIT: GOAL requirement 7 and away mode imply unattended wake, so assess native wake/background support if this awake-only limitation is insufficient. This is an approved known gap, not fulfillment of that broader requirement.
+
 ## 2026-10-21. Repo and team setup (advisor-lead)
 - Repo is private `tayoonabule/hull`, default branch `main`. All changes land through PRs to main. The Hull lead and advisor-lead may merge after checks pass and an independent review approves. Never force-push.
 - Licence: none chosen yet, repo stays private. Sources are MIT (jcode) and Apache-2.0 (OpenRig); Zed is GPL/AGPL for the app and Apache for GPUI, so do not copy Zed app code, study it and use GPUI under Apache only. `REVISIT`: pick a licence before any public release.
