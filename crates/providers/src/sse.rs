@@ -32,6 +32,7 @@ pub struct SseDecoder {
     data: String,
     has_data: bool,
     skip_lf: bool,
+    first_line_seen: bool,
 }
 
 impl SseDecoder {
@@ -39,45 +40,59 @@ impl SseDecoder {
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid UTF-8, oversized lines/events, or malformed
-    /// stream data.
+    /// Returns an error for invalid UTF-8 or oversized lines/events. After an
+    /// error, abandon this decoder and its response stream.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<String>, SseError> {
         let chunk = if self.skip_lf {
-            self.skip_lf = false;
-            chunk.strip_prefix(b"\n").unwrap_or(chunk)
+            if chunk.is_empty() {
+                chunk
+            } else {
+                self.skip_lf = false;
+                chunk.strip_prefix(b"\n").unwrap_or(chunk)
+            }
         } else {
             chunk
         };
         self.pending.extend_from_slice(chunk);
 
         let mut events = Vec::new();
+        let mut consumed = 0;
         loop {
-            let Some((index, delimiter)) = self
-                .pending
+            let Some(relative_index) = self.pending[consumed..]
                 .iter()
-                .enumerate()
-                .find(|(_, byte)| **byte == b'\n' || **byte == b'\r')
-                .map(|(index, byte)| (index, *byte))
+                .position(|byte| *byte == b'\n' || *byte == b'\r')
             else {
-                if self.pending.len() > MAX_SSE_LINE_BYTES {
+                if self.pending.len() - consumed > MAX_SSE_LINE_BYTES {
                     return Err(SseError::LineTooLarge);
                 }
                 break;
             };
 
-            if index > MAX_SSE_LINE_BYTES {
+            let index = consumed + relative_index;
+            if index - consumed > MAX_SSE_LINE_BYTES {
                 return Err(SseError::LineTooLarge);
             }
-            let line = self.pending.drain(..index).collect::<Vec<_>>();
-            self.pending.drain(..1);
+            let delimiter = self.pending[index];
+            let first_line = !self.first_line_seen;
+            self.first_line_seen = true;
+            Self::process_line(
+                &mut self.data,
+                &mut self.has_data,
+                &self.pending[consumed..index],
+                first_line,
+                &mut events,
+            )?;
+            consumed = index + 1;
             if delimiter == b'\r' {
-                if self.pending.first() == Some(&b'\n') {
-                    self.pending.drain(..1);
-                } else if self.pending.is_empty() {
+                if self.pending.get(consumed) == Some(&b'\n') {
+                    consumed += 1;
+                } else if consumed == self.pending.len() {
                     self.skip_lf = true;
                 }
             }
-            self.process_line(&line, &mut events)?;
+        }
+        if consumed > 0 {
+            self.pending.drain(..consumed);
         }
         Ok(events)
     }
@@ -95,11 +110,22 @@ impl SseDecoder {
         }
     }
 
-    fn process_line(&mut self, bytes: &[u8], events: &mut Vec<String>) -> Result<(), SseError> {
+    fn process_line(
+        data: &mut String,
+        has_data: &mut bool,
+        bytes: &[u8],
+        first_line: bool,
+        events: &mut Vec<String>,
+    ) -> Result<(), SseError> {
+        let bytes = if first_line {
+            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+        } else {
+            bytes
+        };
         if bytes.is_empty() {
-            if self.has_data {
-                events.push(std::mem::take(&mut self.data));
-                self.has_data = false;
+            if *has_data {
+                events.push(std::mem::take(data));
+                *has_data = false;
             }
             return Ok(());
         }
@@ -115,15 +141,15 @@ impl SseDecoder {
         }
 
         let value = value.strip_prefix(' ').unwrap_or(value);
-        let added_bytes = value.len() + usize::from(self.has_data);
-        if self.data.len().saturating_add(added_bytes) > MAX_SSE_EVENT_BYTES {
+        let added_bytes = value.len() + usize::from(*has_data);
+        if data.len().saturating_add(added_bytes) > MAX_SSE_EVENT_BYTES {
             return Err(SseError::EventTooLarge);
         }
-        if self.has_data {
-            self.data.push('\n');
+        if *has_data {
+            data.push('\n');
         }
-        self.data.push_str(value);
-        self.has_data = true;
+        data.push_str(value);
+        *has_data = true;
         Ok(())
     }
 }

@@ -72,6 +72,40 @@ mod tests {
     }
 
     #[test]
+    fn rate_limited_failure_allows_only_an_unattempted_approved_route() {
+        let routes = [
+            route("openai-primary", "openai", Some("credential-a")),
+            route("anthropic-alt", "anthropic", Some("credential-b")),
+        ];
+        let attempts = [Attempt {
+            route: RouteId::from("openai-primary"),
+            failure: FailureKind::RateLimited,
+        }];
+
+        assert_eq!(
+            FallbackPolicy::next_route(&routes, &attempts).map(|route| route.id.as_str()),
+            Some("anthropic-alt")
+        );
+    }
+
+    #[test]
+    fn unsupported_capability_allows_an_unattempted_approved_route() {
+        let routes = [
+            route("openai-primary", "openai", Some("credential-a")),
+            route("anthropic-alt", "anthropic", Some("credential-b")),
+        ];
+        let attempts = [Attempt {
+            route: RouteId::from("openai-primary"),
+            failure: FailureKind::UnsupportedCapability,
+        }];
+
+        assert_eq!(
+            FallbackPolicy::next_route(&routes, &attempts).map(|route| route.id.as_str()),
+            Some("anthropic-alt")
+        );
+    }
+
+    #[test]
     fn unknown_auth_credential_quarantines_only_the_failed_provider() {
         let routes = [
             route("openai-primary", "openai", None),
@@ -127,6 +161,35 @@ mod tests {
             .unwrap();
 
         assert_eq!(events, ["{\"type\":\n\"response.completed\"}\ntail"]);
+    }
+
+    #[test]
+    fn sse_decoder_strips_a_leading_bom_even_when_split_across_chunks() {
+        let mut decoder = super::SseDecoder::default();
+
+        assert_eq!(decoder.push(b"\xef\xbb").unwrap(), Vec::<String>::new());
+        assert_eq!(decoder.push(b"\xbfdata: first\n\n").unwrap(), ["first"]);
+    }
+
+    #[test]
+    fn sse_decoder_handles_many_short_events_in_one_chunk_within_a_time_bound() {
+        use std::time::{Duration, Instant};
+
+        let mut decoder = super::SseDecoder::default();
+        let mut chunk = String::with_capacity(9 * 250_000);
+        for _ in 0..250_000 {
+            chunk.push_str("data: x\n\n");
+        }
+
+        let started = Instant::now();
+        let events = decoder.push(chunk.as_bytes()).unwrap();
+        let elapsed = started.elapsed();
+
+        assert_eq!(events.len(), 250_000);
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "decoding 250,000 short SSE events took {elapsed:?}"
+        );
     }
 
     #[test]
