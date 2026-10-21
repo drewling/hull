@@ -200,7 +200,7 @@ fn sidebar(
                 range
                     .map(|index| match &entries[index] {
                         SidebarEntry::Group { name, count } => div()
-                            .id(index)
+                            .id(("pod-group", index))
                             .h(px(GROUP_LABEL_HEIGHT))
                             .px(px(12.))
                             .flex()
@@ -273,7 +273,7 @@ fn narrow_sidebar(
                         let rail_focus = rail_index == index;
                         let tooltip_name = name.clone();
                         let mut glyph_element = div()
-                            .id(index)
+                            .id(("seat-rail", index))
                             .focusable()
                             .focus(|style| style.border_2().border_color(theme.focus))
                             .h(px(SEAT_ROW_HEIGHT))
@@ -406,7 +406,7 @@ fn seat_row(
         String::new()
     };
     div()
-        .id(index)
+        .id(("seat-row", index))
         .on_click(on_click)
         .h(px(SEAT_ROW_HEIGHT))
         .px(px(8.))
