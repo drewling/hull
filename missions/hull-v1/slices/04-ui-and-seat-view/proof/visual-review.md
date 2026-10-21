@@ -2,6 +2,49 @@
 
 Graded by design.designer against [the U2a brief](../../../../../docs/design/slice-04-workbench.md#8-visual-acceptance-checklist), 2026-10-21.
 
+## U3 command palette (PR #94), native grade
+
+**Build:** the PR #94 head at 9e95895, merged as 9d3beb0. Graded against C15 to C30 in [the U3 brief](../../../../../docs/design/slice-04-palette.md). The earlier head 106eba6 differs only by lint fixes: its 10 light captures are pixel-identical to 9e95895, so the dark and scroll captures from 106eba6 stand for the merged code.
+
+**Method:** a debug build with `HULL_APPEARANCE=light|dark`, a 1280x800 window, and keys posted with `CGEvent.postToPid`. Captures are native at 2x and were only taken while the owner was idle, so the owner's settings and focus were not touched. Measurements are in 2x pixels, converted to pt.
+
+| Row | Result | Evidence |
+| --- | --- | --- |
+| C15 Placement | Pass | Width 560 pt, centered (center x 639.75 pt in a 1280 pt window). Top at 144 pt, which is 18.0% of the 801 pt window |
+| C16 Alignment | Partial | The magnifier, section header, row labels and footer hint share one left edge (x 747 to 748 px). The 1 px border is at x 720 px, so the inset is 14 pt, not 12 |
+| C17 Rows | Partial | Rows measure 32 pt. Headers 24, field 44 and footer 32 (from code). Right slots (reasons, `⌘\`) end at one x, with the reason capped at 180 pt plus an ellipsis. Still open: no 16 pt icon slot or status glyph on seat rows, seat context reads "Waiting · core · 2m" instead of "{pod} · {status}" with the age in the right slot, and the label is cut at 30 characters instead of the context truncating first |
+| C18 Selection | Partial | Exactly one selected row, with the `selected` fill and the accent bar. The bar is 18 pt at top 7 with no radius, but the brief asks for 16 pt at top 8 with radius 1. The resting-pointer rule was not graded (it needs a real pointer) |
+| C19 Match highlight | Pass | Matched characters are `accent` at semibold ("**qa**", "**Take** control", "**seat-004**"), and the "waiting" query, which only matches status keywords, shows none |
+| C20 Shortcut hints | Pass | Only "Toggle sidebar" shows a keycap (`⌘\`), and it matches the registered binding |
+| C21 Unavailable | Pass | "take" with no seat selected shows the reason "No seat selected", the footer reads "↵ Unavailable: No seat selected", and the palette stays open. Stale seats sort after runnable ones (seat-064, 070 and 076 come last for "qa"). The empty query only suggests runnable actions |
+| C22 No results | Pass | "istanbul" and "zzq" show the query, the hint line and a selected "Clear search" row, and the footer stays. The list area is 152 pt tall between the header and footer borders (120 pt above the "Clear search" row) |
+| C23 Keyboard path | Partial | Cmd-K opens with the first row selected. Down wraps after the last row (Down 21 times on 21 results returns to "qa"). PgUp works, and retyping resets the selection to the first match. Escape closes. **Not met:** focus is not returned to the element that had it. Cmd-K always focuses the shell handle (`shell.rs` 207 at 9e95895), and close does not restore the prior focus |
+| C24 Terminal isolation | Deferred | Graded at U6a, as the brief says |
+| C25 Stale result | Partial | Test `selected_seat_becoming_stale_cannot_execute_on_enter` covers it. The capture shows only the static case: on Stale seat-004, Enter runs nothing (the before and after captures are identical). A live change cannot be captured yet, because the fixture snapshot does not change while the palette is open |
+| C26 Enter once | Pass | Test `held_enter_repeat_after_palette_close_is_swallowed` |
+| C27 IME | Accepted v1 limit | Lead decision |
+| C28 Project scope | Accepted v1 limit | Lead decision. "Switch project" shows as unavailable |
+| C29 States | Pending capture | The no-project, no-seats and disconnected captures are scripted and run when the owner is next idle. From the code at 9e95895: disconnected seats say "Seat is offline", not "Runtime disconnected". "Open project…" is unavailable with no project. There is no "No seats in this project" reason |
+| C30 Contrast | Partial | Ratios match section 9: `text` 17.72 light and 14.42 dark, `text_muted` 7.74 and 6.63, `text_faint` 6.33 on `raised` (light), and on `selected` 4.90 light and 5.11 dark. **Not met:** the palette edge is `border_strong` plus a shadow in both themes all the time (`shell.rs` 477 and 538), while the brief wants a 1 px `border` in light, a shadow only in dark, and `border_strong` only with Increase Contrast. Increase Contrast could not be checked natively, because the app has no override and the owner's setting stays unchanged |
+
+**Scroll (section 8):** the selection follows the list as it scrolls (Down 12, Down 20, Down 21 wrapping, PgUp, then retype), so the earlier blocker with an offscreen selection is fixed.
+
+**Code-read only:** there is no 50-seat cap or "{n} more seats" row (section 6.2). The palette list is a plain scroll div, not a `uniform_list`. The section headers use `text_faint`, not `text_muted`. The magnifier is the glyph "⌕" with a 10 pt gap.
+
+**Blockers:** none. The palette is usable and correct in both themes. The open rows above go to ui-impl as one polish item: the bar size, the palette edge, header color, focus return (C23), the C29 reason wording, the seat cap, and the row slots (C17).
+
+Light, left to right and top to bottom: empty query, "qa", "take", "seat-004" (Stale), "istanbul", "waiting".
+
+![](u3/light.png)
+
+Dark, the same states:
+
+![](u3/dark.png)
+
+Scroll (light): "qa", then Down 12, Down 20, Down 21 (wrapped), PgUp, and retyping "qa".
+
+![](u3/scroll.png)
+
 ## U2 keyboard re-grade (P2-1, P2-7), 17:46Z
 
 **Build:** the PR #94 head at 1f26e1c. origin/main has no `crates/app` commits that this build lacks, so the roster code is the same as main.
