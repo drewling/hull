@@ -121,7 +121,7 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
         .unwrap();
     assert!(first.first_cursor.is_some());
 
-    assert!(store.release_owner(old_fence, "takeover").is_ok());
+    assert!(store.release_owner(old_fence, "f2b-acceptance").is_ok());
     let new_fence = store
         .acquire_owner(
             owner,
@@ -334,6 +334,7 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One public Store transaction/replay acceptance path.
 fn handoff_failed_transaction_does_not_leave_receipt_and_rejects_invalid_lineage() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -404,7 +405,7 @@ fn handoff_failed_transaction_does_not_leave_receipt_and_rejects_invalid_lineage
     ));
     let after_invalid = store.snapshot(project).unwrap();
     assert_eq!(after_invalid.cursor, before.cursor);
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 
     // Reusing the failed transaction's CommandId with a corrected, distinct payload must succeed.
     let repaired_successor = QueueItemId::new();
