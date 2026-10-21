@@ -12,3 +12,6 @@ Commit AGENTS.md, .agents/ and .rig-handoffs/ ? No: ignore all three (seat start
 
 ## 2026-10-21 Mobbin unavailable
 Mobbin MCP not authenticated (interactive login needed). Slice 01 docs mark Mobbin patterns UNVERIFIED and cite OSS/local evidence. REVISIT: rerun Mobbin pass for UI docs once logged in.
+
+## 2026-10-21 Omnigel is concept-only
+Omnigel bundle (incl. Crews, Instant-SME) has no licence. Study ideas only, port no code. Reimplement from GOAL.md concepts. jcode ports pin a committed SHA, not the dirty tree. REVISIT: if Tayo confirms he owns rights, ports become allowed.
