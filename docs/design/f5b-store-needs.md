@@ -99,7 +99,15 @@ impl Store {
 
 The existing `defer_wake(command_id, project, wake, expected_revision, next_attempt_at, failure)` increments attempts and revision; `pending_wakes_due(project, now, limit)` uses the injected clock. Human-control lease mutation retains a tombstone revision on revoke. `claim_wake`, `start_attempt`, and `mark_effect_dispatched` remain the transactional dispatch gates. `validate_owner(fence, now)` is only a point-in-time check and does not close a check/use race.
 
-Acceptance coverage in `crates/store/tests/f5b_store_followups.rs` uses temporary on-disk SQLite and filesystem state. All eight tests passed, covering stopped-wake persistence/replay/filtering; lifecycle cursor, control-revision, and blocker rejection; staged-write discovery, cap behavior, and reconciliation after owner takeover; and human-control/no-intent safeguards. The independent QA target passed 9/9, including same-revision concurrent mutation, human-control/clock behavior, due gating, and tombstone persistence. The full Store target passed all five targets (53 tests total), and rustfmt check plus strict Store Clippy passed. The CAS race uses two non-Dormant lifecycle states because a pending obligation correctly blocks Dormant.
+Acceptance traceability (all use temporary on-disk SQLite; staged-write cases also use real temporary directories):
+
+- Snapshot consistency, project scope and record caps: `startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover`, `staged_write_reconciliation_limit_fails_before_any_write_is_installed`, and QA's `startup_snapshot_rejects_effect_overflow_against_remaining_global_cap`.
+- Staged-write recovery safety: `startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover`, `project_human_control_lease_blocks_reconciliation_without_installing_or_settling`, `staged_write_reconciliation_does_not_create_intents`, and `pending_staged_write_blocks_dormancy_until_reconciled`.
+- Lifecycle cursor/control CAS and atomic blocker recheck: `checked_dormancy_rechecks_snapshot_cursor_and_live_blockers`, `future_retry_wake_blocks_dormancy_until_the_obligation_is_stopped`, QA's `lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic`, and `concurrent_lifecycle_writers_with_same_revision_have_one_winner`.
+- Wake terminal/retry behavior: `stopped_wake_preserves_history_and_exact_replay_after_reopen`, QA's `wake_deferral_replay_precedes_stale_revision_and_conflict_is_atomic`, `claim_wake_uses_injected_retry_and_owner_expiry_time`, and `claim_wake_uses_supplied_time_for_human_lease_expiry`.
+- Control lease safeguards and persistence: QA's `human_lease_revocation_tombstone_survives_reopen_and_blocks_stale_reacquire`, `revoking_a_never_leased_seat_persists_a_revision_tombstone`, and `human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state`.
+
+The Store target passed all five targets (53 tests total: 5 + 8 + 9 + 8 + 23), and rustfmt check plus strict Store Clippy passed. The CAS race uses two non-Dormant lifecycle states because a pending obligation correctly blocks Dormant.
 
 ## Deliberate scope limits
 
