@@ -6,3 +6,6 @@ Calls made without asking the owner, newest first. Each entry: date, decision, r
 - Repo is private `tayoonabule/hull`, default branch `main`. All changes land through PRs to main. The Hull lead and advisor-lead may merge after checks pass and an independent review approves. Never force-push.
 - Licence: none chosen yet, repo stays private. Sources are MIT (jcode) and Apache-2.0 (OpenRig); Zed is GPL/AGPL for the app and Apache for GPUI, so do not copy Zed app code, study it and use GPUI under Apache only. `REVISIT`: pick a licence before any public release.
 - Mission and slices follow GOAL.md build order: research and spec, architecture, then phases 1 to 6. Each phase must work end to end before the next starts.
+
+## 2026-10-21 Startup files and slice 01 split
+Commit AGENTS.md, .agents/ and .rig-handoffs/ ? No: ignore all three (seat startup/handoff scratch, machine-specific). Slice 01 research split across 5 seats per advisor brief. REVISIT: none.
