@@ -96,6 +96,8 @@ M2a/b, M3a/b and M5a/b are serial within their owners. M4 starts IA before M0 fr
 
 ## Completion and proof
 
+Planning review on 2026-10-21: designer reviewed the complete UI/control/receipt boundary, QA reviewed all SPEC/evaluation/race rows and independently checked the blocked app/runtime path, and design.researcher performed a read-only Runtime/persistence review. Their concrete findings are integrated above. This is plan review, not the Store/Runtime owners' final M0 API acknowledgment, implementation acceptance or owner-data evaluation.
+
 Each PR runs locked workspace fmt, strict all-targets clippy, tests and diff checks, gets an independent cold review, and fixes findings before lead merge. CI fixtures contain invented public-safe examples only. Real owner evaluation data stays local and access-controlled, with hashes/aggregate reports/redacted examples only where authorized. No external paid evaluation or new signup. Lead records policy/evaluation acceptance, known limits and REVISIT items in DECISIONS.md.
 
 M6b proves the public Runtime+Store workflow. M6a proves prediction quality on real held-out history. M6c proves native usability and footprint. None substitutes for another. The slice cannot close on a schema, green support tests, a hand-tuned demo, an attractive settings screen or a permanently disabled self-answer path. Record actual observed failures and remaining blocked evidence precisely. Lead checks all SPEC items, registers evidence through the existing proof workflow, updates PROGRESS and reports to advisor-lead before slice 07 implementation starts.
