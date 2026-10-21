@@ -351,7 +351,8 @@ fn sidebar(
                     .collect::<Vec<_>>()
             })
             .flex_1()
-            .w_full(),
+            .w_full()
+            .px(px(4.)),
         );
     }
     sidebar
@@ -524,7 +525,7 @@ fn seat_row(
     } = seat;
     let row_theme = *theme;
     let status_color = row_theme.status_color(status);
-    let visible_name = truncate_seat_name(&name, 24);
+    let visible_name = truncate_seat_name(&name, 18);
     let tooltip_text = seat_accessibility_label(&name, status.label(), usize::from(held), age);
     let mut age_column = div()
         .w(px(28.))
@@ -539,8 +540,8 @@ fn seat_row(
 
     let mut row = div()
         .h(px(SEAT_ROW_HEIGHT))
+        .w_full()
         .px(px(8.))
-        .mx(px(4.))
         .flex()
         .flex_row()
         .items_center()
@@ -632,7 +633,12 @@ fn seat_name_has_id_suffix(name: &str) -> bool {
 }
 
 fn status_glyph_font_size(glyph: &str) -> f32 {
-    if glyph == "◌" { 12.0 } else { 8.0 }
+    match glyph {
+        "×" => 16.0,
+        "■" => 11.0,
+        "◌" => 19.0,
+        _ => 10.0,
+    }
 }
 
 fn seat_accessibility_label(name: &str, primary_status: &str, held: usize, age: &str) -> String {
@@ -983,10 +989,10 @@ mod tests {
 
     #[test]
     fn long_names_ending_in_an_index_keep_the_id_visible_when_truncated() {
-        let truncated = truncate_seat_name("worker-123456789012345678901", 24);
-        assert_eq!(truncated.chars().count(), 24);
+        let truncated = truncate_seat_name("worker-123456789012345678901", 18);
+        assert_eq!(truncated.chars().count(), 18);
         assert!(truncated.contains('…'));
-        assert_eq!(truncated, "worker-12345…12345678901");
+        assert_eq!(truncated, "worker-12…45678901");
     }
 
     #[test]
@@ -1006,8 +1012,10 @@ mod tests {
 
     #[test]
     fn stale_status_glyph_gets_optical_size_compensation() {
-        assert_eq!(status_glyph_font_size(SeatStatus::Stale.glyph()), 12.0);
-        assert_eq!(status_glyph_font_size(SeatStatus::Running.glyph()), 8.0);
+        assert_eq!(status_glyph_font_size(SeatStatus::Stale.glyph()), 19.0);
+        assert_eq!(status_glyph_font_size(SeatStatus::Running.glyph()), 10.0);
+        assert_eq!(status_glyph_font_size(SeatStatus::Failed.glyph()), 16.0);
+        assert_eq!(status_glyph_font_size(SeatStatus::Human.glyph()), 11.0);
     }
 
     #[test]
