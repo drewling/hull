@@ -924,6 +924,46 @@ impl Store {
         })
     }
 
+    /// Looks up an already admitted Generate command without changing durable state.
+    ///
+    /// This read-only fast path lets Runtime return an exact persisted replay before consulting
+    /// current provider configuration. A first admission still must use [`Self::admit_generate`],
+    /// which repeats the receipt check inside its immediate write transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CommandPayloadConflict`] if `command_id` is already bound to a
+    /// different operation or payload, or a typed database/record error if the receipt is corrupt.
+    pub fn replay_generate(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+    ) -> Result<Option<GenerateAdmission>, StoreError> {
+        let receipt_hash = payload_hash("runtime.generate.v1", external_payload_hash)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let Some(receipt) =
+                replay_receipt::<CommitReceipt>(&transaction, command_id, &receipt_hash)?
+            else {
+                transaction.commit()?;
+                return Ok(None);
+            };
+            let run: String = transaction.query_row(
+                "SELECT run_id FROM generate_admissions WHERE command_id=?1",
+                [command_id.to_string()],
+                |row| row.get(0),
+            )?;
+            let context = load_run_context(&transaction, parse_id::<RunId>(&run)?)?;
+            transaction.commit()?;
+            Ok(Some(GenerateAdmission {
+                receipt,
+                context,
+                newly_admitted: false,
+            }))
+        })
+    }
+
     /// Extends a live lease only when both its fence and holder match.
     ///
     /// # Errors

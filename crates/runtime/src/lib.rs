@@ -478,6 +478,27 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
     ) -> Result<CommandReceipt, RuntimeError> {
+        let payload_bytes = serde_json::to_vec(&(
+            run,
+            attempt,
+            task,
+            &scope,
+            owner,
+            route_id.as_str(),
+            &route_source,
+            &messages,
+            max_output_tokens,
+        ))
+        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
+        let hash_for_replay = external_payload_hash.clone();
+        if let Some(admission) = self
+            .store_call(move |store| store.replay_generate(command_id, &hash_for_replay))
+            .await?
+        {
+            return Ok(admission.receipt);
+        }
+
         let route = self
             .inner
             .routes
@@ -510,19 +531,6 @@ impl Runtime {
         {
             return Err(RuntimeError::UnsupportedCapability);
         }
-        let payload_bytes = serde_json::to_vec(&(
-            run,
-            attempt,
-            task,
-            &scope,
-            owner,
-            route_id.as_str(),
-            &route_source,
-            &messages,
-            max_output_tokens,
-        ))
-        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
@@ -1312,12 +1320,13 @@ mod tests {
         drop(runtime);
 
         // Reopening the same SQLite database proves replay state is durable, not an in-memory cache.
-        let runtime = test_runtime_with(
-            root.path(),
-            Arc::new(ScriptedProvider {
-                calls: Some(provider_calls.clone()),
-            }),
-        );
+        let runtime = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
         let replay = runtime
             .submit(generate_command(
                 command_id,
@@ -1385,6 +1394,13 @@ mod tests {
         );
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
 
+        drop(runtime);
+        let runtime = test_runtime_with(
+            root.path(),
+            Arc::new(ScriptedProvider {
+                calls: Some(provider_calls.clone()),
+            }),
+        );
         let next = runtime
             .submit(generate_command(
                 CommandId::new(),
