@@ -134,20 +134,7 @@ fn control_actions(
             ),
             &["control", "take over"],
             None,
-            match selected_seat.map(|seat| seat.status) {
-                None => no_seat.to_owned(),
-                Some(crate::fixtures::SeatStatus::Stale) => {
-                    Availability::Unavailable(if disconnected {
-                        "Runtime disconnected".to_owned()
-                    } else {
-                        "Seat is offline".to_owned()
-                    })
-                }
-                Some(crate::fixtures::SeatStatus::Human) => {
-                    Availability::Unavailable("You already have control".to_owned())
-                }
-                Some(_) => fixture_only.to_owned(),
-            },
+            take_control_availability(selected_seat, no_seat, fixture_only, disconnected),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::HandBackControl),
@@ -225,6 +212,26 @@ fn control_actions(
             fixture_only.clone(),
         ),
     ]
+}
+
+fn take_control_availability(
+    selected_seat: Option<&SeatFixture>,
+    no_seat: &Availability,
+    fixture_only: &Availability,
+    disconnected: bool,
+) -> Availability {
+    match selected_seat.map(|seat| seat.status) {
+        None => no_seat.to_owned(),
+        Some(crate::fixtures::SeatStatus::Stale) => Availability::Unavailable(if disconnected {
+            "Runtime disconnected".to_owned()
+        } else {
+            "Seat is offline".to_owned()
+        }),
+        Some(crate::fixtures::SeatStatus::Human) => {
+            Availability::Unavailable("You already have control".to_owned())
+        }
+        Some(_) => fixture_only.to_owned(),
+    }
 }
 
 fn project_actions(snapshot: &FixtureSnapshot) -> Vec<PaletteResult> {

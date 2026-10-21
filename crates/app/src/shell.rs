@@ -611,8 +611,10 @@ impl Render for AppShell {
             root = root.child(command_palette_overlay(
                 &self.palette,
                 self.palette_notice.as_deref(),
-                window.bounds().size.width / px(1.0),
-                window.bounds().size.height / px(1.0),
+                (
+                    window.bounds().size.width / px(1.0),
+                    window.bounds().size.height / px(1.0),
+                ),
                 &theme,
                 matches!(
                     fixture_appearance(window.appearance()),
@@ -655,13 +657,13 @@ fn sidebar_overlay(
 fn command_palette_overlay(
     palette: &PaletteState,
     notice: Option<&str>,
-    window_width: f32,
-    window_height: f32,
+    window_size: (f32, f32),
     theme: &Theme,
     dark_appearance: bool,
     shell: gpui::WeakEntity<AppShell>,
     scroll_handle: &ScrollHandle,
 ) -> impl IntoElement {
+    let (window_width, window_height) = window_size;
     let width = 560.0_f32.min((window_width - 32.0).max(0.0));
     let top = window_height * 0.18;
     let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
