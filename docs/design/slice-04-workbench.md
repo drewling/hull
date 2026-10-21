@@ -199,6 +199,8 @@ The control bar is the one place where control is shown and changed. It sits at 
 
 ## 7. Command palette
 
+The full U3 spec is [slice-04-palette.md](slice-04-palette.md), with checklist rows C15 to C30. Where it differs from this section (the `esc` keycap in the open field, "↵ Run" in the footer, the selection bar), it wins.
+
 Reference: Zeron's pinned palette (section 9). Hull's adaptations:
 
 - **Size and placement**: 560 px wide, at most 420 px tall, centered horizontally with its top at 18% of the window height. Background `raised`, radius 10, floating shadow.
