@@ -56,7 +56,7 @@ All values were checked for contrast (section 8). Colors are sRGB hex. Sizes are
 | `hover` | `#232327` | `#ebebed` | row and button hover |
 | `selected` | `#2a2a30` | `#e2e2e6` | selected row, active tab |
 | `border` | `#2a2a2e` | `#e4e4e7` | dividers, hairlines (decorative, no contrast duty) |
-| `border_strong` | `#6b6b74` | `#8a8a93` | input outlines, control edges that carry meaning |
+| `border_strong` | `#76767f` | `#7a7a83` | input outlines, control edges that carry meaning (at least 3:1 on every fill, including `hover` and `selected`) |
 | `text` | `#ececef` | `#18181b` | primary text |
 | `text_muted` | `#a1a1aa` | `#52525b` | secondary text, metadata |
 | `text_faint` | `#9a9aa3` | `#5f5f68` | timestamps, shortcut hints (still at least 4.5:1) |
@@ -223,9 +223,9 @@ U7b grades every screenshot and recording against these rows. A failing row is a
 | # | Check | Pass rule |
 | --- | --- | --- |
 | C1 | Text contrast | Every text and background pair in both themes is at least 4.5:1. The palette in 3.1 was computed: lowest pair 5.08:1 dark, 4.70:1 light. |
-| C2 | Non-text contrast | Focus ring, input outline (`border_strong`), status glyphs and the human-control edge are at least 3:1 against their background. Computed: input outline 3.63:1 dark, 3.42:1 light; focus on `selected` 5.08:1 dark, 4.95:1 light. |
+| C2 | Non-text contrast | Focus ring, input outline (`border_strong`), status glyphs and the human-control edge are at least 3:1 against their background. Computed: input outline at least 3.17:1 dark and 3.29:1 light on every fill (`bg` through `selected`); focus on `selected` 5.08:1 dark, 4.95:1 light. |
 | C3 | Tokens only | Every color, size, radius and spacing in the screenshot maps to a token in section 3. |
-| C4 | Focus visible | Every interactive element shows the 2 px focus ring when focused from the keyboard. A full Tab traversal is recorded. |
+| C4 | Focus visible | Every interactive element shows the 2 px focus ring when focused from the keyboard. A full Tab traversal is recorded at 1280 x 800 and again in rail mode at 760 x 480. Rail path: Tab reaches the rail, Up and Down move between seat glyphs with the ring on the glyph and the name shown as a tooltip, Return selects the seat and moves focus to the detail, Cmd-\ opens the sidebar overlay with focus on the selected row, Escape closes it and returns focus to the rail glyph. |
 | C5 | Truncation | Long seat, project and model names follow section 4. The full value is reachable by tooltip and by the accessibility label. |
 | C6 | Minimum size | At 760 x 480 every control is reachable and no text overlaps or clips. The rail mode appears below 960 px. |
 | C7 | Appearance | Switching the macOS light/dark setting updates the open window live, with no restart. |
@@ -239,7 +239,7 @@ U7b grades every screenshot and recording against these rows. A failing row is a
 
 ## 9. Reference board
 
-All references were inspected on 2026-10-21 from high-resolution downloads. Mobbin images are cited by canonical URL only and are not redistributed.
+All references were inspected on 2026-10-21 from high-resolution downloads. Mobbin images are cited by canonical URL only and are not redistributed. Each Mobbin row names the exact `search_screens` query (platform `web`) that returned it. Every query was re-run at 07:40Z on 2026-10-21 and returned the same screen ID. Screens whose ID did not come back for its original query were dropped.
 
 | Screen family | Reference | What to take | What not to take |
 | --- | --- | --- | --- |
@@ -248,18 +248,17 @@ All references were inspected on 2026-10-21 from high-resolution downloads. Mobb
 | Palette, empty query | Zeron `tabs-empty-state.png`, same folder and commit | "Quick Actions" with right-aligned shortcuts above "Recent Threads" with a context line and age. This is the model for Hull's Actions then Seats order. | The All/Threads/Commands/Files tab row (Hull has no palette tabs in v1). |
 | Palette, no results | Zeron `tabs-commands-no-results.png`, same folder and commit | A centered "No results" title with a one-line hint of what can be searched, the footer kept visible. | The tab row. |
 | Theme scale | Zeron [`crates/ui/src/theme.rs`](https://github.com/zeronsh/zeron/blob/911ec56e412786f706f58b7d0bda5729c9d5d488/crates/ui/src/theme.rs) lines 832-842 and [`typography.rs`](https://github.com/zeronsh/zeron/blob/911ec56e412786f706f58b7d0bda5729c9d5d488/crates/ui/src/typography.rs) lines 125-126, same commit | Spacing steps 4/8/12/16, control radius 6, panel radius 10, code 12.5 px and terminal 13 px. Hull adopts this proven scale at the same density. | Its color values: Hull's are its own, computed for contrast. |
-| Seat roster with status | [Relevance AI agent queues](https://mobbin.com/screens/6c62e0a6-d7f5-4a76-9b03-d4300cc2996c) | Sidebar grouped into collapsible Ongoing and Finished sections, a dot plus word ("Active") right-aligned per row, a secondary count line ("0 in queue"), and a status menu where each option explains itself (Pause: "Stops agent from processing queue items."). | Display-size titles, the purple primary button. |
-| Roster plus detail, list density | [Lemni agents](https://mobbin.com/screens/9d3222df-45d9-4c8d-a41c-98c63dd7608c) | A compact agent list with right-aligned muted status ("Disabled"), long names truncated with an ellipsis, a selected row on a neutral fill, the detail beside the list, and a plain disabled-state explanation ("Agent is disabled"). | Four columns, upgrade and tutorial cards. |
-| Agent state explained in place | [Plain AI agent](https://mobbin.com/screens/284e6b56-3575-4070-b861-4f6ec0a85772) | The state pill ("On standby") paired with a sentence explaining what that state means. This is the model for the control bar's left text. | The setup checklist cards. |
-| Session sidebar | [Devin sessions](https://mobbin.com/screens/18d1bd78-44e9-45b6-bd04-ac48dbf7244a) | A recent-sessions list with a short status line under each name ("PR is ready") and an unread dot. | The prompt-tips banner and getting-started checklist. |
-| Terminal in a work surface | [Bolt.new code and terminal](https://mobbin.com/screens/38707e43-1f98-49b6-9d21-7c607db610d3) | The terminal as a tab beside other views in one pane, a dark mono grid with a muted timestamp prefix. | The IDE file tree. |
-| Run detail | [Browserbase run detail](https://mobbin.com/screens/38e3e1bc-2a5c-4f7b-aa64-00ab6f736224) (from slice 01 research) | Status, timeline and an explicit Stop that is separate from other actions. | Treating it as evidence for safe takeover. |
-| Palette, shortcut hints | [Replit command palette](https://mobbin.com/screens/9bfad190-392c-4ad0-ba1b-6475cd1bd0d8) (from slice 01 research) | Contextual rows with shortcut hints over a visible workbench. | Web chrome. |
+| Seat roster with status | [Relevance AI agent queues](https://mobbin.com/screens/6c62e0a6-d7f5-4a76-9b03-d4300cc2996c). Query: "background agents list with running status beside selected agent conversation". Shows a queue sidebar with an open status menu (Active, Pause, Cancel). | Sidebar grouped into collapsible Ongoing and Finished sections, a dot plus word ("Active") right-aligned per row, a secondary count line ("0 in queue"), and a status menu where each option explains itself (Pause: "Stops agent from processing queue items."). | Display-size titles, the purple primary button. |
+| Roster plus detail, list density | [Lemni agents](https://mobbin.com/screens/9d3222df-45d9-4c8d-a41c-98c63dd7608c). Same query. Shows an agents list beside one agent's instructions and an actions panel. | A compact agent list with right-aligned muted status ("Disabled"), long names truncated with an ellipsis, a selected row on a neutral fill, the detail beside the list, and a plain disabled-state explanation ("Agent is disabled"). This is the model for the control bar's left text. | Four columns, upgrade and tutorial cards. |
+| Session sidebar | [Devin sessions](https://mobbin.com/screens/18d1bd78-44e9-45b6-bd04-ac48dbf7244a). Query: "take control of the browser from the AI agent banner". Shows a home screen with a Recent sessions sidebar and a new-session prompt. | A recent-sessions list with a short status line under each name ("PR is ready") and an unread dot. | The prompt-tips banner and getting-started checklist. |
+| Terminal in a work surface | [Bolt.new code and terminal](https://mobbin.com/screens/38707e43-1f98-49b6-9d21-7c607db610d3). Query: "embedded terminal shell pane inside app with command output". Shows chat on the left and a code editor with a Bolt/Terminal bottom panel on the right. | The terminal as a tab beside other views in one pane, a dark mono grid with a muted timestamp prefix. | The IDE file tree. |
+| Run detail | [Browserbase running agent](https://mobbin.com/screens/38e3e1bc-2a5c-4f7b-aa64-00ab6f736224). Query: "running AI agent run detail with tool event timeline and stop button". Shows a run with a "Running" pill, elapsed time, a timestamped Prompt/Reason/Tool event list, detail cards and "Run in progress". | Status, timeline and an explicit Stop that is separate from other actions. | Treating it as evidence for safe takeover. |
+| Palette, shortcut hints | [Replit command palette](https://mobbin.com/screens/9bfad190-392c-4ad0-ba1b-6475cd1bd0d8). Query: "command palette with shortcut hints over a code workspace". Shows a tall overlay with project breadcrumb, action rows with descriptions and keycaps, and a Tools section. | Contextual rows with a one-line description and right-aligned keycaps over a visible workbench. | Web chrome, a list too long to scan. |
 
 Rejected after inspection:
-- [Emergent](https://mobbin.com/screens/0d515547-8a56-4638-b1b6-8f8da53846b3): mostly deployment and billing UI, little roster signal.
-- [PlanetScale console](https://mobbin.com/screens/a1fa1590-52b6-4554-b83c-03e998fe6537): an empty prompt with no output, gap or ended states to learn from.
-- A WRITER agents table from the same search: a sortable data table, not a live roster. Not cited by URL because its screen ID was not re-confirmed.
+- [WRITER agents](https://mobbin.com/screens/a2cf521c-d760-421c-8cf1-c80d312d3dd8). Query: "background agents list with running status beside selected agent conversation". Shows a sortable agents table with an uppercase header row and a status filter. Rejected: it is a static table, not a live roster, and its uppercase labels conflict with C13.
+- [PlanetScale console](https://mobbin.com/screens/a1fa1590-52b6-4554-b83c-03e998fe6537). Query: "embedded terminal shell pane inside app with command output". Shows an empty dark console with a branch picker. Rejected: no output, gap or ended states to learn from.
+- Plain AI agent (`284e6b56`) and Emergent (`0d515547`) were dropped because their IDs did not come back for their original queries on the 07:40Z re-run. Plain did appear for a different query, but its original provenance could not be shown, so it stays out.
 
 **Takeover gap:** no inspected screen shows an agent's input being taken over by a human with the agent paused at a safe point. The control states in 5.4 are Hull's own design, derived from the [seat view research](../research/seat-view-takeover.md). The recorded native run in U7b is what proves them, not a reference.
 
