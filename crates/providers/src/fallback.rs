@@ -1,4 +1,9 @@
-use std::fmt;
+use hull_core::AttemptId;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    time::{Duration, SystemTime},
+};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct RouteId(String);
@@ -44,7 +49,34 @@ impl fmt::Debug for CredentialRef {
 pub struct Route {
     pub id: RouteId,
     pub provider: ProviderId,
+    pub endpoint: String,
+    pub model: String,
     pub credential: Option<CredentialRef>,
+    pub required_capabilities: BTreeSet<String>,
+    pub allowed_disclosures: BTreeSet<String>,
+}
+
+impl Route {
+    #[must_use]
+    pub fn new(
+        id: RouteId,
+        provider: ProviderId,
+        endpoint: impl Into<String>,
+        model: impl Into<String>,
+        credential: Option<CredentialRef>,
+        required_capabilities: BTreeSet<String>,
+        allowed_disclosures: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            id,
+            provider,
+            endpoint: endpoint.into(),
+            model: model.into(),
+            credential,
+            required_capabilities,
+            allowed_disclosures,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,8 +92,34 @@ pub enum FailureKind {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Attempt {
+    pub id: AttemptId,
     pub route: RouteId,
     pub failure: FailureKind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RetryBudget {
+    max_attempts: usize,
+    deadline: SystemTime,
+    max_retry_after: Duration,
+}
+
+impl RetryBudget {
+    #[must_use]
+    pub const fn new(max_attempts: usize, deadline: SystemTime, max_retry_after: Duration) -> Self {
+        Self {
+            max_attempts,
+            deadline,
+            max_retry_after,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RetryDecision {
+    RetryAt(SystemTime),
+    NextRoute(RouteId),
+    Stop,
 }
 
 pub struct FallbackPolicy;
@@ -79,6 +137,7 @@ impl FallbackPolicy {
         if !routes.iter().any(|route| route.id == latest.route) {
             return None;
         }
+        let primary = routes.iter().find(|route| route.id == attempts[0].route)?;
 
         if matches!(
             latest.failure,
@@ -89,6 +148,16 @@ impl FallbackPolicy {
 
         routes.iter().find(|candidate| {
             if attempts.iter().any(|attempt| attempt.route == candidate.id) {
+                return false;
+            }
+
+            if !candidate
+                .required_capabilities
+                .is_superset(&primary.required_capabilities)
+                || !candidate
+                    .allowed_disclosures
+                    .is_subset(&primary.allowed_disclosures)
+            {
                 return false;
             }
 
@@ -107,4 +176,60 @@ impl FallbackPolicy {
                 })
         })
     }
+
+    /// Computes a retry or fallback without sleeping, mutating history, or
+    /// consulting the clock. The caller persists the returned decision before
+    /// dispatching another attempt.
+    #[must_use]
+    pub fn decide(
+        routes: &[Route],
+        attempts: &[Attempt],
+        budget: &RetryBudget,
+        now: SystemTime,
+        retry_after: Option<Duration>,
+        jitter: Duration,
+    ) -> RetryDecision {
+        let Some(latest) = attempts.last() else {
+            return RetryDecision::Stop;
+        };
+        if attempts.len() >= budget.max_attempts || now >= budget.deadline {
+            return RetryDecision::Stop;
+        }
+        let retryable = matches!(
+            latest.failure,
+            FailureKind::Transient | FailureKind::RateLimited
+        );
+        if retryable && attempts.len() < budget.max_attempts {
+            let delay = retry_after
+                .unwrap_or_default()
+                .max(jitter)
+                .min(budget.max_retry_after);
+            if let Some(at) = now.checked_add(delay).filter(|at| *at <= budget.deadline) {
+                return RetryDecision::RetryAt(at);
+            }
+        }
+
+        Self::next_route(routes, attempts).map_or(RetryDecision::Stop, |route| {
+            RetryDecision::NextRoute(route.id.clone())
+        })
+    }
+}
+
+/// Parses Retry-After's delay-seconds or HTTP-date form and clamps it to the
+/// caller's maximum. Past dates become an immediate retry.
+#[must_use]
+pub fn parse_retry_after(value: &str, now: SystemTime, maximum: Duration) -> Option<Duration> {
+    let value = value.trim();
+    let delay = if value.bytes().all(|byte| byte.is_ascii_digit()) && !value.is_empty() {
+        let seconds = value.bytes().fold(0_u64, |seconds, byte| {
+            seconds
+                .saturating_mul(10)
+                .saturating_add(u64::from(byte - b'0'))
+        });
+        Duration::from_secs(seconds)
+    } else {
+        let at = httpdate::parse_http_date(value).ok()?;
+        at.duration_since(now).unwrap_or(Duration::ZERO)
+    };
+    Some(delay.min(maximum))
 }
