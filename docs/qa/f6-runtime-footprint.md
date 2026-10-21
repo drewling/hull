@@ -24,7 +24,7 @@ Each cell below reports the mean of three samples and the observed minimum-to-ma
 | 0 | active-labelled reference | 1.298 (1.011–1.786) | 10,096 → 10,064 | 0.017 (0.000–0.050) |
 | 1 | idle | 1.511 (1.289–1.726) | 10,395 → 10,363 | 0.017 (0.000–0.050) |
 | 1 | active | 0.970 (0.859–1.099) | 10,859 → 10,827 | 0.000 (0.000–0.000) |
-| 5 | idle | 0.872 (0.563–1.042) | 10,923 → 10,891 | 0.017 (0.000–0.050) |
+| 5 | idle | 0.872 (0.563–1.042) | 10,923 → 10,891 | 0.033 (0.000–0.050) |
 | 5 | active | 0.940 (0.707–1.180) | 11,221 → 11,093 | 0.017 (0.000–0.050) |
 | 20 | idle | 0.979 (0.783–1.243) | 11,211 → 11,152 | 0.017 (0.000–0.050) |
 | 20 | active | 0.722 (0.522–1.074) | 11,867 → 11,536 | 0.017 (0.000–0.050) |
@@ -44,12 +44,12 @@ Amortized RSS is shown as mean total process RSS divided by seat count. Incremen
 
 ## GOAL 13 target coverage
 
-GOAL 13 says to keep idle seats cheap, avoid memory/process/connection costs multiplying with every agent, and measure total and amortized per-seat RSS, process count, MCP connections, and file descriptors at 1/5/20 seats. GOAL 13 does not define a numeric startup-time, idle-RSS, or per-seat-RSS pass/fail threshold. Therefore these results do not pass or fail a numeric GOAL 13 budget.
+GOAL 13 sets the broad design constraint: adding seats should cost little, memory/process/connection costs should not multiply with every agent, idle seats should be cheap, and footprint should be measured. The specific measurement list and amortized accounting used here (RSS, process count, MCP connections, file descriptors, total and per-seat values at 1/5/20 seats) come from `docs/qa/footprint-baseline.md`, not GOAL 13 itself. GOAL 13 does not define numeric startup-time, idle-RSS, or per-seat-RSS pass/fail thresholds. Therefore these results do not pass or fail a numeric GOAL 13 budget.
 
 | Metric | What these measurements establish | GOAL 13 target status |
 |---|---|---|
 | Startup | The table reports Store open + Runtime construction + one startup snapshot. It excludes process launch and UI readiness. | No numeric startup target is defined by GOAL 13. Process-cold launch-to-usable-shell is a separate UI target in ADR 0007 and is not measured here. |
 | Idle RSS | RSS is sampled for persisted `Dormant` seat workloads and the zero-seat reference. | GOAL 13 defines no absolute idle-RSS cap. This is a Runtime-only baseline candidate, not a pass/fail result, and does not measure released MCP/process resources. |
-| Amortized per-seat RSS | The table reports mean total/N and incremental-over-zero-seat/N for idle and active-labelled cells at 1/5/20 seats. | GOAL 13 requires reporting amortized per-seat RSS but sets no numeric per-seat budget. This report supplies those values. Because of fixed sample order and retained allocator pages, they are descriptive only. Process count, MCP reuse, and file descriptors are not measured, so the broader no-multiplication requirement is not established. |
+| Amortized per-seat RSS | The table reports mean total/N and incremental-over-zero-seat/N for idle and active-labelled cells at 1/5/20 seats. | The `footprint-baseline.md` protocol calls for total and amortized per-seat RSS; this report supplies those values. GOAL 13 sets no numeric per-seat budget. Because of fixed sample order and retained allocator pages, they are descriptive only. Process count, MCP reuse, and file descriptors are not measured, so the broader no-multiplication requirement is not established. |
 
 ADR 0007's initial UI-incremental RSS budgets (64 MiB at one idle seat and 128 MiB at 20 active seats) are not comparable to these Runtime-only total-process RSS numbers. The provisional 20% regression trigger in `docs/qa/footprint-baseline.md` is for later comparisons against an accepted same-cell baseline; it is not an absolute GOAL 13 target and this initial run cannot pass or miss it.
