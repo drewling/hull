@@ -941,28 +941,23 @@ fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
         .unwrap();
     let wake = store.pending_wakes(project).unwrap()[0].id;
     let command = CommandId::new();
-    let expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
+    let now = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::days(365));
+    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60));
 
     let claim = store
-        .claim_wake(command, project, wake, "target-holder", expiry)
+        .claim_wake(command, project, wake, "target-holder", now, expiry)
         .unwrap();
     assert!(claim.newly_claimed);
     assert_eq!(claim.lease.fence.seat, target_owner);
     assert_eq!(claim.lease.fence.generation.get(), 1);
     assert_eq!(
         store
-            .claim_wake(command, project, wake, "target-holder", expiry)
+            .claim_wake(command, project, wake, "target-holder", now, expiry)
             .unwrap(),
         claim
     );
     assert!(matches!(
-        store.claim_wake(
-            CommandId::new(),
-            project,
-            wake,
-            "other-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        ),
+        store.claim_wake(CommandId::new(), project, wake, "other-holder", now, expiry,),
         Err(StoreError::WakeAlreadyClaimed)
     ));
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
