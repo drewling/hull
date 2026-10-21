@@ -26,19 +26,21 @@ pub struct RunContext {
     pub sources: Vec<SourceRevision>,
 }
 pub struct EventEnvelope {
+    pub id: EventId,
     pub cursor: EventCursor,
     pub schema_version: u32,
     pub scope: Scope,
     pub aggregate: AggregateId,
     pub aggregate_version: u64,
     pub correlation: CommandId,
+    pub causation: Option<EventId>,
     pub actor: Actor,
     pub occurred_at: Timestamp,
     pub event: DomainEvent,
 }
 ```
 
-Typed opaque IDs are distinct serializable newtypes, never display names. Generation and cursor are ordered integers with checked advancement, timestamps are UTC values, durations have explicit units. Constructors reject slice without mission, foreign project/mission references and invalid source paths. Database validation repeats cross-record checks. Project remains mandatory for ad-hoc work. A rig is a project-scoped team with durable seat/pod membership, not a second process authority.
+Typed opaque IDs are distinct serializable newtypes, never display names. Generation and cursor are ordered integers with checked advancement, timestamps are UTC values, durations have explicit units. `Scope::new` and deserialization reject slice without mission. Parent-record ancestry cannot be inferred from an opaque ID: `Scope::validate_parentage` checks supplied authoritative project/mission parents, and store repeats those cross-record checks inside its transaction. `ProjectRelativePath` validates paths at construction and deserialization. Project remains mandatory for ad-hoc work. A rig is a project-scoped team with durable seat/pod membership, not a second process authority.
 
 `Message { id, role, content: Vec<ContentBlock> }` uses `System/User/Assistant/Tool` roles. Content blocks cover text, image references and typed tool-call/result blocks. A `ToolCall { id: ToolCallId, provider_call_id: Option<ProviderCallId>, name, arguments: JsonValue }` is a model proposal, not permission to execute. A `ToolResult { call_id: ToolCallId, effect_id, outcome }` preserves internal correlation even for denial/error. Tool schemas are provider-neutral JSON Schema plus version/hash. No adapter-owned wire structs or secrets enter core.
 
