@@ -87,6 +87,14 @@ fn step_wide_focus_target(
     targets[next_index].expect("focus target exists within the active target list")
 }
 
+fn wide_focus_target_is_visible(
+    narrow: bool,
+    target: Option<WideFocusTarget>,
+    expected: WideFocusTarget,
+) -> bool {
+    !narrow && target == Some(expected)
+}
+
 impl AppShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let runtime = LocalFixtureRuntime;
@@ -497,15 +505,22 @@ impl Render for AppShell {
             self.ui.increase_contrast,
         );
         let narrow = window.bounds().size.width < px(960.);
-        let project_switcher_focused =
-            self.ui.roster.wide_focus_target == Some(WideFocusTarget::ProjectSwitcher);
+        let project_switcher_focused = wide_focus_target_is_visible(
+            narrow,
+            self.ui.roster.wide_focus_target,
+            WideFocusTarget::ProjectSwitcher,
+        );
         let roster_focused = if narrow {
             self.ui.roster.keyboard_navigation_active
         } else {
             (self.ui.roster.sidebar_overlay && self.ui.roster.keyboard_navigation_active)
                 || self.ui.roster.wide_focus_target == Some(WideFocusTarget::Roster)
         };
-        let detail_focused = self.ui.roster.wide_focus_target == Some(WideFocusTarget::Detail);
+        let detail_focused = wide_focus_target_is_visible(
+            narrow,
+            self.ui.roster.wide_focus_target,
+            WideFocusTarget::Detail,
+        );
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -553,32 +568,18 @@ impl Render for AppShell {
         };
         let mut root = root.child(content);
         if self.ui.roster.sidebar_overlay {
-            root = root.child(
-                div()
-                    .absolute()
-                    .top(px(0.))
-                    .left(px(0.))
-                    .h_full()
-                    .border_r_1()
-                    .border_color(theme.border_strong)
-                    .child(sidebar(
-                        SIDEBAR_WIDTH,
-                        false,
-                        &self.snapshot,
-                        &theme,
-                        SidebarSelection {
-                            rail_index: self.rail_index,
-                            keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
-                            selected_index: self.selected_index,
-                            overlay_focus: Some((
-                                self.rail_index,
-                                self.overlay_focus_handle.clone(),
-                            )),
-                            project_switcher_focused: false,
-                        },
-                        cx.entity().downgrade(),
-                    )),
-            );
+            root = root.child(sidebar_overlay(
+                &self.snapshot,
+                &theme,
+                SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
+                    selected_index: self.selected_index,
+                    overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
+                    project_switcher_focused: false,
+                },
+                cx.entity().downgrade(),
+            ));
         }
         if self.palette.is_open() {
             root = root.child(command_palette_overlay(
@@ -596,6 +597,29 @@ impl Render for AppShell {
                 this.handle_key_down(event, window, cx);
             }))
     }
+}
+
+fn sidebar_overlay(
+    snapshot: &FixtureSnapshot,
+    theme: &Theme,
+    selection: SidebarSelection,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(0.))
+        .left(px(0.))
+        .h_full()
+        .border_r_1()
+        .border_color(theme.border_strong)
+        .child(sidebar(
+            SIDEBAR_WIDTH,
+            false,
+            snapshot,
+            theme,
+            selection,
+            shell,
+        ))
 }
 
 fn command_palette_overlay(
@@ -1736,7 +1760,7 @@ mod tests {
         palette_row_child_index, seat_accessibility_label, seat_name_has_id_suffix,
         selected_seat_unavailability, sidebar_entries, status_glyph_font_size,
         step_wide_focus_target, swallow_held_palette_enter, truncate_palette_query,
-        truncate_seat_name,
+        truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -1870,6 +1894,20 @@ mod tests {
             WideFocusTarget::ProjectSwitcher
         );
         assert_eq!(super::RosterUiState::default().wide_focus_target, None);
+    }
+
+    #[test]
+    fn wide_focus_rings_are_hidden_after_resizing_to_narrow_mode() {
+        assert!(wide_focus_target_is_visible(
+            false,
+            Some(WideFocusTarget::Detail),
+            WideFocusTarget::Detail,
+        ));
+        assert!(!wide_focus_target_is_visible(
+            true,
+            Some(WideFocusTarget::Detail),
+            WideFocusTarget::Detail,
+        ));
     }
 
     #[test]
