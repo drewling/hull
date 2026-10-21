@@ -2602,6 +2602,7 @@ dependencies = [
  "gpui",
  "hull-core",
  "hull-runtime",
+ "objc2-app-kit",
 ]
 
 [[package]]

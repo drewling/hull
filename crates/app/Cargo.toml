@@ -9,5 +9,8 @@ gpui = "=0.2.2"
 hull-core = { path = "../core" }
 hull-runtime = { path = "../runtime" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility"] }
+
 [lints]
 workspace = true
