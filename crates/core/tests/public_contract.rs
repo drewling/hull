@@ -1,0 +1,217 @@
+use hull_core::{
+    Actor, AggregateId, ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId,
+    EventCursor, EventEnvelope, EventId, Generation, McpCall, Message, MessageId, ProjectId,
+    ProjectRelativePath, Role, RunContext, RunId, Scope, SeatId, SliceId, TaskContext, TaskId,
+    TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    UsageRecord, UsageRoute, UsageStatus,
+};
+use serde_json::json;
+
+#[test]
+fn opaque_ids_are_distinct_and_json_round_trip() {
+    let project = ProjectId::new();
+    let task = TaskId::new();
+    let encoded = serde_json::to_string(&project).unwrap();
+    let decoded: ProjectId = serde_json::from_str(&encoded).unwrap();
+
+    assert_eq!(decoded, project);
+    assert_ne!(project.as_uuid(), task.as_uuid());
+    assert_ne!(project.to_string(), task.to_string());
+}
+
+#[test]
+fn scope_rejects_slice_without_mission_and_foreign_parentage() {
+    let project = ProjectId::new();
+    let mission = hull_core::MissionId::new();
+    let slice = SliceId::new();
+
+    assert!(Scope::new(project, None, Some(slice)).is_err());
+
+    let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
+    assert!(
+        scope
+            .validate_parentage(Some(ProjectId::new()), Some(mission))
+            .is_err()
+    );
+    assert!(
+        scope
+            .validate_parentage(Some(project), Some(hull_core::MissionId::new()))
+            .is_err()
+    );
+    assert!(
+        scope
+            .validate_parentage(Some(project), Some(mission))
+            .is_ok()
+    );
+
+    let invalid_wire_scope = json!({
+        "project": ProjectId::new(),
+        "mission": null,
+        "slice": SliceId::new(),
+    });
+    assert!(serde_json::from_value::<Scope>(invalid_wire_scope).is_err());
+}
+
+#[test]
+fn a_project_only_task_is_valid() {
+    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
+    let task = TaskContext::new(TaskId::new(), scope);
+
+    assert!(task.scope().mission().is_none());
+    assert!(task.scope().slice().is_none());
+}
+
+#[test]
+fn messages_and_tool_results_preserve_call_and_effect_correlation() {
+    let call_id = ToolCallId::new();
+    let effect_id = EffectId::new();
+    let call = ToolCall::new(call_id, "write_file", json!({"path":"notes.txt"})).unwrap();
+    let result = ToolResult::new(
+        call_id,
+        effect_id,
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "written".into(),
+            }],
+        },
+    );
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![
+            ContentBlock::ToolCall(call),
+            ContentBlock::ToolResult(result),
+        ],
+    );
+    let encoded = serde_json::to_string(&message).unwrap();
+    let decoded: Message = serde_json::from_str(&encoded).unwrap();
+
+    let ContentBlock::ToolCall(call) = &decoded.content()[0] else {
+        panic!("first block should be a tool call");
+    };
+    let ContentBlock::ToolResult(result) = &decoded.content()[1] else {
+        panic!("second block should be a tool result");
+    };
+    assert_eq!(call.id(), result.call_id());
+    assert_eq!(result.effect_id(), effect_id);
+}
+
+#[test]
+fn source_paths_and_hashes_validate_on_construction_and_deserialization() {
+    assert!(ProjectRelativePath::new("../outside.txt").is_err());
+    assert!(ProjectRelativePath::new("/absolute.txt").is_err());
+    assert!(ProjectRelativePath::new("src/lib.rs").is_ok());
+
+    let invalid_path = serde_json::to_string("../outside.txt").unwrap();
+    assert!(serde_json::from_str::<ProjectRelativePath>(&invalid_path).is_err());
+    let invalid_hash = serde_json::to_string("not-a-sha256").unwrap();
+    assert!(serde_json::from_str::<ContentHash>(&invalid_hash).is_err());
+}
+
+#[test]
+fn counters_check_overflow_and_run_context_round_trips() {
+    assert!(Generation::new(0).is_err());
+    assert!(Generation::new(u64::MAX).unwrap().next().is_none());
+    assert!(EventCursor::new(u64::MAX).next().is_none());
+
+    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
+    let context = RunContext::new(
+        RunId::new(),
+        TaskId::new(),
+        scope,
+        hull_core::OwnerFence::new(SeatId::new(), Generation::new(1).unwrap()),
+        vec![hull_core::SourceRevision::new(
+            ProjectRelativePath::new("README.md").unwrap(),
+            ContentHash::new("a".repeat(64)).unwrap(),
+        )],
+    );
+    let encoded = serde_json::to_string(&context).unwrap();
+    let decoded: RunContext = serde_json::from_str(&encoded).unwrap();
+
+    assert_eq!(decoded, context);
+}
+
+#[test]
+fn event_envelope_round_trips_with_cursor_and_correlation() {
+    let project = ProjectId::new();
+    let envelope = EventEnvelope {
+        id: EventId::new(),
+        cursor: EventCursor::new(4),
+        schema_version: 1,
+        scope: Scope::new(project, None, None).unwrap(),
+        aggregate: AggregateId::Project(project),
+        aggregate_version: 1,
+        correlation: hull_core::CommandId::new(),
+        causation: None,
+        actor: Actor::User,
+        occurred_at: Timestamp::now(),
+        event: DomainEvent::ProjectCreated {
+            name: "Hull".into(),
+        },
+    };
+    let encoded = serde_json::to_string(&envelope).unwrap();
+    let decoded: EventEnvelope = serde_json::from_str(&encoded).unwrap();
+
+    assert_eq!(decoded, envelope);
+    assert_eq!(decoded.cursor.get(), 4);
+}
+
+#[test]
+fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {
+    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
+    let context = RunContext::new(
+        RunId::new(),
+        TaskId::new(),
+        scope,
+        hull_core::OwnerFence::new(SeatId::new(), Generation::FIRST),
+        vec![],
+    );
+    let call_id = ToolCallId::new();
+    let mcp_call = McpCall::new(
+        context,
+        EffectId::new(),
+        ToolCall::new(call_id, "read_file", json!({"path":"README.md"})).unwrap(),
+        ContentHash::new("a".repeat(64)).unwrap(),
+        ContentHash::new("b".repeat(64)).unwrap(),
+        Timestamp::now(),
+    );
+    let encoded = serde_json::to_string(&mcp_call).unwrap();
+    let decoded: McpCall = serde_json::from_str(&encoded).unwrap();
+
+    assert_eq!(decoded, mcp_call);
+    assert_eq!(decoded.call.id(), call_id);
+}
+
+#[test]
+fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
+    let project = ProjectId::new();
+    let usage = UsageRecord {
+        report_key: "provider-response-1".into(),
+        run: RunId::new(),
+        attempt: hull_core::AttemptId::new(),
+        scope: Scope::new(project, None, None).unwrap(),
+        seat: SeatId::new(),
+        route: UsageRoute {
+            provider: "provider-x".into(),
+            model: "model-y".into(),
+            price_catalog_revision: None,
+        },
+        tokens: Some(TokenUsage {
+            input: 10,
+            output: 3,
+            cache_read: 2,
+            cache_write: 0,
+        }),
+        cost: Some(CostAmount {
+            micros: 125_001,
+            currency: CurrencyCode::new("USD").unwrap(),
+        }),
+        status: UsageStatus::ProviderReported,
+        terminal_reason: TerminalReason::Completed,
+    };
+    let encoded = serde_json::to_string(&usage).unwrap();
+    let decoded: UsageRecord = serde_json::from_str(&encoded).unwrap();
+
+    assert_eq!(decoded, usage);
+    assert_eq!(decoded.cost.unwrap().micros, 125_001);
+}

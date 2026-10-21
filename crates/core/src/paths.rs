@@ -1,0 +1,118 @@
+use serde::{Deserialize, Deserializer, Serialize};
+use std::fmt;
+
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct ProjectRelativePath(String);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("path must be a non-empty project-relative path without traversal or platform roots")]
+pub struct InvalidProjectRelativePath;
+
+impl ProjectRelativePath {
+    /// Creates a portable path relative to a project root.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidProjectRelativePath`] for empty, absolute, rooted, or traversing paths.
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidProjectRelativePath> {
+        let value = value.into();
+        if value.is_empty()
+            || value.starts_with('/')
+            || value
+                .chars()
+                .any(|character| matches!(character, '\\' | ':' | '\0'))
+            || value
+                .split('/')
+                .any(|component| component.is_empty() || component == "." || component == "..")
+        {
+            return Err(InvalidProjectRelativePath);
+        }
+        Ok(Self(value))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ProjectRelativePath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProjectRelativePath {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct ContentHash(String);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("content hash must be exactly 64 hexadecimal characters")]
+pub struct InvalidContentHash;
+
+impl ContentHash {
+    /// Creates a normalized lowercase SHA-256 hex digest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidContentHash`] unless the value contains exactly 64 hexadecimal digits.
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidContentHash> {
+        let value = value.into();
+        if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(InvalidContentHash);
+        }
+        Ok(Self(value.to_ascii_lowercase()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ContentHash {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ContentHash {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SourceRevision {
+    pub path: ProjectRelativePath,
+    pub content_hash: ContentHash,
+}
+
+impl SourceRevision {
+    #[must_use]
+    pub const fn new(path: ProjectRelativePath, content_hash: ContentHash) -> Self {
+        Self { path, content_hash }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactRef {
+    pub path: ProjectRelativePath,
+    pub content_hash: ContentHash,
+    pub media_type: Option<String>,
+}
