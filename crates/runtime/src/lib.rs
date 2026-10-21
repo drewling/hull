@@ -1,7 +1,7 @@
 //! Headless Runtime facade for durable provider-only generation.
 //!
 //! The Store is synchronous. Every call is run on Tokio's blocking pool behind a bounded
-//! semaphore so SQLite never blocks an async executor thread. Provider output is provisional
+//! semaphore so `SQLite` never blocks an async executor thread. Provider output is provisional
 //! until its artifact and transcript reference are committed.
 
 use futures_util::StreamExt;
@@ -145,6 +145,8 @@ pub struct ProviderRegistration {
 struct ActiveRun {
     cancellation: CancellationToken,
     fence: OwnerFence,
+    attempt: Option<AttemptId>,
+    cancellation_committed: Arc<AtomicBool>,
     finalization: Arc<AsyncMutex<()>>,
 }
 
@@ -442,11 +444,17 @@ impl Runtime {
         active: &ActiveRun,
     ) -> Result<CommandReceipt, RuntimeError> {
         let fence = active.fence;
+        let attempt = active.attempt;
         let receipt = self
             .store_call(move |store| {
-                store.transition_run(command_id, run, RunState::Cancelled, fence)
+                if let Some(attempt) = attempt {
+                    store.cancel_run_attempt(command_id, run, attempt, fence)
+                } else {
+                    store.transition_run(command_id, run, RunState::Cancelled, fence)
+                }
             })
             .await?;
+        active.cancellation_committed.store(true, Ordering::Release);
         active.cancellation.cancel();
         Ok(receipt)
     }
@@ -547,6 +555,8 @@ impl Runtime {
         let active_run = ActiveRun {
             cancellation: cancellation.clone(),
             fence: lease.fence,
+            attempt: Some(attempt),
+            cancellation_committed: Arc::new(AtomicBool::new(false)),
             finalization: finalization.clone(),
         };
         {
@@ -584,6 +594,7 @@ impl Runtime {
         };
         let _finalization = finalization.lock().await;
         let cancelled = cancellation.is_cancelled();
+        let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
         let completed = provider_error.is_none();
         let terminal_reason =
             if cancelled || matches!(provider_error, Some(ProviderError::Cancelled)) {
@@ -625,33 +636,33 @@ impl Runtime {
             })
             .await?;
         }
-        let attempt_state = if was_cancelled {
-            AttemptState::Cancelled
-        } else if completed {
-            AttemptState::Completed
+        let terminal_receipt = if cancellation_committed {
+            None
         } else {
-            AttemptState::Failed
-        };
-        self.store_call(move |store| {
-            store.transition_attempt(CommandId::new(), run, attempt, attempt_state, lease.fence)
-        })
-        .await?;
-        let terminal_state = if was_cancelled {
-            RunState::Cancelled
-        } else if completed {
-            RunState::Completed
-        } else {
-            RunState::Failed
-        };
-        let terminal_receipt = self
-            .store_call(move |store| {
-                store.transition_run(CommandId::new(), run, terminal_state, lease.fence)
+            let attempt_state = if was_cancelled {
+                AttemptState::Cancelled
+            } else if completed {
+                AttemptState::Completed
+            } else {
+                AttemptState::Failed
+            };
+            self.store_call(move |store| {
+                store.transition_attempt(CommandId::new(), run, attempt, attempt_state, lease.fence)
             })
-            .await;
-        let terminal_receipt = match terminal_receipt {
-            Ok(receipt) => Some(receipt),
-            Err(RuntimeError::Store(StoreError::InvalidTransition)) if was_cancelled => None,
-            Err(error) => return Err(error),
+            .await?;
+            let terminal_state = if was_cancelled {
+                RunState::Cancelled
+            } else if completed {
+                RunState::Completed
+            } else {
+                RunState::Failed
+            };
+            Some(
+                self.store_call(move |store| {
+                    store.transition_run(CommandId::new(), run, terminal_state, lease.fence)
+                })
+                .await?,
+            )
         };
         heartbeat.stop().await;
         let release_holder = holder_for_lease;
@@ -712,6 +723,9 @@ impl Runtime {
                 Some(Ok(ProviderEvent::Completed)) => {
                     completed = true;
                     break;
+                }
+                Some(Ok(ProviderEvent::Incomplete)) => {
+                    return Err((ProviderError::Protocol, text, None));
                 }
                 Some(Ok(
                     ProviderEvent::ToolCallStarted { .. }
@@ -936,6 +950,32 @@ mod tests {
         }
     }
 
+    struct IncompleteProvider;
+
+    impl Provider for IncompleteProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async {
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::Usage(TokenUsage {
+                        input: 7,
+                        output: 3,
+                        cache_read: 0,
+                        cache_write: 0,
+                    })),
+                    Ok(ProviderEvent::Incomplete),
+                ])) as ProviderStream)
+            })
+        }
+    }
+
     struct GatedProvider {
         started: Arc<Notify>,
         release: Arc<Notify>,
@@ -1022,6 +1062,55 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    fn assert_cancelled_event_order(
+        events: &[hull_core::EventEnvelope],
+        run: RunId,
+        attempt: AttemptId,
+    ) {
+        let run_cancel_index = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event.event,
+                    hull_core::DomainEvent::RunTransitioned {
+                        run: event_run,
+                        state: RunState::Cancelled,
+                        ..
+                    } if event_run == run
+                )
+            })
+            .expect("atomic cancellation records a cancelled run");
+        let attempt_cancel_index = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event.event,
+                    hull_core::DomainEvent::AttemptTransitioned {
+                        run: event_run,
+                        attempt: event_attempt,
+                        state: AttemptState::Cancelled,
+                    } if event_run == run && event_attempt == attempt
+                )
+            })
+            .expect("atomic cancellation records its active attempt");
+        let usage_index = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event.event,
+                    hull_core::DomainEvent::UsageRecorded { ref usage, .. }
+                        if usage.run == run && usage.status == UsageStatus::Unknown
+                )
+            })
+            .expect("cancelled generation records unknown usage");
+        assert!(run_cancel_index < attempt_cancel_index);
+        assert!(attempt_cancel_index < usage_index);
+        assert!(!events.iter().any(|event| matches!(
+            event.event,
+            hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
+        )));
     }
 
     #[tokio::test]
@@ -1115,6 +1204,7 @@ mod tests {
         let seat = SeatId::new();
         let task = TaskId::new();
         let run = RunId::new();
+        let attempt = AttemptId::new();
         create_project_and_task(&runtime, project, seat, task).await;
         let generation = {
             let runtime = runtime.clone();
@@ -1123,7 +1213,7 @@ mod tests {
                     .submit(RuntimeCommand::Generate {
                         command_id: CommandId::new(),
                         run,
-                        attempt: AttemptId::new(),
+                        attempt,
                         task,
                         scope: Scope::new(project, None, None).unwrap(),
                         owner: seat,
@@ -1158,19 +1248,7 @@ mod tests {
             .events_after(project, EventCursor::ZERO)
             .await
             .unwrap();
-        assert!(events.events.iter().any(|event| matches!(
-            event.event,
-            hull_core::DomainEvent::RunTransitioned {
-                run: event_run,
-                state: RunState::Cancelled,
-                ..
-            } if event_run == run
-        )));
-        assert!(events.events.iter().any(|event| matches!(
-            event.event,
-            hull_core::DomainEvent::UsageRecorded { ref usage, .. }
-                if usage.run == run && usage.status == UsageStatus::Unknown
-        )));
+        assert_cancelled_event_order(&events.events, run, attempt);
         assert_eq!(
             runtime
                 .shutdown(ShutdownMode::Drain)
@@ -1227,6 +1305,61 @@ mod tests {
             event.event,
             hull_core::DomainEvent::UsageRecorded { ref usage, .. }
                 if usage.run == run && usage.status == UsageStatus::Unknown
+        )));
+        assert!(!events.events.iter().any(|event| matches!(
+            event.event,
+            hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
+        )));
+    }
+
+    #[tokio::test]
+    async fn incomplete_provider_event_persists_failure_and_unknown_usage_without_transcript() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime_with(root.path(), Arc::new(IncompleteProvider));
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let result = runtime
+            .submit(RuntimeCommand::Generate {
+                command_id: CommandId::new(),
+                run,
+                attempt: AttemptId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                owner: seat,
+                route: RouteId::from("scripted-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"route"),
+                ),
+                messages: Vec::new(),
+                max_output_tokens: Some(16),
+            })
+            .await;
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::Protocol))
+        ));
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap();
+        assert!(events.events.iter().any(|event| matches!(
+            event.event,
+            hull_core::DomainEvent::RunTransitioned {
+                run: event_run,
+                state: RunState::Failed,
+                ..
+            } if event_run == run
+        )));
+        assert!(events.events.iter().any(|event| matches!(
+            event.event,
+            hull_core::DomainEvent::UsageRecorded { ref usage, .. }
+                if usage.run == run
+                    && usage.status == UsageStatus::Unknown
+                    && usage.tokens.is_none()
         )));
         assert!(!events.events.iter().any(|event| matches!(
             event.event,
