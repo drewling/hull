@@ -30,3 +30,6 @@ All seats share the tayoonabule account, so GitHub cannot record a non-author ap
 
 ## 2026-10-21 One pin baseline for jcode and OpenRig
 Research docs mixed local-only SHAs (jcode bbdca49, openrig 3ac2864) and remote fork heads (jcode 9aad73a, openrig e69be7b). Baseline is the remote fork heads, because they are reachable and citable. Local-only refs are replaced in one pass. Ports must still cite a pushed SHA.
+
+## 2026-10-21 CI is advisory
+Branch protection returns 403 on this private plan, so green CI and reviewer verdict are enforced by process, not GitHub. Lead merges only with both. REVISIT: enable protection if the plan changes.
