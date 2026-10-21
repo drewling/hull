@@ -36,6 +36,10 @@ When Hull updates a checkpoint/artifact that must agree with operational state:
 
 Implementation must specify and test parent-directory synchronization, disk-full and failed-rename behavior on the supported filesystem. No cross-resource atomicity or universal power-loss guarantee is asserted. External tool effects follow the separate intent/result/unknown contract below rather than the file replacement algorithm blindly.
 
+The F2b contract binds each write intent to the project, canonical root identity, pinned run, relative path, expected prior hash and new hash. An absent expected hash means an absent target, not an unchecked overwrite. Revalidate current ownership before new mutation and reject root/path retargeting or symlink escape. The expected-hash check followed by replacement has a residual concurrent-edit race and is not filesystem compare-and-swap. Stage or backup artifacts cannot silently replace a changed target.
+
+The lead approved additive `FileWriteSettled` with `Installed`, `Conflict`, `MissingStage` and `CorruptStage` outcomes in the first F2b implementation commit. Correlate settlement with its originating write CommandId/path and envelope scope. Persist the settlement state, matching event and dedup result together. `Pending` remains an intent without settlement. A missing/corrupt-stage or conflict event is a diagnostic, never a successful checkpoint. Repeated reconciliation must not duplicate settlements, and later repair needs explicit transition/command identity. This is an implementation contract, not verified crash-safety evidence. The coordinated method shapes and acceptance cases are in [foundation interfaces](foundation-interfaces.md#f2b-recovery-and-staged-write-contract).
+
 ## Runtime and effect lifecycle
 
 A seat run starts by loading current authored project/role/continuity files, its durable task/obligation state and the last valid checkpoint. Acquire a new owner generation before dispatch. Old generations cannot commit new authoritative transitions. Persist each provider attempt ID and route before issuing the request.
