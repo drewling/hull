@@ -172,6 +172,16 @@ pub struct ProcessLimits {
 }
 
 impl ToolRegistration {
+    pub(crate) fn project_scope(&self) -> Option<ProjectId> {
+        match &self.backend {
+            ToolBackend::Host(_) => None,
+            ToolBackend::ProjectFileRead { project, .. }
+            | ToolBackend::ProjectFileWrite { project, .. }
+            | ToolBackend::BoundedProcess { project, .. }
+            | ToolBackend::Mcp { project, .. } => Some(*project),
+        }
+    }
+
     #[must_use]
     pub fn new(tool: Arc<dyn RuntimeTool>) -> Self {
         let schema = tool.schema().clone();

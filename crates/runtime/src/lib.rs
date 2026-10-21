@@ -285,7 +285,7 @@ struct RuntimeInner {
     artifact_root: PathBuf,
     routes: HashMap<RouteId, Route>,
     providers: HashMap<ProviderId, ProviderRegistration>,
-    tools: HashMap<String, ToolRegistration>,
+    tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_permits: Arc<Semaphore>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
@@ -378,28 +378,20 @@ impl Runtime {
                     .await
                 }
             };
-            let session = match connected {
-                Ok(session) => Arc::new(session),
-                Err(_) => {
-                    let _ = close_mcp_sessions(&sessions).await;
-                    return Err(RuntimeError::McpSetup);
-                }
+            let Ok(session) = connected else {
+                let _ = close_mcp_sessions(&sessions).await;
+                return Err(RuntimeError::McpSetup);
             };
-            let schemas = match session.discover_tools().await {
-                Ok(schemas) => schemas,
-                Err(_) => {
-                    let _ = session.close().await;
-                    let _ = close_mcp_sessions(&sessions).await;
-                    return Err(RuntimeError::McpSetup);
-                }
+            let session = Arc::new(session);
+            let Ok(schemas) = session.discover_tools().await else {
+                let _ = session.close().await;
+                let _ = close_mcp_sessions(&sessions).await;
+                return Err(RuntimeError::McpSetup);
             };
-            let catalog_bytes = match serde_json::to_vec(&schemas) {
-                Ok(bytes) => bytes,
-                Err(_) => {
-                    let _ = session.close().await;
-                    let _ = close_mcp_sessions(&sessions).await;
-                    return Err(RuntimeError::InvalidToolRegistration);
-                }
+            let Ok(catalog_bytes) = serde_json::to_vec(&schemas) else {
+                let _ = session.close().await;
+                let _ = close_mcp_sessions(&sessions).await;
+                return Err(RuntimeError::InvalidToolRegistration);
             };
             let catalog_revision = ContentHash::sha256(&catalog_bytes);
             let project = session.key().project();
@@ -450,15 +442,24 @@ impl Runtime {
             let schema_bytes = serde_json::to_vec(&schema.schema)
                 .map_err(|_| RuntimeError::InvalidToolRegistration)?;
             let name = schema.name.clone();
+            let key = (tool.project_scope(), name.clone());
             if name.trim().is_empty()
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()
                 || !supported_tool_schema(&schema.schema)
-                || tool_map.insert(name, tool).is_some()
+                || tool_map.insert(key, tool).is_some()
             {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
+        }
+        if tool_map.keys().any(|(project, name)| {
+            project.is_none()
+                && tool_map
+                    .keys()
+                    .any(|(scope, other)| scope.is_some() && name == other)
+        }) {
+            return Err(RuntimeError::InvalidToolRegistration);
         }
         let (provisional, _) = broadcast::channel(PROVISIONAL_CAPACITY);
         Ok(Self {
@@ -551,7 +552,7 @@ impl Runtime {
     /// Returns the Store's coherent project task snapshot and durable cursor.
     ///
     /// Run/attempt lifecycle is represented by durable events and is not promoted to the full
-    /// Slice04 `SeatViewSnapshot` contract by this initial provider-only API.
+    /// Slice04 `SeatViewSnapshot` contract by this initial Runtime API.
     ///
     /// # Errors
     ///
@@ -731,7 +732,11 @@ impl Runtime {
             .get(&route_id)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        let has_tools = !self.inner.tools.is_empty();
+        let has_tools = self
+            .inner
+            .tools
+            .keys()
+            .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
         if !route
             .available_capabilities
             .supports(&route.required_capabilities)
@@ -868,7 +873,11 @@ impl Runtime {
         let tool_schemas = self
             .inner
             .tools
-            .values()
+            .iter()
+            .filter(|((tool_project, _), _)| {
+                tool_project.is_none() || *tool_project == Some(project)
+            })
+            .map(|(_, registration)| registration)
             .map(|registration| registration.schema().clone())
             .collect::<Vec<_>>();
         let mut tool_schemas = tool_schemas;
@@ -1126,8 +1135,8 @@ impl Runtime {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[allow(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
     )]
@@ -1306,12 +1315,30 @@ impl Runtime {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> Result<hull_core::ToolResult, RuntimeError> {
+        let project = context.scope.project();
         let registration = self
             .inner
             .tools
-            .get(call.name())
-            .cloned()
-            .ok_or(RuntimeError::UnknownTool)?;
+            .get(&(Some(project), call.name().to_owned()))
+            .or_else(|| self.inner.tools.get(&(None, call.name().to_owned())))
+            .cloned();
+        let Some(registration) = registration else {
+            if self
+                .inner
+                .tools
+                .keys()
+                .any(|(tool_project, name)| *tool_project != Some(project) && name == call.name())
+            {
+                return Ok(hull_core::ToolResult::new(
+                    call.id(),
+                    EffectId::new(),
+                    ToolOutcome::Denied {
+                        reason: "tool is not authorized for this project".into(),
+                    },
+                ));
+            }
+            return Err(RuntimeError::UnknownTool);
+        };
         if call.provider_call_id().is_none()
             || !tool_arguments_match(&registration.schema().schema, call.arguments())
         {
@@ -1474,7 +1501,11 @@ impl Runtime {
         Ok(hull_core::ToolResult::new(call_id, effect, outcome))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "Scope validation, durable dispatch admission, and uncertain-result mapping form one broker state machine."
+    )]
     async fn invoke_mcp_tool(
         &self,
         context: &RunContext,
