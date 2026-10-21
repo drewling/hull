@@ -1,12 +1,14 @@
 ---
 title: Persist identity before effects and separate generation retries
 created_at: 2026-10-21
-kind: adr_draft
+kind: adr
 ---
 
 # ADR 0003: Persist identity before effects
 
-Disposition: proposed, harness/provider and takeover inputs reconciled, pending independent review.
+Disposition: accepted 2026-10-21.
+
+Open foundation items: prove effect uncertainty/reconciliation, bounded provider fallback and cost attribution through the real harness. Acceptance of the decision is not an implementation pass.
 
 ## Context
 

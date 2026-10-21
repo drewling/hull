@@ -1,12 +1,14 @@
 ---
 title: Negotiated MCP behind a Hull client boundary
 created_at: 2026-10-21
-kind: adr_draft
+kind: adr
 ---
 
 # ADR 0005: Negotiated MCP behind a Hull client boundary
 
-Disposition: proposed, protocol research reconciled, pending published-version feature/MSRV/build validation and independent review.
+Disposition: accepted 2026-10-21.
+
+Open foundation items: validate the published SDK version, features, MSRV/build and transport/lifecycle matrix below. Decision acceptance does not substitute for those checks.
 
 ## Verified baseline
 

@@ -1,12 +1,14 @@
 ---
 title: GPUI as an isolated native viewport
 created_at: 2026-10-21
-kind: adr_draft
+kind: adr
 ---
 
 # ADR 0004: GPUI as an isolated native viewport
 
-Disposition: conditional proposal. Toolkit selection is not a native-performance, accessibility or dependency-licence pass.
+Disposition: accepted 2026-10-21.
+
+Open slice 04 gate: toolkit selection is not a native-performance, accessibility or dependency-licence pass. The measured GPUI gate and fallback below remain conditional.
 
 ## Context
 

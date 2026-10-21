@@ -27,7 +27,14 @@ Idle policy should distinguish UI hidden/window closed, app inactivity, seat ina
 
 ## UI evidence
 
-No Mobbin result located a machine-idle shutdown or crash-recovery screen. **UNVERIFIED, not evidence of absence.** Mobbin connector and schedule examples cited in their respective reports do not substantiate lifecycle UI. Research this screen when slice 04 designs seats. Show last checkpoint, active work, shutdown countdown, keep-awake/takeover and a clear resume status. Don't imply asleep or powered-off machines can run jobs.
+Mobbin screens searched and high-resolution images inspected 2026-10-21:
+
+- [Relevance AI paused task](https://mobbin.com/screens/4366a3ad-efe2-464b-99e7-2ff4202948a5): the task details show a paused status, a visible **Resume Task** action, creation date, action/credit/runtime metadata and a task event timeline. This is the closest direct reference for a dormant agent task. Adapt the explicit paused state, preserved task context and deliberate resume action. The screen does not establish machine sleep, crash recovery or that resuming restores in-flight external effects.
+- [Devin session search](https://mobbin.com/flows/a2e044e8-37b7-46a9-b632-6d2323c057aa): the inspected flow shows pinned and searchable recent sessions, relative recency, and task/PR progress in the session list. Use it as a precedent for finding and identifying prior work, not proof of restoring a live process.
+- [Notion version restore confirmation](https://mobbin.com/screens/e8ed9805-4357-4690-8bfc-9185f37c0a93): the version-history UI asks before restoring and warns that unpublished changes will be lost, with explicit Restore and Cancel actions. Apply the confirmation and loss disclosure only to genuinely destructive state restoration. It concerns document versions, not agent sessions.
+- [Lindy unpublished-changes prompt](https://mobbin.com/screens/36cbbac6-42aa-415a-9f8f-72b60cc19c40): before leaving, the UI explains that recent edits are saved as a draft and offers Cancel or Publish Changes. This is a useful exit-state disclosure example, not a claim that session state survives process termination.
+
+These adjacent patterns support clear dormant/resume, history lookup and restoration-confirmation affordances. A Mobbin screen specifically showing machine-idle shutdown, laptop sleep/wake or crash recovery was not located in these searches. That direct lifecycle behavior remains outside verified UI evidence and should be researched when slice 04 designs the seat lifecycle. Show last checkpoint, active work, shutdown countdown, keep-awake/takeover and clear resume status. Do not imply asleep or powered-off machines can run jobs. These are web UI references, not code licences or validation of Hull's persistence guarantees.
 
 ## Proof targets and unresolved decisions
 
