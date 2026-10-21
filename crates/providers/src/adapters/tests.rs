@@ -13,7 +13,11 @@ use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -98,6 +102,30 @@ fn fixture(
         )
         .expect("write fixture response");
         stream.flush().expect("flush fixture response");
+    });
+    (format!("http://{address}"), receiver, handle)
+}
+
+fn redirect_fixture(target: &str) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind redirect fixture");
+    let address = listener.local_addr().expect("redirect fixture address");
+    let target = target.to_owned();
+    let (sender, receiver) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept redirect request");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("set redirect fixture read timeout");
+        let request_bytes = read_http_request(&mut stream);
+        sender
+            .send(String::from_utf8(request_bytes).expect("HTTP request is UTF-8"))
+            .expect("send captured request");
+        write!(
+            stream,
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .expect("write redirect response");
+        stream.flush().expect("flush redirect response");
     });
     (format!("http://{address}"), receiver, handle)
 }
@@ -243,6 +271,164 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         assert!(!rendered.contains("test-key"));
         assert!(!rendered.contains("sensitive provider response"));
     }
+}
+
+#[tokio::test]
+async fn cross_host_redirect_is_not_followed_or_forwarded_credentials_and_prompt() {
+    let target_listener = TcpListener::bind("127.0.0.1:0").expect("bind target fixture");
+    target_listener
+        .set_nonblocking(true)
+        .expect("set target fixture nonblocking");
+    let target_address = target_listener
+        .local_addr()
+        .expect("target fixture address");
+    let target_url = format!("http://localhost:{}/collect", target_address.port());
+    let (forwarded_sender, forwarded_receiver) = mpsc::channel::<String>();
+    let received = Arc::new(AtomicBool::new(false));
+    let target_received = Arc::clone(&received);
+    let target_server = thread::spawn(move || {
+        while !target_received.load(Ordering::Relaxed) {
+            match target_listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .expect("set target request timeout");
+                    let request = read_http_request(&mut stream);
+                    forwarded_sender
+                        .send(String::from_utf8(request).expect("target request is UTF-8"))
+                        .expect("send target request");
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .expect("reply to redirected request");
+                    target_received.store(true, Ordering::Relaxed);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("target fixture accept failed: {error}"),
+            }
+        }
+    });
+    let (endpoint, captured, server) = redirect_fixture(&target_url);
+    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let result = adapter
+        .stream(
+            request(
+                endpoint,
+                vec![text_message(Role::User, "private prompt marker")],
+                Vec::new(),
+            ),
+            CancellationToken::new(),
+        )
+        .await;
+    let Err(error) = result else {
+        panic!("redirect response must be rejected");
+    };
+    server.join().expect("redirect fixture joined");
+    let original_request = captured.recv().expect("captured original request");
+    assert!(original_request.contains("x-api-key: test-key"));
+    assert!(original_request.contains("private prompt marker"));
+    assert_eq!(error, ProviderError::Protocol);
+    received.store(true, Ordering::Relaxed);
+    target_server.join().expect("target fixture joined");
+    assert!(
+        forwarded_receiver.try_recv().is_err(),
+        "redirect target must not receive the request"
+    );
+}
+
+#[tokio::test]
+async fn tool_calls_with_no_or_empty_arguments_complete_as_empty_objects() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":2}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_no_args","name":"no_args","input":{}}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_empty_delta","name":"empty_delta","input":{}}}),
+        json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":""}}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"message_delta","usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let stream = adapter
+        .stream(
+            request(
+                endpoint,
+                vec![text_message(Role::User, "run tools")],
+                Vec::new(),
+            ),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("stream opened");
+    let events = stream
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("empty arguments accepted");
+    server.join().expect("fixture server joined");
+    let completed = events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ToolCallComplete {
+                provider_call_id,
+                arguments,
+                ..
+            } => Some((provider_call_id.as_str(), arguments)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(completed.len(), 2);
+    assert_eq!(completed[0], ("toolu_no_args", &json!({})));
+    assert_eq!(completed[1], ("toolu_empty_delta", &json!({})));
+}
+
+#[tokio::test]
+async fn cancellation_discards_already_buffered_events_and_emits_only_cancelled() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":2}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"first"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"second"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","usage":{"output_tokens":2}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let cancellation = CancellationToken::new();
+    let mut stream = adapter
+        .stream(
+            request(
+                endpoint,
+                vec![text_message(Role::User, "cancel me")],
+                Vec::new(),
+            ),
+            cancellation.clone(),
+        )
+        .await
+        .expect("stream opened");
+    assert!(matches!(
+        stream.next().await,
+        Some(Ok(ProviderEvent::TextDelta(text))) if text == "first"
+    ));
+    cancellation.cancel();
+    assert!(matches!(
+        stream.next().await,
+        Some(Err(ProviderError::Cancelled))
+    ));
+    assert!(stream.next().await.is_none());
+    server.join().expect("fixture server joined");
 }
 
 #[tokio::test]

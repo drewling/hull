@@ -27,10 +27,16 @@ pub struct AnthropicAdapter {
 
 impl AnthropicAdapter {
     /// Creates an adapter with an injected credential source and a transport base URL.
+    ///
+    /// # Panics
+    /// Panics only if the static HTTP client configuration cannot be initialized.
     #[must_use]
     pub fn new(base_url: impl Into<String>, credentials: Arc<dyn CredentialSource>) -> Self {
         Self {
-            client: Client::new(),
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("static reqwest client configuration is valid"),
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
         }
@@ -226,6 +232,9 @@ fn checked_response(response: Response) -> Result<Response, ProviderError> {
     if status.is_success() {
         return Ok(response);
     }
+    if status.is_redirection() {
+        return Err(ProviderError::Protocol);
+    }
     let retry_after = response
         .headers()
         .get("retry-after")
@@ -289,15 +298,19 @@ impl AnthropicStreamState {
 
     async fn next_event(mut self) -> Option<(Result<ProviderEvent, ProviderError>, Self)> {
         loop {
+            if self.done && self.pending.is_empty() {
+                return None;
+            }
+            if self.cancellation.is_cancelled() {
+                self.done = true;
+                self.pending.clear();
+                return Some((Err(ProviderError::Cancelled), self));
+            }
             if let Some(event) = self.pending.pop_front() {
                 return Some((event, self));
             }
             if self.done {
                 return None;
-            }
-            if self.cancellation.is_cancelled() {
-                self.done = true;
-                return Some((Err(ProviderError::Cancelled), self));
             }
 
             let outcome = {
@@ -468,8 +481,11 @@ impl AnthropicStreamState {
     fn stop_content_block(&mut self, event: &Value) -> Result<(), ProviderError> {
         let index = event_index(event)?;
         if let Some(tool) = self.tools.remove(&index) {
-            let arguments =
-                serde_json::from_str(&tool.arguments).map_err(|_| ProviderError::Protocol)?;
+            let arguments = if tool.arguments.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(&tool.arguments).map_err(|_| ProviderError::Protocol)?
+            };
             self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
                 index,
                 provider_call_id: tool.id,
