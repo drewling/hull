@@ -40,7 +40,7 @@ Checked 2026-10-21. Each line is the recommendation, with the file holding evide
 
 ## Known gaps
 
-- Mobbin evidence: `persistence-idle-shutdown.md` has none. Other UI docs cite real screens, but the reviewer could not verify them.
+- Mobbin evidence: `persistence-idle-shutdown.md` now cites inspected adjacent patterns for paused task resume, session history, draft persistence and restore confirmation. A direct machine-idle shutdown, sleep/wake or crash-recovery screen was not found; see the report for scope limits. Other UI reports cite their scoped screens and describe what they do and do not establish.
 - Nothing runtime, performance or compatibility related was measured. The GPUI spike and the voice benchmarks are the first real measurements.
 - Whether the `gpui_platform` crate is published is unverified.
 - Terminal or PTY view of a seat (GOAL item 5) has no owner yet. PR #6 review flagged it, and the architecture must name one or defer it explicitly to slice 04.
