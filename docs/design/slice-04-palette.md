@@ -44,7 +44,7 @@ The palette is the fastest way to answer "which seats need me" and act on it wit
 - **Horizontal rhythm.** Every content edge starts 12 px from the palette edge: the magnifier, section headers, row icons and footer hints. Rows are inset 4 px on each side (row width = palette width - 8) with 8 px inner padding, which puts the row icon at 12 px.
 - **Search field.** 44 px. Magnifier 16 px in `text_faint`, 8 px gap, query in `type_body` `text`, placeholder "Search seats and actions" in `text_faint`. Right: an `esc` keycap (workbench 7.1). This replaces the `⌘K` keycap in workbench section 7: once the palette is open, the useful hint is how to leave. No outline and no focus ring on the field. It always holds focus while the palette is open, and the caret shows it.
 - **List.** 4 px padding top and bottom. Section header 24 px, `type_label` `text_muted`, sentence case. 4 px gap between the last row of a section and the next header. Rows 32 px.
-- **Footer.** 32 px, 1 px `border` on top, `type_meta`. Left: keycap hints "↑↓ Navigate", "↵ Run", "esc Close", 12 px apart. The Return verb follows the selected row: "Run" for an action, "Open" for a seat or project, "Clear" for Clear search. Right: the result count ("9 results", "1 result") in `text_faint`, counting runnable and unavailable rows, not headers.
+- **Footer.** 32 px, 1 px `border` on top, `type_meta`. Left: keycap hints "↑↓ Navigate", "↵ Run", "esc Close", 12 px apart. The Return verb follows the selected row: "Run" for an action, "Open" for a seat or project, "Clear" for Clear search. Right: the result count ({n} results, "1 result") in `text_faint`. It counts matches, not rendered rows: unavailable actions count, headers and Info rows don't, and seats beyond the 50 cap still count ("80 results" with 50 seat rows shown).
 
 ## 4. Rows
 
@@ -223,7 +223,7 @@ All values come from workbench section 3. Contrast ratios were computed from the
 
 ## 10. References
 
-All screens were inspected on 2026-10-21 from high-resolution downloads and are cited by canonical URL only. Each Mobbin row names its `search_screens` query (platform `web`). Every query was re-run between 15:08Z and 15:12Z and returned the same screen ID.
+All screens were found with `search_screens` (platform `web`) on 2026-10-21, inspected from high-resolution downloads, and are cited by canonical URL only. Each Mobbin row names the query that returned it. Mobbin search results vary between runs, so a query is provenance, not a guarantee that a re-run returns the same screen. Seven screens (Vapi, Supabase, Gumloop, Mintlify, Langdock, Framer, Laravel Cloud) came back for their query in my re-run at 15:08Z to 15:12Z and in the reviewer's re-runs. In a later run at 15:40Z, Q2 still returned Framer, and Q4 returned neither Laravel Cloud nor Mintlify. Render and Braintrust came back for Q2 in my 15:08Z re-run but not in my 15:40Z run or the reviewer's 3 runs. Their URLs resolve and I inspected both images, so they stay, marked as varying.
 
 Queries:
 - Q1: "command palette with grouped actions and recent items and keyboard shortcuts"
@@ -239,8 +239,8 @@ Queries:
 | Esc keycap in the field, footer | [Mintlify](https://mobbin.com/screens/7c7ad31f-9dfe-4be7-83d7-6002fe31d4d0), Q3 (also returned by Q4). Typed "Automate", an "ESC" keycap at the right of the field, Dashboard and Pages sections, and a footer with Select and Open hints. | The esc keycap in the open field, and the footer of key hints. | Two-line rows (Hull rows are one line) and the lack of match highlighting in this screen. |
 | Match highlight | [Langdock](https://mobbin.com/screens/9c45e8ef-bc96-4b1c-bd22-f49b9118a7c3), Q3. Typed "design": Agents 0, Workflows 0, Chats 3, with the matched word highlighted in titles and snippets and a muted age after each title. | Highlighting the matched text so the reason for a hit is visible, and the age as quiet metadata. | The yellow highlight fill (Hull uses `accent` text at 600) and empty sections shown with 0 (Hull drops them). |
 | No results with recovery | [Framer](https://mobbin.com/screens/751c1eff-cb95-4ae8-b0c1-c1eefe6cd0ea), Q2. A search for "Mobbin" with a centered "No Results" title, a hint that names what else to try, and a "Close" button. | Title, then one hint line, then one recovery action. | It is a page-level empty state, not a palette. |
-| No results, reset action | [Render](https://mobbin.com/screens/0da9bd06-539f-41e1-aa94-a8c78368e69a), Q2. "No matching results" with a hint about typos and a "Reset search" button, plus "Close search" with an ESC keycap in the search bar. | The recovery action that clears the search: Hull's "Clear search" row. | The filled black primary button. |
-| No results, anti-pattern | [Braintrust](https://mobbin.com/screens/1cbf7e31-e15f-4bf1-84f2-d4be68909422), Q2. A palette with the query "slmobbin" and only "No results found" in muted text at the top of a tall empty panel. | Nothing. It shows why Hull's empty state names the query, says what can be searched and offers one action. | All of it. |
+| No results, reset action | [Render](https://mobbin.com/screens/0da9bd06-539f-41e1-aa94-a8c78368e69a), Q2 (varies between runs). "No matching results" with a hint about typos and a "Reset search" button, plus "Close search" with an ESC keycap in the search bar. | The recovery action that clears the search: Hull's "Clear search" row. | The filled black primary button. |
+| No results, anti-pattern | [Braintrust](https://mobbin.com/screens/1cbf7e31-e15f-4bf1-84f2-d4be68909422), Q2 (varies between runs). A palette with the query "slmobbin" and only "No results found" in muted text at the top of a tall empty panel. | Nothing. It shows why Hull's empty state names the query, says what can be searched and offers one action. | All of it. |
 | Unavailable with a reason | [Laravel Cloud](https://mobbin.com/screens/016b0a68-b452-4f78-8b56-f529f2715d7e), Q4. A Commands page where "Run command" is disabled and the line under it says commands can't run while the environment is hibernating, followed by a "Wake up environment" link. | The disabled action keeps its place and its reason is one plain sentence. Hull lists the recovery as its own action. | A full page for one disabled control. |
 | Palette, both themes | Zeron `action-search.png`, `light.png`, `tabs-empty-state.png` and `tabs-commands-no-results.png`, already on the workbench board (section 9) | Overall proportions, quiet surfaces, keycap footer. | The tab row. |
 
@@ -249,9 +249,8 @@ Code studied:
 - **cmdk** (MIT) [README](https://github.com/pacocoursey/cmdk/blob/dd2250ed608443e8f32bafc5fa2d1d07a3746aa3/README.md) at `dd2250ed`. Taken: keywords as aliases that can match and affect rank, the `loop` option for wrapping arrows, and nested pages where Backspace on an empty query goes back (used for project scope).
 - **Zed** (GPL) `crates/command_palette/src/command_palette.rs` at `5adae449`, studied only, no code copied. Confirms two choices: previously used commands sort ahead of the rest by last use, then count (`CommandUsage`), even when a query is typed, and action names are shown humanized. Hull uses recent use only as a tie-break inside its match tiers, so a better text match is never pushed down by habit.
 
-Dropped after the re-run or inspection:
-- Superhuman Mail (`85dc5994`) and Dovetail (`3cb62c26`): their IDs did not come back when Q1 and Q3 were re-run.
-- Stripe (`832c87e4`): did not come back when Q4 was re-run.
+Not cited:
+- Superhuman Mail (`85dc5994`), Dovetail (`3cb62c26`) and Stripe (`832c87e4`): not returned in my 15:08Z re-run of Q1, Q3 and Q4. The reviewer's runs did return Superhuman (Q3) and Stripe (Q4), so this is run-to-run variation, not a bad source. They are left out because the cited screens already cover the same patterns.
 - Hashnode (`6ca7656c`): came back for Q2 but shows an empty editor with a "/" commands hint, not a no-results state.
 
 ## 11. Visual acceptance checklist (U3)
@@ -268,8 +267,8 @@ These rows extend workbench section 8 and are graded the same way, from real nat
 | C20 | Shortcut hints | Every keycap shown matches a registered binding, and actions without a binding show none. |
 | C21 | Unavailable | A searched unavailable action shows `text_faint` label and its reason, sorts after runnable rows, stays selectable, swaps the footer hint for "Unavailable: {reason}" while selected, and Enter on it runs nothing and keeps the palette open. With an empty query no unavailable action is suggested. |
 | C22 | No results | Query, hint line and a selected "Clear search" row, footer kept, list area at least 120 px tall. |
-| C23 | Keyboard path | Recorded: Cmd-K opens with the first row selected, Down and Up wrap and skip headers, Return runs, Escape closes, and focus returns to the element that had it with its ring visible. Repeated with the terminal focused. |
-| C24 | Terminal isolation | With the terminal focused under human control, Cmd-K opens the palette, no key typed into the palette reaches the PTY, and the closing Escape or Return is not replayed into it. |
+| C23 | Keyboard path | Recorded: Cmd-K opens with the first row selected, Down and Up wrap and skip headers, Return runs, Escape closes, and focus returns to the element that had it with its ring visible. The same path with the terminal focused is deferred to U6a (no terminal exists before it) and graded there. |
+| C24 | Terminal isolation | Deferred to U6a and graded there, since `main` has no terminal or PTY before U6a. Rule: with the terminal focused under human control, Cmd-K opens the palette, no key typed into the palette reaches the PTY, and the closing Escape or Return is not replayed into it. |
 | C25 | Stale result | With a seat selected in the palette and that seat removed or gone Stale in the fixture, Return runs nothing and the row shows the new reason. Shown by a test plus one capture. |
 | C26 | Enter once | Holding Return runs the selected action once. Shown by a test. |
 | C27 | IME | While composing, Return commits the text without running a row and Escape cancels the composition without closing. Shown by a test. A native capture is added only if an input method is already installed. Owner settings are not changed for it. |
@@ -277,4 +276,4 @@ These rows extend workbench section 8 and are graded the same way, from real nat
 | C29 | States | Captures of no project, no seats, disconnected and Stale seat each show the reasons from 6.5. |
 | C30 | Contrast and Increase Contrast | Ratios match section 9. With Increase Contrast on, unavailable rows use `text_muted` and the palette edge is `border_strong`. |
 
-Captures to attach to the U3 PR: empty query, query "qa", query "take" with an unavailable row selected, query "zzq", project scope, the 760 x 480 window, and a grayscale copy of the "waiting" query. Each in dark and light. Plus one keyboard recording covering C23.
+Captures to attach to the U3 PR: empty query, query "qa", query "take" with an unavailable row selected, query "zzq", project scope, the 760 x 480 window, and a grayscale copy of the "waiting" query. Each in dark and light. Plus one keyboard recording covering the U3 half of C23, and one short recording (or a scripted pointer test) for the resting-pointer rule in C18.
