@@ -51,3 +51,12 @@ Branch protection is unavailable on a private free-plan repo. Rule: merge only w
 
 ## 2026-10-21 Workspace MSRV raised to 1.88
 RMCP 3.6.0 (required by ADR 0005) declares rust-version 1.88, the scaffold declared 1.85. The pinned toolchain is 1.99.1, so the declared minimum is raised to 1.88 (the highest MSRV among dependencies, recompute as deps are added). ADR 0005 stays as is. REVISIT: none.
+
+## 2026-10-21 ADR 0007 accepted as provisional
+Lead accepts ADR 0007 (U0 numeric performance targets) as merged in PR #26. All budgets are Hull choices, provisional and unmeasured. They become binding only after U0 timings on the 1.99.1 pin, and any change after that needs an ADR update. REVISIT: after U0 measurement.
+
+## 2026-10-21 Lockfile policy
+Each PR carries its own Cargo.lock delta because CI runs --locked. On a lock conflict the second PR to merge regenerates from origin/main.
+
+## 2026-10-21 F2a queue events and PR-update policy
+Additive QueueItemCreated, QueueItemClosed, QueueItemHandedOff and QueueItemCloseReason go in the F2a PR as a separate first commit (documented in PR #25). To update an open PR after main moves, merge origin/main into the branch. No rebase, no force-push, no replacement PRs.
