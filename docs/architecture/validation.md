@@ -13,7 +13,7 @@ This is a planned verification map, not test results. No Cargo workspace or nati
 | Slice requirement | Contract | Required evidence before acceptance |
 | --- | --- | --- |
 | 1. Crates and direction | [README](README.md), ADR 0001 | Separately assigned implementer creates minimal empty workspace. `cargo metadata` demonstrates acyclic internal dependencies and no app-to-store bypass. Explain any crate collapse. |
-| 2. Domain | [domain](domain.md) | Independent review of every relation against GOAL 1 to 12, including project-only work, valid ancestry, durable seat identity and single active obligation. |
+| 2. Domain | [domain](domain.md) | Independent review of every relation against GOAL 1 to 13, including project-only work, valid ancestry, durable seat identity and single active obligation. |
 | 3. Persistence/resume | [durability](durability-and-events.md), ADRs 0002/0003 | Review explicit file/SQL authority, generation fencing, uncertainty, close/Quit/sleep limit and recovery probes. Runtime probes are slice 03 evidence, not empty-crate proof. |
 | 4. Shared events | Durability event contract | Review coherent snapshot/cursor, accepted mutation/event atomicity, bounded preview versus durable facts and schema evolution. |
 | 5. Future seams | Extension contract below | Review plugin and remote boundaries as documentation only, with no host, transport or service scaffold. |
@@ -22,6 +22,8 @@ This is a planned verification map, not test results. No Cargo workspace or nati
 ADRs stay proposed until independent review and lead acceptance. Slice 02 stays incomplete until workspace/CI and reviewed ADRs merge. Later feature verification is intentionally not claimed by architecture acceptance.
 
 ## GOAL traceability and future concrete checks
+
+GOAL now has 13 requirements following PR #17 on 2026-10-21. Earlier slice 02 acceptance reports and proof entries describing a 12-item map are historical evidence, not coverage of the newly added footprint constraint. The current map below includes requirement 13; its runtime measurements remain slice 03 work.
 
 | GOAL requirement | Architecture and phase | Proposed checks |
 | --- | --- | --- |
@@ -37,6 +39,7 @@ ADRs stay proposed until independent review and lead acceptance. Slice 02 stays 
 | 10. Away/briefing | Domain policy snapshots/events, slice 07 | `crates/runtime/tests/away.rs`: explicit switch, policy revision, hard-limit actions blocked independent of learned belief, automatic answer uses same resolution path, return briefing agrees with durable event range and pending work. No speculative expiry/cap imposed by architecture. |
 | 11. Restart/idle | ADR 0002, slice 03 and native checks slice 04 | `crates/store/tests/recovery.rs` and runtime `restart_effects.rs`: kill at commit/artifact/effect boundaries, stale owner, migration, disk-full, corrupt artifact, durable cursor, live linked SQLite version and concurrent checkpoint regression. Resume pins file revisions and cannot regress SQL state. Idle excludes active tool/provider wait and human control. |
 | 12. Voice | ADR 0006, slice 08 | Actual mic permissions, capture stop/cancel, transcription/edit-review/insert through trusted input broker, no guarded-target bypass, offline failure, engine latency/memory/accuracy on target device, model license and fallback disclosure. No inference engine chosen or scaffolded in architecture. |
+| 13. Stays light as the team grows | [ADR 0005 pooling](../adr/0005-mcp-client-boundary.md), [ADR 0002 dormancy](../adr/0002-file-first-durability.md), [foundation runtime/measurement plan](../../missions/hull-v1/slices/03-foundation/PLAN.md), slices 03 onward | One shared Tokio runtime/coordinator, no per-seat OS process by default; create child processes only for actual tools or required transports, not idle seat identities. Pool MCP sessions only within matching endpoint/transport, project/root, credential revision and authorization/capability context. Preserve isolation while reusing connections. QA measures total and amortized per-seat RSS, process count, open MCP connections and file descriptors at 1, 5 and 20 seats, idle and active through the production facade with a fake provider. Record reproducible raw samples and baseline in `docs/qa/footprint-baseline.md`; compare later slices against it under the same workload and review the threshold proposal in the foundation plan. No footprint result exists yet. |
 
 ## Failure and integration probes
 

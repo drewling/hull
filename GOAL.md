@@ -34,6 +34,7 @@ I can't stress enough how important research is on this build. Before designing 
 10. **Away mode and a return briefing.** An explicit "I'm away" switch that raises autonomy, with a short list of things it never does without asking me (e.g. spending money, sending anything client-facing, anything irreversible). When I'm back, a briefing: what happened, which decisions were made on my behalf and why, and what's still waiting.
 11. **Survives restarts and shuts down when idle.** Quitting, a crash or the laptop sleeping loses nothing; seats pick up where they were. Keep OpenRig's approach of resuming from files rather than chat history. Seats and rigs that sit dormant for a set amount of time (configurable) shut down automatically, then start back up with their state intact when they're needed again.
 12. **Built-in voice input**, along the lines of Dots by OpenAI, Wispr Flow, or our earlier work on Blip (though Blip isn't a good reference). Start with popular Rust voice-recognition implementations, then look at other languages.
+13. **Stays light as the team grows.** Adding a seat should cost little. Memory, processes and connections shouldn't multiply with every agent. Share what can safely be shared (e.g. one MCP server serving many seats, not a copy per seat), keep idle seats cheap, and measure the footprint so it can't quietly balloon. Jcode handles this well. Treat it as a design constraint throughout, not a later optimisation.
 
 ## Approach
 

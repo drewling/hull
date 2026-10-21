@@ -44,7 +44,7 @@ flowchart TB
 
 - [Domain and authority](domain.md): optional missions/slices, task/obligation distinction, seat ownership and later entities.
 - [Durability and runtime events](durability-and-events.md): accepted commands, restart, effect uncertainty, snapshots and event cursors.
-- [Validation and phase mapping](validation.md): requirements 1 to 12, concrete future checks and prerequisite joins.
+- [Validation and phase mapping](validation.md): requirements 1 to 13, concrete future checks and prerequisite joins.
 - [ADR 0001](../adr/0001-runtime-and-domain-boundaries.md): one runtime and one project-scoped work contract.
 - [ADR 0002](../adr/0002-file-first-durability.md): files for authored intent, SQLite for operational truth.
 - [ADR 0003](../adr/0003-effects-and-provider-fallback.md): owner fencing and safe fallback around uncertain effects.
