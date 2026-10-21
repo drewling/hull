@@ -98,7 +98,7 @@ Respect the macOS text size setting by scaling all type tokens together. Never s
 - Row height: seat row 28 px for a single line, and 44 px when it shows a second metadata line (setting, default single-line). Palette row 32 px. Tab 32 px. Button 28 px, compact 24 px.
 - Horizontal padding: rows 8 px inside a 4 px inset from the sidebar edge. Main content 16 px. Transcript blocks 16 px side, 12 px between blocks.
 - Radius: controls and rows 6 px, palette and popovers 10 px, window content 0 px.
-- Icons: 16 px, line weight matching SF Symbols regular. Status glyphs 8 px.
+- Icons: 16 px, line weight matching SF Symbols regular. Status glyphs 8 px of visible ink (plus or minus 1, measured in a native capture), centered in a fixed 16 px slot. Font size may differ per glyph to reach this.
 - Elevation: only floating layers (palette, menu, tooltip) get a shadow. Dark: `0 8 24 rgba(0,0,0,0.5)`. Light: `0 8 24 rgba(0,0,0,0.12)` plus a 1 px `border`.
 - Motion: at most 120 ms ease-out for the palette opening and hover fades, 0 ms for selection changes. With Reduce Motion on, all transitions are instant. Streaming text appears without animation, and there is no blinking except the text caret.
 
@@ -123,7 +123,7 @@ Each row shows one primary signal. Everything else is secondary or lives in the 
   - "paused" when automatic delivery is paused but you are not in control
   - unknown cost shows nothing in the row. It shows only in the detail view, as "cost unavailable".
 - **Age**: time since the last activity ("12s", "2m", "3h"). It refreshes at most once per second for visible rows only.
-- **Long names**: truncate in the middle at 24 characters for names that end in an index or ID, and at the end otherwise. The full name is in the tooltip and the accessibility label.
+- **Long names**: truncate at 18 characters at the default 248 px sidebar, in the middle for names that end in an index or ID and at the end otherwise. The status label and age never clip. The full name is in the tooltip and the accessibility label.
 - **Selection**: background `selected`, name weight 600. Selection is tied to the seat ID and survives reordering. Rows never move under the pointer while the mouse is pressed.
 - **Group header**: `type_label` in `text_muted` with a count ("core · 3") and a disclosure chevron. Collapsed groups still show an amber or red dot when any seat inside them needs attention.
 - **Accessibility label per row**: "{name}, {primary status}, {secondary}, last active {age}".
