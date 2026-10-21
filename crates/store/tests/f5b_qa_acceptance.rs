@@ -169,7 +169,7 @@ fn concurrent_lifecycle_writers_with_same_revision_have_one_winner() {
 
     let outcomes = std::thread::scope(|scope| {
         let mut workers = Vec::new();
-        for state in [SeatLifecycleState::Awake, SeatLifecycleState::Dormant] {
+        for state in [SeatLifecycleState::Awake, SeatLifecycleState::IdlePending] {
             let store = store.clone();
             let barrier = barrier.clone();
             workers.push(scope.spawn(move || {

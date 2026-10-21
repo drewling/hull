@@ -86,8 +86,10 @@ pub enum StoreError {
     WakeAlreadyClaimed,
     #[error("stored revision does not match the caller's expected revision")]
     RevisionConflict,
-    #[error("human control lease is active for this seat")]
+    #[error("a human control lease is active")]
     HumanControlActive,
+    #[error("seat has active work, a pending obligation, reconciliation, or live control claim")]
+    LifecycleBlocked,
 }
 
 #[derive(Clone)]
@@ -173,6 +175,15 @@ pub struct WakeIntent {
     pub revision: u64,
     pub next_attempt_at: Option<Timestamp>,
     pub last_failure: Option<WakeFailure>,
+    #[serde(default)]
+    pub stop_reason: Option<WakeStopReason>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LifecyclePreconditions {
+    pub expected_snapshot_cursor: EventCursor,
+    pub expected_control_revision: u64,
+    pub now: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -200,6 +211,24 @@ pub enum WakeFailure {
     TargetUnavailable,
     StaleOwner,
     Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeStopReason {
+    AttemptsExhausted,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PendingStagedWrite {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub root_identity: String,
+    pub run: RunId,
+    pub path: ProjectRelativePath,
+    pub expected_hash: Option<ContentHash>,
+    pub new_hash: ContentHash,
+    pub owner_fence: OwnerFence,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -297,6 +326,8 @@ pub struct StartupSnapshot {
     pub owners: Vec<OwnerLease>,
     pub seats: Vec<SeatLifecycleRecord>,
     pub human_control_leases: Vec<HumanControlLeaseRecord>,
+    #[serde(default)]
+    pub staged_writes: Vec<PendingStagedWrite>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -329,6 +360,7 @@ struct StagedWriteIntent {
     expected_hash: Option<ContentHash>,
     new_hash: ContentHash,
     scope: Scope,
+    owner_fence: OwnerFence,
     settled: Option<StagedWriteRecord>,
 }
 
@@ -337,6 +369,7 @@ struct StagedWriteIntent {
 pub enum WakeState {
     Pending,
     Delivered,
+    Stopped,
 }
 
 #[derive(Serialize)]
@@ -1123,7 +1156,7 @@ impl Store {
             }
             let intent: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT task_id,target_seat FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending'
+                    "SELECT task_id,target_seat FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL
                      AND (next_attempt_at IS NULL OR next_attempt_at<=?3)",
                     params![
                         wake.to_string(),
@@ -1343,11 +1376,11 @@ impl Store {
     /// Returns an error if the database is unavailable or a persisted wake is malformed.
     pub fn pending_wakes(&self, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure FROM wake_intents WHERE project_id=?1 AND state='pending' ORDER BY rowid")?;
-            let rows = statement.query_map([project.to_string()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,i64>(5)?,row.get::<_,i64>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?)))?;
+            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL ORDER BY rowid")?;
+            let rows = statement.query_map([project.to_string()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,i64>(5)?,row.get::<_,i64>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?,row.get::<_,Option<String>>(9)?)))?;
             let mut wakes = Vec::new();
             for row in rows {
-                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason) = row?;
                 wakes.push(WakeIntent {
                     id: parse_id(&id)?,
                     project: parse_id(&project)?,
@@ -1358,6 +1391,68 @@ impl Store {
                     revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
+                    stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
+                });
+            }
+            Ok(wakes)
+        })
+    }
+
+    /// Returns pending, delivered, and stopped wake history for a project, bounded by `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::LimitExceeded`] for an invalid limit, or a database/record error.
+    pub fn wake_history(
+        &self,
+        project: ProjectId,
+        limit: usize,
+    ) -> Result<Vec<WakeIntent>, StoreError> {
+        if limit == 0 || limit > 10_000 {
+            return Err(StoreError::LimitExceeded);
+        }
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+                 FROM wake_intents WHERE project_id=?1 ORDER BY rowid LIMIT ?2",
+            )?;
+            let rows = statement.query_map(
+                params![project.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, i64>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                    ))
+                },
+            )?;
+            let mut wakes = Vec::new();
+            for row in rows {
+                if wakes.len() == limit {
+                    return Err(StoreError::LimitExceeded);
+                }
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason) = row?;
+                let stop_reason = stop_reason
+                    .map(|value| parse_wake_stop_reason(&value))
+                    .transpose()?;
+                wakes.push(WakeIntent {
+                    id: parse_id(&id)?,
+                    project: parse_id(&project)?,
+                    task: parse_id(&task)?,
+                    target: parse_id(&target)?,
+                    state: if stop_reason.is_some() { WakeState::Stopped } else { parse_wake_state(&state)? },
+                    attempts: u32::try_from(attempts).map_err(|_| StoreError::MalformedRecord)?,
+                    revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
+                    last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
+                    stop_reason,
                 });
             }
             Ok(wakes)
@@ -1623,6 +1718,7 @@ impl Store {
                 }
                 records
             };
+            let staged_writes = load_pending_staged_writes(&transaction, project, max_records)?;
             let total = runs
                 .len()
                 .saturating_add(attempts.len())
@@ -1631,7 +1727,8 @@ impl Store {
                 .saturating_add(wakes.len())
                 .saturating_add(owners.len())
                 .saturating_add(seats.len())
-                .saturating_add(human_control_leases.len());
+                .saturating_add(human_control_leases.len())
+                .saturating_add(staged_writes.len());
             if total > max_records {
                 return Err(StoreError::LimitExceeded);
             }
@@ -1647,6 +1744,7 @@ impl Store {
                 owners,
                 seats,
                 human_control_leases,
+                staged_writes,
             })
         })
     }
@@ -1670,18 +1768,97 @@ impl Store {
         source_revision: SourceRevision,
         fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "set_seat_lifecycle",
-            &(
-                project,
-                seat,
-                expected_revision,
-                state,
-                last_activity_utc,
-                &source_revision,
-                fence,
-            ),
-        )?;
+        self.set_seat_lifecycle_inner(
+            command_id,
+            project,
+            seat,
+            expected_revision,
+            state,
+            last_activity_utc,
+            source_revision,
+            fence,
+            None,
+        )
+    }
+
+    /// Applies lifecycle state with snapshot, control, and lifecycle revision checks in one write transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
+    /// revisions; [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or an owner,
+    /// serialization, or database error.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub fn set_seat_lifecycle_checked(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        state: SeatLifecycleState,
+        last_activity_utc: Timestamp,
+        source_revision: SourceRevision,
+        fence: OwnerFence,
+        preconditions: LifecyclePreconditions,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.set_seat_lifecycle_inner(
+            command_id,
+            project,
+            seat,
+            expected_revision,
+            state,
+            last_activity_utc,
+            source_revision,
+            fence,
+            Some(preconditions),
+        )
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_arguments,
+        clippy::too_many_lines
+    )]
+    fn set_seat_lifecycle_inner(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        state: SeatLifecycleState,
+        last_activity_utc: Timestamp,
+        source_revision: SourceRevision,
+        fence: OwnerFence,
+        preconditions: Option<LifecyclePreconditions>,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = if let Some(preconditions) = &preconditions {
+            payload_hash(
+                "set_seat_lifecycle_checked",
+                &(
+                    project,
+                    seat,
+                    expected_revision,
+                    state,
+                    last_activity_utc,
+                    &source_revision,
+                    fence,
+                    preconditions,
+                ),
+            )?
+        } else {
+            payload_hash(
+                "set_seat_lifecycle",
+                &(
+                    project,
+                    seat,
+                    expected_revision,
+                    state,
+                    last_activity_utc,
+                    &source_revision,
+                    fence,
+                ),
+            )?
+        };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
@@ -1690,7 +1867,10 @@ impl Store {
             if fence.seat != seat {
                 return Err(StoreError::WrongOwner);
             }
-            validate_fence(&transaction, fence)?;
+            let now = preconditions
+                .as_ref()
+                .map_or_else(Timestamp::now, |value| value.now);
+            validate_fence_at(&transaction, fence, now.as_utc())?;
             let project_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
                 [project.to_string()],
@@ -1712,6 +1892,30 @@ impl Store {
                 .unwrap_or(0);
             if stored_revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
+            }
+            if let Some(guard) = &preconditions {
+                if current_cursor(&transaction)? != guard.expected_snapshot_cursor {
+                    return Err(StoreError::RevisionConflict);
+                }
+                let control_revision: Option<i64> = transaction
+                    .query_row(
+                        "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
+                        params![project.to_string(), seat.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let control_revision = control_revision
+                    .map(|revision| u64::try_from(revision).map_err(|_| StoreError::MalformedRecord))
+                    .transpose()?
+                    .unwrap_or(0);
+                if control_revision != guard.expected_control_revision {
+                    return Err(StoreError::RevisionConflict);
+                }
+            }
+            if state == SeatLifecycleState::Dormant
+                && has_lifecycle_blockers(&transaction, project, seat, fence, now)?
+            {
+                return Err(StoreError::LifecycleBlocked);
             }
             let next_revision = expected_revision
                 .checked_add(1)
@@ -1783,7 +1987,7 @@ impl Store {
             }
             let row: Option<(String, i64)> = transaction
                 .query_row(
-                    "SELECT task_id,revision FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending'",
+                    "SELECT task_id,revision FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL",
                     params![wake.to_string(), project.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -1802,7 +2006,7 @@ impl Store {
                 .ok_or(StoreError::MalformedRecord)?;
             let changed = transaction.execute(
                 "UPDATE wake_intents SET attempts=attempts+1,next_attempt_at=?3,last_failure=?4,revision=?5
-                 WHERE id=?1 AND project_id=?2 AND state='pending' AND revision=?6",
+                 WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL AND revision=?6",
                 params![
                     wake.to_string(),
                     project.to_string(),
@@ -1828,6 +2032,70 @@ impl Store {
         })
     }
 
+    /// Permanently stops a pending wake after retry exhaustion without deleting its history.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::RevisionConflict`] for a stale wake revision,
+    /// [`StoreError::WakeNotEligible`] for a missing or non-pending wake, or a database/record error.
+    pub fn stop_wake(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        wake: WakeId,
+        expected_revision: u64,
+        reason: WakeStopReason,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash("stop_wake", &(project, wake, expected_revision, reason))?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            let row: Option<(String, i64, String, Option<String>)> = transaction
+                .query_row(
+                    "SELECT task_id,revision,state,stop_reason FROM wake_intents WHERE id=?1 AND project_id=?2",
+                    params![wake.to_string(), project.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()?;
+            let Some((task, stored_revision, state, stop_reason)) = row else {
+                return Err(StoreError::WakeNotEligible);
+            };
+            if u64::try_from(stored_revision).map_err(|_| StoreError::MalformedRecord)? != expected_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            if state != "pending" || stop_reason.is_some() {
+                return Err(StoreError::WakeNotEligible);
+            }
+            let next_revision = expected_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+            let changed = transaction.execute(
+                "UPDATE wake_intents SET stop_reason=?3,revision=?4
+                 WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL AND revision=?5",
+                params![
+                    wake.to_string(),
+                    project.to_string(),
+                    wake_stop_reason_text(reason),
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(expected_revision).map_err(|_| StoreError::MalformedRecord)?,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: None,
+                last_cursor: None,
+                task: Some(parse_id(&task)?),
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Returns pending wakes whose persisted retry time is due, in insertion order.
     ///
     /// # Errors
@@ -1844,8 +2112,8 @@ impl Store {
         }
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure
-                 FROM wake_intents WHERE project_id=?1 AND state='pending'
+                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+                 FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
                  AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3",
             )?;
             let rows = statement.query_map(
@@ -1865,12 +2133,13 @@ impl Store {
                         row.get::<_, i64>(6)?,
                         row.get::<_, Option<String>>(7)?,
                         row.get::<_, Option<String>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
                     ))
                 },
             )?;
             let mut wakes = Vec::new();
             for row in rows {
-                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason) = row?;
                 if wakes.len() == limit {
                     return Err(StoreError::LimitExceeded);
                 }
@@ -1884,6 +2153,7 @@ impl Store {
                     revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
+                    stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
                 });
             }
             Ok(wakes)
@@ -2087,7 +2357,7 @@ impl Store {
     /// Returns an error if the wake is not pending or the database is unavailable.
     pub fn mark_wake_delivered(&self, wake: WakeId) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let changed = connection.execute("UPDATE wake_intents SET state='delivered', attempts=attempts+1 WHERE id=?1 AND state='pending'", [wake.to_string()])?;
+            let changed = connection.execute("UPDATE wake_intents SET state='delivered', attempts=attempts+1 WHERE id=?1 AND state='pending' AND stop_reason IS NULL", [wake.to_string()])?;
             if changed == 0 { return Err(StoreError::MalformedRecord); }
             Ok(())
         })
@@ -3128,8 +3398,34 @@ impl Store {
         command_id: CommandId,
         fence: OwnerFence,
     ) -> Result<StagedWriteRecord, StoreError> {
+        self.install_staged_write_internal(project_root.as_ref(), command_id, fence, false)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn install_staged_write_internal(
+        &self,
+        project_root: &Path,
+        command_id: CommandId,
+        fence: OwnerFence,
+        use_recorded_owner: bool,
+    ) -> Result<StagedWriteRecord, StoreError> {
         let intent = self.staged_write_intent(command_id)?;
-        let root = canonical_project_root(project_root.as_ref())?;
+        if let Some(record) = intent.settled {
+            return Ok(record);
+        }
+        let root = canonical_project_root(project_root)?;
+        if use_recorded_owner {
+            if fence != intent.owner_fence {
+                return Err(StoreError::WrongOwner);
+            }
+            self.with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                ensure_no_project_human_control(&transaction, intent.project, Timestamp::now())?;
+                transaction.commit()?;
+                Ok(())
+            })?;
+        }
         if root.to_string_lossy() != intent.root_identity {
             return self.settle_staged_write(
                 &intent,
@@ -3137,19 +3433,19 @@ impl Store {
                 FileWriteStatus::Conflict,
                 None,
                 Some(FileWriteConflictReason::ProjectRootChanged),
+                use_recorded_owner,
             );
         }
-        if let Some(record) = intent.settled {
-            return Ok(record);
+        if !use_recorded_owner {
+            self.with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                validate_fence(&transaction, fence)?;
+                validate_run_owner(&transaction, intent.run, intent.project, fence)?;
+                transaction.commit()?;
+                Ok(())
+            })?;
         }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_fence(&transaction, fence)?;
-            validate_run_owner(&transaction, intent.run, intent.project, fence)?;
-            transaction.commit()?;
-            Ok(())
-        })?;
 
         stage_directory(&root, false)?;
         let stage = stage_path(&root, command_id);
@@ -3162,6 +3458,7 @@ impl Store {
                 FileWriteStatus::Installed,
                 target_hash,
                 None,
+                use_recorded_owner,
             );
         }
         let stage_bytes = match fs::read(&stage) {
@@ -3173,6 +3470,7 @@ impl Store {
                     FileWriteStatus::MissingStage,
                     target_hash,
                     None,
+                    use_recorded_owner,
                 );
             }
             Err(error) => return Err(error.into()),
@@ -3184,6 +3482,7 @@ impl Store {
                 FileWriteStatus::CorruptStage,
                 target_hash,
                 None,
+                use_recorded_owner,
             );
         }
         if target_hash != intent.expected_hash {
@@ -3193,6 +3492,7 @@ impl Store {
                 FileWriteStatus::Conflict,
                 target_hash,
                 Some(FileWriteConflictReason::TargetChanged),
+                use_recorded_owner,
             );
         }
 
@@ -3206,6 +3506,7 @@ impl Store {
                 FileWriteStatus::Conflict,
                 hash_file_if_present(&target)?,
                 Some(FileWriteConflictReason::TargetChanged),
+                use_recorded_owner,
             );
         }
         fs::rename(&stage, &target)?;
@@ -3220,6 +3521,7 @@ impl Store {
                 FileWriteStatus::Conflict,
                 observed_hash,
                 Some(FileWriteConflictReason::PostInstallHashMismatch),
+                use_recorded_owner,
             );
         }
         self.settle_staged_write(
@@ -3228,6 +3530,7 @@ impl Store {
             FileWriteStatus::Installed,
             observed_hash,
             None,
+            use_recorded_owner,
         )
     }
 
@@ -3254,6 +3557,59 @@ impl Store {
         commands
             .into_iter()
             .map(|command| self.install_staged_write(project_root.as_ref(), command, fence))
+            .collect()
+    }
+
+    /// Reconciles only existing pending intents for a project using each run's immutable owner.
+    ///
+    /// This startup-recovery path does not authorize new writes and is safe after ownership
+    /// takeover because the durable intent was committed before the filesystem install.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::LimitExceeded`] for invalid or excessive pending writes,
+    /// [`StoreError::HumanControlActive`] while a project human-control lease is live, or a typed
+    /// root, filesystem, staged-record, or database error.
+    pub fn reconcile_staged_writes_for_project(
+        &self,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        max_records: usize,
+    ) -> Result<Vec<StagedWriteRecord>, StoreError> {
+        if max_records == 0 || max_records > 10_000 {
+            return Err(StoreError::LimitExceeded);
+        }
+        let root = canonical_project_root(project_root.as_ref())?;
+        let commands = self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            ensure_no_project_human_control(&transaction, project, Timestamp::now())?;
+            let mut statement = transaction.prepare(
+                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' ORDER BY rowid LIMIT ?2",
+            )?;
+            let rows = statement.query_map(
+                params![project.to_string(), i64::try_from(max_records + 1).map_err(|_| StoreError::LimitExceeded)?],
+                |row| row.get::<_, String>(0),
+            )?;
+            let mut commands = Vec::new();
+            for row in rows {
+                if commands.len() == max_records {
+                    return Err(StoreError::LimitExceeded);
+                }
+                commands.push(parse_id::<CommandId>(&row?)?);
+            }
+            drop(statement);
+            transaction.commit()?;
+            Ok(commands)
+        })?;
+        commands
+            .into_iter()
+            .map(|command| {
+                let intent = self.staged_write_intent(command)?;
+                if intent.project != project {
+                    return Err(StoreError::ProjectNotFound);
+                }
+                self.install_staged_write_internal(&root, command, intent.owner_fence, true)
+            })
             .collect()
     }
 
@@ -3314,6 +3670,7 @@ impl Store {
                     .map_err(|_| StoreError::MalformedRecord)?,
                 new_hash,
                 scope: context.scope,
+                owner_fence: context.owner,
                 settled,
             })
         })
@@ -3326,6 +3683,7 @@ impl Store {
         status: FileWriteStatus,
         observed_hash: Option<ContentHash>,
         conflict_reason: Option<FileWriteConflictReason>,
+        use_recorded_owner: bool,
     ) -> Result<StagedWriteRecord, StoreError> {
         if (status == FileWriteStatus::Conflict) != conflict_reason.is_some()
             || (status == FileWriteStatus::Installed
@@ -3353,7 +3711,18 @@ impl Store {
                 transaction.commit()?;
                 return Ok(record);
             }
-            validate_fence(&transaction, fence)?;
+            if use_recorded_owner {
+                if fence != intent.owner_fence {
+                    return Err(StoreError::WrongOwner);
+                }
+                ensure_no_project_human_control(
+                    &transaction,
+                    intent.project,
+                    Timestamp::now(),
+                )?;
+            } else {
+                validate_fence(&transaction, fence)?;
+            }
             let record = staged_write_record(
                 intent.command_id,
                 intent.path.clone(),
@@ -3480,7 +3849,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 7 {
+    if version > 8 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -3653,6 +4022,16 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              INSERT INTO human_control_state(project_id,seat_id,generation,control_revision,expires_at)
                  SELECT project_id,seat_id,generation,control_revision,expires_at FROM human_control_leases;
              PRAGMA user_version=7;",
+        )?;
+        transaction.commit()?;
+        version = 7;
+    }
+    if version == 7 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE wake_intents ADD COLUMN stop_reason TEXT
+                 CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted'));
+             PRAGMA user_version=8;",
         )?;
         transaction.commit()?;
     }
@@ -4189,6 +4568,14 @@ fn current_cursor(transaction: &Transaction<'_>) -> Result<EventCursor, StoreErr
 }
 
 fn validate_fence(transaction: &Transaction<'_>, fence: OwnerFence) -> Result<(), StoreError> {
+    validate_fence_at(transaction, fence, chrono::Utc::now())
+}
+
+fn validate_fence_at(
+    transaction: &Transaction<'_>,
+    fence: OwnerFence,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), StoreError> {
     let current: Option<(i64, String)> = transaction
         .query_row(
             "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
@@ -4199,11 +4586,101 @@ fn validate_fence(transaction: &Transaction<'_>, fence: OwnerFence) -> Result<()
     match current {
         Some((generation, expiry))
             if generation == i64::try_from(fence.generation.get()).unwrap_or(i64::MAX)
-                && is_unexpired(&expiry, chrono::Utc::now()) =>
+                && is_unexpired(&expiry, now) =>
         {
             Ok(())
         }
         _ => Err(StoreError::StaleFence),
+    }
+}
+
+fn has_lifecycle_blockers(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+    fence: OwnerFence,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    // The caller's own live lease is required to authorize this transition. A claimed wake for
+    // the seat, however, is active work and blocks dormancy until it is delivered or expires.
+    let now_text = now.as_utc().to_rfc3339();
+    let seat_text = seat.to_string();
+    let project_text = project.to_string();
+    let active_run: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running')",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let active_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id
+         WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.state='running')",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let unsettled_effect: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id
+         WHERE r.project_id=?1 AND r.owner_seat=?2 AND e.state IN ('intent','dispatched','unknown'))",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let pending_obligation: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM queue_items q JOIN tasks t ON t.id=q.task_id
+         WHERE t.project_id=?1 AND q.owner=?2 AND q.state='pending')",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let pending_wake: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wake_intents
+         WHERE project_id=?1 AND target_seat=?2 AND state='pending' AND stop_reason IS NULL)",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let active_wake_claim: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wake_claims
+         WHERE seat_id=?1 AND generation=?2 AND expires_at>?3)",
+        params![
+            seat_text,
+            i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+            now_text,
+        ],
+        |row| row.get(0),
+    )?;
+    let human_control: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM human_control_state
+         WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
+        params![project_text, seat_text, now_text],
+        |row| row.get(0),
+    )?;
+    let pending_staged_write: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM staged_writes s JOIN runs r ON r.id=s.run_id
+         WHERE s.project_id=?1 AND r.owner_seat=?2 AND s.state='pending')",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    Ok(active_run
+        || active_attempt
+        || unsettled_effect
+        || pending_obligation
+        || pending_wake
+        || active_wake_claim
+        || human_control
+        || pending_staged_write)
+}
+
+fn ensure_no_project_human_control(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let active: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND expires_at>?2)",
+        params![project.to_string(), now.as_utc().to_rfc3339()],
+        |row| row.get(0),
+    )?;
+    if active {
+        Err(StoreError::HumanControlActive)
+    } else {
+        Ok(())
     }
 }
 
@@ -4230,6 +4707,19 @@ fn parse_wake_state(value: &str) -> Result<WakeState, StoreError> {
     match value {
         "pending" => Ok(WakeState::Pending),
         "delivered" => Ok(WakeState::Delivered),
+        _ => Err(StoreError::MalformedRecord),
+    }
+}
+
+fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
+    match reason {
+        WakeStopReason::AttemptsExhausted => "attempts_exhausted",
+    }
+}
+
+fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
+    match value {
+        "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
         _ => Err(StoreError::MalformedRecord),
     }
 }
@@ -4286,8 +4776,8 @@ fn load_pending_wakes(
         i64::try_from(limit.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
     let deadline = due_before.map(|value| value.as_utc().to_rfc3339());
     let mut statement = transaction.prepare(
-        "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure
-         FROM wake_intents WHERE project_id=?1 AND state='pending'
+        "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+         FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
          AND (?2 IS NULL OR next_attempt_at IS NULL OR next_attempt_at<=?2)
          ORDER BY rowid LIMIT ?3",
     )?;
@@ -4302,6 +4792,7 @@ fn load_pending_wakes(
             row.get::<_, i64>(6)?,
             row.get::<_, Option<String>>(7)?,
             row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(9)?,
         ))
     })?;
     let mut wakes = Vec::new();
@@ -4309,8 +4800,18 @@ fn load_pending_wakes(
         if wakes.len() == limit {
             return Err(StoreError::LimitExceeded);
         }
-        let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure) =
-            row?;
+        let (
+            id,
+            project,
+            task,
+            target,
+            state,
+            attempts,
+            revision,
+            next_attempt_at,
+            last_failure,
+            stop_reason,
+        ) = row?;
         wakes.push(WakeIntent {
             id: parse_id(&id)?,
             project: parse_id(&project)?,
@@ -4325,9 +4826,60 @@ fn load_pending_wakes(
             last_failure: last_failure
                 .map(|value| parse_wake_failure(&value))
                 .transpose()?,
+            stop_reason: stop_reason
+                .map(|value| parse_wake_stop_reason(&value))
+                .transpose()?,
         });
     }
     Ok(wakes)
+}
+
+fn load_pending_staged_writes(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    limit: usize,
+) -> Result<Vec<PendingStagedWrite>, StoreError> {
+    let query_limit =
+        i64::try_from(limit.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
+    let mut statement = transaction.prepare(
+        "SELECT s.command_id,s.project_id,s.root_identity,s.run_id,s.path,s.expected_hash,s.new_hash,r.context_json
+         FROM staged_writes s JOIN runs r ON r.id=s.run_id
+         WHERE s.project_id=?1 AND s.state='pending' ORDER BY s.rowid LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), query_limit], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<String>>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+    let mut writes = Vec::new();
+    for row in rows {
+        if writes.len() == limit {
+            return Err(StoreError::LimitExceeded);
+        }
+        let (command, project, root, run, path, expected, new_hash, context_json) = row?;
+        let context: RunContext = serde_json::from_str(&context_json)?;
+        writes.push(PendingStagedWrite {
+            command_id: parse_id(&command)?,
+            project: parse_id(&project)?,
+            root_identity: root,
+            run: parse_id(&run)?,
+            path: ProjectRelativePath::new(path).map_err(|_| StoreError::MalformedRecord)?,
+            expected_hash: expected
+                .map(ContentHash::new)
+                .transpose()
+                .map_err(|_| StoreError::MalformedRecord)?,
+            new_hash: ContentHash::new(new_hash).map_err(|_| StoreError::MalformedRecord)?,
+            owner_fence: context.owner,
+        });
+    }
+    Ok(writes)
 }
 
 fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> {
