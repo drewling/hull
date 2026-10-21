@@ -251,15 +251,23 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
         .unwrap();
     assert_eq!(version, 9);
     let run_state: String = migrated
-        .query_row("SELECT state FROM runs WHERE id='run-1'", [], |row| row.get(0))
+        .query_row("SELECT state FROM runs WHERE id='run-1'", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(run_state, "running");
     let attempts: i64 = migrated
-        .query_row("SELECT COUNT(*) FROM attempts WHERE run_id='run-1'", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM attempts WHERE run_id='run-1'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(attempts, 1);
     let foreign_key_violations: i64 = migrated
-        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(foreign_key_violations, 0);
     migrated

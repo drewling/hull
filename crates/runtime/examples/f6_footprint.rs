@@ -1,4 +1,4 @@
-//! Runtime-only footprint baseline using the public Runtime and SQLite Store.
+//! Runtime-only footprint baseline using the public Runtime and `SQLite` Store.
 //!
 //! Run with `cargo run -p hull-runtime --example f6_footprint -- --measure`.
 //! The harness includes this process, a two-thread Tokio executor, Runtime, Store, and a fixture
