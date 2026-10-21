@@ -1748,6 +1748,7 @@ async fn run_bounded_process(
             .as_str()
             .unwrap_or_default()
             .to_owned();
+        let deadline = tokio::time::Instant::now() + timeout;
         let mut command = TokioCommand::new(executable);
         command
             .args(fixed_args)
@@ -1803,88 +1804,65 @@ async fn run_bounded_process(
         let result = tokio::select! {
             status = child.wait() => ProcessWait::Exited(status),
             () = cancellation.cancelled() => ProcessWait::Cancelled,
-            () = tokio::time::sleep(timeout) => ProcessWait::TimedOut,
+            () = tokio::time::sleep_until(deadline) => ProcessWait::TimedOut,
         };
-        let (status, interrupted) = match result {
-            ProcessWait::Exited(status) => (status.ok(), None),
+        let status = match result {
+            ProcessWait::Exited(status) => status.ok(),
             ProcessWait::Cancelled => {
                 let _ = signal_process_group(process_group, "-KILL").await;
-                let status = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
-                    .await
-                    .ok()
-                    .and_then(Result::ok);
-                (
-                    status,
-                    Some("process was cancelled and its effect is not replayable"),
-                )
+                let _ = child.start_kill();
+                stdin_task.abort();
+                stdout_task.abort();
+                stderr_task.abort();
+                return ToolOutcome::Unknown {
+                    reason: "process was cancelled and its effect is not replayable".into(),
+                };
             }
             ProcessWait::TimedOut => {
                 let _ = signal_process_group(process_group, "-KILL").await;
-                let status = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
-                    .await
-                    .ok()
-                    .and_then(Result::ok);
-                (
-                    status,
-                    Some("process timed out and its effect is not replayable"),
-                )
-            }
-        };
-        if let Some(reason) = interrupted {
-            let drained = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task)
-            })
-            .await;
-            if drained.is_err() {
+                let _ = child.start_kill();
                 stdin_task.abort();
                 stdout_task.abort();
                 stderr_task.abort();
                 return ToolOutcome::Unknown {
-                    reason:
-                        "process pipes did not close after termination; reconciliation is required"
-                            .into(),
+                    reason: "process timed out and its effect is not replayable".into(),
                 };
             }
-            return if status.is_some() {
-                ToolOutcome::Unknown {
-                    reason: reason.into(),
-                }
-            } else {
-                ToolOutcome::Unknown {
-                    reason: "process termination is unresolved; its effect is not replayable"
-                        .into(),
-                }
-            };
-        }
+        };
         if process_group_exists(process_group).await {
             let _ = signal_process_group(process_group, "-TERM").await;
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if process_group_exists(process_group).await {
-                let _ = signal_process_group(process_group, "-KILL").await;
-            }
-            let until = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-            while process_group_exists(process_group).await && tokio::time::Instant::now() < until {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-            if process_group_exists(process_group).await {
-                stdin_task.abort();
-                stdout_task.abort();
-                stderr_task.abort();
-                return ToolOutcome::Unknown {
-                    reason: "process descendants did not quiesce; reconciliation is required"
-                        .into(),
-                };
+            loop {
+                if !process_group_exists(process_group).await {
+                    break;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    let _ = signal_process_group(process_group, "-KILL").await;
+                    stdin_task.abort();
+                    stdout_task.abort();
+                    stderr_task.abort();
+                    return ToolOutcome::Unknown {
+                        reason: "process descendants did not quiesce before the deadline; reconciliation is required".into(),
+                    };
+                }
+                tokio::select! {
+                    () = tokio::time::sleep_until(deadline) => {}
+                    () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+                }
             }
         }
-        let _ = stdin_task.await;
-        let Ok(Ok((stdout, stdout_overflow))) = stdout_task.await else {
+        let drained = tokio::time::timeout_at(deadline, async {
+            tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task)
+        })
+        .await;
+        let Ok((_, Ok(Ok((stdout, stdout_overflow))), Ok(Ok((stderr, stderr_overflow))))) = drained
+        else {
+            let _ = signal_process_group(process_group, "-KILL").await;
+            stdin_task.abort();
+            stdout_task.abort();
+            stderr_task.abort();
             return ToolOutcome::Unknown {
-                reason: "process output could not be collected".into(),
-            };
-        };
-        let Ok(Ok((stderr, stderr_overflow))) = stderr_task.await else {
-            return ToolOutcome::Unknown {
-                reason: "process output could not be collected".into(),
+                reason: "process pipe drain exceeded the deadline; reconciliation is required"
+                    .into(),
             };
         };
         if stdout_overflow || stderr_overflow {
@@ -3359,6 +3337,71 @@ mod tests {
                 outcome: ToolOutcome::Error { code, .. },
                 ..
             } if code == "process_output_limit"
+        )));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn public_bounded_process_deadline_covers_pipes_held_by_detached_descendant() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let script = "import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n time.sleep(4)\n os._exit(0)\nos._exit(0)\n";
+        let registration = ToolRegistration::bounded_process(
+            project,
+            root.path(),
+            "detached_pipe_holder",
+            "/usr/bin/python3",
+            vec!["-c".into(), script.into()],
+            ProcessLimits {
+                timeout: std::time::Duration::from_millis(200),
+                max_input_bytes: 128,
+                max_output_bytes: 128,
+            },
+        )
+        .unwrap();
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: Arc::new(AtomicUsize::new(0)),
+                saw_tool_result: Arc::new(AtomicBool::new(false)),
+                arguments: serde_json::json!({"input": "detached descendant"}),
+                fragment: r#"{"input":"detached descendant"}"#.into(),
+            }),
+            vec![registration],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let started = tokio::time::Instant::now();
+        let result = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "run process with detached descendant",
+                Some(64),
+            ))
+            .await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "the configured process deadline must also bound output pipe draining"
+        );
+        assert!(matches!(result, Err(RuntimeError::EffectOutcomeUncertain)));
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::EffectSettled {
+                outcome: ToolOutcome::Unknown { .. },
+                ..
+            }
         )));
     }
 
