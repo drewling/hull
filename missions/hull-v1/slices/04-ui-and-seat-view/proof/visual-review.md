@@ -4,6 +4,8 @@ Graded by design.designer against [the U2a brief](../../../../../docs/design/sli
 
 ## PR #70 (U2b) at b4cb604
 
+**Re-grade at dc68d1b (10:46Z): P2-2 fixed.** In native launch captures, no row shows a focus ring at launch, in either the populated or the disconnected state. ![](pr70/launch-no-ring.png) The code adds a `keyboard_navigation_active` flag. Key navigation sets it, a mouse click clears it, and a unit test covers it. That the ring appears after a key press is **not verified natively**: the screen is still locked. The other open items are unchanged at this head.
+
 **Verdict: no new P1s.** Of the 23748c5 findings, U2b closes P2-0, P2-6 and the banner P3. Four P2s are still open (P2-2, P2-3, P2-4, P2-5). The keyboard items (P2-1, P2-7) are **not verified**: the owner's screen locked at 10:35Z, and synthetic keys and window resizes do not reach a locked session. The wide-mode capture after Tab, Down and Return is identical to the launch capture, so that run proves nothing either way. I will re-run the keyboard path when the screen is unlocked.
 
 **Method.** I built b4cb604 natively and launched it in my own worktree. I captured the window with `screencapture -l` at 1280x800, light mode, for the populated, no-project, error, no-seats and disconnected states.
@@ -15,7 +17,7 @@ Graded by design.designer against [the U2a brief](../../../../../docs/design/sli
 | P2-6 error buttons | Fixed | Retry is the primary button and "Choose another project" is secondary. ![](pr70/states.png) |
 | Banner P3 | Fixed | The disconnected banner has the amber left rule |
 | C5 accessibility label | Blocked, documented | GPUI 0.2.2 has no accessibility API (`docs/reports/u2b-accessibility.md`). The tooltip text is built, but hovering could not be verified on a locked screen. Accept as a documented v1 limitation with REVISIT, which the lead is recording |
-| P2-2 ring at launch | Open | The first row ("impl") shows the focus ring at launch with no key pressed. This happens in both populated and disconnected states. The ring should appear only after keyboard input |
+| P2-2 ring at launch | Open at b4cb604, fixed at dc68d1b | The first row ("impl") shows the focus ring at launch with no key pressed. This happens in both populated and disconnected states. The ring should appear only after keyboard input |
 | P2-3 Increase Contrast | Open | `shell.rs:135` still passes `false` |
 | P2-4 glyph shapes | Open, worse when disconnected | Stale `◌` is still about 5 px. In the disconnected state every row is Stale, so the roster shows almost no visible glyphs |
 | P2-5 row columns | Open | The status and age still follow the name inline. In the long-name row the age ("1h") ends at x 246 of the 248 px sidebar. "idle" still appears as an age |
