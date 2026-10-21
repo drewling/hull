@@ -95,7 +95,7 @@ pub fn fixture_snapshot(screen: FixtureScreen) -> FixtureSnapshot {
         screen,
         FixtureScreen::Populated | FixtureScreen::Disconnected
     ) {
-        fixture_seats()
+        fixture_seats(fixture_seat_count())
     } else {
         Vec::new()
     };
@@ -120,7 +120,15 @@ pub fn fixture_snapshot(screen: FixtureScreen) -> FixtureSnapshot {
     }
 }
 
-fn fixture_seats() -> Vec<SeatFixture> {
+fn fixture_seat_count() -> usize {
+    env::var("HULL_FIXTURE_SEAT_COUNT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|count| *count > 0)
+        .map_or(100, |count| count.min(1_000))
+}
+
+fn fixture_seats(count: usize) -> Vec<SeatFixture> {
     const PODS: [Option<&str>; 5] = [Some("core"), Some("ui"), Some("runtime"), Some("qa"), None];
     const STATUSES: [SeatStatus; 6] = [
         SeatStatus::Running,
@@ -131,7 +139,7 @@ fn fixture_seats() -> Vec<SeatFixture> {
         SeatStatus::Human,
     ];
 
-    (0..100)
+    (0..count)
         .map(|index| {
             let pod = PODS[(index / 20).min(PODS.len() - 1)];
             let status = STATUSES[index % STATUSES.len()];
@@ -153,4 +161,19 @@ fn fixture_seats() -> Vec<SeatFixture> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SeatStatus, fixture_seats};
+
+    #[test]
+    fn fixture_roster_supports_thousand_rows() {
+        let seats = fixture_seats(1_000);
+
+        assert_eq!(seats.len(), 1_000);
+        assert_eq!(seats[0].name, "impl");
+        assert_eq!(seats[999].name, "seat-999");
+        assert!(matches!(seats[0].status, SeatStatus::Running));
+    }
 }
