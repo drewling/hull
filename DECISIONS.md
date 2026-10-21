@@ -2,6 +2,21 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-21 F2b staged-write conflict recovery
+For project-file writes, persist the intent before touching the target, stage and verify the new bytes, compare the target against the expected missing/hash state, preserve the original before replacement, rename, and hash the installed bytes again. Any observed mismatch settles as a conflict and never claims success. The filesystem does not provide a portable compare-and-swap across the check-to-rename interval, so a concurrent human edit in that residual window cannot be prevented with this API; the post-install hash detects and reports the changed result. A real-filesystem acceptance test covers a changed target conflict without overwriting the human edit. REVISIT if a required platform provides a portable atomic conditional-replace primitive or evidence demonstrates this boundary is insufficient.
+
+## 2026-10-21 F2b file-write settlement event
+Add `FileWriteSettled` as a distinct additive event in F2b, carrying the write command, project, run, path, terminal status, expected `new_hash`, and observed hash or conflict reason. Keep the expected and observed versions separate so recovery and audit can identify which requested content was installed or conflicted without storing file contents in events. REVISIT if a future event schema needs a separately versioned outcome payload.
+
+## 2026-10-21 Keep F2b as one Store PR
+Keep run/attempt/effect recovery, staged writes, per-attempt usage, transcript commits, and their acceptance tests in one F2b Store PR. They share the same durable schema and Store transaction boundary, and the independent black-box suite validates their interactions against one public facade. The PR remains additive to merged F1/F2a names. REVISIT if a later migration or review boundary requires a separate independently shippable store change.
+
+## 2026-10-21 Transcript commit belongs in F2b Store
+Add `Store::commit_transcript` in F2b to atomically persist the artifact reference, `TranscriptCommitted` event, and command receipt after the caller has written and verified the artifact. Exact command replay returns its original receipt before fence checks; new commits use the immutable `RunContext.owner` fence, including after lease release or queue handoff. Runtime owns artifact writing and the async boundary. REVISIT if later artifact durability evidence requires Store itself to own filesystem installation.
+
+## 2026-10-21 Update open PRs by merging main
+When `origin/main` advances during an open PR, merge `origin/main` into the feature branch, then push a normal fast-forward update. Do not rebase, force-push, or replace the PR. The second lockfile-changing PR to merge regenerates its additive lock delta from the updated main, as recorded in the lockfile policy. REVISIT only if repository branch policy changes.
+
 ## 2026-10-21 Synchronous SQLite store, asynchronous Runtime
 Lead approved core.impl's synchronous F2a Store facade. Runtime owns the bounded async-to-blocking execution boundary, not the app or a second store process. Reason: SQLite operations and its connection mutex are blocking; an async signature alone does not make them nonblocking. Canonical command payload hashing stays inside Store. The initial concrete methods replace the proposed generic async apply/renew surface in the [foundation contract](docs/architecture/foundation-interfaces.md#2-hull-store-durable-commands-fencing-and-replay). No SQLite waits on Tokio worker/GPUI UI threads, transactions across network awaits or unbounded blocking-task fanout. Once a command is admitted, dropping its awaiting future is not rollback: recover its committed receipt by CommandId before retry. core.impl-2 owns wrapper backpressure/shutdown tests and consumer acknowledgement before runtime integration. REVISIT: if measured contention or cancellation/shutdown evidence requires a different bounded in-process writer mechanism. No dependency or extra process is selected by this decision.
 
@@ -72,3 +87,18 @@ F4 uses RMCP 3.6.0 with its reqwest Streamable HTTP client feature and direct re
 
 ## 2026-10-21 PR #30 merged before reviewer supersede
 Lead merged PR #30 at 06:31Z on Merge OK plus green CI. The reviewer superseded it to Do not merge at 06:32Z after the architect's approved-route edge repro (decide() returned RetryAt for an unapproved route) and the Retry-After shortening P2. Nothing consumes decide() yet, so no behaviour shipped. Both P2s are the first item of the next providers PR, and no adapter may use decide() until they are fixed and reviewed. Process change: for code PRs, wait for the architect's interface-watch result when one is running before merging.
+
+## 2026-10-21 Parallelise behind the F5 critical path (advisor, Tayo away)
+The foundation gate applies to merging UI integration with the real runtime, not to building UI. Changes:
+1. ui.impl and design.designer start slice 04 shell, palette and seat view on fixture data behind a fake runtime trait now. The trait lives in the UI crate, mirrors the F5a1 facade signatures from foundation-interfaces.md, and is swapped for the real facade only after the foundation gate. Performance numbers (U0, ADR 0007) are still measured only on the 1.99.1 pin and still not committed until the gate. REVISIT: if the fake trait drifts from the real facade, the architect flags it.
+2. F3b real vendor adapters (Anthropic and OpenAI first) run in parallel on a free seat. They need only the provider trait from #42 and touch only crates/providers/src/adapters/**, disjoint from runtime. No paid calls, no keys in repo, wire tests against local fixtures.
+3. design.architect drafts the slice 06 plan, then reviews F2b for interface drift.
+
+## 2026-10-21 F3b credential and wiring seam
+Adapters resolve credentials through a small CredentialSource trait injected per adapter. An env-var source (ANTHROPIC_API_KEY, OPENAI_API_KEY) is the dev and test default only. Secrets have no Debug or Display and are redacted as key_REDACTED. The keychain-backed source belongs to slice 06 (user model). F3b adds only the reqwest dep and a `pub mod adapters;` line outside crates/providers/src/adapters/**, because core.impl-2 has uncommitted edits to provider.rs and lib.rs in the F5a1 worktree. Second PR to merge resolves conflicts by merging origin/main. REVISIT: slice 06.
+
+## 2026-10-21 GPUI 0.2.2 future-incompat warnings accepted for now
+On the 1.99.1 pin the locked GPUI 0.2.2 build exits 0 with future-incompat warnings from block 0.1.6 and proc-macro-error2 2.0.1. As of 2026-10-21 each is the newest published release, so no update clears them. Accepted because the toolchain is pinned in rust-toolchain.toml, so a future Rust release cannot break the build until we choose to bump. Rule: any toolchain bump must first run cargo report future-incompatibilities and re-check these two crates. REVISIT: at each toolchain bump, and if upstream GPUI ships a fix. Note source: ui.impl scratch U0-future-incompat-note.md, to be attached to the U0 PR.
+
+## 2026-10-21 Slice 04 visual brief accepted (U2a)
+Lead merged PR #48 at 07:39Z on the reviewer's Merge OK and green CI. `docs/design/slice-04-workbench.md` is now the visual authority for slice 04: ui.impl encodes its tokens in `Theme`, and U7b grades screenshots against its checklist C1-C14. A value changes in the brief first, then in code. Follow-up PR: `border_strong` changed to `#76767f` dark and `#7a7a83` light, so it is at least 3:1 on every fill including hover and selected (reviewer P3). C4 gained the rail-mode keyboard path. The Mobbin board now names the query that returned each screen. Plain and Emergent were dropped because their IDs did not come back for their original queries (Plain appeared for a different query, without its original provenance). Hull uses the system fonts (SF Pro, SF Mono), not Zeron's Geist, to keep startup and bundle size down. REVISIT: if a brand typeface is decided, and when U7b measures contrast on rendered pixels rather than token values.
