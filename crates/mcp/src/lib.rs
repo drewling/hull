@@ -415,8 +415,8 @@ impl McpSession {
         if let Some(duplicate) = schemas.windows(2).find(|pair| pair[0].name == pair[1].name) {
             return Err(McpError::DuplicateTool(duplicate[0].name.clone()));
         }
-        let serialized =
-            serde_json::to_vec(&schemas).map_err(|error| McpError::Discovery(error.to_string()))?;
+        let serialized = serde_json::to_vec(&schemas)
+            .map_err(|_| McpError::Discovery("MCP tool catalog serialization failed".into()))?;
         let revision = ContentHash::sha256(&serialized);
         let tool_hashes = schemas
             .iter()
@@ -615,16 +615,18 @@ where
     tokio::select! {
         () = cancellation.cancelled() => Err(McpError::Closed),
         result = ().serve_with_lifecycle(transport, lifecycle) => {
-            result.map_err(|error| McpError::Connection(error.to_string()))
+            result.map_err(|_| {
+                McpError::Connection("MCP transport initialization failed".into())
+            })
         }
     }
 }
 
 fn to_tool_schema(tool: RemoteTool) -> Result<ToolSchema, McpError> {
     let schema = serde_json::to_value(tool.input_schema)
-        .map_err(|error| McpError::Discovery(error.to_string()))?;
-    let bytes =
-        serde_json::to_vec(&schema).map_err(|error| McpError::Discovery(error.to_string()))?;
+        .map_err(|_| McpError::Discovery("MCP tool schema serialization failed".into()))?;
+    let bytes = serde_json::to_vec(&schema)
+        .map_err(|_| McpError::Discovery("MCP tool schema serialization failed".into()))?;
     Ok(ToolSchema {
         name: tool.name.into_owned(),
         version: 1,
