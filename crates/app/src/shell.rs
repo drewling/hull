@@ -1012,10 +1012,10 @@ mod tests {
 
     #[test]
     fn stale_status_glyph_gets_optical_size_compensation() {
-        assert_eq!(status_glyph_font_size(SeatStatus::Stale.glyph()), 19.0);
-        assert_eq!(status_glyph_font_size(SeatStatus::Running.glyph()), 10.0);
-        assert_eq!(status_glyph_font_size(SeatStatus::Failed.glyph()), 16.0);
-        assert_eq!(status_glyph_font_size(SeatStatus::Human.glyph()), 11.0);
+        assert!((status_glyph_font_size(SeatStatus::Stale.glyph()) - 19.0).abs() < f32::EPSILON);
+        assert!((status_glyph_font_size(SeatStatus::Running.glyph()) - 10.0).abs() < f32::EPSILON);
+        assert!((status_glyph_font_size(SeatStatus::Failed.glyph()) - 16.0).abs() < f32::EPSILON);
+        assert!((status_glyph_font_size(SeatStatus::Human.glyph()) - 11.0).abs() < f32::EPSILON);
     }
 
     #[test]
