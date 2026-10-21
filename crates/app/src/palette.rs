@@ -98,7 +98,7 @@ pub fn fixture_palette_results(
         Availability::Unavailable("Runtime actions are not available in this fixture".to_owned());
     let mut results = control_actions(selected_seat, no_seat.clone(), fixture_only.clone());
     results.extend(project_actions(snapshot));
-    results.extend(navigation_actions(snapshot, selected_seat_exists, no_seat));
+    results.extend(navigation_actions(snapshot, selected_seat_exists));
     results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
 }
@@ -150,7 +150,7 @@ fn control_actions(
             "View the selected seat's conversation".to_owned(),
             &["messages", "conversation", "history"],
             None,
-            if selected_seat_exists {
+            if selected_seat.is_some() {
                 fixture_only.clone()
             } else {
                 no_seat.clone()
@@ -163,7 +163,7 @@ fn control_actions(
             "View the selected seat's terminal".to_owned(),
             &["shell", "console"],
             None,
-            if selected_seat_exists {
+            if selected_seat.is_some() {
                 fixture_only.clone()
             } else {
                 no_seat.clone()
@@ -240,7 +240,6 @@ fn project_actions(snapshot: &FixtureSnapshot) -> Vec<PaletteResult> {
 fn navigation_actions(
     snapshot: &FixtureSnapshot,
     selected_seat_exists: bool,
-    no_seat: Availability,
 ) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
@@ -311,7 +310,7 @@ fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
             seat.pod.unwrap_or(""),
         ],
         None,
-        if seat.status == crate::fixtures::SeatStatus::Stale {
+        if matches!(seat.status, crate::fixtures::SeatStatus::Stale) {
             Availability::Unavailable("Seat is offline".to_owned())
         } else {
             Availability::Available

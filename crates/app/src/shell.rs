@@ -384,7 +384,9 @@ impl AppShell {
 fn selected_seat_unavailability(snapshot: &FixtureSnapshot, seat_id: &str) -> Option<&'static str> {
     match snapshot.seats.iter().find(|seat| seat.id == seat_id) {
         None => Some("Seat was removed"),
-        Some(seat) if seat.status == crate::fixtures::SeatStatus::Stale => Some("Seat is offline"),
+        Some(seat) if matches!(seat.status, crate::fixtures::SeatStatus::Stale) => {
+            Some("Seat is offline")
+        }
         Some(_) => None,
     }
 }
@@ -608,7 +610,7 @@ fn palette_results_rows(
     shell: gpui::WeakEntity<AppShell>,
     max_height: f32,
     scroll_handle: &ScrollHandle,
-) -> gpui::Div {
+) -> impl IntoElement {
     let no_matches = !palette.query().is_empty()
         && palette.results().len() == 1
         && matches!(
@@ -805,7 +807,7 @@ fn palette_row_child_index(
     let mut child_index = usize::from(no_matches);
     let mut previous_group = None;
     for result in palette.results() {
-        if previous_group != Some(result.group.as_str()) {
+        if !no_matches && previous_group != Some(result.group.as_str()) {
             previous_group = Some(result.group.as_str());
             child_index += 1;
         }
@@ -1737,8 +1739,18 @@ mod tests {
         let child_index = palette_row_child_index(&palette, selected, false)
             .expect("selected row has a scroll child index");
 
-        assert!(child_index > 0);
+        assert_eq!(child_index, 1);
         assert!(matches!(selected, PaletteResultId::Seat(_)));
+    }
+
+    #[test]
+    fn no_match_scroll_index_skips_the_unrendered_section_header() {
+        let snapshot = fixture_snapshot(FixtureScreen::Populated);
+        let mut palette = PaletteState::new(fixture_palette_results(&snapshot, None));
+        palette.set_query("no-such-command");
+        let selected = palette.selected_id().expect("clear-search row selected");
+
+        assert_eq!(palette_row_child_index(&palette, selected, true), Some(1));
     }
 
     #[test]
