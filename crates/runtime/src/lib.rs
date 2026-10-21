@@ -25,9 +25,9 @@ use hull_providers::{
     ProviderRequest, ProviderStream, Route, RouteId,
 };
 use hull_store::{
-    CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, OwnerLease,
-    SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, Store, StoreError, WakeClaim,
-    WakeFailure, WakeIntent, WakeState,
+    CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
+    OwnerLease, SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, Store, StoreError,
+    WakeClaim, WakeFailure, WakeIntent, WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use std::{
@@ -658,47 +658,14 @@ impl Runtime {
         let snapshot = self
             .store_call(move |store| store.startup_snapshot(project, max_records))
             .await?;
-        let write_root = self.project_write_root(project)?;
-        if let Some(root) = write_root {
-            let mut fences = Vec::new();
-            for run in &snapshot.runs {
-                if !fences.contains(&run.context.owner) {
-                    fences.push(run.context.owner);
-                }
-            }
-            if !fences.is_empty() {
-                let mut reconciled_writes = false;
-                // Each run's staged writes are fenced by the immutable owner recorded for that
-                // run. Repeated passes let the Store settle writes for multiple historical runs,
-                // while refusing to treat a stale fence as permission to install anything.
-                for _ in 0..=fences.len() {
-                    for fence in &fences {
-                        let root = root.clone();
-                        let fence = *fence;
-                        match self
-                            .store_call(move |store| {
-                                store.reconcile_staged_writes(root, project, fence)
-                            })
-                            .await
-                        {
-                            Ok(_) => {
-                                reconciled_writes = true;
-                                break;
-                            }
-                            Err(RuntimeError::Store(
-                                StoreError::StaleFence | StoreError::WrongOwner,
-                            )) => {}
-                            Err(error) => return Err(error),
-                        }
-                    }
-                    if reconciled_writes {
-                        break;
-                    }
-                }
-                if !reconciled_writes && !snapshot.unsettled_effects.is_empty() {
-                    return Err(RuntimeError::StartupReconciliationRequired);
-                }
-            }
+        if !snapshot.staged_writes.is_empty() {
+            let Some(root) = self.project_write_root(project)? else {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            };
+            self.store_call(move |store| {
+                store.reconcile_staged_writes_for_project(root, project, max_records)
+            })
+            .await?;
         }
 
         let snapshot = self
@@ -790,13 +757,10 @@ impl Runtime {
             .await
     }
 
-    /// Persists a bounded exponential retry time for a failed wake while keeping it owed.
+    /// Persists either a bounded exponential retry time or a durable stopped state for a failed wake.
     ///
-    /// Exhausted or non-retryable failures return [`WakeRetryDecision::Stop`] without mutation;
-    /// the caller must not dispatch a stopped wake automatically. The current Store contract has
-    /// no terminal wake state, so supervisors must retain that stop decision across their own
-    /// restart boundary or a still-due wake may be returned again. Store revision CAS prevents a
-    /// stale failure report from overwriting a concurrent claim or retry update.
+    /// Exhausted or non-retryable failures persist a terminal stopped state. Store revision CAS
+    /// prevents a stale failure report from overwriting a concurrent claim or retry update.
     ///
     /// # Errors
     ///
@@ -812,22 +776,50 @@ impl Runtime {
         let retryable = !matches!(failure, WakeFailure::Cancelled);
         let decision =
             lifecycle::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable, policy);
-        let WakeRetryDecision::RetryAt(next_attempt_at) = decision else {
-            return Ok(WakeRetryDecision::Stop);
-        };
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.defer_wake(
-                command_id,
-                wake.project,
-                wake.id,
-                wake.revision,
-                next_attempt_at,
-                failure,
-            )
-        })
-        .await?;
+        match decision {
+            WakeRetryDecision::RetryAt(next_attempt_at) => {
+                self.store_call(move |store| {
+                    store.defer_wake(
+                        command_id,
+                        wake.project,
+                        wake.id,
+                        wake.revision,
+                        next_attempt_at,
+                        failure,
+                    )
+                })
+                .await?;
+            }
+            WakeRetryDecision::Stop => {
+                self.store_call(move |store| {
+                    store.stop_wake(
+                        command_id,
+                        wake.project,
+                        wake.id,
+                        wake.revision,
+                        WakeStopReason::AttemptsExhausted,
+                    )
+                })
+                .await?;
+            }
+        }
         Ok(decision)
+    }
+
+    /// Returns bounded durable wake history, including delivered and stopped wake intents.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store or blocking-worker error if history cannot be loaded within the limit.
+    pub async fn wake_history(
+        &self,
+        project: ProjectId,
+        limit: usize,
+    ) -> Result<Vec<WakeIntent>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.wake_history(project, limit))
+            .await
     }
 
     /// Reads an unexpired human-control lease for display or policy calculation only.
@@ -872,11 +864,11 @@ impl Runtime {
     ///
     /// Caller-supplied activity time must come from an authoritative Runtime activity observation.
     /// If no activity timestamp exists yet, the conservative result is Awake. The write uses the
-    /// snapshot's lifecycle revision and Store's owner-fence check, so races fail closed. This
-    /// persists lifecycle state only. When the decision is `Dormant`, the coordinator must stop
-    /// owned work and then call `release_owner` with the same holder. Store currently has no single
-    /// transaction combining lifecycle CAS with owner release, so a stale-fence failure requires
-    /// reloading the startup snapshot before taking further action.
+    /// snapshot cursor, lifecycle revision, and human-control revision. Store rechecks current
+    /// blockers in the same write transaction before persisting `Dormant`. When the decision is
+    /// `Dormant`, the coordinator must stop owned work and then call `release_owner` with the same
+    /// holder. These remain separate transactions, so a stale-fence failure requires reloading the
+    /// startup snapshot before taking further action.
     ///
     /// # Errors
     ///
@@ -923,6 +915,11 @@ impl Runtime {
             IdleDecision::Dormant => SeatLifecycleState::Dormant,
         };
         let expected_revision = existing.map_or(0, |record| record.revision);
+        let expected_control_revision = snapshot
+            .human_control_leases
+            .iter()
+            .find(|record| record.seat == seat)
+            .map_or(0, |record| record.control_revision);
         if existing.is_some_and(|record| {
             record.state == state
                 && record.source_revision == source_revision
@@ -930,8 +927,13 @@ impl Runtime {
         }) {
             return Ok(decision);
         }
+        let preconditions = LifecyclePreconditions {
+            expected_snapshot_cursor: snapshot.cursor,
+            expected_control_revision,
+            now,
+        };
         self.store_call(move |store| {
-            store.set_seat_lifecycle(
+            store.set_seat_lifecycle_checked(
                 command_id,
                 project,
                 seat,
@@ -940,6 +942,7 @@ impl Runtime {
                 activity,
                 source_revision,
                 fence,
+                preconditions,
             )
         })
         .await?;
@@ -3791,6 +3794,7 @@ mod tests {
             .release_owner(lease.fence, "stale-idle-fence-test".into())
             .await
             .unwrap();
+        let now = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(1));
 
         let result = runtime
             .reconcile_seat_idle(
@@ -3813,10 +3817,10 @@ mod tests {
                 100,
             )
             .await;
-        assert!(matches!(
-            result,
-            Err(RuntimeError::Store(StoreError::StaleFence))
-        ));
+        assert!(
+            matches!(result, Err(RuntimeError::Store(StoreError::StaleFence))),
+            "released owner should fail with StaleFence, got {result:?}"
+        );
         let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
         assert!(
             snapshot.seats.is_empty(),
@@ -4130,6 +4134,65 @@ mod tests {
             0
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn exhausted_wake_stop_survives_runtime_reopen_and_is_excluded_from_due_work() {
+        let root = tempfile::tempdir().unwrap();
+        let fixture = make_wake_idle_fixture(root.path()).await;
+        let stop_command = CommandId::new();
+        let decision = fixture
+            .runtime
+            .defer_wake_failure(
+                stop_command,
+                fixture.wake.clone(),
+                WakeFailure::Transient,
+                fixture.now,
+                WakeBackoffPolicy {
+                    base_delay: chrono::Duration::seconds(5),
+                    max_delay: chrono::Duration::seconds(30),
+                    max_attempts: 1,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(decision, WakeRetryDecision::Stop);
+        let history = fixture
+            .runtime
+            .wake_history(fixture.project, 16)
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].state, WakeState::Stopped);
+        assert_eq!(
+            history[0].stop_reason,
+            Some(WakeStopReason::AttemptsExhausted)
+        );
+        assert_eq!(
+            fixture
+                .runtime
+                .pending_wakes_due(fixture.project, fixture.now, 16)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(fixture.runtime);
+
+        let reopened = test_runtime(root.path());
+        assert_eq!(
+            reopened
+                .pending_wakes_due(fixture.project, fixture.now, 16)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+        let reopened_history = reopened.wake_history(fixture.project, 16).await.unwrap();
+        assert_eq!(reopened_history, history);
+        reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     struct WakeIdleFixture {
