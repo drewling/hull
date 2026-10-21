@@ -214,6 +214,20 @@ Reference: Zeron's pinned palette (section 9). Hull's adaptations:
   - Long list: virtualized and scrollable. The selection stays in view.
 - **Keyboard**: Escape closes and puts focus back exactly where it was. Results are matched to the selection by ID, so a late result doesn't move the selection.
 
+### U3 native-grade follow-up
+
+The required U3 polish fixes refine the palette rules above:
+
+- The selected-row accent bar is 16 px high, inset 8 px from the row top, 2 px wide, and radius 1 px.
+- The panel uses a 1 px `border` without shadow in light appearance. Dark appearance uses the same border plus a shadow. The theme may resolve `border` to `border_strong` only when Increase Contrast is enabled.
+- The search field, result content, and footer align 12 px from the panel's outer edge, including its 1 px border.
+- Section headings use `text_muted`.
+- Opening the palette stores the active roster or sidebar-overlay focus handle. Closing, Escape, and clicking outside restore it without executing a command. The shell focus handle remains the key-event target while the palette is open.
+- Unavailable actions explain their state: disconnected runtime uses "Runtime disconnected", an empty project uses "No seats in this project", and "Open project…" lists recent projects or explains that a project must be opened from disk.
+- Render no more than 50 seat rows at once. If additional seats match, show one informational row: "{n} more seats. Keep typing to narrow." Filtering applies before this cap.
+
+C17's per-seat glyph slot, separate pod/status context, and right-aligned age slot are deferred to a later UI increment. The current detail text remains unchanged in this PR.
+
 ### 7.1 Keycaps
 
 A keycap is `type_meta` on `hover` with radius 4, 1 px `border`, padding 1/5, `text_muted`. Use macOS glyphs (⌘ ⇧ ⌥ ⌃ ↵ ⎋).
