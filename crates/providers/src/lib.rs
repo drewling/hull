@@ -210,38 +210,27 @@ mod tests {
 
         let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         assert_eq!(
-            super::parse_retry_after("12", now, Duration::from_secs(60)),
+            super::parse_retry_after("12", now),
             Some(Duration::from_secs(12))
         );
         assert_eq!(
-            super::parse_retry_after(" 12 ", now, Duration::from_secs(60)),
+            super::parse_retry_after(" 12 ", now),
             Some(Duration::from_secs(12))
         );
         assert_eq!(
-            super::parse_retry_after("999999999999999999999999", now, Duration::from_secs(60)),
-            Some(Duration::from_secs(60))
+            super::parse_retry_after("999999999999999999999999", now),
+            Some(Duration::from_secs(u64::MAX))
         );
         let later = now + Duration::from_secs(25);
         assert_eq!(
-            super::parse_retry_after(
-                &httpdate::fmt_http_date(later),
-                now,
-                Duration::from_secs(60)
-            ),
+            super::parse_retry_after(&httpdate::fmt_http_date(later), now),
             Some(Duration::from_secs(25))
         );
         assert_eq!(
-            super::parse_retry_after(
-                &httpdate::fmt_http_date(now - Duration::from_secs(25)),
-                now,
-                Duration::from_secs(60)
-            ),
+            super::parse_retry_after(&httpdate::fmt_http_date(now - Duration::from_secs(25)), now),
             Some(Duration::ZERO)
         );
-        assert_eq!(
-            super::parse_retry_after("not-a-date", now, Duration::from_secs(60)),
-            None
-        );
+        assert_eq!(super::parse_retry_after("not-a-date", now), None);
     }
 
     #[test]
@@ -271,6 +260,25 @@ mod tests {
     }
 
     #[test]
+    fn retry_decision_stops_for_unapproved_route() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("not-approved"),
+            failure: FailureKind::Transient,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(3, now + Duration::from_secs(30), Duration::from_secs(10));
+
+        assert_eq!(
+            FallbackPolicy::decide(&[], &attempts, &budget, now, None, Duration::ZERO),
+            RetryDecision::Stop
+        );
+    }
+
+    #[test]
     fn retry_decision_respects_attempt_and_delay_budgets() {
         use super::{RetryBudget, RetryDecision};
         use std::time::{Duration, UNIX_EPOCH};
@@ -292,7 +300,7 @@ mod tests {
                 Some(Duration::from_secs(20)),
                 Duration::from_secs(2)
             ),
-            RetryDecision::RetryAt(now + Duration::from_secs(10))
+            RetryDecision::Stop
         );
         let exhausted = [
             attempts[0].clone(),
@@ -305,6 +313,36 @@ mod tests {
         assert_eq!(
             FallbackPolicy::decide(&routes, &exhausted, &budget, now, None, Duration::ZERO),
             RetryDecision::Stop
+        );
+    }
+
+    #[test]
+    fn retry_after_above_cap_uses_next_approved_route_instead_of_retrying_early() {
+        use super::{RetryBudget, RetryDecision};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let routes = [
+            route("primary", "alpha", Some("credential-a")),
+            route("fallback", "beta", Some("credential-b")),
+        ];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("primary"),
+            failure: FailureKind::RateLimited,
+        }];
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let budget = RetryBudget::new(3, now + Duration::from_secs(4_000), Duration::from_secs(10));
+
+        assert_eq!(
+            FallbackPolicy::decide(
+                &routes,
+                &attempts,
+                &budget,
+                now,
+                Some(Duration::from_secs(3_600)),
+                Duration::ZERO
+            ),
+            RetryDecision::NextRoute(RouteId::from("fallback"))
         );
     }
 
