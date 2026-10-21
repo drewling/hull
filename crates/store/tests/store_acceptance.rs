@@ -211,7 +211,7 @@ fn invalid_handoff_edges_fail_without_mutating_source_or_wake_outbox() {
     let snapshot = store.snapshot(project).unwrap();
     assert_eq!(snapshot.tasks[0].queue_items.len(), 1);
     assert_eq!(snapshot.tasks[0].queue_items[0].state, "pending");
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 }
 
 #[test]
@@ -298,10 +298,10 @@ fn wake_delivery_state_survives_store_reopen() {
             .unwrap();
         wake_id = store.pending_wakes(project).unwrap()[0].id;
         store.mark_wake_delivered(wake_id).unwrap();
-        assert!(store.pending_wakes(project).unwrap().is_empty());
+        assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     }
     let reopened = Store::open(&database).unwrap();
-    assert!(reopened.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(reopened.pending_wakes(project).unwrap(), Vec::new());
 }
 
 #[test]
@@ -435,7 +435,7 @@ fn failed_handoff_rolls_back_source_successor_events_receipt_and_wake() {
     assert_eq!(first_task_snapshot.queue_items.len(), 1);
     assert_eq!(first_task_snapshot.queue_items[0].state, "pending");
     assert_eq!(second_task_snapshot.queue_items.len(), 1);
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 }
 
 #[test]
@@ -505,7 +505,7 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
     let queue_item = &snapshot.tasks[0].queue_items[0];
     assert_eq!(queue_item.state, "completed");
     assert!(queue_item.successor.is_none());
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 
     // A duplicate command returns its committed receipt before terminal-state validation.
     assert_eq!(
@@ -602,5 +602,5 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
         cancelled.last_cursor,
         Some(cancellation_event.events[0].cursor)
     );
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 }
