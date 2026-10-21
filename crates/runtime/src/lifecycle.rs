@@ -122,13 +122,16 @@ pub fn decide_wake_retry(
     {
         return WakeRetryDecision::Stop;
     }
-    let exponent = attempts.saturating_sub(1).min(63);
-    let multiplier = 1_i32.checked_shl(exponent).unwrap_or(i32::MAX);
-    let delay = policy
-        .base_delay
-        .checked_mul(multiplier)
-        .unwrap_or(policy.max_delay)
-        .min(policy.max_delay);
+    let mut delay = policy.base_delay;
+    for _ in 1..attempts {
+        delay = delay
+            .checked_mul(2)
+            .unwrap_or(policy.max_delay)
+            .min(policy.max_delay);
+        if delay == policy.max_delay {
+            break;
+        }
+    }
     now.as_utc()
         .checked_add_signed(delay)
         .map(Timestamp::from_utc)
@@ -261,6 +264,18 @@ mod tests {
         );
         assert_eq!(
             decide_wake_retry(now, 3, true, policy),
+            WakeRetryDecision::RetryAt(shift(now, Duration::seconds(12)))
+        );
+        assert_eq!(
+            decide_wake_retry(
+                now,
+                40,
+                true,
+                WakeBackoffPolicy {
+                    max_attempts: 100,
+                    ..policy
+                },
+            ),
             WakeRetryDecision::RetryAt(shift(now, Duration::seconds(12)))
         );
         assert_eq!(decide_wake_retry(now, 4, true, policy), WakeRetryDecision::Stop);
