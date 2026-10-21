@@ -524,7 +524,7 @@ fn command_palette_overlay(
     let top = window_height * 0.18;
     let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
     let left = (window_width - width) / 2.0;
-    let rows = palette_results_rows(palette, theme, shell.clone(), max_height, scroll_handle);
+    let rows = palette_results_rows(palette, theme, &shell, max_height, scroll_handle);
     let palette_panel = div()
         .absolute()
         .top(px(top))
@@ -607,7 +607,7 @@ fn palette_search_header(palette: &PaletteState, theme: &Theme) -> impl IntoElem
 fn palette_results_rows(
     palette: &PaletteState,
     theme: &Theme,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
     max_height: f32,
     scroll_handle: &ScrollHandle,
 ) -> impl IntoElement {
@@ -657,7 +657,7 @@ fn palette_results_rows(
             palette.selected_id() == Some(&result.id),
             palette.query(),
             theme,
-            shell.clone(),
+            shell,
         ));
     }
     rows
@@ -690,12 +690,12 @@ fn palette_result_row(
     selected: bool,
     query: &str,
     theme: &Theme,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
-    let available = matches!(&result.availability, Availability::Available);
     let hover_result_id = result.id.clone();
     let click_result_id = result.id.clone();
-    let hover_shell = shell.clone();
+    let hover_shell = (*shell).clone();
+    let click_shell = (*shell).clone();
     let mut row = div()
         .id(("palette-row", index))
         .h(px(32.0))
@@ -724,7 +724,7 @@ fn palette_result_row(
             });
         })
         .on_click(move |_, window, cx| {
-            let _ = shell.update(cx, |shell, cx| {
+            let _ = click_shell.update(cx, |shell, cx| {
                 if shell.palette.select_result(&click_result_id) {
                     shell.palette_notice = None;
                     shell.activate_palette_selection(window, cx);
@@ -743,30 +743,7 @@ fn palette_result_row(
         );
     }
 
-    let visible_label = truncate_seat_name(&result.label, 30);
-    let highlights = label_match_ranges(&visible_label, query)
-        .into_iter()
-        .map(|range| {
-            (
-                range,
-                HighlightStyle {
-                    color: Some(theme.accent.into()),
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    ..Default::default()
-                },
-            )
-        });
-    row = row.child(
-        div()
-            .flex_1()
-            .min_w(px(0.0))
-            .text_color(if available {
-                theme.text
-            } else {
-                theme.text_faint
-            })
-            .child(StyledText::new(visible_label).with_highlights(highlights)),
-    );
+    row = row.child(palette_result_label(result, query, theme));
     row = row.child(
         div()
             .flex_1()
@@ -797,6 +774,36 @@ fn palette_result_row(
         );
     }
     row
+}
+
+fn palette_result_label(
+    result: &crate::palette::PaletteResult,
+    query: &str,
+    theme: &Theme,
+) -> impl IntoElement {
+    let available = matches!(&result.availability, Availability::Available);
+    let visible_label = truncate_seat_name(&result.label, 30);
+    let highlights = label_match_ranges(&visible_label, query)
+        .into_iter()
+        .map(|range| {
+            (
+                range,
+                HighlightStyle {
+                    color: Some(theme.accent.into()),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..Default::default()
+                },
+            )
+        });
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .text_color(if available {
+            theme.text
+        } else {
+            theme.text_faint
+        })
+        .child(StyledText::new(visible_label).with_highlights(highlights))
 }
 
 fn palette_row_child_index(

@@ -96,7 +96,7 @@ pub fn fixture_palette_results(
     let no_seat = Availability::Unavailable("No seat selected".to_owned());
     let fixture_only =
         Availability::Unavailable("Runtime actions are not available in this fixture".to_owned());
-    let mut results = control_actions(selected_seat, no_seat.clone(), fixture_only.clone());
+    let mut results = control_actions(selected_seat, &no_seat, &fixture_only);
     results.extend(project_actions(snapshot));
     results.extend(navigation_actions(snapshot, selected_seat_exists));
     results.extend(snapshot.seats.iter().map(palette_seat_result));
@@ -105,8 +105,8 @@ pub fn fixture_palette_results(
 
 fn control_actions(
     selected_seat: Option<&SeatFixture>,
-    no_seat: Availability,
-    fixture_only: Availability,
+    no_seat: &Availability,
+    fixture_only: &Availability,
 ) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
@@ -120,14 +120,14 @@ fn control_actions(
             &["control", "take over"],
             None,
             match selected_seat.map(|seat| seat.status) {
-                None => no_seat.clone(),
+                None => no_seat.to_owned(),
                 Some(crate::fixtures::SeatStatus::Stale) => {
                     Availability::Unavailable("Seat is offline".to_owned())
                 }
                 Some(crate::fixtures::SeatStatus::Human) => {
                     Availability::Unavailable("You already have control".to_owned())
                 }
-                Some(_) => fixture_only.clone(),
+                Some(_) => fixture_only.to_owned(),
             },
         ),
         PaletteResult::new(
@@ -138,7 +138,7 @@ fn control_actions(
             &["release", "control"],
             None,
             if selected_seat.is_none() {
-                no_seat.clone()
+                no_seat.to_owned()
             } else {
                 Availability::Unavailable("You don't have control".to_owned())
             },
@@ -151,9 +151,9 @@ fn control_actions(
             &["messages", "conversation", "history"],
             None,
             if selected_seat.is_some() {
-                fixture_only.clone()
+                fixture_only.to_owned()
             } else {
-                no_seat.clone()
+                no_seat.to_owned()
             },
         ),
         PaletteResult::new(
@@ -164,9 +164,9 @@ fn control_actions(
             &["shell", "console"],
             None,
             if selected_seat.is_some() {
-                fixture_only.clone()
+                fixture_only.to_owned()
             } else {
-                no_seat.clone()
+                no_seat.to_owned()
             },
         ),
         PaletteResult::new(
@@ -176,7 +176,7 @@ fn control_actions(
             "Pause new work for this project".to_owned(),
             &["hold", "stop sending"],
             None,
-            fixture_only.clone(),
+            fixture_only.to_owned(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ResumeDelivery),
@@ -185,7 +185,7 @@ fn control_actions(
             "Resume queued work for this project".to_owned(),
             &["continue", "unpause"],
             None,
-            fixture_only.clone(),
+            fixture_only.to_owned(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ReviewHeldMessages),
@@ -194,7 +194,7 @@ fn control_actions(
             "Inspect messages waiting for review".to_owned(),
             &["held", "approval", "review"],
             None,
-            fixture_only.clone(),
+            fixture_only.to_owned(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::StopWork),
@@ -1023,7 +1023,10 @@ mod tests {
         use super::label_match_ranges;
 
         assert_eq!(label_match_ranges("Take control", "take"), vec![0..4]);
-        assert!(label_match_ranges("Take control", "handoff").is_empty());
+        assert_eq!(
+            label_match_ranges("Take control", "handoff"),
+            Vec::<std::ops::Range<usize>>::new()
+        );
         let label = "İstanbul";
         let ranges = label_match_ranges(label, "i");
         assert_eq!(&label[ranges[0].clone()], "İ");
