@@ -235,6 +235,71 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
 }
 
 #[tokio::test]
+async fn tool_call_without_native_provider_id_is_rejected_before_network_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind no-request fixture");
+    listener
+        .set_nonblocking(true)
+        .expect("set no-request fixture nonblocking");
+    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
+    let call =
+        ToolCall::new(ToolCallId::new(), "lookup", json!({"query":"hi"})).expect("valid tool call");
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(call)],
+    );
+    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+
+    let result = adapter
+        .stream(
+            request(endpoint, vec![message], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await;
+
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+}
+
+#[tokio::test]
+async fn orphan_tool_result_is_rejected_before_network_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind no-request fixture");
+    listener
+        .set_nonblocking(true)
+        .expect("set no-request fixture nonblocking");
+    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
+    let result = ToolResult::new(
+        ToolCallId::new(),
+        EffectId::new(),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "done".to_owned(),
+            }],
+        },
+    );
+    let message = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(result)],
+    );
+    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+
+    let result = adapter
+        .stream(
+            request(endpoint, vec![message], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await;
+
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+}
+
+#[tokio::test]
 async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
     for (status, retry_after, expected) in [
         ("401 Unauthorized", None, ProviderError::Authentication),

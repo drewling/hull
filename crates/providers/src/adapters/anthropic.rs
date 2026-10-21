@@ -8,7 +8,7 @@ use futures_util::{
     future::{Either, select},
     pin_mut,
 };
-use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolCall, ToolOutcome};
+use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
 use std::{
@@ -145,7 +145,10 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     if message.role() != Role::Assistant {
                         return Err(ProviderError::InvalidRequest);
                     }
-                    let id = provider_call_id(call);
+                    let id = call
+                        .provider_call_id()
+                        .map(ToString::to_string)
+                        .ok_or(ProviderError::InvalidRequest)?;
                     provider_call_ids.insert(call.id(), id.clone());
                     content.push(json!({
                         "type":"tool_use",
@@ -161,7 +164,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     let id = provider_call_ids
                         .get(&result.call_id())
                         .cloned()
-                        .unwrap_or_else(|| result.call_id().to_string());
+                        .ok_or(ProviderError::InvalidRequest)?;
                     content.push(json!({
                         "type":"tool_result",
                         "tool_use_id":id,
@@ -204,11 +207,6 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         );
     }
     Ok(body)
-}
-
-fn provider_call_id(call: &ToolCall) -> String {
-    call.provider_call_id()
-        .map_or_else(|| call.id().to_string(), ToString::to_string)
 }
 
 fn tool_result_text(outcome: &ToolOutcome) -> String {
