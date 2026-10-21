@@ -9,8 +9,20 @@
 
 ## Current state
 
-[Record the current delivery state and the next action.]
+State on 2026-10-21 18:10Z: IN PROGRESS on a fixture backend only, not accepted. The plan allows only fixture-safe UI work before the foundation gate. Real-runtime wiring and the later rows wait for slice 03.
+
+Done and merged:
+- U0 toolkit gate: GPUI chosen (ADR 0004), measurement harness #87. No performance numbers yet.
+- U2 workbench shell, roster, accessibility: #65, #70, #80, #82, with designer native grades #67, #69, #72, #78, #81, #83, #97.
+- U3 palette visual brief: #91.
+
+In review: U3 command palette code, PR #94 (reviewer found clippy and checks gaps, designer found two native blockers, ui-impl is fixing).
+
+Left to close: wide-mode Tab traversal, VoiceOver labels (blocked by GPUI 0.2.2, no AX tree), dark mode and Increase Contrast native proof, U1 seat view projections, U4 to U7 (seat list, transcript, terminal, takeover, acceptance), real-runtime wiring, U0 performance numbers.
+
+Next action: finish #94, then the Tab follow-up. Everything else waits for the slice 03 gate.
 
 ## Outcomes
 
-[Log material outcomes with links to the supporting proof. Retain historical entries.]
+- Fixture workbench shell is graded natively by the designer. Keyboard overlay ring PASS, wide Tab not met ([proof](../../../../docs/design/)).
+- Nothing here runs against the real Runtime yet.

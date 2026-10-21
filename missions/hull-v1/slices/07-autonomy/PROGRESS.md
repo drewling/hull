@@ -9,8 +9,8 @@
 
 ## Current state
 
-[Record the current delivery state and the next action.]
+State on 2026-10-21 18:10Z: NOT STARTED. Blocked behind slice 06. No plan or code yet. Next action: plan after slice 06 is accepted.
 
 ## Outcomes
 
-[Log material outcomes with links to the supporting proof. Retain historical entries.]
+- None yet.
