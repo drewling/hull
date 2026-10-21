@@ -51,8 +51,14 @@ impl AppShell {
 
 #[derive(Clone)]
 enum SidebarEntry {
-    Group { name: &'static str, count: usize },
-    Seat(SeatFixture),
+    Group {
+        name: &'static str,
+        count: usize,
+    },
+    Seat {
+        fixture_index: usize,
+        seat: SeatFixture,
+    },
 }
 
 impl Render for AppShell {
@@ -84,6 +90,7 @@ impl Render for AppShell {
                 &theme,
                 self.rail_index,
                 self.selected_index,
+                cx.entity().downgrade(),
             ));
         }
 
@@ -108,6 +115,7 @@ impl Render for AppShell {
                         &theme,
                         self.rail_index,
                         self.selected_index,
+                        cx.entity().downgrade(),
                     )),
             );
         }
@@ -152,6 +160,7 @@ fn sidebar(
     theme: &Theme,
     rail_index: usize,
     selected_index: Option<usize>,
+    shell: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let mut sidebar = div()
         .w(px(width))
@@ -164,7 +173,7 @@ fn sidebar(
         .border_color(theme.border);
 
     if narrow {
-        return narrow_sidebar(snapshot, theme, rail_index, selected_index);
+        return narrow_sidebar(snapshot, theme, rail_index, selected_index, shell);
     }
 
     let project_name = snapshot.project_name.unwrap_or("No project");
@@ -185,6 +194,7 @@ fn sidebar(
         let entries = sidebar_entries(&snapshot.seats);
         let length = entries.len();
         let theme = *theme;
+        let weak_shell = shell.clone();
         sidebar = sidebar.child(
             uniform_list("seat-roster", length, move |range, _window, _cx| {
                 range
@@ -199,9 +209,26 @@ fn sidebar(
                             .text_color(theme.text_muted)
                             .child(format!("{name} · {count}"))
                             .into_any_element(),
-                        SidebarEntry::Seat(seat) => {
-                            seat_row(index, seat, &theme, selected_index == Some(index))
-                                .into_any_element()
+                        SidebarEntry::Seat {
+                            fixture_index,
+                            seat,
+                        } => {
+                            let seat_index = *fixture_index;
+                            let weak_shell = weak_shell.clone();
+                            seat_row(
+                                seat_index,
+                                seat.clone(),
+                                &theme,
+                                selected_index == Some(seat_index),
+                                move |_, _, cx| {
+                                    let _ = weak_shell.update(cx, |shell, cx| {
+                                        shell.selected_index = Some(seat_index);
+                                        shell.rail_index = seat_index;
+                                        cx.notify();
+                                    });
+                                },
+                            )
+                            .into_any_element()
                         }
                     })
                     .collect::<Vec<_>>()
@@ -218,6 +245,7 @@ fn narrow_sidebar(
     theme: &Theme,
     rail_index: usize,
     selected_index: Option<usize>,
+    shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
     let theme = *theme;
     let project_name = snapshot.project_name.unwrap_or("No project");
@@ -265,9 +293,18 @@ fn narrow_sidebar(
                         if rail_focus {
                             glyph_element = glyph_element.border_2().border_color(theme.focus);
                         }
-                        glyph_element.tooltip(move |_window, cx| {
-                            cx.new(|_| TooltipText(tooltip_name.clone(), theme)).into()
-                        })
+                        let weak_shell = shell.clone();
+                        glyph_element
+                            .on_click(move |_, _, cx| {
+                                let _ = weak_shell.update(cx, |shell, cx| {
+                                    shell.selected_index = Some(index);
+                                    shell.rail_index = index;
+                                    cx.notify();
+                                });
+                            })
+                            .tooltip(move |_window, cx| {
+                                cx.new(|_| TooltipText(tooltip_name.clone(), theme)).into()
+                            })
                     })
                     .collect::<Vec<_>>()
             })
@@ -325,7 +362,8 @@ fn sidebar_entries(seats: &[SeatFixture]) -> Vec<SidebarEntry> {
     for pod in [Some("core"), Some("ui"), Some("runtime"), Some("qa"), None] {
         let group = seats
             .iter()
-            .filter(|seat| seat.pod == pod)
+            .enumerate()
+            .filter(|(_, seat)| seat.pod == pod)
             .collect::<Vec<_>>();
         if group.is_empty() {
             continue;
@@ -335,20 +373,41 @@ fn sidebar_entries(seats: &[SeatFixture]) -> Vec<SidebarEntry> {
             name,
             count: group.len(),
         });
-        entries.extend(group.into_iter().cloned().map(SidebarEntry::Seat));
+        entries.extend(
+            group
+                .into_iter()
+                .map(|(fixture_index, seat)| SidebarEntry::Seat {
+                    fixture_index,
+                    seat: seat.clone(),
+                }),
+        );
     }
     entries
 }
 
-fn seat_row(index: usize, seat: &SeatFixture, theme: &Theme, selected: bool) -> impl IntoElement {
-    let status_color = theme.status_color(seat.status);
-    let secondary = if seat.held > 0 {
-        format!("{} held", seat.held)
+fn seat_row(
+    index: usize,
+    seat: SeatFixture,
+    theme: &Theme,
+    selected: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let SeatFixture {
+        name,
+        status,
+        age,
+        held,
+        pod: _,
+    } = seat;
+    let status_color = theme.status_color(status);
+    let secondary = if held > 0 {
+        format!("{held} held")
     } else {
         String::new()
     };
     div()
         .id(index)
+        .on_click(on_click)
         .h(px(SEAT_ROW_HEIGHT))
         .px(px(8.))
         .mx(px(4.))
@@ -362,29 +421,29 @@ fn seat_row(index: usize, seat: &SeatFixture, theme: &Theme, selected: bool) -> 
         } else {
             theme.surface
         })
-        .child(div().text_color(status_color).child(seat.status.glyph()))
+        .child(div().text_color(status_color).child(status.glyph()))
         .child(
             div()
                 .flex_1()
                 .overflow_hidden()
                 .text_size(px(BODY_SIZE))
-                .child(seat.name.clone()),
+                .child(name),
         )
         .child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(if secondary.is_empty() {
-                    seat.status.label().to_owned()
+                    status.label().to_owned()
                 } else {
-                    format!("{} · {secondary}", seat.status.label())
+                    format!("{} · {secondary}", status.label())
                 }),
         )
         .child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_faint)
-                .child(seat.age),
+                .child(age),
         )
 }
 
@@ -635,5 +694,27 @@ impl Theme {
             "■" => self.status_human,
             _ => self.text_faint,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SidebarEntry, sidebar_entries};
+    use crate::fixtures::{FixtureScreen, fixture_snapshot};
+
+    #[test]
+    fn grouped_sidebar_rows_keep_their_fixture_seat_indices() {
+        let snapshot = fixture_snapshot(FixtureScreen::Populated);
+        let entries = sidebar_entries(&snapshot.seats);
+        let indices = entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                SidebarEntry::Seat { fixture_index, .. } => Some(fixture_index),
+                SidebarEntry::Group { .. } => None,
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(indices.len(), snapshot.seats.len());
+        assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
     }
 }
