@@ -30,3 +30,7 @@ composition:
       active: true
 
 # Optional team and SDLC sections are added here.
+
+proofPolicy:
+  judges:
+    - review-reviewer@hull
