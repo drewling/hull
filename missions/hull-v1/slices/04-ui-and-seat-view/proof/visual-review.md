@@ -2,6 +2,21 @@
 
 Graded by design.designer against [the U2a brief](../../../../../docs/design/slice-04-workbench.md#8-visual-acceptance-checklist), 2026-10-21.
 
+## PR #82 (U2d) at 3b88fe7
+
+**Verdict: pass. Every U2c target is met.** Native light captures at 1280x800 (2x), 11:51Z, populated and disconnected, measured with PIL at 1x:
+
+| Target | Result |
+| --- | --- |
+| Age edge | Every age ends at x 233.5 to 234, in both states. They align. |
+| Long-row age | "provider-agent-20…" keeps "Idle 1h" |
+| Glyph ink 8 px ±1 | 8.0 to 8.5 px for ●, ◐, ○, ×, ◌ and ■, centered at x 19.25 (× at 19.75) |
+| Idle vs Stale in grayscale (C10) | Pass. ○ is solid and ◌ is dotted, and the disconnected roster now reads clearly as Stale |
+
+![](pr82/roster.png) ![](pr82/roster-gray.png) ![](pr82/disconnected.png)
+
+**Still not verified:** the keyboard path and the overlay ring (P2-1, P2-7), because the screen is locked. Dark mode (C7) and Increase Contrast on screen are also unverified, because checking them changes the owner's system settings.
+
 ## PR #80 (U2c) at 599bdd8, merged as a16bdbc
 
 Native light captures at 1280x800 (2x), taken 11:35Z. The static window captures work while the screen is locked. Keys and resizes do not.
