@@ -65,11 +65,6 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
     store
         .start_attempt(CommandId::new(), run, first_attempt, route.clone(), fence)
         .unwrap();
-    drop(store);
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.pragma_update(None, "user_version", 8).unwrap();
-    drop(connection);
-    let store = Store::open(&database).unwrap();
     store
         .transition_attempt(
             CommandId::new(),
@@ -204,6 +199,87 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
     assert!(active.attempts.iter().any(|record| record.run == run
         && record.attempt == retry_attempt
         && record.state == AttemptState::Running));
+}
+
+#[test]
+fn version_eight_schema_migrates_runs_with_existing_attempts() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+             CREATE TABLE tasks(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL);
+             CREATE TABLE runs(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 task_id TEXT NOT NULL REFERENCES tasks(id),
+                 context_json TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','uncertain')),
+                 owner_seat TEXT NOT NULL,
+                 owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
+                 UNIQUE(project_id,id)
+             );
+             CREATE INDEX runs_by_project_state ON runs(project_id,state);
+             CREATE TABLE attempts(
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 attempt_id TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','interrupted')),
+                 route_json TEXT NOT NULL,
+                 owner_seat TEXT NOT NULL,
+                 owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
+                 PRIMARY KEY(run_id,attempt_id)
+             );
+             CREATE TABLE effects(effect_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), attempt_id TEXT NOT NULL);
+             CREATE TABLE staged_writes(command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id));
+             CREATE TABLE generate_admissions(command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id));
+             INSERT INTO projects VALUES('project-1','migration fixture');
+             INSERT INTO tasks VALUES('task-1','project-1','migration fixture');
+             INSERT INTO runs VALUES('run-1','project-1','task-1','{}','running','seat-1',1);
+             INSERT INTO attempts VALUES('run-1','attempt-1','running','{}','seat-1',1);
+             PRAGMA user_version=8;",
+        )
+        .unwrap();
+    drop(connection);
+
+    let store = Store::open(&database).unwrap();
+    drop(store);
+    let migrated = rusqlite::Connection::open(&database).unwrap();
+    let version: i64 = migrated
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 9);
+    let run_state: String = migrated
+        .query_row("SELECT state FROM runs WHERE id='run-1'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(run_state, "running");
+    let attempts: i64 = migrated
+        .query_row("SELECT COUNT(*) FROM attempts WHERE run_id='run-1'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(attempts, 1);
+    let foreign_key_violations: i64 = migrated
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(foreign_key_violations, 0);
+    migrated
+        .execute("UPDATE runs SET state='interrupted' WHERE id='run-1'", [])
+        .unwrap();
+}
+
+#[test]
+fn interrupted_run_cannot_start_without_an_interrupted_attempt() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let (_project, run, fence, route) = setup(&store);
+    store
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+        .unwrap();
+
+    assert!(matches!(
+        store.start_attempt(CommandId::new(), run, AttemptId::new(), route, fence),
+        Err(StoreError::InvalidTransition)
+    ));
 }
 
 #[test]

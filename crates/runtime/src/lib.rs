@@ -1218,7 +1218,9 @@ impl Runtime {
                     Some(RunState::Cancelled) => {
                         return Err(RuntimeError::Provider(ProviderError::Cancelled));
                     }
-                    Some(RunState::Uncertain) => return Err(RuntimeError::PreviousRunUncertain),
+                    Some(RunState::Interrupted | RunState::Uncertain) => {
+                        return Err(RuntimeError::PreviousRunUncertain);
+                    }
                     Some(RunState::Running | RunState::Completed) | None => {}
                 }
             }
