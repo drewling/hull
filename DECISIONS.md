@@ -72,3 +72,9 @@ F4 uses RMCP 3.6.0 with its reqwest Streamable HTTP client feature and direct re
 
 ## 2026-10-21 PR #30 merged before reviewer supersede
 Lead merged PR #30 at 06:31Z on Merge OK plus green CI. The reviewer superseded it to Do not merge at 06:32Z after the architect's approved-route edge repro (decide() returned RetryAt for an unapproved route) and the Retry-After shortening P2. Nothing consumes decide() yet, so no behaviour shipped. Both P2s are the first item of the next providers PR, and no adapter may use decide() until they are fixed and reviewed. Process change: for code PRs, wait for the architect's interface-watch result when one is running before merging.
+
+## 2026-10-21 Parallelise behind the F5 critical path (advisor, Tayo away)
+The foundation gate applies to merging UI integration with the real runtime, not to building UI. Changes:
+1. ui.impl and design.designer start slice 04 shell, palette and seat view on fixture data behind a fake runtime trait now. The trait lives in the UI crate, mirrors the F5a1 facade signatures from foundation-interfaces.md, and is swapped for the real facade only after the foundation gate. Performance numbers (U0, ADR 0007) are still measured only on the 1.99.1 pin and still not committed until the gate. REVISIT: if the fake trait drifts from the real facade, the architect flags it.
+2. F3b real vendor adapters (Anthropic and OpenAI first) run in parallel on a free seat. They need only the provider trait from #42 and touch only crates/providers/src/adapters/**, disjoint from runtime. No paid calls, no keys in repo, wire tests against local fixtures.
+3. design.architect drafts the slice 06 plan, then reviews F2b for interface drift.
