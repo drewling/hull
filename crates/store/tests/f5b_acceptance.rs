@@ -488,6 +488,71 @@ fn active_human_control_blocks_effect_dispatch_atomically() {
 }
 
 #[test]
+fn wake_claim_is_rejected_before_retry_deadline_and_allowed_at_deadline() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = new_project(&store);
+    let source_owner = SeatId::new();
+    let target_owner = SeatId::new();
+    let (task, source) = task_with_owner(&store, project, source_owner);
+    let source_fence = lease(&store, source_owner);
+    let successor = QueueItemId::new();
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            successor,
+            source_owner,
+            target_owner,
+            source_fence,
+        )
+        .unwrap();
+    let wake = store.pending_wakes(project).unwrap()[0].id;
+    let retry_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
+    store
+        .defer_wake(
+            CommandId::new(),
+            project,
+            wake,
+            0,
+            retry_at,
+            WakeFailure::Transient,
+        )
+        .unwrap();
+
+    let before_deadline = Timestamp::from_utc(retry_at.as_utc() - chrono::Duration::seconds(1));
+    assert!(matches!(
+        store.claim_wake(
+            CommandId::new(),
+            project,
+            wake,
+            "f5b-test-before-retry-deadline",
+            before_deadline,
+            Timestamp::from_utc(before_deadline.as_utc() + chrono::Duration::minutes(1)),
+        ),
+        Err(StoreError::WakeNotEligible)
+    ));
+    assert_eq!(
+        store.pending_wakes(project).unwrap()[0].next_attempt_at,
+        Some(retry_at)
+    );
+
+    let claim = store
+        .claim_wake(
+            CommandId::new(),
+            project,
+            wake,
+            "f5b-test-after-retry-deadline",
+            retry_at,
+            Timestamp::from_utc(retry_at.as_utc() + chrono::Duration::minutes(1)),
+        )
+        .unwrap();
+    assert_eq!(claim.wake, wake);
+    assert!(claim.newly_claimed);
+}
+
+#[test]
 fn active_human_control_blocks_wake_claim_using_injected_clock() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

@@ -9,8 +9,12 @@
 
 ## Current state
 
-[Record the current delivery state and the next action.]
+State on 2026-10-21 18:10Z: PLAN AND DESIGN BRIEF ONLY, blocked behind slice 05. No product code.
+
+Done: user model plan and consent design (#47, #50, #51), final slice 06 brief M4 (#52).
+
+Left: M0 contract freeze, M1 to M6 build and evaluation. Next action: none until slice 05 is accepted.
 
 ## Outcomes
 
-[Log material outcomes with links to the supporting proof. Retain historical entries.]
+- Plan and brief merged. No product proof exists.

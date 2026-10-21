@@ -1,0 +1,120 @@
+updated_at: "2026-10-21T18:10:00Z"
+integration:
+  hull:
+    branch: main
+    hash: aa00e80
+items:
+  - id: s01
+    slice: "01"
+    title: Research and spec
+    state: accepted
+    review: approve
+    qa: pass
+    accepted_evidence: "rig proof judge ready, docs/reports/slice-01.md"
+  - id: s02
+    slice: "02"
+    title: Architecture and six ADRs
+    state: accepted
+    review: approve
+    qa: pass
+    accepted_evidence: "rig proof judge ready, docs/reports/slice-02.md"
+  - id: f1
+    slice: "03"
+    title: F1 hull-core contract types
+    state: merged-incomplete
+    note: "PR 21. Awaits the foundation gate."
+  - id: f2a
+    slice: "03"
+    title: F2a hull-store queue lifecycle
+    state: merged-incomplete
+    note: "PR 31. Real SQLite acceptance."
+  - id: f2b
+    slice: "03"
+    title: F2b store recovery state
+    state: merged-incomplete
+    note: "PR 53, 63."
+  - id: f3
+    slice: "03"
+    title: F3 providers (Anthropic, OpenAI Responses, fallback, cost)
+    state: merged-incomplete
+    note: "PR 23, 30, 32, 35, 42, 54, 62, 68, 92. Fixture-tested only. No credentialed live-provider proof yet. Broader provider matrix (F3b) not built."
+    blocked_by: "live provider proof needs existing local auth"
+  - id: f4
+    slice: "03"
+    title: F4 MCP stdio and Streamable HTTP
+    state: merged-incomplete
+    note: "PR 27, 40, 43."
+  - id: f5a
+    slice: "03"
+    title: F5a runtime facade, tool broker, production MCP wiring
+    state: merged-incomplete
+    note: "PR 66, 79, 89, 86."
+  - id: f5b
+    slice: "03"
+    title: F5b reconciliation, idle, wake, shutdown, human lease
+    state: in-progress
+    branch: "slice-03/f5b-store, slice-03/f5b"
+    note: "Store seam PR 96 (architect source PASS, reviewer P2 being fixed). Runtime PR 93 draft with idle and backoff policy and shutdown quiescence. Store-backed integration follows PR 96."
+  - id: f6
+    slice: "03"
+    title: F6 end-to-end acceptance, restart proof, GOAL 13 footprint baseline
+    state: not-started
+    blocked_by: "F5b"
+    note: "core.qa has the plan and probes ready."
+  - id: u0
+    slice: "04"
+    title: U0 toolkit gate and measurement harness
+    state: merged-incomplete
+    note: "GPUI chosen (ADR 0004). Harness PR 87. No performance numbers until the foundation gate."
+  - id: u2
+    slice: "04"
+    title: U2 fixture workbench shell, roster, accessibility
+    state: merged-incomplete
+    note: "PR 65, 70, 80, 82 plus designer native grades. Fixture backend only. VoiceOver labels blocked by GPUI 0.2.2. Wide-mode Tab open."
+  - id: u3
+    slice: "04"
+    title: U3 command palette
+    state: in-progress
+    branch: slice-04/u3-command-palette
+    note: "Brief PR 91. Code PR 94 under review, native re-grade in progress. IME check deferred."
+  - id: u1
+    slice: "04"
+    title: U1 seat view and control projections
+    state: not-started
+    blocked_by: "foundation gate"
+  - id: u4-u7
+    slice: "04"
+    title: U4 to U7 seat list, transcript, terminal, takeover, acceptance
+    state: not-started
+    blocked_by: "foundation gate and U1"
+  - id: w0
+    slice: "05"
+    title: W0 work, inbox and scheduling plan
+    state: design-only
+    note: "Plan PR 41, 44. No product code. Entry gate is accepted slices 03 and 04."
+  - id: w1-w6
+    slice: "05"
+    title: W1 to W6 work routing, decision inbox, routines, UI, acceptance
+    state: not-started
+    blocked_by: "slices 03 and 04 accepted"
+    note: "Branches named slice-05/* so far are foundation QA test PRs (75, 76, 77, 86), not slice 05 product work."
+  - id: m0
+    slice: "06"
+    title: M0 and M4 user model plan and design brief
+    state: design-only
+    note: "PR 47 to 52. No product code."
+  - id: m1-m6
+    slice: "06"
+    title: M1 to M6 user model build
+    state: not-started
+    blocked_by: "slice 05"
+  - id: a1
+    slice: "07"
+    title: Autonomy
+    state: not-started
+    blocked_by: "slice 06"
+  - id: v1
+    slice: "08"
+    title: Voice
+    state: not-started
+    blocked_by: "slice 07"
