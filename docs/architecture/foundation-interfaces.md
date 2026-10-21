@@ -147,6 +147,63 @@ Pin project/spec/checkpoint source hashes before run start. A compact checkpoint
 
 File updates use staged content plus a persisted write intent with expected old hash, target path and new hash. Install only if the old revision still matches, sync file/parent as appropriate, then settle the write intent. Restart compares actual hashes, recognizing an already installed write or surfacing a conflict without overwriting a human edit. SQL and filesystem rename are not one transaction. Missing/corrupt files and a truncated stage file produce explicit recovery diagnostics, not invented context.
 
+### F2b recovery and staged-write contract
+
+Design agreement in progress on 2026-10-21, not a merged callable Store API. core.impl owns the additive types and implementation, core.impl-2 acknowledges the Runtime consumer, and core.qa proves the real SQLite/filesystem paths. F2b includes recovery queries and atomic wake/ownership transitions, not just file installation. Freeze exact argument types with both owners before dependent integration.
+
+- `begin_run(CommandId, RunContext)` atomically commits immutable source pins and the initial `Running` transition, receipt and event. Validate task/project ancestry and current ownership in that transaction. Same-command replay returns the existing result. A different command cannot replace the pinned context of an existing RunId. This supersedes the proposed independent `pin_run_sources` operation.
+- `recovery_snapshot(ProjectId)` returns one coherent cursor with pinned contexts, active runs, all attempt records/states including their committed route/provider/model snapshot, and unsettled effects. Do not assemble independently timed queries or infer completion from a checkpoint file. This supersedes the proposed separate `run_context`/`incomplete_runs` recovery reads. Bound the snapshot or explicitly report overflow before dispatch resumes.
+- Typed run/attempt transitions enforce legal state changes, ancestry and fences in Store. `record_effect_intent`, `mark_effect_dispatched(CommandId, EffectId, OwnerFence)` and `settle_effect` are distinct operations. Runtime checks cancellation before requesting dispatch authorization, and Store atomically checks the persisted cancellation state and current fence when recording admission. The method name `mark_effect_dispatched` means durable admission before transport, not proof bytes were sent. An intent with no committed dispatch admission is not a dispatched effect. Admission without a durable result is conservatively unknown after restart, even if a transport never issued the request. Reconcile, do not blindly replay. Settlement validates the recorded dispatch fence/EffectId, not current lease ownership: accept an idempotent late terminal receipt after takeover, rejecting conflicting results without granting new dispatch authority. Keep all attempt history for retry exclusion even when recovery projects the latest attempt.
+- `claim_wake` includes ProjectId and WakeId and atomically claims eligible work with its owner generation. Return the OwnerLease and `newly_claimed` indication. Command replay preserves the original receipt/generation, while a distinct competing command cannot acquire another live occupant for the same wake. Validate project, seat, task and live human-control constraints. `pending_wakes` plus an independent `acquire_owner` call is not an implementation of this atomic contract. Renewal and release compare the current fence and holder. Exact typed signatures and eligibility results remain owner-coordinated additions, not part of the merged F2a facade above.
+
+The additive method set was acknowledged with core.impl on 2026-10-21 so implementation can start. These are proposed method shapes, not merged callable APIs. All mutations return `Result<CommitReceipt, StoreError>` unless noted, and all queries return `Result<..., StoreError>`:
+
+```rust
+begin_run(CommandId, RunContext)
+start_attempt(CommandId, RunId, AttemptId, AttemptRouteSnapshot, OwnerFence)
+transition_attempt(CommandId, RunId, AttemptId, AttemptState, OwnerFence)
+transition_run(CommandId, RunId, RunState, OwnerFence)
+recovery_snapshot(ProjectId) -> RecoverySnapshot
+record_effect_intent(CommandId, RunId, AttemptId, EffectId, ToolCallId,
+                     tool_name, args_hash, OwnerFence)
+mark_effect_dispatched(CommandId, EffectId, OwnerFence)
+settle_effect(CommandId, EffectId, ToolOutcome, recorded_dispatch_fence: OwnerFence)
+prepare_staged_write(CommandId, project_root, ProjectId, RunId,
+                     ProjectRelativePath, expected_hash, bytes, OwnerFence)
+                     -> FileWriteReceipt
+install_staged_write(project_root, CommandId, OwnerFence) -> FileWriteStatus
+reconcile_staged_writes(project_root, ProjectId, OwnerFence) -> Vec<FileWriteStatus>
+claim_wake(CommandId, ProjectId, WakeId, holder, expires_at) -> WakeClaim
+```
+
+`renew_owner`/`release_owner` require the exact current OwnerFence. Final borrowed/string/time types and renewal return shapes remain coordinated by Store and Runtime before dependent compilation. `WakeClaim` contains an OwnerLease and `newly_claimed`. `AttemptRouteSnapshot` is an additive core value agreed with core.impl: `{ provider: String, route: String, model: String, source_revision: SourceRevision, credential_ref: Option<String> }`. No endpoint or credential material is stored in this value. Store requires the selected configuration `source_revision` to appear in the immutable `RunContext.sources` pinned by `begin_run`; Runtime derives the approved route snapshot from that revision, not a mutable route-name lookup. The credential reference is opaque and must not contain credential values. Recovery returns all attempt records/states within one cursor transaction, not only a latest-attempt summary.
+
+Staged writes retain the proposed prepare/install/reconcile split, with the following required constraints:
+
+1. Bind each intent to its CommandId, project, canonical project-root identity, pinned run, validated project-relative path, expected prior hash and new hash. `None` for the expected hash means the target must be absent, not unconditional overwrite. Reusing an intent under another root or project fails. Runtime authorizes the path and Store verifies the current fence before new filesystem mutation. Path checks include symlink/ancestor escape cases, not just lexical traversal.
+2. Persist the intent and command receipt before stage creation. The prepare receipt accepts an intent, not an installed checkpoint. Crash before stage creation produces an explicit missing-stage diagnostic. Stage bytes without a committed intent cannot become an active checkpoint. Never hold a SQLite transaction across filesystem I/O.
+3. Before installation verify stage hash and expected target state, preserve the original according to an explicit backup policy, install and verify the new target hash, then persist settlement plus its matching event. A pre-existing backup must not be silently overwritten. File/parent synchronization and failed rename/disk-full behavior need supported-filesystem tests. This is checked replacement with a residual hash-check/rename race, not filesystem compare-and-swap.
+4. Reconciliation may recognize an already installed new hash and record that observation. It must not replace a changed target merely because the installed acknowledgement is missing. Missing/corrupt stage and conflicting target remain visible outcomes. Retrying a diagnostic cannot fabricate installation or duplicate events. A new authorized attempt to repair a failed write has explicit identity and state-transition rules.
+
+The lead approved this additive core event in the first F2b implementation commit. Exact fields were acknowledged with core.impl on 2026-10-21:
+
+```rust
+FileWriteSettled {
+    command: CommandId, project: ProjectId, run: RunId,
+    path: ProjectRelativePath, status: FileWriteStatus,
+    observed_hash: Option<ContentHash>,
+    conflict_reason: Option<FileWriteConflictReason>,
+}
+pub enum FileWriteStatus { Installed, Conflict, MissingStage, CorruptStage }
+pub enum FileWriteConflictReason {
+    TargetChanged, PostInstallHashMismatch, ProjectRootChanged,
+}
+```
+
+Validate explicit project/run/path against the originating intent and envelope scope. `Conflict` requires a reason, and non-conflict outcomes must not carry one. `Installed` requires an observed target hash equal to the intent's new hash. Events contain no file contents. `Pending` is an unsettled intent, not a settlement outcome. A diagnostic settlement records an observed failure, not successful installation or task acceptance. Settlement state, matching event and dedup receipt commit together, recognizing that the preceding filesystem operation is a separate resource.
+
+Acceptance must exercise the production Store facade against actual temporary SQLite and files: immutable pins, coherent recovery cursor, stage/install/settlement crash windows, missing/truncated stage, conflicting human edit, cross-root/path rejection, stale fence, replay without duplicate settlement, and atomic wake claim with one generation under competing commands. Include effect intent without dispatch, admitted effect without result, late settlement and cancellation/ownership races. Documentation ACK or an enum round trip is not evidence that these paths are implemented.
+
 ## 3. hull-providers: immutable requests and separate fallback policy
 
 ```rust
