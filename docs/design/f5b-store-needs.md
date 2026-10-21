@@ -34,7 +34,7 @@ Staged-write recovery records are intentionally not part of `StartupSnapshot` ye
 
 ## Lifecycle, wake, and human-control mutations
 
-All mutable lifecycle, wake retry, and human-control writes use `CommandId` receipts and an expected revision included in the payload hash. Exact same-command retries return the original receipt before revision or current-state rejection. A different command with an old revision gets `StoreError::RevisionConflict`.
+All mutable lifecycle, wake retry, and human-control writes use `CommandId` receipts and an expected revision included in the payload hash. An absent row has revision `0`; the first successful mutation advances it to `1`. Exact same-command retries return the original receipt before revision or current-state rejection. A different command with an old revision gets `StoreError::RevisionConflict`.
 
 ```rust
 pub enum SeatLifecycleState { Awake, IdlePending, Dormant }

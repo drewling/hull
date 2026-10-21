@@ -1110,9 +1110,6 @@ impl Store {
         now: Timestamp,
         expires_at: Timestamp,
     ) -> Result<WakeClaim, StoreError> {
-        if expires_at.as_utc() <= now.as_utc() || holder.is_empty() {
-            return Err(StoreError::StaleFence);
-        }
         let payload_hash = payload_hash("claim_wake", &(project, wake, holder, now, expires_at))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1120,6 +1117,9 @@ impl Store {
                 replay_receipt::<WakeClaimCommandReceipt>(&transaction, command_id, &payload_hash)?
             {
                 return Ok(receipt.claim);
+            }
+            if expires_at.as_utc() <= now.as_utc() || holder.is_empty() {
+                return Err(StoreError::StaleFence);
             }
             let intent: Option<(String, String)> = transaction
                 .query_row(
@@ -1364,10 +1364,15 @@ impl Store {
         })
     }
 
-    /// Returns all startup reconciliation inputs from one bounded SQLite read transaction.
+    /// Returns all startup reconciliation inputs from one bounded `SQLite` read transaction.
     ///
     /// Returns [`StoreError::LimitExceeded`] instead of a partial snapshot when any projection
     /// exceeds the cap or the combined record count is too large.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ProjectNotFound`] for an unknown project, or a database,
+    /// deserialization, or limit error if the snapshot cannot be returned completely.
     #[allow(clippy::too_many_lines)]
     pub fn startup_snapshot(
         &self,
@@ -1649,6 +1654,11 @@ impl Store {
     /// Persists operational seat lifecycle state using an expected revision and owner fence.
     ///
     /// User-configured thresholds remain in authored settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns a project, fence, revision-conflict, serialization, or database error.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
     pub fn set_seat_lifecycle(
         &self,
         command_id: CommandId,
@@ -1748,6 +1758,11 @@ impl Store {
     }
 
     /// Records a failed wake delivery while keeping the wake pending for retry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WakeNotEligible`] for a missing/terminal wake,
+    /// [`StoreError::RevisionConflict`] for a stale retry revision, or a database error.
     pub fn defer_wake(
         &self,
         command_id: CommandId,
@@ -1814,6 +1829,10 @@ impl Store {
     }
 
     /// Returns pending wakes whose persisted retry time is due, in insertion order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::LimitExceeded`] for an invalid limit, or a database/record error.
     pub fn pending_wakes_due(
         &self,
         project: ProjectId,
@@ -1872,6 +1891,13 @@ impl Store {
     }
 
     /// Sets or revokes a project-scoped human-control lease using an expected revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::RevisionConflict`] for a stale control revision,
+    /// [`StoreError::StaleFence`] for an expired lease or invalid owner generation, or a
+    /// project/database error.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn set_human_control_lease(
         &self,
         command_id: CommandId,
@@ -1880,12 +1906,6 @@ impl Store {
         expected_revision: u64,
         lease: Option<HumanControlLease>,
     ) -> Result<CommitReceipt, StoreError> {
-        if lease
-            .as_ref()
-            .is_some_and(|value| value.project != project || value.seat != seat)
-        {
-            return Err(StoreError::WrongOwner);
-        }
         let payload_hash = payload_hash(
             "set_human_control_lease",
             &(project, seat, expected_revision, &lease),
@@ -1894,6 +1914,12 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
+            }
+            if lease
+                .as_ref()
+                .is_some_and(|value| value.project != project || value.seat != seat)
+            {
+                return Err(StoreError::WrongOwner);
             }
             let exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
@@ -1985,6 +2011,10 @@ impl Store {
     }
 
     /// Returns a human-control lease only while it is active at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database, malformed-record, or timestamp parsing error.
     pub fn human_control_lease(
         &self,
         project: ProjectId,
@@ -2022,6 +2052,11 @@ impl Store {
     }
 
     /// Checks that an exact owner generation remains current and unexpired at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::StaleFence`] if the generation is no longer current or has expired,
+    /// or a database/record error.
     pub fn validate_owner(&self, fence: OwnerFence, now: Timestamp) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let row: Option<(i64, String)> = connection
