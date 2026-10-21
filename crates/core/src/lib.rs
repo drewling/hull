@@ -7,9 +7,10 @@ pub mod paths;
 pub mod scope;
 pub mod usage;
 
-pub use context::{OwnerFence, RunContext};
+pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
 pub use events::{
-    Actor, AggregateId, AttemptState, DomainEvent, EventEnvelope, QueueItemCloseReason, RunState,
+    Actor, AggregateId, AttemptState, DomainEvent, EventEnvelope, FileWriteConflictReason,
+    FileWriteStatus, QueueItemCloseReason, RunState,
 };
 pub use ids::{
     AttemptId, CommandId, EffectId, EventCursor, EventId, Generation, InvalidGeneration,

@@ -106,6 +106,8 @@ pub enum DomainEvent {
     },
     UsageRecorded {
         usage: crate::UsageRecord,
+        #[serde(default = "initial_usage_revision")]
+        revision: u32,
     },
     DormancyChanged {
         dormant: bool,
@@ -119,6 +121,37 @@ pub enum DomainEvent {
         expected_hash: Option<crate::ContentHash>,
         new_hash: crate::ContentHash,
     },
+    FileWriteSettled {
+        command: CommandId,
+        project: crate::ProjectId,
+        run: RunId,
+        path: ProjectRelativePath,
+        new_hash: crate::ContentHash,
+        status: FileWriteStatus,
+        observed_hash: Option<crate::ContentHash>,
+        conflict_reason: Option<FileWriteConflictReason>,
+    },
+}
+
+fn initial_usage_revision() -> u32 {
+    1
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileWriteStatus {
+    Installed,
+    Conflict,
+    MissingStage,
+    CorruptStage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileWriteConflictReason {
+    TargetChanged,
+    PostInstallHashMismatch,
+    ProjectRootChanged,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
