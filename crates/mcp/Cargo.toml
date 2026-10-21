@@ -6,6 +6,12 @@ rust-version.workspace = true
 
 [dependencies]
 hull-core = { path = "../core" }
+chrono.workspace = true
+rmcp.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
 
 [lints]
 workspace = true
