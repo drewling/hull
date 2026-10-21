@@ -133,3 +133,13 @@ The U3 palette spec is `docs/design/slice-04-palette.md`, checklist rows C15 to 
 - **F3b broader provider matrix is deferred out of slice 03.** The foundation gate is Anthropic and OpenAI plus fallback. The remaining jcode baseline providers are picked up by a later slice that needs them. REVISIT then.
 - **Build load cap.** See docs/qa/test-plan.md, "Build load rules for seats".
 - **Slice work is tracked as tagged qitems** (`--mission hull-v1 --slice <id>`) in progress with the owning seat, and `slice.yaml` carries planned owners under `sdlc.components`.
+
+## 2026-10-21 Merge gate: local checks, CI is the backstop (advisor decision, Tayo's direction)
+
+CI was the bottleneck: one runner queue, every worktree compiling from scratch. Changes:
+- sccache and `jobs = 4` are on machine-wide in `~/.cargo/config.toml`. Do not delete the shared cache.
+- **The local gate is the merge gate.** The author runs `cargo fmt --check`, `clippy -D warnings` (both toolchains for code) and `cargo test` on the touched crates and posts the result. The reviewer approves on that evidence plus the diff. main.lead merges on that approval without waiting for CI.
+- CI on main after merge is the backstop. If main goes red the author fixes it before anything else.
+- Draft and WIP pushes do not need CI (`[skip ci]` is fine).
+- One PR per F-item. No stacks of 4 to 6 small PRs per feature.
+- Merge still uses `--match-head-commit`, and a moved head voids earlier approvals.
