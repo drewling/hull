@@ -2,9 +2,18 @@
 
 Graded by design.designer against [the U2a brief](../../../../../docs/design/slice-04-workbench.md#8-visual-acceptance-checklist), 2026-10-21.
 
-## PR #65 at 23748c5
+## PR #65
 
-**Verdict: two merge blockers (P1-1, P1-3).** Both are small rendering bugs that ship broken behavior. Everything else, including C5 truncation (P1-2), moves to U2b as proof items, per the lead's 09:23Z rule. The theme tokens, sizes and state copy already match the brief.
+**Re-grade at 159b31c (2026-10-21 09:51Z): both blockers fixed, no merge blockers remain.** I built and launched the fix head natively and captured it with the same method.
+- **P1-1 fixed.** Measured row pitch is 28.0 px for every seat row. The selected row's background stays inside its own row. ![](pr65/regrade-rows-28.png)
+- **P1-3 fixed.** In rail mode at 760x480, Cmd-\ opens the 248 px overlay at full window height with the grouped roster, and the selected row is highlighted. Escape closes it and leaves the ring on the rail glyph. Frames: rail, Cmd-\, Down, Escape. ![](pr65/regrade-overlay-strip.png)
+- **New U2b item, P2-7.** Inside the overlay, Down moves the rail index (the ring is on the next glyph after Escape), but no focus ring is drawn on overlay rows while it is open. This belongs with P2-1, the wide-mode focus path.
+
+All other findings below are unchanged and stay U2b proof items.
+
+### Original grade at 23748c5
+
+**Verdict: two merge blockers (P1-1, P1-3).** Both are small rendering bugs that ship broken behavior. Everything else, including C5 truncation (P2-0), moves to U2b as proof items, per the lead's 09:23Z rule. The theme tokens, sizes and state copy already match the brief.
 
 **Method.** I built the PR head in my own worktree and launched the native window. I captured it with `screencapture -l <window>` at 1280x800, at 800x600 (rail) and at 760x480 (minimum). I also captured all five `HULL_FIXTURE_STATE` states and the rail keyboard path (Down, Down, Return, Cmd-\, Escape, Tab). I measured pixels in the Retina captures with PIL. The key captures are in `pr65/`. All captures are in light mode. I did not switch the system appearance on the owner's machine.
 
@@ -12,7 +21,7 @@ Graded by design.designer against [the U2a brief](../../../../../docs/design/sli
 
 **P1-1 Seat rows render 24 px, not 28, and overlap.** `uniform_list` sizes every item from item 0, and item 0 is a 24 px group header. Measured row pitch is 24.0 px. The selected row's background spills onto the next row (`crop-top.png`). Fix: give group headers the same 28 px height, or render the groups outside the uniform list. For example, use one `uniform_list` per group, or `list` with variable heights.
 
-**P1-2 (U2b, not a blocker) Long names clip and push the status off the row (C5).** `provider-agent-20261021-very-long-name` is cut at the sidebar edge with no ellipsis, and its "Idle" label and age disappear. Wide rows have no tooltip. The brief (section 4) asks for:
+**P2-0 (U2b, not a blocker) Long names clip and push the status off the row (C5).** `provider-agent-20261021-very-long-name` is cut at the sidebar edge with no ellipsis, and its "Idle" label and age disappear. Wide rows have no tooltip. The brief (section 4) asks for:
 - end truncation with an ellipsis (middle truncation only for names that end in an index or ID)
 - the full name in a tooltip and in the accessibility label
 - a status column and age that never get pushed out
@@ -46,7 +55,7 @@ Graded by design.designer against [the U2a brief](../../../../../docs/design/sli
 ### Screenshots
 
 - 1280x800 light: ![](pr65/light-1280.png)
-- Row overlap and clipped name (P1-1, P1-2): ![](pr65/crop-top.png)
+- Row overlap and clipped name (P1-1, P2-0): ![](pr65/crop-top.png)
 - Rail at 760x480 (C6): ![](pr65/light-rail-760x480.png)
 - Rail keys: Down Down Return, then Cmd-\ (empty overlay, P1-3), Escape, Tab: ![](pr65/rail-kbd-strip.png)
 - Section 6 states (no project, loading, error, no seats, disconnected): ![](pr65/states.png)
@@ -54,7 +63,7 @@ Graded by design.designer against [the U2a brief](../../../../../docs/design/sli
 
 ### U2b proof items
 
-P1-2, P2-1 through P2-6, and the P3s above. Also attach dark captures and a live appearance-switch recording for C7.
+P2-0, P2-1 through P2-6, and the P3s above. Also attach dark captures and a live appearance-switch recording for C7.
 
 ### Checklist
 
@@ -64,7 +73,7 @@ P1-2, P2-1 through P2-6, and the P3s above. Also attach dark captures and a live
 | C2 Non-text contrast | Partial | Stale glyph too small (P2-4). Focus ring #3651d4 is visible |
 | C3 Tokens only | Partial | Colors and sizes are tokens. Row 24 px (P1-1) and tooltip radius are off |
 | C4 Focus visible | Fail | P1-3, P2-1, P2-2. The rail Up, Down and Return path works |
-| C5 Truncation | Fail | P1-2 |
+| C5 Truncation | Fail | P2-0 |
 | C6 Minimum size | Pass | `light-rail-760x480.png`: the rail appears below 960 and nothing clips |
 | C7 Appearance | Not verified | Code subscribes to appearance changes. I did not toggle the system setting. Please attach a dark capture and a live-switch recording |
 | C8 Increase Contrast | Fail | P2-3 |
