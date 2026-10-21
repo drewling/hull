@@ -1,4 +1,4 @@
-//! F6 preflight proving Store-owned SQLite durability across OS processes.
+//! F6 preflight proving Store-owned `SQLite` durability across OS processes.
 //!
 //! This is deliberately not the final F6 Runtime acceptance test. The child writes through the
 //! public Store API, is killed after a committed task checkpoint, and a fresh process reopens the

@@ -3830,6 +3830,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reconcile_idle_rejects_a_released_owner_on_the_noop_path() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "stale-idle-noop-fence".into(),
+            })
+            .await
+            .unwrap();
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let lease = runtime
+            .acquire_owner(
+                seat,
+                "stale-idle-noop-fence-test".into(),
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60)),
+            )
+            .await
+            .unwrap();
+        let source_revision = SourceRevision::new(
+            ProjectRelativePath::new("seat.toml").unwrap(),
+            ContentHash::sha256(b"stale idle no-op policy"),
+        );
+        let policy = IdlePolicy {
+            enabled: false,
+            idle_after: chrono::Duration::minutes(1),
+        };
+        assert_eq!(
+            runtime
+                .reconcile_seat_idle(
+                    CommandId::new(),
+                    project,
+                    seat,
+                    lease.fence,
+                    source_revision.clone(),
+                    now,
+                    Some(now),
+                    policy,
+                    100,
+                )
+                .await
+                .unwrap(),
+            IdleDecision::Awake
+        );
+        let before = runtime.startup_snapshot(project, 100).await.unwrap();
+        let previous_state = before.seats[0].state;
+        let previous_revision = before.seats[0].revision;
+        assert_eq!(previous_state, SeatLifecycleState::Awake);
+        runtime
+            .release_owner(lease.fence, "stale-idle-noop-fence-test".into())
+            .await
+            .unwrap();
+
+        let result = runtime
+            .reconcile_seat_idle(
+                CommandId::new(),
+                project,
+                seat,
+                lease.fence,
+                source_revision,
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1)),
+                Some(now),
+                policy,
+                100,
+            )
+            .await;
+        assert!(
+            matches!(result, Err(RuntimeError::Store(StoreError::StaleFence))),
+            "released owner must fail even when lifecycle reconciliation is a no-op: {result:?}"
+        );
+        let after = runtime.startup_snapshot(project, 100).await.unwrap();
+        assert_eq!(after.seats[0].state, previous_state);
+        assert_eq!(after.seats[0].revision, previous_revision);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     #[allow(
         clippy::too_many_lines,
         reason = "This public Runtime and real SQLite crash-window test verifies staged-file reconciliation and the no-redispatch gate together."
@@ -4364,7 +4444,7 @@ mod tests {
                     fixture.project,
                     fixture.target,
                     fixture.fence,
-                    fixture.source_revision,
+                    fixture.source_revision.clone(),
                     fixture.now,
                     Some(fixture.last_activity),
                     fixture.policy,
@@ -4383,6 +4463,25 @@ mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+        assert_eq!(
+            fixture
+                .runtime
+                .reconcile_seat_idle(
+                    CommandId::new(),
+                    fixture.project,
+                    fixture.target,
+                    fixture.fence,
+                    fixture.source_revision,
+                    retry_at,
+                    Some(fixture.last_activity),
+                    fixture.policy,
+                    100,
+                )
+                .await
+                .unwrap(),
+            IdleDecision::Awake,
+            "a retry due at its boundary must block dormancy again"
         );
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
