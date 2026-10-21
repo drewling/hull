@@ -1,0 +1,47 @@
+# Hull test plan
+
+This plan defines how checks grow with the implementation. Keep tests deterministic and local by default. Each slice adds checks for its promised behavior; the CI workflow runs formatting, Clippy, and the workspace test suite on macOS once the root `Cargo.toml` exists.
+
+## Layout
+
+- **Unit tests:** keep close to the implementation in each crate's `src/` modules. Cover domain invariants, parsing, state transitions, policy decisions, and error paths without network, disk-global state, or real provider credentials.
+- **Integration tests:** put crate-level public-contract tests in `crates/<crate>/tests/`. Use temporary directories for persistence and subprocesses only where process behavior is part of the contract. Shared deterministic fixtures belong in the smallest owning crate's test support, not in a new cross-cutting test framework.
+- **End-to-end tests:** exercise a real user flow through the public app or harness boundary. Use fake providers and local test servers by default. Keep tests requiring a real provider or external MCP service explicitly opt-in, with credentials from the environment and no secrets in logs. Record one manual/credentialed result for the foundation proof contract rather than making ordinary CI depend on external availability.
+- **CI:** macOS is the required platform for the first release. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace --all-targets`. Add an OS matrix only when cross-platform support is in scope.
+
+## Deterministic harness and provider tests
+
+Use fake provider implementations with scripted responses, delays, rate limits, transport errors, and usage/cost metadata. Assert the observable transcript/event sequence, tool call/result sequence, cancellation behavior, selected fallback provider, final result, and recorded cost. Keep small golden fixtures for canonical event/transcript output and provider-fallback scenarios. Compare structured values where possible; use text snapshots only for stable serialization, normalize nondeterministic IDs/timestamps, and require intentional snapshot updates in review.
+
+Golden tests prove the deterministic contract, not model quality or a live vendor integration. Test provider adapters separately with canned HTTP responses. Keep real-provider smoke tests opt-in and redacted.
+
+## Persistence, restart, and idle lifecycle
+
+Use a temporary project directory and a child process for the crash/resume integration test. Start a task, wait until a durable checkpoint is observable, terminate the child abruptly, relaunch against the same directory, and assert the same task resumes from persisted state without repeating completed side effects. Also cover truncated/incomplete last writes and clean shutdown. For idle shutdown/wake, use an injected clock and a fake seat process so the test does not sleep for wall-clock time. A separate manual test may validate actual OS sleep/wake behavior on macOS.
+
+## GPUI UI snapshots and screenshots
+
+Test view state and keyboard/action behavior at the smallest testable UI boundary. For visual regression, render deterministic fixtures at fixed window size, scale factor, theme, and fonts. Compare focused component snapshots for stable controls and capture end-to-end screenshots for each named screen/state required by the slice. Store reviewed baselines beside the UI tests, use a documented update command, and attach screenshots plus review notes to the slice proof. Do not make a single pixel-perfect full-window golden the only UI test: platform font/rendering changes make it noisy. Exercise command palette keyboard navigation, seat takeover/handback, and the typing guard as behavior tests in addition to screenshots.
+
+## Slice-to-check map
+
+| Slice | Contract evidence | Automated checks |
+|---|---|---|
+| 01 Research and spec | Required source/research files, recommendations and licence notes, independent completeness review | Repository-content check for required files; link/source and licence checklist reviewed against `SPEC.md`. Research quality and reviewer completeness remain human-reviewed. |
+| 02 Architecture | ADRs, workspace builds, domain model covers `GOAL.md` requirements 1–12 | `cargo fmt`, Clippy, workspace compile/tests; domain unit tests for optional mission/slice and ad-hoc tasks; serialization round trips and event contract tests. Reviewer maps domain coverage to each GOAL requirement. |
+| 03 Foundation | Harness task/tool flow, provider selection/fallback and cost, MCP stdio/streamable HTTP, persistence/resume, idle shutdown/wake | Fake-provider golden and fallback tests; adapter protocol tests; local MCP server integration tests; kill/restart subprocess test; injected-clock idle lifecycle tests. Credentialed provider and real external MCP smoke evidence is opt-in/manual. |
+| 04 UI and seat view | Keyboard-first shell, command palette, all seat states, transcript/terminal, takeover/handback, typing guard, measured performance, reviewed screenshots | UI state/action tests; typing-guard concurrency test; deterministic GPUI component snapshots and screen/state screenshot set; startup and frame-time benchmark with recorded thresholds. |
+| 05 Doing the work | Ad-hoc and slice task routing, escalated decision answer, scheduled routine waking dormant seat, remote-ready inbox design | Public-flow integration tests for ad-hoc and slice-bound work; decision escalation/answer-routing test; injected-clock scheduler wake test; event-contract test for inbox delivery boundary. |
+| 06 User model | Compact rewritten model, learns corrections, warm-start import, proposed/self-answered decisions with review log | Size-cap property test across repeated updates; correction-weighting fixtures; importer tests with scrubbed fixtures; held-out evaluation harness reporting accuracy and confidence calibration without asserting an invented target. |
+| 07 Autonomy | Away-mode policy, never-without-asking enforcement, accurate return briefing | Simulated away-period integration test; table-driven denial/hold tests for irreversible and external actions; briefing reconstructed and compared with the event log. |
+| 08 Voice | Voice input, push-to-talk/dictation in inputs, measured latency/accuracy, reviewed UX | Audio fixture tests for transcription and insertion; push-to-talk state/action tests; fixed corpus latency/accuracy benchmark; screenshots/review notes. Keep hardware/microphone checks as a documented macOS manual smoke test. |
+
+The checks above are derived from each current slice `SPEC.md`. A future slice that changes its contract should update this map alongside its implementation and proof evidence.
+
+## Current CI references
+
+Checked 2026-10-21. The workflow uses the latest stable releases verified at implementation time: `actions/checkout@v7` (latest release v7.0.1, 2026-07-20) and `actions-rust-lang/setup-rust-toolchain@v2` (latest release v2.0.0, 2026-09-07). The Rust setup action installs the requested stable toolchain and enables Cargo dependency/build caching with `cache: true`, so a separate cache action is unnecessary.
+
+- GitHub Actions documentation, **Dependency caching reference**: https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows (accessed 2026-10-21).
+- `actions/checkout` official latest release: https://github.com/actions/checkout/releases/latest (v7.0.1; accessed 2026-10-21).
+- `actions-rust-lang/setup-rust-toolchain` official README and latest release: https://github.com/actions-rust-lang/setup-rust-toolchain and https://github.com/actions-rust-lang/setup-rust-toolchain/releases/latest (v2.0.0; cache defaults enabled; accessed 2026-10-21).
