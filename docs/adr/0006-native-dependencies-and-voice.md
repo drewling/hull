@@ -16,6 +16,21 @@ GOAL.md says fully Rust app/harness, macOS first, and asks to begin voice resear
 
 [The Candle Whisper example](https://github.com/huggingface/candle/tree/12bb5d1f6350f4ea9827d9086f213feec1f0af6a/candle-examples/examples/whisper), commit 2026-10-14, and [official sherpa-onnx Rust examples](https://github.com/k2-fsa/sherpa-onnx/tree/a63f82130d91d99a23a43f346104706881b31ff/rust-api-examples), commit 2026-10-21, are complementary Rust/native candidates identified by the voice researcher. Canonical whisper-rs moved to Codeberg and sherpa-rs is deprecated. Native examples are not latency or shipping-quality evidence.
 
+### MCP transport dependency record, checked 2026-10-21
+
+The merged MCP adapter pins `rmcp = 3.6.0` with `client`, `reqwest`,
+`transport-child-process`, and `transport-streamable-http-client-reqwest`.
+The workspace directly pins `reqwest = 0.13.5` with default features disabled
+and `http2`, `json`, `rustls`, `stream`, and `system-proxy` enabled. The merged
+`Cargo.lock` resolves the HTTP/TLS path to `hyper-rustls 0.27.10`, `rustls
+0.23.46`, `tokio-rustls 0.26.6`, `rustls-platform-verifier 0.7.1`,
+`rustls-native-certs 0.8.5`, `rustls-webpki 0.103.16`, `aws-lc-rs 1.18.2`,
+and `aws-lc-sys 0.46.0`. This is the locked graph at the F4 follow-up base,
+not a promise that every transitive package is pure Rust. The AWS-LC system
+crate build is an explicit native dependency within ADR 0006's accepted
+Rust-owned architecture. Recheck this inventory when changing the RMCP/reqwest
+feature set or refreshing the lockfile.
+
 ## Proposed decision
 
 Hull-owned application, domain, harness, adapters and policies are Rust. Native OS APIs and narrowly wrapped third-party engines, including a SQLite runtime if ADR 0002 is accepted, are allowed with explicit provenance, reproducible builds and separate licence/security review. Do not replace the harness or UI architecture with a non-Rust service. A zero-native-dependencies interpretation would require revisiting store and platform choices, not just voice.
