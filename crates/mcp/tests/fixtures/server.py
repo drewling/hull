@@ -7,16 +7,26 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+LIFECYCLE = os.environ.get("MCP_LIFECYCLE", "modern")
+
 
 def dispatch(message):
     method = message.get("method", "")
     request_id = message.get("id")
     params = message.get("params") or {}
     if method == "server/discover":
-        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "legacy server"}}
+        if LIFECYCLE == "legacy":
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "legacy server"}}
+        return {"jsonrpc": "2.0", "id": request_id, "result": {
+            "resultType": "complete",
+            "supportedVersions": ["2026-07-28", "2025-11-25"],
+            "capabilities": {"tools": {"listChanged": True}},
+            "ttlMs": 0,
+            "cacheScope": "private",
+        }}
     if method == "initialize":
         return {"jsonrpc": "2.0", "id": request_id, "result": {
-            "protocolVersion": params.get("protocolVersion", "2025-06-18"),
+            "protocolVersion": params.get("protocolVersion", "2025-11-25"),
             "capabilities": {"tools": {"listChanged": True}},
             "serverInfo": {"name": "hull-mcp-fixture", "version": "0.1.0"},
         }}
@@ -65,6 +75,16 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_POST(self):
+        expected_bearer = os.environ.get("MCP_EXPECT_BEARER")
+        if expected_bearer is not None:
+            authorized = self.headers.get("Authorization") == f"Bearer {expected_bearer}"
+            with open(os.environ["MCP_AUTH_LOG"], "a", encoding="utf-8") as log:
+                log.write(("authorized" if authorized else "denied") + "\n")
+            if not authorized:
+                self.send_response(401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
         length = int(self.headers.get("Content-Length", "0"))
         message = json.loads(self.rfile.read(length))
         response = dispatch(message)
@@ -91,5 +111,9 @@ def run_http():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("transport", choices=("stdio", "http"))
-    mode = parser.parse_args().transport
+    parser.add_argument("--legacy", action="store_true")
+    args = parser.parse_args()
+    mode = args.transport
+    if args.legacy:
+        LIFECYCLE = "legacy"
     run_stdio() if mode == "stdio" else run_http()
