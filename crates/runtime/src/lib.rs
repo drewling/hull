@@ -6,7 +6,10 @@
 
 use futures_util::StreamExt;
 mod tools;
-pub use tools::{RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration};
+pub use tools::{
+    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+    ToolRegistrationError,
+};
 
 use hull_core::{
     ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock,
@@ -28,6 +31,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    process::Stdio,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -35,6 +39,8 @@ use std::{
 };
 use thiserror::Error;
 use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    process::Command as TokioCommand,
     sync::{Mutex as AsyncMutex, Semaphore, broadcast},
     task::JoinHandle,
 };
@@ -47,6 +53,16 @@ const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const MAX_TOOL_ROUNDS: usize = 16;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
+const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+    "enum",
+    "items",
+    "minLength",
+    "maxLength",
+];
 
 /// Stable public receipt returned by accepted commands.
 pub type CommandReceipt = CommitReceipt;
@@ -205,6 +221,22 @@ struct ProviderTurn {
     tool_calls: Vec<ToolCall>,
 }
 
+struct ProcessRunConfig {
+    project: ProjectId,
+    root: PathBuf,
+    executable: PathBuf,
+    fixed_args: Vec<String>,
+    timeout: std::time::Duration,
+    max_input_bytes: usize,
+    max_output_bytes: usize,
+}
+
+enum ProcessWait {
+    Exited(std::io::Result<std::process::ExitStatus>),
+    Cancelled,
+    TimedOut,
+}
+
 struct StartedToolCall {
     provider_call_id: hull_core::ProviderCallId,
     name: String,
@@ -282,6 +314,11 @@ impl Runtime {
     ///
     /// Tool implementations receive only a scoped invocation and cancellation token. The Runtime
     /// commits effect intent and dispatch admission before invoking them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when routes, providers, or tool registrations contain duplicate or invalid
+    /// identities, or when a registered tool schema uses constraints Runtime cannot enforce.
     pub fn new_with_tools(
         store: Store,
         artifact_root: impl Into<PathBuf>,
@@ -311,6 +348,7 @@ impl Runtime {
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()
+                || !supported_tool_schema(&schema.schema)
                 || tool_map.insert(name, tool).is_some()
             {
                 return Err(RuntimeError::InvalidToolRegistration);
@@ -748,6 +786,7 @@ impl Runtime {
                 let turn = match turn {
                     Ok(turn) => turn,
                     Err((error, partial)) => {
+                        let partial = *partial;
                         final_text = partial.text;
                         tokens = merge_usage(tokens, partial.tokens);
                         provider_error = Some(error);
@@ -978,6 +1017,10 @@ impl Runtime {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
+    )]
     async fn run_provider(
         &self,
         run: RunId,
@@ -988,13 +1031,13 @@ impl Runtime {
         tools: Vec<hull_core::ToolSchema>,
         max_output_tokens: Option<u32>,
         cancellation: CancellationToken,
-    ) -> Result<ProviderTurn, (RuntimeError, ProviderTurn)> {
+    ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens);
         let stream: ProviderStream = tokio::select! {
-            () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), empty_turn())),
+            () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
-                Err(error) => return Err((RuntimeError::Provider(error), empty_turn())),
+                Err(error) => return Err((RuntimeError::Provider(error), Box::new(empty_turn()))),
             }
         };
         let mut stream = stream;
@@ -1004,7 +1047,7 @@ impl Runtime {
         let mut pending = BTreeMap::<u32, StartedToolCall>::new();
         loop {
             let next = tokio::select! {
-                () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), turn)),
+                () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
                 item = stream.next() => item,
             };
             match next {
@@ -1026,6 +1069,9 @@ impl Runtime {
                 })) => {
                     if name.trim().is_empty()
                         || pending
+                            .values()
+                            .any(|started| started.provider_call_id == provider_call_id)
+                        || pending
                             .insert(
                                 index,
                                 StartedToolCall {
@@ -1037,15 +1083,24 @@ impl Runtime {
                             )
                             .is_some()
                     {
-                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                        return Err((
+                            RuntimeError::Provider(ProviderError::Protocol),
+                            Box::new(turn),
+                        ));
                     }
                 }
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
                     let Some(started) = pending.get_mut(&index) else {
-                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                        return Err((
+                            RuntimeError::Provider(ProviderError::Protocol),
+                            Box::new(turn),
+                        ));
                     };
                     if started.complete.is_some() {
-                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                        return Err((
+                            RuntimeError::Provider(ProviderError::Protocol),
+                            Box::new(turn),
+                        ));
                     }
                     started.argument_fragments.push_str(&fragment);
                 }
@@ -1056,22 +1111,34 @@ impl Runtime {
                     arguments,
                 })) => {
                     let Some(started) = pending.get_mut(&index) else {
-                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                        return Err((
+                            RuntimeError::Provider(ProviderError::Protocol),
+                            Box::new(turn),
+                        ));
                     };
                     if started.complete.is_some()
                         || started.provider_call_id != provider_call_id
                         || started.name != name
                     {
-                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                        return Err((
+                            RuntimeError::Provider(ProviderError::Protocol),
+                            Box::new(turn),
+                        ));
                     }
                     if !started.argument_fragments.is_empty() {
                         let Ok(fragment_arguments) =
                             serde_json::from_str::<serde_json::Value>(&started.argument_fragments)
                         else {
-                            return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                            return Err((
+                                RuntimeError::Provider(ProviderError::Protocol),
+                                Box::new(turn),
+                            ));
                         };
                         if fragment_arguments != arguments {
-                            return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                            return Err((
+                                RuntimeError::Provider(ProviderError::Protocol),
+                                Box::new(turn),
+                            ));
                         }
                     }
                     let call = ToolCall::new(ToolCallId::new(), name, arguments)
@@ -1084,13 +1151,16 @@ impl Runtime {
                     break;
                 }
                 Some(Ok(ProviderEvent::Incomplete)) => {
-                    return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                    return Err((
+                        RuntimeError::Provider(ProviderError::Protocol),
+                        Box::new(turn),
+                    ));
                 }
-                Some(Err(error)) => return Err((RuntimeError::Provider(error), turn)),
+                Some(Err(error)) => return Err((RuntimeError::Provider(error), Box::new(turn))),
                 Some(Ok(_)) => {
                     return Err((
                         RuntimeError::Provider(ProviderError::UnsupportedCapability),
-                        turn,
+                        Box::new(turn),
                     ));
                 }
                 None => break,
@@ -1099,16 +1169,26 @@ impl Runtime {
         if completed {
             for mut started in pending.into_values() {
                 let Some(call) = started.complete.take() else {
-                    return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                    return Err((
+                        RuntimeError::Provider(ProviderError::Protocol),
+                        Box::new(turn),
+                    ));
                 };
                 turn.tool_calls.push(call);
             }
             Ok(turn)
         } else {
-            Err((RuntimeError::Provider(ProviderError::Protocol), turn))
+            Err((
+                RuntimeError::Provider(ProviderError::Protocol),
+                Box::new(turn),
+            ))
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The intent, dispatch marker, execution and settlement sequence must remain auditable in one broker path."
+    )]
     async fn dispatch_tool(
         &self,
         context: &RunContext,
@@ -1185,6 +1265,31 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::BoundedProcess {
+            project,
+            root,
+            executable,
+            fixed_args,
+            timeout,
+            max_input_bytes,
+            max_output_bytes,
+        } = &registration.backend
+        {
+            run_bounded_process(
+                ProcessRunConfig {
+                    project: *project,
+                    root: root.clone(),
+                    executable: executable.clone(),
+                    fixed_args: fixed_args.clone(),
+                    timeout: *timeout,
+                    max_input_bytes: *max_input_bytes,
+                    max_output_bytes: *max_output_bytes,
+                },
+                context,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else {
             let ToolBackend::Host(tool) = &registration.backend else {
                 unreachable!("all registered tool backends are handled above")
@@ -1240,17 +1345,15 @@ impl Runtime {
                 reason: "write was admitted but did not start".into(),
             };
         }
-        let path =
-            match ProjectRelativePath::new(call.arguments()["path"].as_str().unwrap_or_default()) {
-                Ok(path) => path,
-                Err(_) => {
-                    return ToolOutcome::Error {
-                        code: "invalid_path".into(),
-                        message: "project-relative path is invalid".into(),
-                    };
-                }
+        let Ok(path) =
+            ProjectRelativePath::new(call.arguments()["path"].as_str().unwrap_or_default())
+        else {
+            return ToolOutcome::Error {
+                code: "invalid_path".into(),
+                message: "project-relative path is invalid".into(),
             };
-        let content = call.arguments()["content"]
+        };
+        let file_contents = call.arguments()["content"]
             .as_str()
             .unwrap_or_default()
             .to_owned();
@@ -1264,13 +1367,13 @@ impl Runtime {
                 message: "expected content hash is invalid".into(),
             };
         };
-        if content.len() > MAX_PROJECT_FILE_BYTES {
+        if file_contents.len() > MAX_PROJECT_FILE_BYTES {
             return ToolOutcome::Error {
                 code: "file_too_large".into(),
                 message: "project file exceeds the write limit".into(),
             };
         }
-        let bytes = content.into_bytes();
+        let bytes = file_contents.into_bytes();
         let run = context.run;
         let root_for_prepare = root.clone();
         let prepared = self
@@ -1532,10 +1635,26 @@ fn validate_tool_backend(
     context: &RunContext,
     call: &ToolCall,
 ) -> Result<(), RuntimeError> {
+    if let ToolBackend::BoundedProcess {
+        project,
+        max_input_bytes,
+        ..
+    } = backend
+    {
+        let input = call.arguments()["input"].as_str();
+        return if context.scope.project() == *project
+            && input.is_some_and(|value| value.len() <= *max_input_bytes)
+        {
+            Ok(())
+        } else {
+            Err(RuntimeError::InvalidToolArguments)
+        };
+    }
     let (project, is_write) = match backend {
         ToolBackend::Host(_) => return Ok(()),
         ToolBackend::ProjectFileRead { project, .. } => (*project, false),
         ToolBackend::ProjectFileWrite { project, .. } => (*project, true),
+        ToolBackend::BoundedProcess { .. } => unreachable!("handled above"),
     };
     if context.scope.project() != project
         || ProjectRelativePath::new(
@@ -1566,6 +1685,279 @@ fn validate_tool_backend(
         }
     }
     Ok(())
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "Spawn, cancellation, timeout and descendant cleanup form one process-safety state machine."
+)]
+async fn run_bounded_process(
+    config: ProcessRunConfig,
+    context: &RunContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    let ProcessRunConfig {
+        project,
+        root,
+        executable,
+        fixed_args,
+        timeout,
+        max_input_bytes,
+        max_output_bytes,
+    } = config;
+    if call.arguments()["input"]
+        .as_str()
+        .is_none_or(|input| input.len() > max_input_bytes)
+    {
+        return ToolOutcome::Error {
+            code: "process_input_limit".into(),
+            message: "process input exceeds the configured limit".into(),
+        };
+    }
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "process was admitted but did not start".into(),
+        };
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (
+            project,
+            root,
+            executable,
+            fixed_args,
+            timeout,
+            max_output_bytes,
+        );
+        ToolOutcome::Error {
+            code: "process_platform_unsupported".into(),
+            message: "bounded process execution is unavailable on this platform".into(),
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+
+        if cancellation.is_cancelled() || project != context.scope.project() {
+            return ToolOutcome::Denied {
+                reason: "process execution is not authorized for this project".into(),
+            };
+        }
+        let input = call.arguments()["input"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let mut command = TokioCommand::new(executable);
+        command
+            .args(fixed_args)
+            .current_dir(root)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        command.as_std_mut().process_group(0);
+        let Ok(mut child) = command.spawn() else {
+            return ToolOutcome::Error {
+                code: "process_start_failed".into(),
+                message: "authorized process could not be started".into(),
+            };
+        };
+        let Some(process_group) = child.id() else {
+            return ToolOutcome::Unknown {
+                reason: "process started without a recoverable process identity".into(),
+            };
+        };
+        let Some(mut stdin) = child.stdin.take() else {
+            let _ = signal_process_group(process_group, "-KILL").await;
+            let _ = child.wait().await;
+            return ToolOutcome::Unknown {
+                reason: "process stdin could not be established".into(),
+            };
+        };
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let Some(stdout) = stdout else {
+            let _ = signal_process_group(process_group, "-KILL").await;
+            let _ = child.wait().await;
+            return ToolOutcome::Unknown {
+                reason: "process stdout could not be established".into(),
+            };
+        };
+        let Some(stderr) = stderr else {
+            let _ = signal_process_group(process_group, "-KILL").await;
+            let _ = child.wait().await;
+            return ToolOutcome::Unknown {
+                reason: "process stderr could not be established".into(),
+            };
+        };
+        let mut stdin_task = tokio::spawn(async move {
+            stdin.write_all(input.as_bytes()).await?;
+            stdin.shutdown().await
+        });
+        let stdout_limit = max_output_bytes.div_ceil(2);
+        let stderr_limit = max_output_bytes / 2;
+        let mut stdout_task = tokio::spawn(read_limited(stdout, stdout_limit));
+        let mut stderr_task = tokio::spawn(read_limited(stderr, stderr_limit));
+        let result = tokio::select! {
+            status = child.wait() => ProcessWait::Exited(status),
+            () = cancellation.cancelled() => ProcessWait::Cancelled,
+            () = tokio::time::sleep(timeout) => ProcessWait::TimedOut,
+        };
+        let (status, interrupted) = match result {
+            ProcessWait::Exited(status) => (status.ok(), None),
+            ProcessWait::Cancelled => {
+                let _ = signal_process_group(process_group, "-KILL").await;
+                let status = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                (
+                    status,
+                    Some("process was cancelled and its effect is not replayable"),
+                )
+            }
+            ProcessWait::TimedOut => {
+                let _ = signal_process_group(process_group, "-KILL").await;
+                let status = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                (
+                    status,
+                    Some("process timed out and its effect is not replayable"),
+                )
+            }
+        };
+        if let Some(reason) = interrupted {
+            let drained = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task)
+            })
+            .await;
+            if drained.is_err() {
+                stdin_task.abort();
+                stdout_task.abort();
+                stderr_task.abort();
+                return ToolOutcome::Unknown {
+                    reason:
+                        "process pipes did not close after termination; reconciliation is required"
+                            .into(),
+                };
+            }
+            return if status.is_some() {
+                ToolOutcome::Unknown {
+                    reason: reason.into(),
+                }
+            } else {
+                ToolOutcome::Unknown {
+                    reason: "process termination is unresolved; its effect is not replayable"
+                        .into(),
+                }
+            };
+        }
+        if process_group_exists(process_group).await {
+            let _ = signal_process_group(process_group, "-TERM").await;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if process_group_exists(process_group).await {
+                let _ = signal_process_group(process_group, "-KILL").await;
+            }
+            let until = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+            while process_group_exists(process_group).await && tokio::time::Instant::now() < until {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            if process_group_exists(process_group).await {
+                stdin_task.abort();
+                stdout_task.abort();
+                stderr_task.abort();
+                return ToolOutcome::Unknown {
+                    reason: "process descendants did not quiesce; reconciliation is required"
+                        .into(),
+                };
+            }
+        }
+        let _ = stdin_task.await;
+        let Ok(Ok((stdout, stdout_overflow))) = stdout_task.await else {
+            return ToolOutcome::Unknown {
+                reason: "process output could not be collected".into(),
+            };
+        };
+        let Ok(Ok((stderr, stderr_overflow))) = stderr_task.await else {
+            return ToolOutcome::Unknown {
+                reason: "process output could not be collected".into(),
+            };
+        };
+        if stdout_overflow || stderr_overflow {
+            return ToolOutcome::Error {
+                code: "process_output_limit".into(),
+                message: "process output exceeded the configured limit".into(),
+            };
+        }
+        match status {
+            Some(status) if status.success() => ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: format!(
+                        "stdout:\n{}\nstderr:\n{}",
+                        String::from_utf8_lossy(&stdout),
+                        String::from_utf8_lossy(&stderr)
+                    ),
+                }],
+            },
+            Some(_) => ToolOutcome::Error {
+                code: "process_failed".into(),
+                message: "authorized process exited unsuccessfully".into(),
+            },
+            None => ToolOutcome::Unknown {
+                reason: "process exit status is unavailable; reconciliation is required".into(),
+            },
+        }
+    }
+}
+
+async fn read_limited<R>(mut reader: R, limit: usize) -> std::io::Result<(Vec<u8>, bool)>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut output = Vec::new();
+    let mut overflow = false;
+    let mut buffer = [0_u8; 8 * 1024];
+    loop {
+        let count = reader.read(&mut buffer).await?;
+        if count == 0 {
+            break;
+        }
+        let remaining = limit.saturating_sub(output.len());
+        let keep = remaining.min(count);
+        output.extend_from_slice(&buffer[..keep]);
+        overflow |= keep != count;
+    }
+    Ok((output, overflow))
+}
+
+#[cfg(unix)]
+async fn signal_process_group(process_group: u32, signal: &str) -> bool {
+    TokioCommand::new("/bin/kill")
+        .arg(signal)
+        .arg(format!("-{process_group}"))
+        .env_clear()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(unix)]
+async fn process_group_exists(process_group: u32) -> bool {
+    TokioCommand::new("/bin/kill")
+        .arg("-0")
+        .arg(format!("-{process_group}"))
+        .env_clear()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .is_ok_and(|status| status.success())
 }
 
 async fn project_file_read(
@@ -1613,7 +2005,10 @@ fn read_project_text(root: &Path, relative: &ProjectRelativePath) -> Result<Stri
     if !metadata.is_file() || metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
         return Err(RuntimeError::ArtifactWrite);
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    let Ok(capacity) = usize::try_from(metadata.len()) else {
+        return Err(RuntimeError::ArtifactWrite);
+    };
+    let mut bytes = Vec::with_capacity(capacity);
     File::open(resolved)
         .and_then(|file| {
             file.take((MAX_PROJECT_FILE_BYTES + 1) as u64)
@@ -1687,17 +2082,120 @@ fn tool_arguments_match(schema: &serde_json::Value, arguments: &serde_json::Valu
     true
 }
 
+fn supported_tool_schema(schema: &serde_json::Value) -> bool {
+    let Some(object) = schema.as_object() else {
+        return false;
+    };
+    if object
+        .keys()
+        .any(|key| !SUPPORTED_TOOL_SCHEMA_KEYS.contains(&key.as_str()))
+    {
+        return false;
+    }
+    if let Some(schema_type) = object.get("type") {
+        let valid_type = |value: &serde_json::Value| {
+            matches!(
+                value.as_str(),
+                Some("object" | "string" | "boolean" | "integer" | "number" | "array" | "null")
+            )
+        };
+        let valid = schema_type.as_array().map_or_else(
+            || valid_type(schema_type),
+            |types| !types.is_empty() && types.iter().all(valid_type),
+        );
+        if !valid {
+            return false;
+        }
+    }
+    if (object.contains_key("minLength") || object.contains_key("maxLength"))
+        && !object.get("type").is_some_and(|kind| {
+            kind.as_str() == Some("string")
+                || kind
+                    .as_array()
+                    .is_some_and(|types| types.iter().any(|value| value.as_str() == Some("string")))
+        })
+    {
+        return false;
+    }
+    if let Some(properties) = object.get("properties") {
+        let Some(properties) = properties.as_object() else {
+            return false;
+        };
+        if !properties.values().all(supported_tool_schema) {
+            return false;
+        }
+    }
+    if let Some(items) = object.get("items")
+        && !supported_tool_schema(items)
+    {
+        return false;
+    }
+    if let Some(minimum) = object.get("minLength")
+        && minimum.as_u64().is_none()
+    {
+        return false;
+    }
+    if let Some(maximum) = object.get("maxLength")
+        && maximum.as_u64().is_none()
+    {
+        return false;
+    }
+    if let (Some(minimum), Some(maximum)) = (
+        object.get("minLength").and_then(serde_json::Value::as_u64),
+        object.get("maxLength").and_then(serde_json::Value::as_u64),
+    ) && minimum > maximum
+    {
+        return false;
+    }
+    if object
+        .get("additionalProperties")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return false;
+    }
+    if object.get("required").is_some_and(|value| {
+        !value
+            .as_array()
+            .is_some_and(|items| items.iter().all(serde_json::Value::is_string))
+    }) {
+        return false;
+    }
+    if object.get("enum").is_some_and(|value| !value.is_array()) {
+        return false;
+    }
+    true
+}
+
 fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
     if let Some(values) = schema.get("enum").and_then(serde_json::Value::as_array)
         && !values.contains(value)
     {
         return false;
     }
+    let matches_kind = |kind: &str| match kind {
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+        "number" => value.is_number(),
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "null" => value.is_null(),
+        _ => false,
+    };
+    let type_matches = match schema.get("type") {
+        Some(serde_json::Value::String(kind)) => matches_kind(kind),
+        Some(serde_json::Value::Array(kinds)) => kinds
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(matches_kind),
+        Some(_) => false,
+        None => true,
+    };
+    if !type_matches {
+        return false;
+    }
     match schema.get("type").and_then(serde_json::Value::as_str) {
-        Some("string") => value.is_string(),
-        Some("boolean") => value.is_boolean(),
-        Some("integer") => value.as_i64().is_some() || value.as_u64().is_some(),
-        Some("number") => value.is_number(),
+        Some("string") => string_length_matches(value, schema),
         Some("object") => tool_arguments_match(schema, value),
         Some("array") => schema
             .get("items")
@@ -1707,10 +2205,46 @@ fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -
                     .iter()
                     .all(|item| value_matches_schema(item, item_schema))
             }),
-        Some("null") => value.is_null(),
-        None => true,
-        Some(_) => false,
+        _ if schema
+            .get("type")
+            .and_then(serde_json::Value::as_array)
+            .is_some() =>
+        {
+            let kinds = schema["type"].as_array().expect("guarded above");
+            if value.is_string() && kinds.iter().any(|kind| kind == "string") {
+                string_length_matches(value, schema)
+            } else if value.is_object() && kinds.iter().any(|kind| kind == "object") {
+                tool_arguments_match(schema, value)
+            } else if value.is_array() && kinds.iter().any(|kind| kind == "array") {
+                schema
+                    .get("items")
+                    .and_then(|item_schema| value.as_array().map(|items| (item_schema, items)))
+                    .is_some_and(|(item_schema, items)| {
+                        items
+                            .iter()
+                            .all(|item| value_matches_schema(item, item_schema))
+                    })
+            } else {
+                true
+            }
+        }
+        _ => true,
     }
+}
+
+fn string_length_matches(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
+    let Some(text) = value.as_str() else {
+        return false;
+    };
+    let character_count = text.chars().count() as u64;
+    schema
+        .get("minLength")
+        .and_then(serde_json::Value::as_u64)
+        .is_none_or(|minimum| character_count >= minimum)
+        && schema
+            .get("maxLength")
+            .and_then(serde_json::Value::as_u64)
+            .is_none_or(|maximum| character_count <= maximum)
 }
 
 #[cfg(test)]
@@ -1741,6 +2275,49 @@ mod tests {
         saw_tool_result: Arc<AtomicBool>,
         arguments: serde_json::Value,
         fragment: String,
+    }
+
+    struct DuplicateNativeIdProvider {
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Provider for DuplicateNativeIdProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming, Capability::ToolCalls]
+                .into_iter()
+                .collect()
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                let native_id = ProviderCallId::new("same-native-call").unwrap();
+                let events = (0..2)
+                    .flat_map(|index| {
+                        let native_id = native_id.clone();
+                        [
+                            Ok(ProviderEvent::ToolCallStarted {
+                                index,
+                                provider_call_id: native_id.clone(),
+                                name: "echo".into(),
+                            }),
+                            Ok(ProviderEvent::ToolCallComplete {
+                                index,
+                                provider_call_id: native_id,
+                                name: "echo".into(),
+                                arguments: serde_json::json!({"text": "hello"}),
+                            }),
+                        ]
+                    })
+                    .chain([Ok(ProviderEvent::Completed)])
+                    .collect::<Vec<Result<ProviderEvent, ProviderError>>>();
+                Ok(Box::pin(stream::iter(events)) as ProviderStream)
+            })
+        }
     }
 
     impl Provider for ConfigurableToolProvider {
@@ -1879,12 +2456,12 @@ mod tests {
             &self.schema
         }
 
-        fn invoke<'a>(
-            &'a self,
+        fn invoke(
+            &self,
             _context: ToolExecutionContext,
             call: ToolCall,
             _cancellation: CancellationToken,
-        ) -> ToolFuture<'a> {
+        ) -> ToolFuture<'_> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let value = call.arguments()["text"]
                 .as_str()
@@ -1903,12 +2480,12 @@ mod tests {
             &self.schema
         }
 
-        fn invoke<'a>(
-            &'a self,
+        fn invoke(
+            &self,
             _context: ToolExecutionContext,
             _call: ToolCall,
             _cancellation: CancellationToken,
-        ) -> ToolFuture<'a> {
+        ) -> ToolFuture<'_> {
             Box::pin(async { Ok(ToolOutcome::Cancelled) })
         }
     }
@@ -2297,6 +2874,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This public-path acceptance test asserts ordering across provider, broker, Store and transcript."
+    )]
     async fn public_tool_proposal_is_committed_executed_and_returned_before_next_generation() {
         let root = tempfile::tempdir().unwrap();
         let provider_calls = Arc::new(AtomicUsize::new(0));
@@ -2493,6 +3074,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This public-path acceptance test checks staged filesystem writes and durable event ordering end to end."
+    )]
     async fn public_project_write_uses_staged_store_protocol_and_returns_before_next_turn() {
         let root = tempfile::tempdir().unwrap();
         let project_root = root.path().join("project");
@@ -2653,6 +3238,240 @@ mod tests {
         assert!(saw_result.load(Ordering::SeqCst));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn public_bounded_process_uses_fixed_command_and_returns_bounded_output() {
+        let root = tempfile::tempdir().unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let saw_result = Arc::new(AtomicBool::new(false));
+        let project = ProjectId::new();
+        let registration = ToolRegistration::bounded_process(
+            project,
+            root.path(),
+            "stdin_echo",
+            "/bin/cat",
+            Vec::new(),
+            ProcessLimits {
+                timeout: std::time::Duration::from_secs(2),
+                max_input_bytes: 128,
+                max_output_bytes: 256,
+            },
+        )
+        .unwrap();
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: provider_calls.clone(),
+                saw_tool_result: saw_result.clone(),
+                arguments: serde_json::json!({"input": "hello from stdin"}),
+                fragment: r#"{"input":"hello from stdin"}"#.into(),
+            }),
+            vec![registration],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "run the authorized command",
+                Some(64),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert!(saw_result.load(Ordering::SeqCst));
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(events.iter().any(|envelope| matches!(
+            &envelope.event,
+            hull_core::DomainEvent::EffectSettled {
+                outcome: ToolOutcome::Success { content },
+                ..
+            } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("hello from stdin")))
+        )));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn public_bounded_process_rejects_output_over_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let registration = ToolRegistration::bounded_process(
+            project,
+            root.path(),
+            "fixed_output",
+            "/usr/bin/printf",
+            vec!["%s".into(), "x".repeat(256)],
+            ProcessLimits {
+                timeout: std::time::Duration::from_secs(2),
+                max_input_bytes: 128,
+                max_output_bytes: 128,
+            },
+        )
+        .unwrap();
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: Arc::new(AtomicUsize::new(0)),
+                saw_tool_result: Arc::new(AtomicBool::new(false)),
+                arguments: serde_json::json!({"input": "ignored by fixed command"}),
+                fragment: r#"{"input":"ignored by fixed command"}"#.into(),
+            }),
+            vec![registration],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let run = RunId::new();
+        runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "run fixed output",
+                Some(64),
+            ))
+            .await
+            .unwrap();
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(events.iter().any(|envelope| matches!(
+            &envelope.event,
+            hull_core::DomainEvent::EffectSettled {
+                outcome: ToolOutcome::Error { code, .. },
+                ..
+            } if code == "process_output_limit"
+        )));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn public_bounded_process_timeout_is_uncertain_and_returns_promptly() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let registration = ToolRegistration::bounded_process(
+            project,
+            root.path(),
+            "bounded_sleep",
+            "/bin/sleep",
+            vec!["10".into()],
+            ProcessLimits {
+                timeout: std::time::Duration::from_millis(100),
+                max_input_bytes: 128,
+                max_output_bytes: 128,
+            },
+        )
+        .unwrap();
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: Arc::new(AtomicUsize::new(0)),
+                saw_tool_result: Arc::new(AtomicBool::new(false)),
+                arguments: serde_json::json!({"input": "bounded input"}),
+                fragment: r#"{"input":"bounded input"}"#.into(),
+            }),
+            vec![registration],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let run = RunId::new();
+        let started = tokio::time::Instant::now();
+        let result = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "run bounded sleep",
+                Some(64),
+            ))
+            .await;
+        assert!(matches!(result, Err(RuntimeError::EffectOutcomeUncertain)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::EffectSettled {
+                outcome: ToolOutcome::Unknown { .. },
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn bounded_process_registration_rejects_unbounded_limits() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            ToolRegistration::bounded_process(
+                ProjectId::new(),
+                root.path(),
+                "bounded",
+                "/bin/cat",
+                Vec::new(),
+                ProcessLimits {
+                    timeout: std::time::Duration::from_secs(31),
+                    max_input_bytes: 128,
+                    max_output_bytes: 256,
+                },
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn unsupported_schema_keywords_are_rejected_at_registration() {
+        let root = tempfile::tempdir().unwrap();
+        let schema_value = serde_json::json!({
+            "type": "object",
+            "properties": {"text": {"type": "string", "pattern": "^[a-z]+$"}},
+            "required": ["text"],
+            "additionalProperties": false
+        });
+        let registration = ToolRegistration::new(Arc::new(EchoTool {
+            schema: ToolSchema {
+                name: "echo".into(),
+                version: 1,
+                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+                schema: schema_value,
+            },
+            calls: Arc::new(AtomicUsize::new(0)),
+        }));
+        let result = Runtime::new_with_tools(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+            vec![registration],
+        );
+        assert!(matches!(result, Err(RuntimeError::InvalidToolRegistration)));
+    }
+
     #[tokio::test]
     async fn traversal_project_write_is_rejected_before_any_effect_or_file_change() {
         let root = tempfile::tempdir().unwrap();
@@ -2764,6 +3583,128 @@ mod tests {
             Err(RuntimeError::Provider(ProviderError::Protocol))
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(!events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
+        )));
+    }
+
+    #[tokio::test]
+    async fn tool_schema_min_length_is_enforced_before_effect_intent() {
+        let root = tempfile::tempdir().unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let project = ProjectId::new();
+        let schema_value = serde_json::json!({
+            "type": "object",
+            "properties": {"text": {"type": "string", "minLength": 3}},
+            "required": ["text"],
+            "additionalProperties": false
+        });
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: provider_calls.clone(),
+                saw_tool_result: Arc::new(AtomicBool::new(false)),
+                arguments: serde_json::json!({"text": ""}),
+                fragment: r#"{"text":""}"#.into(),
+            }),
+            vec![ToolRegistration::new(Arc::new(EchoTool {
+                schema: ToolSchema {
+                    name: "echo".into(),
+                    version: 1,
+                    schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+                    schema: schema_value,
+                },
+                calls: tool_calls.clone(),
+            }))],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let result = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "invoke with invalid schema value",
+                Some(32),
+            ))
+            .await;
+        assert!(matches!(result, Err(RuntimeError::InvalidToolArguments)));
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(!events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
+        )));
+    }
+
+    #[tokio::test]
+    async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dispatch() {
+        let root = tempfile::tempdir().unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let project = ProjectId::new();
+        let schema_value = serde_json::json!({
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+            "additionalProperties": false
+        });
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(DuplicateNativeIdProvider {
+                calls: provider_calls.clone(),
+            }),
+            vec![ToolRegistration::new(Arc::new(EchoTool {
+                schema: ToolSchema {
+                    name: "echo".into(),
+                    version: 1,
+                    schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+                    schema: schema_value,
+                },
+                calls: tool_calls.clone(),
+            }))],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let result = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "ambiguous native IDs",
+                Some(32),
+            ))
+            .await;
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::Protocol))
+        ));
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
         assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
         let events = runtime
             .events_after(project, EventCursor::ZERO)
