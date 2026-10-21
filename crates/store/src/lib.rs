@@ -1405,50 +1405,28 @@ impl Store {
                     return Err(StoreError::LimitExceeded);
                 }
                 attempts.extend(attempt_records);
-                let effect_records = {
-                    let mut statement = transaction.prepare(
-                        "SELECT attempt_id,effect_id,call_id,tool_name,arguments_hash,state,outcome_json,dispatch_seat,dispatch_generation FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown') ORDER BY rowid LIMIT 10001",
-                    )?;
-                    let rows = statement.query_map([run.to_string()], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?, row.get::<_, Option<String>>(6)?, row.get::<_, Option<String>>(7)?, row.get::<_, Option<i64>>(8)?))
-                    })?;
-                    let mut items = Vec::new();
-                    for row in rows {
-                        let (attempt, effect, call, tool, hash, state, outcome, seat, generation) = row?;
-                        let persisted_state = parse_effect_state(&state)?;
-                        let state = if persisted_state == EffectState::Dispatched {
-                            EffectState::Unknown
-                        } else {
-                            persisted_state
-                        };
-                        let dispatch_fence = seat
-                            .zip(generation)
-                            .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
-                                Ok(OwnerFence::new(
-                                parse_id(&seat)?,
-                                Generation::new(u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?)
-                                    .map_err(|_| StoreError::MalformedRecord)?,
-                                ))
-                            })
-                            .transpose()?;
-                        items.push(EffectRecord {
-                            run,
-                            attempt: parse_id(&attempt)?,
-                            effect: parse_id(&effect)?,
-                            call: parse_id(&call)?,
-                            tool_name: tool,
-                            arguments_hash: ContentHash::new(hash).map_err(|_| StoreError::MalformedRecord)?,
-                            state,
-                            outcome: outcome.map(|json| serde_json::from_str(&json)).transpose()?,
-                            dispatch_fence,
-                        });
-                    }
-                    items
-                };
+                let effect_records = load_unsettled_effects(&transaction, run)?;
                 if effect_records.len() > 10_000 {
                     return Err(StoreError::LimitExceeded);
                 }
                 effects.extend(effect_records);
+            }
+            let terminal_effect_runs = {
+                let mut statement = transaction.prepare(
+                    "SELECT DISTINCT r.id FROM runs r JOIN effects e ON e.run_id=r.id WHERE r.project_id=?1 AND r.state!='running' AND e.state IN ('intent','dispatched','unknown') ORDER BY r.rowid LIMIT 10001",
+                )?;
+                let rows = statement.query_map([project.to_string()], |row| row.get::<_, String>(0))?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            if terminal_effect_runs.len() > 10_000 {
+                return Err(StoreError::LimitExceeded);
+            }
+            for run in terminal_effect_runs {
+                let run = parse_id::<RunId>(&run)?;
+                effects.extend(load_unsettled_effects(&transaction, run)?);
+                if effects.len() > 10_000 {
+                    return Err(StoreError::LimitExceeded);
+                }
             }
             transaction.commit()?;
             Ok(RecoverySnapshot { project, cursor, runs, attempts, effects })
@@ -1806,10 +1784,10 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, run)?;
-            validate_transcript_fence(&transaction, run, fence, &context)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
+            validate_transcript_fence(fence, &context)?;
             let sequence_sql = i64::try_from(sequence).map_err(|_| StoreError::LimitExceeded)?;
             let existing: Option<String> = transaction
                 .query_row(
@@ -2291,6 +2269,64 @@ fn coordinator_lock_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+fn load_unsettled_effects(
+    transaction: &Transaction<'_>,
+    run: RunId,
+) -> Result<Vec<EffectRecord>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT attempt_id,effect_id,call_id,tool_name,arguments_hash,state,outcome_json,dispatch_seat,dispatch_generation FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown') ORDER BY rowid LIMIT 10001",
+    )?;
+    let rows = statement.query_map([run.to_string()], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<i64>>(8)?,
+        ))
+    })?;
+    let mut effects = Vec::new();
+    for row in rows {
+        let (attempt, effect, call, tool, hash, persisted_state, outcome, seat, generation) = row?;
+        let persisted_state = parse_effect_state(&persisted_state)?;
+        let state = if persisted_state == EffectState::Dispatched {
+            EffectState::Unknown
+        } else {
+            persisted_state
+        };
+        let dispatch_fence = seat
+            .zip(generation)
+            .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
+                Ok(OwnerFence::new(
+                    parse_id(&seat)?,
+                    Generation::new(
+                        u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?,
+                    )
+                    .map_err(|_| StoreError::MalformedRecord)?,
+                ))
+            })
+            .transpose()?;
+        effects.push(EffectRecord {
+            run,
+            attempt: parse_id(&attempt)?,
+            effect: parse_id(&effect)?,
+            call: parse_id(&call)?,
+            tool_name: tool,
+            arguments_hash: ContentHash::new(hash).map_err(|_| StoreError::MalformedRecord)?,
+            state,
+            outcome: outcome
+                .map(|json| serde_json::from_str(&json))
+                .transpose()?,
+            dispatch_fence,
+        });
+    }
+    Ok(effects)
+}
+
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -2532,23 +2568,8 @@ fn validate_run_owner_fence(
     parse_id(&project)
 }
 
-fn validate_transcript_fence(
-    transaction: &Transaction<'_>,
-    run: RunId,
-    fence: OwnerFence,
-    context: &RunContext,
-) -> Result<(), StoreError> {
-    let state: String = transaction
-        .query_row(
-            "SELECT state FROM runs WHERE id=?1",
-            [run.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(StoreError::RunNotFound)?;
-    if state == "running" {
-        validate_run_owner_fence(transaction, run, fence).map(|_| ())
-    } else if context.owner == fence {
+fn validate_transcript_fence(fence: OwnerFence, context: &RunContext) -> Result<(), StoreError> {
+    if context.owner == fence {
         Ok(())
     } else {
         Err(StoreError::WrongOwner)

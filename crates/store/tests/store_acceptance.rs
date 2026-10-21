@@ -469,6 +469,303 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
+fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (task, original_fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+
+    let first_bytes = b"first transcript";
+    std::fs::write(project_root.join("transcript-1.md"), first_bytes).unwrap();
+    let first_artifact = hull_core::ArtifactRef {
+        path: ProjectRelativePath::new("transcript-1.md").unwrap(),
+        content_hash: ContentHash::sha256(first_bytes),
+        media_type: Some("text/markdown".to_owned()),
+    };
+    let first_command = CommandId::new();
+    let first_receipt = store
+        .commit_transcript(
+            first_command,
+            run,
+            first_artifact.clone(),
+            1,
+            original_fence,
+        )
+        .unwrap();
+
+    store
+        .release_owner(original_fence, "recovery-test")
+        .unwrap();
+    assert_eq!(
+        store
+            .commit_transcript(first_command, run, first_artifact, 1, original_fence)
+            .unwrap(),
+        first_receipt
+    );
+
+    let second_bytes = b"late output after release";
+    std::fs::write(project_root.join("transcript-2.md"), second_bytes).unwrap();
+    let second_artifact = hull_core::ArtifactRef {
+        path: ProjectRelativePath::new("transcript-2.md").unwrap(),
+        content_hash: ContentHash::sha256(second_bytes),
+        media_type: Some("text/markdown".to_owned()),
+    };
+    store
+        .commit_transcript(CommandId::new(), run, second_artifact, 2, original_fence)
+        .unwrap();
+
+    let current_lease = store
+        .acquire_owner(
+            owner,
+            "recovery-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        )
+        .unwrap();
+    let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            QueueItemId::new(),
+            owner,
+            SeatId::new(),
+            current_lease.fence,
+        )
+        .unwrap();
+
+    let third_bytes = b"late output after handoff";
+    std::fs::write(project_root.join("transcript-3.md"), third_bytes).unwrap();
+    let third_artifact = hull_core::ArtifactRef {
+        path: ProjectRelativePath::new("transcript-3.md").unwrap(),
+        content_hash: ContentHash::sha256(third_bytes),
+        media_type: Some("text/markdown".to_owned()),
+    };
+    store
+        .commit_transcript(CommandId::new(), run, third_artifact, 3, original_fence)
+        .unwrap();
+    assert_eq!(store.transcripts_for_run(run).unwrap().len(), 3);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_terminal_run() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    let source_revision = context.sources[0].clone();
+    store.begin_run(CommandId::new(), context).unwrap();
+
+    let route = |model: &str| hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: model.to_owned(),
+        source_revision: source_revision.clone(),
+        credential_ref: None,
+    };
+    let first_attempt = hull_core::AttemptId::new();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            first_attempt,
+            route("model-a"),
+            fence,
+        )
+        .unwrap();
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            first_attempt,
+            hull_core::AttemptState::Failed,
+            fence,
+        )
+        .unwrap();
+
+    let second_attempt = hull_core::AttemptId::new();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            second_attempt,
+            route("model-b"),
+            fence,
+        )
+        .unwrap();
+    let effect = hull_core::EffectId::new();
+    store
+        .record_effect_intent(
+            CommandId::new(),
+            run,
+            second_attempt,
+            effect,
+            hull_core::ToolCallId::new(),
+            "write_file",
+            ContentHash::sha256(b"arguments"),
+            fence,
+        )
+        .unwrap();
+    store
+        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .unwrap();
+
+    let active = store.recovery_snapshot(project).unwrap();
+    assert_eq!(active.runs.len(), 1);
+    assert_eq!(active.attempts.len(), 2);
+    assert_eq!(active.effects.len(), 1);
+    assert_eq!(active.effects[0].state, hull_store::EffectState::Unknown);
+    assert_eq!(active.effects[0].dispatch_fence, Some(fence));
+
+    store
+        .transition_run(CommandId::new(), run, hull_core::RunState::Uncertain, fence)
+        .unwrap();
+    let terminal = store.recovery_snapshot(project).unwrap();
+    assert_eq!(terminal.runs.len(), 0);
+    assert_eq!(terminal.effects.len(), 1);
+    assert_eq!(terminal.effects[0].state, hull_store::EffectState::Unknown);
+
+    let outcome = hull_core::ToolOutcome::Success {
+        content: Vec::new(),
+    };
+    let settlement_command = CommandId::new();
+    let settled = store
+        .settle_effect(settlement_command, effect, outcome.clone(), fence)
+        .unwrap();
+    assert_eq!(
+        store
+            .settle_effect(settlement_command, effect, outcome, fence)
+            .unwrap(),
+        settled
+    );
+    assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);
+}
+
+#[test]
+fn cancelled_run_cannot_dispatch_an_admitted_effect() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: context.sources[0].clone(),
+        credential_ref: None,
+    };
+    store.begin_run(CommandId::new(), context).unwrap();
+    let attempt = hull_core::AttemptId::new();
+    store
+        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .unwrap();
+    let effect = hull_core::EffectId::new();
+    store
+        .record_effect_intent(
+            CommandId::new(),
+            run,
+            attempt,
+            effect,
+            hull_core::ToolCallId::new(),
+            "send_message",
+            ContentHash::sha256(b"args"),
+            fence,
+        )
+        .unwrap();
+    store
+        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
+        .unwrap();
+
+    assert!(matches!(
+        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        Err(StoreError::InvalidTransition)
+    ));
+    let recovery = store.recovery_snapshot(project).unwrap();
+    assert_eq!(recovery.runs.len(), 0);
+    assert_eq!(recovery.effects.len(), 1);
+    assert_eq!(recovery.effects[0].state, hull_store::EffectState::Intent);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let task = TaskId::new();
+    let source_owner = SeatId::new();
+    let target_owner = SeatId::new();
+    let source = QueueItemId::new();
+    let successor = QueueItemId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Wake claim",
+            source,
+            source_owner,
+        )
+        .unwrap();
+    let lease = store
+        .acquire_owner(
+            source_owner,
+            "source-holder",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        )
+        .unwrap();
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            successor,
+            source_owner,
+            target_owner,
+            lease.fence,
+        )
+        .unwrap();
+    let wake = store.pending_wakes(project).unwrap()[0].id;
+    let command = CommandId::new();
+    let expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
+
+    let claim = store
+        .claim_wake(command, project, wake, "target-holder", expiry)
+        .unwrap();
+    assert!(claim.newly_claimed);
+    assert_eq!(claim.lease.fence.seat, target_owner);
+    assert_eq!(claim.lease.fence.generation.get(), 1);
+    assert_eq!(
+        store
+            .claim_wake(command, project, wake, "target-holder", expiry)
+            .unwrap(),
+        claim
+    );
+    assert!(matches!(
+        store.claim_wake(
+            CommandId::new(),
+            project,
+            wake,
+            "other-holder",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        ),
+        Err(StoreError::WakeAlreadyClaimed)
+    ));
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+}
+
+#[test]
 fn staged_write_detects_human_edit_and_never_overwrites_it() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
