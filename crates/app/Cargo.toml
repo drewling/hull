@@ -1,0 +1,12 @@
+[package]
+name = "hull-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hull-core = { path = "../core" }
+hull-runtime = { path = "../runtime" }
+
+[lints]
+workspace = true

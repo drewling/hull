@@ -1,0 +1,11 @@
+[package]
+name = "hull-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hull-core = { path = "../core" }
+
+[lints]
+workspace = true
