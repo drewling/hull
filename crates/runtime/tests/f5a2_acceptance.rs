@@ -130,6 +130,92 @@ impl Provider for FileToolProvider {
 
 #[tokio::test]
 async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not_repeat_it() {
+    let acceptance = setup_file_acceptance().await;
+    let command = file_generate_command(&acceptance);
+    let receipt = acceptance.runtime.submit(command).await.unwrap();
+    assert!(receipt.last_cursor.is_some());
+
+    assert_first_file_tool_effect(&acceptance);
+    assert_file_effect_event_order(&acceptance.runtime, acceptance.project, acceptance.run).await;
+    assert_persisted_file_tool_correlation(
+        &acceptance.store_observer,
+        &acceptance.artifacts,
+        acceptance.project,
+        acceptance.run,
+    );
+
+    fs::write(
+        acceptance.project_root.join(FILE_PATH),
+        "external edit after first execution",
+    )
+    .unwrap();
+    let FileAcceptance {
+        root,
+        project_root,
+        store_path,
+        artifacts,
+        project,
+        runtime,
+        store_observer,
+        provider,
+        task,
+        owner,
+        route_id,
+        command_id,
+        run,
+        attempt,
+        message_id,
+    } = acceptance;
+    drop(runtime);
+    drop(store_observer);
+    let reopened = Runtime::new(
+        Store::open(&store_path).unwrap(),
+        artifacts,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let replay = reopened
+        .submit(file_generate_command_parts(FileCommandIdentity {
+            project,
+            task,
+            owner,
+            route: route_id,
+            command_id,
+            run,
+            attempt,
+            message_id,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(replay, receipt);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
+        "external edit after first execution"
+    );
+    drop(root);
+}
+
+struct FileAcceptance {
+    root: tempfile::TempDir,
+    project_root: std::path::PathBuf,
+    store_path: std::path::PathBuf,
+    artifacts: std::path::PathBuf,
+    project: ProjectId,
+    runtime: Runtime,
+    store_observer: Store,
+    provider: Arc<FileToolProvider>,
+    task: TaskId,
+    owner: SeatId,
+    route_id: RouteId,
+    command_id: CommandId,
+    run: RunId,
+    attempt: AttemptId,
+    message_id: MessageId,
+}
+
+async fn setup_file_acceptance() -> FileAcceptance {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -141,10 +227,50 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
         calls: AtomicUsize::new(0),
         second_turn: Arc::new(Mutex::new(None)),
     });
-    let provider_observer = provider.clone();
     let route_id = RouteId::from("qa-file-route");
     let provider_id = ProviderId::from("qa-scripted-provider");
-    let route = Route::new(
+    let route = file_route(&route_id, &provider_id);
+    let artifacts = root.path().join("artifacts");
+    let runtime = Runtime::new_with_tools(
+        store.clone(),
+        &artifacts,
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "QA scripted provider".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    )
+    .unwrap();
+
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    create_file_project_and_task(&runtime, project, task, owner).await;
+    FileAcceptance {
+        root,
+        project_root,
+        store_path,
+        artifacts,
+        project,
+        runtime,
+        store_observer,
+        provider,
+        task,
+        owner,
+        route_id,
+        command_id: CommandId::new(),
+        run: RunId::new(),
+        attempt: AttemptId::new(),
+        message_id: MessageId::new(),
+    }
+}
+
+fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
+    Route::new(
         route_id.clone(),
         provider_id.clone(),
         "https://example.invalid",
@@ -161,25 +287,15 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
             ]),
         },
         DisclosureApprovals::from_iter([DisclosureCategory::Project]),
-    );
-    let runtime = Runtime::new_with_tools(
-        store,
-        root.path().join("artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "QA scripted provider".into(),
-            adapter: provider,
-        }],
-        vec![ToolRegistration::project_file_write(
-            project,
-            project_root.clone(),
-        )],
     )
-    .unwrap();
+}
 
-    let owner = SeatId::new();
-    let task = TaskId::new();
+async fn create_file_project_and_task(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    owner: SeatId,
+) {
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -199,20 +315,51 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
         })
         .await
         .unwrap();
+}
 
-    let command_id = CommandId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let scope = Scope::new(project, None, None).unwrap();
-    let message_id = MessageId::new();
-    let command = || RuntimeCommand::Generate {
+fn file_generate_command(acceptance: &FileAcceptance) -> RuntimeCommand {
+    file_generate_command_parts(FileCommandIdentity {
+        project: acceptance.project,
+        task: acceptance.task,
+        owner: acceptance.owner,
+        route: acceptance.route_id.clone(),
+        command_id: acceptance.command_id,
+        run: acceptance.run,
+        attempt: acceptance.attempt,
+        message_id: acceptance.message_id,
+    })
+}
+
+struct FileCommandIdentity {
+    project: ProjectId,
+    task: TaskId,
+    owner: SeatId,
+    route: RouteId,
+    command_id: CommandId,
+    run: RunId,
+    attempt: AttemptId,
+    message_id: MessageId,
+}
+
+fn file_generate_command_parts(identity: FileCommandIdentity) -> RuntimeCommand {
+    let FileCommandIdentity {
+        project,
+        task,
+        owner,
+        route,
+        command_id,
+        run,
+        attempt,
+        message_id,
+    } = identity;
+    RuntimeCommand::Generate {
         command_id,
         run,
         attempt,
         task,
-        scope: scope.clone(),
+        scope: Scope::new(project, None, None).unwrap(),
         owner,
-        route: route_id.clone(),
+        route,
         route_source: SourceRevision::new(
             ProjectRelativePath::new("routes/qa.toml").unwrap(),
             ContentHash::sha256(b"qa route revision"),
@@ -225,16 +372,17 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
             }],
         )],
         max_output_tokens: Some(64),
-    };
+    }
+}
 
-    let receipt = runtime.submit(command()).await.unwrap();
-    assert!(receipt.last_cursor.is_some());
+fn assert_first_file_tool_effect(acceptance: &FileAcceptance) {
     assert_eq!(
-        fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
+        fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
         FILE_CONTENT
     );
-    assert_eq!(provider_observer.calls.load(Ordering::SeqCst), 2);
-    let second_turn = provider_observer
+    assert_eq!(acceptance.provider.calls.load(Ordering::SeqCst), 2);
+    let second_turn = acceptance
+        .provider
         .second_turn
         .lock()
         .unwrap()
@@ -248,9 +396,11 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
     );
     assert!(
         second_turn.correlated_tool_result,
-        "the next provider request must include the ToolResult linked to the original internal ToolCallId and provider ID"
+        "next provider request must contain the correlated ToolResult"
     );
+}
 
+async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, run: RunId) {
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
@@ -262,12 +412,15 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
             .position(|event| matches(&event.event))
             .unwrap()
     };
-    let proposal = position(
-        &|event| matches!(event, hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. } if *event_run == run),
-    );
-    let effect_intent = position(
-        &|event| matches!(event, hull_core::DomainEvent::EffectIntent { run: event_run, .. } if *event_run == run),
-    );
+    let proposal = position(&|event| {
+        matches!(event,
+        hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
+            if *event_run == run)
+    });
+    let effect_intent = position(&|event| {
+        matches!(event,
+        hull_core::DomainEvent::EffectIntent { run: event_run, .. } if *event_run == run)
+    });
     let file_write_intent =
         position(&|event| matches!(event, hull_core::DomainEvent::FileWriteIntent { .. }));
     let file_write_settled = position(&|event| {
@@ -288,26 +441,29 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
             }
         )
     });
-    let tool_result_commit = position(
-        &|event| matches!(event, hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. } if *event_run == run),
-    );
+    let tool_result_commit = position(&|event| {
+        matches!(event,
+        hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. }
+            if *event_run == run)
+    });
     assert!(proposal < effect_intent);
     assert!(effect_intent < file_write_intent);
     assert!(file_write_intent < file_write_settled);
     assert!(file_write_settled < effect_settled);
     assert!(effect_settled < tool_result_commit);
+}
 
-    let transcript_records = store_observer.transcripts_for_run(run).unwrap();
-    assert_eq!(transcript_records.len(), 3);
+fn assert_persisted_file_tool_correlation(
+    store: &Store,
+    artifacts: &std::path::Path,
+    project: ProjectId,
+    run: RunId,
+) {
+    let records = store.transcripts_for_run(run).unwrap();
+    assert_eq!(records.len(), 3);
     let read_transcript = |sequence: usize| -> Message {
-        let record = &transcript_records[sequence];
         serde_json::from_slice(
-            &fs::read(
-                root.path()
-                    .join("artifacts")
-                    .join(record.artifact.path.as_str()),
-            )
-            .unwrap(),
+            &fs::read(artifacts.join(records[sequence].artifact.path.as_str())).unwrap(),
         )
         .unwrap()
     };
@@ -324,6 +480,10 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
         persisted_call.provider_call_id().unwrap().as_str(),
         PROVIDER_CALL_ID
     );
+    let events = store
+        .events_after(project, EventCursor::ZERO, 10_000)
+        .unwrap()
+        .events;
     let effect_call = events
         .iter()
         .find_map(|event| match event.event {
@@ -345,28 +505,4 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
                 && result.effect_id() == effect_call.0
                 && matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })
     )));
-
-    // A changed on-disk value makes accidental re-execution observable across a real Store reopen.
-    fs::write(
-        project_root.join(FILE_PATH),
-        "external edit after first execution",
-    )
-    .unwrap();
-    drop(runtime);
-    drop(store_observer);
-    let reopened_store = Store::open(&store_path).unwrap();
-    let reopened = Runtime::new(
-        reopened_store,
-        root.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let replay = reopened.submit(command()).await.unwrap();
-    assert_eq!(replay, receipt);
-    assert_eq!(provider_observer.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
-        "external edit after first execution"
-    );
 }

@@ -57,6 +57,24 @@ impl Drop for DetachedChildCleanup {
     }
 }
 
+fn process_is_alive(pid: u32) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+async fn wait_for_process_exit(pid: u32) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while process_is_alive(pid) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("process-group cancellation must terminate the same-group grandchild");
+}
+
 impl ProviderGate {
     fn new() -> Self {
         Self {
@@ -466,6 +484,72 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
 }
 
 #[tokio::test]
+async fn public_runtime_timeout_kills_same_group_grandchild_and_persists_unknown() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let marker = root.path().join("timeout-child-started");
+    let grandchild_pid_path = root.path().join("timeout-grandchild.pid");
+    let executable = std::env::current_exe().unwrap();
+    let child_args = child_checkpoint_args(&marker, &grandchild_pid_path);
+    let registration = process_registration(
+        project,
+        &project_root,
+        "qa.process",
+        executable,
+        child_args,
+        ProcessLimits {
+            timeout: Duration::from_millis(700),
+            max_input_bytes: 1024,
+            max_output_bytes: 1024,
+        },
+    );
+    let h = harness(
+        root,
+        project,
+        "qa.process",
+        serde_json::json!({"input":""}),
+        registration,
+        None,
+    )
+    .await;
+    let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
+    let started = Instant::now();
+    let generation = tokio::spawn({
+        let runtime = h.runtime.clone();
+        let command = generate_command(&h, RunId::new(), AttemptId::new());
+        async move { runtime.submit(command).await }
+    });
+    wait_for_checkpoint(&marker, &grandchild_pid_path).await;
+    let result = tokio::time::timeout(Duration::from_secs(3), generation)
+        .await
+        .expect("timeout should terminate the whole process group promptly")
+        .unwrap();
+    assert!(result.is_err(), "timed-out effect must not return success");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let grandchild_pid: u32 = fs::read_to_string(&grandchild_pid_path)
+        .unwrap()
+        .parse()
+        .unwrap();
+    wait_for_process_exit(grandchild_pid).await;
+    let events = h
+        .runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::EffectSettled {
+            outcome: ToolOutcome::Unknown { .. },
+            ..
+        }
+    )));
+    drop(cleanup);
+}
+
+#[tokio::test]
 async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -558,16 +642,10 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let marker = root.path().join("child-started");
+    let grandchild_pid_path = root.path().join("cancel-grandchild.pid");
     fs::create_dir_all(root.path().join("project")).unwrap();
     let executable = std::env::current_exe().unwrap();
-    let child_args = vec![
-        "--ignored".into(),
-        "--exact".into(),
-        "child_process_checkpoint_waits_for_parent_cancel".into(),
-        "--nocapture".into(),
-        "--".into(),
-        marker.to_string_lossy().into_owned(),
-    ];
+    let child_args = child_checkpoint_args(&marker, &grandchild_pid_path);
     let registration = process_registration(
         project,
         &root.path().join("project"),
@@ -589,19 +667,14 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         None,
     )
     .await;
+    let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let run = RunId::new();
     let attempt = AttemptId::new();
     let runtime = h.runtime.clone();
     let generation_command = generate_command(&h, run, attempt);
     let generate = tokio::spawn(async move { runtime.submit(generation_command).await });
 
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while !marker.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("child process must reach its checkpoint before cancellation");
+    wait_for_checkpoint(&marker, &grandchild_pid_path).await;
     let cancel_started = Instant::now();
     h.runtime
         .submit(RuntimeCommand::Cancel {
@@ -626,6 +699,11 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         !child_still_exists,
         "cancel must reap the launched child process"
     );
+    let grandchild_pid: u32 = fs::read_to_string(&grandchild_pid_path)
+        .unwrap()
+        .parse()
+        .unwrap();
+    wait_for_process_exit(grandchild_pid).await;
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
     let events = h
         .runtime
@@ -647,6 +725,32 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
             ..
         }
     )));
+    drop(cleanup);
+}
+
+fn child_checkpoint_args(
+    marker: &std::path::Path,
+    grandchild_pid: &std::path::Path,
+) -> Vec<String> {
+    vec![
+        "--ignored".into(),
+        "--exact".into(),
+        "child_process_checkpoint_waits_for_parent_cancel".into(),
+        "--nocapture".into(),
+        "--".into(),
+        marker.to_string_lossy().into_owned(),
+        grandchild_pid.to_string_lossy().into_owned(),
+    ]
+}
+
+async fn wait_for_checkpoint(marker: &std::path::Path, grandchild_pid: &std::path::Path) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !marker.exists() || !grandchild_pid.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("child and same-group grandchild must reach their checkpoint before termination");
 }
 
 #[tokio::test]
@@ -719,10 +823,28 @@ async fn public_cancel_before_provider_tool_proposal_prevents_effect_intent_and_
 #[tokio::test]
 #[ignore = "launched as a child process by public_cancel_kills_started_process_and_persists_unknown_effect"]
 async fn child_process_checkpoint_waits_for_parent_cancel() {
-    let marker = std::env::args_os()
+    let args = std::env::args_os()
         .skip_while(|arg| arg != "--")
-        .nth(1)
+        .skip(1)
+        .collect::<Vec<_>>();
+    let marker = args
+        .first()
         .expect("parent must pass a marker path after --");
+    let grandchild_pid_path = args
+        .get(1)
+        .expect("parent must pass a grandchild pid path after --");
+    let mut grandchild = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    fs::write(grandchild_pid_path, grandchild.id().to_string()).unwrap();
     fs::write(marker, std::process::id().to_string()).unwrap();
-    std::future::pending::<()>().await;
+    tokio::select! {
+        () = std::future::pending::<()>() => {},
+        () = tokio::time::sleep(Duration::from_secs(30)) => {},
+    }
+    let _ = grandchild.wait();
 }
