@@ -536,3 +536,7 @@ fn map_api_error(event: &Value) -> ProviderError {
         _ => ProviderError::Protocol,
     }
 }
+
+#[cfg(test)]
+#[path = "openai_tests.rs"]
+mod tests;
