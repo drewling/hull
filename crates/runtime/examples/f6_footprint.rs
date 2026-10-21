@@ -21,7 +21,7 @@ use hull_store::Store;
 use std::{
     error::Error,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         Arc,
@@ -133,6 +133,7 @@ struct CellObservation {
     process: ProcessSample,
 }
 
+#[allow(clippy::too_many_lines)] // Keep one sample's setup, measurement, and teardown auditable.
 async fn measure_cell(
     seats: usize,
     state: &str,
@@ -298,7 +299,7 @@ fn fixture_provider() -> (Arc<dyn Provider>, StartedProvider) {
 
 fn make_runtime(
     store: Store,
-    root: &PathBuf,
+    root: &Path,
     provider: Arc<dyn Provider>,
 ) -> Result<Runtime, Box<dyn Error>> {
     let provider_id = ProviderId::from("f6-fixture-provider");
