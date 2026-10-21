@@ -111,4 +111,4 @@ The Store target passed all five targets (53 tests total: 5 + 8 + 9 + 8 + 23) af
 
 ## Deliberate scope limits
 
-Authored dormancy thresholds remain outside Store. Runtime acceptance still needs to verify sleep/resume, process restart, concurrent wakes, and its use of `set_seat_lifecycle_checked`. This note does not claim those Runtime behaviors are verified.
+Authored dormancy thresholds remain outside Store. Runtime public SQLite tests now cover durable Stop, checked lifecycle CAS/blocker checks, due-versus-future wake eligibility, concurrent wake claims, and startup staged-write reconciliation. Actual subprocess restart is owned by F6 QA; actual macOS sleep/resume remains a documented manual acceptance gap. This note does not claim those OS-level behaviors are verified.
