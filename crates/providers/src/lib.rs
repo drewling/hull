@@ -1,10 +1,12 @@
 //! Provider adapters and provider-owned routing policy.
 
 mod fallback;
+mod sse;
 
 pub use fallback::{
     Attempt, CredentialRef, FailureKind, FallbackPolicy, ProviderId, Route, RouteId,
 };
+pub use sse::{SseDecoder, SseError};
 
 #[cfg(test)]
 mod tests {
@@ -108,5 +110,32 @@ mod tests {
         let next = FallbackPolicy::next_route(&routes, &attempts);
 
         assert_eq!(next.map(|route| route.id.as_str()), Some("gemini-alt"));
+    }
+
+    #[test]
+    fn sse_decoder_handles_chunked_crlf_and_joins_data_lines() {
+        let mut decoder = super::SseDecoder::default();
+
+        assert_eq!(
+            decoder
+                .push(b": keepalive\r\ndata: {\"type\":\r\n")
+                .unwrap(),
+            Vec::<String>::new()
+        );
+        let events = decoder
+            .push(b"data: \"response.completed\"}\r\ndata: tail\r\n\r\n")
+            .unwrap();
+
+        assert_eq!(events, ["{\"type\":\n\"response.completed\"}\ntail"]);
+    }
+
+    #[test]
+    fn sse_decoder_rejects_an_unterminated_event_at_end_of_stream() {
+        let mut decoder = super::SseDecoder::default();
+        decoder
+            .push(b"data: {\"type\":\"response.completed\"}\n")
+            .unwrap();
+
+        assert_eq!(decoder.finish(), Err(super::SseError::TruncatedEvent));
     }
 }
