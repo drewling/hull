@@ -239,7 +239,7 @@ U7b grades every screenshot and recording against these rows. A failing row is a
 
 ## 9. Reference board
 
-All references were inspected on 2026-10-21 from high-resolution downloads. Mobbin images are cited by canonical URL only and are not redistributed. Each Mobbin row names the exact `search_screens` query (platform `web`) that returned it. Every query was re-run at 07:40Z on 2026-10-21 and returned the same screen ID. Screens whose ID did not reproduce were dropped.
+All references were inspected on 2026-10-21 from high-resolution downloads. Mobbin images are cited by canonical URL only and are not redistributed. Each Mobbin row names the exact `search_screens` query (platform `web`) that returned it. Every query was re-run at 07:40Z on 2026-10-21 and returned the same screen ID. Screens whose ID did not come back for its original query were dropped.
 
 | Screen family | Reference | What to take | What not to take |
 | --- | --- | --- | --- |
@@ -258,7 +258,7 @@ All references were inspected on 2026-10-21 from high-resolution downloads. Mobb
 Rejected after inspection:
 - [WRITER agents](https://mobbin.com/screens/a2cf521c-d760-421c-8cf1-c80d312d3dd8). Query: "background agents list with running status beside selected agent conversation". Shows a sortable agents table with an uppercase header row and a status filter. Rejected: it is a static table, not a live roster, and its uppercase labels conflict with C13.
 - [PlanetScale console](https://mobbin.com/screens/a1fa1590-52b6-4554-b83c-03e998fe6537). Query: "embedded terminal shell pane inside app with command output". Shows an empty dark console with a branch picker. Rejected: no output, gap or ended states to learn from.
-- Plain AI agent (`284e6b56`) and Emergent (`0d515547`) were dropped because their IDs did not reproduce on re-run.
+- Plain AI agent (`284e6b56`) and Emergent (`0d515547`) were dropped because their IDs did not come back for their original queries on the 07:40Z re-run. Plain did appear for a different query, but its original provenance could not be shown, so it stays out.
 
 **Takeover gap:** no inspected screen shows an agent's input being taken over by a human with the agent paused at a safe point. The control states in 5.4 are Hull's own design, derived from the [seat view research](../research/seat-view-takeover.md). The recorded native run in U7b is what proves them, not a reference.
 
