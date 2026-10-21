@@ -5,3 +5,7 @@
 .env
 .env.*
 /.worktrees
+
+AGENTS.md
+.agents/
+.rig-handoffs/
