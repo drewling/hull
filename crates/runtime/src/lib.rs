@@ -1,4 +1,4 @@
-//! Headless Runtime facade for durable provider-only generation.
+//! Headless Runtime facade for durable provider generation and brokered tools.
 //!
 //! The Store is synchronous. Every call is run on Tokio's blocking pool behind a bounded
 //! semaphore so `SQLite` never blocks an async executor thread. Provider output is provisional
@@ -7,17 +7,18 @@
 use futures_util::StreamExt;
 mod tools;
 pub use tools::{
-    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
-    ToolRegistrationError,
+    McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
+    ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
 };
 
 use hull_core::{
     ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock,
-    ContentHash, EffectId, EventCursor, Message, MessageId, OwnerFence, ProjectId,
+    ContentHash, EffectId, EventCursor, McpCall, Message, MessageId, OwnerFence, ProjectId,
     ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
     SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
     ToolOutcome, UsageRecord, UsageRoute, UsageStatus,
 };
+use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
     Capability, DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderId,
     ProviderRequest, ProviderStream, Route, RouteId,
@@ -29,8 +30,10 @@ use hull_store::{
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
+    future::Future,
     io::{Read, Write},
     path::{Path, PathBuf},
+    pin::Pin,
     process::Stdio,
     sync::{
         Arc, Mutex,
@@ -85,7 +88,7 @@ pub enum RuntimeError {
     UnsupportedCapability,
     #[error("route does not approve project data disclosure")]
     DisclosureNotApproved,
-    #[error("provider proposed a tool call, which F5a1 does not execute")]
+    #[error("provider proposed a tool call, but no matching tool is registered")]
     ToolsNotSupported,
     #[error("provider stream ended without a Completed event")]
     IncompleteStream,
@@ -95,6 +98,12 @@ pub enum RuntimeError {
     PreviousRunUncertain,
     #[error("tool registration is invalid or duplicated")]
     InvalidToolRegistration,
+    #[error("MCP server registration or discovery failed")]
+    McpSetup,
+    #[error("MCP session shutdown failed")]
+    McpShutdown,
+    #[error("MCP invocation was rejected before dispatch")]
+    McpCallRejected,
     #[error("provider requested a tool that is not registered")]
     UnknownTool,
     #[error("tool call arguments do not match the registered schema")]
@@ -117,7 +126,7 @@ pub enum RuntimeError {
 ///
 /// Seat creation is intentionally absent: hull-store currently has no create-seat transaction.
 /// A caller supplies a `SeatId` as the owner of a task; this does not assert that a seat roster row
-/// exists. F5a1 does not expose executable tools.
+/// exists. Registered host and project-scoped MCP tools are brokered by Runtime.
 pub enum RuntimeCommand {
     CreateProject {
         command_id: CommandId,
@@ -276,7 +285,8 @@ struct RuntimeInner {
     artifact_root: PathBuf,
     routes: HashMap<RouteId, Route>,
     providers: HashMap<ProviderId, ProviderRegistration>,
-    tools: HashMap<String, ToolRegistration>,
+    tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
+    mcp_sessions: Vec<Arc<McpSession>>,
     store_permits: Arc<Semaphore>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     reservations: Mutex<HashSet<RunId>>,
@@ -326,6 +336,94 @@ impl Runtime {
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
     ) -> Result<Self, RuntimeError> {
+        Self::build_with_sessions(store, artifact_root, routes, providers, tools, Vec::new())
+    }
+
+    /// Connects project-scoped MCP servers and registers their discovered tools behind the
+    /// Runtime's existing durable effect broker. Session handles remain private to Runtime.
+    ///
+    /// # Errors
+    /// Returns an error if a server cannot connect or discover tools, or if Runtime registrations
+    /// contain duplicate or invalid identities.
+    pub async fn new_with_mcp_servers(
+        store: Store,
+        artifact_root: impl Into<PathBuf>,
+        routes: Vec<Route>,
+        providers: Vec<ProviderRegistration>,
+        mut tools: Vec<ToolRegistration>,
+        servers: Vec<McpServerRegistration>,
+    ) -> Result<Self, RuntimeError> {
+        let mut sessions = Vec::with_capacity(servers.len());
+        let mut session_keys = HashSet::new();
+        for registration in servers {
+            if !session_keys.insert(registration.key.clone()) {
+                let _ = close_mcp_sessions(&sessions).await;
+                return Err(RuntimeError::McpSetup);
+            }
+            let connected = match registration.transport {
+                McpTransportConfig::Stdio(server) => {
+                    McpSession::connect_stdio(registration.key, server, CancellationToken::new())
+                        .await
+                }
+                McpTransportConfig::StreamableHttp {
+                    endpoint,
+                    bearer_token,
+                } => {
+                    McpSession::connect_http(
+                        registration.key,
+                        endpoint,
+                        bearer_token,
+                        CancellationToken::new(),
+                    )
+                    .await
+                }
+            };
+            let Ok(session) = connected else {
+                let _ = close_mcp_sessions(&sessions).await;
+                return Err(RuntimeError::McpSetup);
+            };
+            let session = Arc::new(session);
+            let Ok(schemas) = session.discover_tools().await else {
+                let _ = session.close().await;
+                let _ = close_mcp_sessions(&sessions).await;
+                return Err(RuntimeError::McpSetup);
+            };
+            let Ok(catalog_bytes) = serde_json::to_vec(&schemas) else {
+                let _ = session.close().await;
+                let _ = close_mcp_sessions(&sessions).await;
+                return Err(RuntimeError::InvalidToolRegistration);
+            };
+            let catalog_revision = ContentHash::sha256(&catalog_bytes);
+            let project = session.key().project();
+            tools.extend(schemas.into_iter().map(|schema| {
+                ToolRegistration::mcp(project, session.clone(), catalog_revision.clone(), schema)
+            }));
+            sessions.push(session);
+        }
+        match Self::build_with_sessions(
+            store,
+            artifact_root,
+            routes,
+            providers,
+            tools,
+            sessions.clone(),
+        ) {
+            Ok(runtime) => Ok(runtime),
+            Err(error) => {
+                let _ = close_mcp_sessions(&sessions).await;
+                Err(error)
+            }
+        }
+    }
+
+    fn build_with_sessions(
+        store: Store,
+        artifact_root: impl Into<PathBuf>,
+        routes: Vec<Route>,
+        providers: Vec<ProviderRegistration>,
+        tools: Vec<ToolRegistration>,
+        mcp_sessions: Vec<Arc<McpSession>>,
+    ) -> Result<Self, RuntimeError> {
         let mut route_map = HashMap::new();
         for route in routes {
             if route_map.insert(route.id.clone(), route).is_some() {
@@ -344,15 +442,24 @@ impl Runtime {
             let schema_bytes = serde_json::to_vec(&schema.schema)
                 .map_err(|_| RuntimeError::InvalidToolRegistration)?;
             let name = schema.name.clone();
+            let key = (tool.project_scope(), name.clone());
             if name.trim().is_empty()
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()
                 || !supported_tool_schema(&schema.schema)
-                || tool_map.insert(name, tool).is_some()
+                || tool_map.insert(key, tool).is_some()
             {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
+        }
+        if tool_map.keys().any(|(project, name)| {
+            project.is_none()
+                && tool_map
+                    .keys()
+                    .any(|(scope, other)| scope.is_some() && name == other)
+        }) {
+            return Err(RuntimeError::InvalidToolRegistration);
         }
         let (provisional, _) = broadcast::channel(PROVISIONAL_CAPACITY);
         Ok(Self {
@@ -362,6 +469,7 @@ impl Runtime {
                 routes: route_map,
                 providers: provider_map,
                 tools: tool_map,
+                mcp_sessions,
                 store_permits: Arc::new(Semaphore::new(STORE_CONCURRENCY)),
                 active: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
@@ -444,7 +552,7 @@ impl Runtime {
     /// Returns the Store's coherent project task snapshot and durable cursor.
     ///
     /// Run/attempt lifecycle is represented by durable events and is not promoted to the full
-    /// Slice04 `SeatViewSnapshot` contract by this initial provider-only API.
+    /// Slice04 `SeatViewSnapshot` contract by this initial Runtime API.
     ///
     /// # Errors
     ///
@@ -467,12 +575,12 @@ impl Runtime {
             .await
     }
 
-    /// Stops new work and either cancels or drains all active provider streams.
+    /// Stops new work, cancels or drains active generations, and closes Runtime-owned MCP sessions.
     ///
     /// # Errors
     ///
     /// Returns a Store or blocking-worker error if cancellation persistence or active-run
-    /// bookkeeping fails.
+    /// bookkeeping fails, or an MCP shutdown error if a session cannot close.
     pub async fn shutdown(&self, mode: ShutdownMode) -> Result<ShutdownReport, RuntimeError> {
         self.inner.shutting_down.store(true, Ordering::Release);
         let active = self
@@ -515,6 +623,9 @@ impl Runtime {
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .len();
+        close_mcp_sessions(&self.inner.mcp_sessions)
+            .await
+            .map_err(|_| RuntimeError::McpShutdown)?;
         Ok(ShutdownReport {
             cancelled,
             still_running,
@@ -621,7 +732,11 @@ impl Runtime {
             .get(&route_id)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        let has_tools = !self.inner.tools.is_empty();
+        let has_tools = self
+            .inner
+            .tools
+            .keys()
+            .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
         if !route
             .available_capabilities
             .supports(&route.required_capabilities)
@@ -758,7 +873,11 @@ impl Runtime {
         let tool_schemas = self
             .inner
             .tools
-            .values()
+            .iter()
+            .filter(|((tool_project, _), _)| {
+                tool_project.is_none() || *tool_project == Some(project)
+            })
+            .map(|(_, registration)| registration)
             .map(|registration| registration.schema().clone())
             .collect::<Vec<_>>();
         let mut tool_schemas = tool_schemas;
@@ -1016,8 +1135,8 @@ impl Runtime {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[allow(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
     )]
@@ -1196,16 +1315,45 @@ impl Runtime {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> Result<hull_core::ToolResult, RuntimeError> {
+        let project = context.scope.project();
         let registration = self
             .inner
             .tools
-            .get(call.name())
-            .cloned()
-            .ok_or(RuntimeError::UnknownTool)?;
+            .get(&(Some(project), call.name().to_owned()))
+            .or_else(|| self.inner.tools.get(&(None, call.name().to_owned())))
+            .cloned();
+        let Some(registration) = registration else {
+            if self
+                .inner
+                .tools
+                .keys()
+                .any(|(tool_project, name)| *tool_project != Some(project) && name == call.name())
+            {
+                return Ok(hull_core::ToolResult::new(
+                    call.id(),
+                    EffectId::new(),
+                    ToolOutcome::Denied {
+                        reason: "tool is not authorized for this project".into(),
+                    },
+                ));
+            }
+            return Err(RuntimeError::UnknownTool);
+        };
         if call.provider_call_id().is_none()
             || !tool_arguments_match(&registration.schema().schema, call.arguments())
         {
             return Err(RuntimeError::InvalidToolArguments);
+        }
+        if let ToolBackend::Mcp { project, .. } = &registration.backend
+            && *project != context.scope.project()
+        {
+            return Ok(hull_core::ToolResult::new(
+                call.id(),
+                EffectId::new(),
+                ToolOutcome::Denied {
+                    reason: "MCP server is not authorized for this project".into(),
+                },
+            ));
         }
         validate_tool_backend(&registration.backend, context, &call)?;
 
@@ -1217,31 +1365,35 @@ impl Runtime {
         let fence = context.owner;
         let call_id = call.id();
         let tool_name = call.name().to_owned();
-        self.store_call(move |store| {
-            store.record_effect_intent(
-                CommandId::new(),
-                run,
-                attempt,
-                effect,
-                call_id,
-                &tool_name,
-                arguments_hash,
-                fence,
-            )
-        })
-        .await?;
+        let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
+        if !is_mcp {
+            let arguments_hash = arguments_hash.clone();
+            self.store_call(move |store| {
+                store.record_effect_intent(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    effect,
+                    call_id,
+                    &tool_name,
+                    arguments_hash.clone(),
+                    fence,
+                )
+            })
+            .await?;
 
-        if cancellation.is_cancelled() {
-            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+            if cancellation.is_cancelled() {
+                return Err(RuntimeError::Provider(ProviderError::Cancelled));
+            }
+            let effect_for_dispatch = effect;
+            self.store_call(move |store| {
+                store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
+            })
+            .await
+            .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
         }
-        let effect_for_dispatch = effect;
-        self.store_call(move |store| {
-            store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
-        })
-        .await
-        .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
 
-        let outcome = if cancellation.is_cancelled() {
+        let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Unknown {
                 reason: "dispatch was admitted but execution did not start".into(),
             }
@@ -1290,6 +1442,24 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::Mcp {
+            session,
+            catalog_revision,
+            ..
+        } = &registration.backend
+        {
+            self.invoke_mcp_tool(
+                context,
+                attempt,
+                &call,
+                effect,
+                arguments_hash,
+                &registration.schema().schema_hash,
+                catalog_revision,
+                session,
+                cancellation,
+            )
+            .await?
         } else {
             let ToolBackend::Host(tool) = &registration.backend else {
                 unreachable!("all registered tool backends are handled above")
@@ -1329,6 +1499,129 @@ impl Runtime {
         .await
         .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
         Ok(hull_core::ToolResult::new(call_id, effect, outcome))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "Scope validation, durable dispatch admission, and uncertain-result mapping form one broker state machine."
+    )]
+    async fn invoke_mcp_tool(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        call: &ToolCall,
+        effect: EffectId,
+        arguments_hash: ContentHash,
+        schema_hash: &ContentHash,
+        catalog_revision: &ContentHash,
+        session: &McpSession,
+        cancellation: CancellationToken,
+    ) -> Result<ToolOutcome, RuntimeError> {
+        const MCP_CALL_TIMEOUT: i64 = 30;
+        let request = McpCall::new(
+            context.clone(),
+            effect,
+            call.clone(),
+            catalog_revision.clone(),
+            schema_hash.clone(),
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(MCP_CALL_TIMEOUT)),
+        );
+        let expected_context = context.clone();
+        let expected_call = call.clone();
+        let expected_schema = schema_hash.clone();
+        let expected_catalog = catalog_revision.clone();
+        let intent_attempted = Arc::new(AtomicBool::new(false));
+        let dispatch_attempted = Arc::new(AtomicBool::new(false));
+        let intent_attempted_for_callback = intent_attempted.clone();
+        let dispatch_attempted_for_callback = dispatch_attempted.clone();
+        let runtime = self.clone();
+        let cancellation_for_callback = cancellation.clone();
+        let session_project = session.key().project();
+        let broker: &EffectBroker = &move |request: &McpCall| -> Pin<
+            Box<dyn Future<Output = Result<(), McpError>> + Send + '_>,
+        > {
+            let request = request.clone();
+            let runtime = runtime.clone();
+            let expected_context = expected_context.clone();
+            let expected_call = expected_call.clone();
+            let expected_schema = expected_schema.clone();
+            let expected_catalog = expected_catalog.clone();
+            let intent_attempted = intent_attempted_for_callback.clone();
+            let dispatch_attempted = dispatch_attempted_for_callback.clone();
+            let cancellation = cancellation_for_callback.clone();
+            let arguments_hash = arguments_hash.clone();
+            Box::pin(async move {
+                if request.context != expected_context
+                    || request.effect_id != effect
+                    || request.call != expected_call
+                    || request.schema_hash != expected_schema
+                    || request.catalog_revision != expected_catalog
+                    || request.context.scope.project() != session_project
+                {
+                    return Err(McpError::Broker("Runtime scope validation failed".into()));
+                }
+                let run = request.context.run;
+                let fence = request.context.owner;
+                let call_id = request.call.id();
+                let tool_name = request.call.name().to_owned();
+                intent_attempted.store(true, Ordering::Release);
+                runtime
+                    .store_call(move |store| {
+                        store.record_effect_intent(
+                            CommandId::new(),
+                            run,
+                            attempt,
+                            effect,
+                            call_id,
+                            &tool_name,
+                            arguments_hash,
+                            fence,
+                        )
+                    })
+                    .await
+                    .map_err(|_| McpError::Broker("Runtime could not record tool intent".into()))?;
+                if cancellation.is_cancelled() {
+                    return Err(McpError::Broker(
+                        "Runtime cancellation prevented dispatch".into(),
+                    ));
+                }
+                dispatch_attempted.store(true, Ordering::Release);
+                runtime
+                    .store_call(move |store| {
+                        store.mark_effect_dispatched(CommandId::new(), effect, fence)
+                    })
+                    .await
+                    .map_err(|_| {
+                        McpError::Broker("Runtime dispatch admission is uncertain".into())
+                    })?;
+                Ok(())
+            })
+        };
+
+        match session.invoke(&request, broker, &cancellation).await {
+            Ok(result) => Ok(result.outcome().clone()),
+            Err(InvocationError::Uncertain { .. }) => Ok(ToolOutcome::Unknown {
+                reason: "MCP dispatch outcome is uncertain; the call will not be replayed".into(),
+            }),
+            Err(InvocationError::BeforeDispatch(
+                McpError::CancelledBeforeDispatch | McpError::Closed,
+            )) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            Err(InvocationError::BeforeDispatch(_))
+                if dispatch_attempted.load(Ordering::Acquire) =>
+            {
+                Ok(ToolOutcome::Unknown {
+                    reason: "MCP dispatch admission is uncertain; the call will not be replayed"
+                        .into(),
+                })
+            }
+            Err(InvocationError::BeforeDispatch(McpError::Broker(_)))
+                if intent_attempted.load(Ordering::Acquire) =>
+            {
+                Err(RuntimeError::EffectOutcomeUncertain)
+            }
+            Err(InvocationError::BeforeDispatch(_)) => Err(RuntimeError::McpCallRejected),
+        }
     }
 
     async fn project_file_write(
@@ -1652,6 +1945,13 @@ fn validate_tool_backend(
     }
     let (project, is_write) = match backend {
         ToolBackend::Host(_) => return Ok(()),
+        ToolBackend::Mcp { project, .. } => {
+            return if context.scope.project() == *project {
+                Ok(())
+            } else {
+                Err(RuntimeError::InvalidToolArguments)
+            };
+        }
         ToolBackend::ProjectFileRead { project, .. } => (*project, false),
         ToolBackend::ProjectFileWrite { project, .. } => (*project, true),
         ToolBackend::BoundedProcess { .. } => unreachable!("handled above"),
@@ -1685,6 +1985,18 @@ fn validate_tool_backend(
         }
     }
     Ok(())
+}
+
+async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError> {
+    let mut first_error = None;
+    for session in sessions {
+        if let Err(error) = session.close().await
+            && first_error.is_none()
+        {
+            first_error = Some(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
 }
 
 #[allow(
