@@ -4,9 +4,11 @@ Status: slice 03 implementation contract proposal, 2026-10-21. Read with [domain
 
 ## Inspected implementation status
 
-Checked main `cf39a2f` on 2026-10-21: F1 core values and the PR #23 provider fallback/SSE primitives are merged. The actual current policy entrypoint is `FallbackPolicy::next_route<'a>(routes: &'a [Route], attempts: &[Attempt]) -> Option<&'a Route>` in `crates/providers/src/fallback.rs`; it selects an unattempted approved route and quarantines an authentication-failed credential across routes. It is not yet the full budget/deadline-aware `decide` proposal below, a network provider stream, a persisted runtime fallback decision or a completed provider portfolio. `Route` currently contains only routing-policy identity/provider/credential fields. The richer immutable dispatch request remains implementation work.
+Checked main `09288a4` on 2026-10-21: F1 core values, F2a's synchronous Store facade and the PR #23/#30/#32 provider fallback/SSE/routing primitives are merged. The provider policy now exposes both `next_route` and budget/deadline-aware `decide`, detailed in section 3. It is still not a network provider stream, a persisted Runtime fallback decision or a completed provider portfolio.
 
-At that inspected revision, `crates/store/src/lib.rs`, `crates/mcp/src/lib.rs` and `crates/runtime/src/lib.rs` expose no production facade. Their signatures below remain contracts, not callable APIs or acceptance evidence. F2a/F3a/F4 owners notify design.architect and reviewer with final PR SHA and exact public signatures on readiness/merge. Align agreed names in a small documentation PR, flag authority/order/replay deviations before dependent integration, and verify actual public-facade tests rather than inferring completion from a merged type definition. This dated status does not block independent owner work or authorize app-side substitutes.
+At that revision, `crates/mcp/src/lib.rs` and `crates/runtime/src/lib.rs` expose no production facade. Their signatures below remain contracts, not callable APIs or acceptance evidence. F2a/F3a/F4 owners notify design.architect and reviewer with final PR SHA and exact public signatures on readiness/merge. Align agreed names in a small documentation PR, flag authority/order/replay deviations before dependent integration, and verify actual public-facade tests rather than inferring completion from a merged type definition. This dated status does not block independent owner work or authorize app-side substitutes.
+
+F3a routing increment [PR #30](https://github.com/tayoonabule/hull/pull/30), originally inspected at `08d5751ff33a0f743b59f2f1885b74c8ea2b001e`, merged as `555199c`. This is not completed F3a: it adds endpoint/model and capability/disclosure sets to `Route`, a core `AttemptId` to each policy `Attempt`, and pure retry-budget decisions. Follow-up [PR #32](https://github.com/tayoonabule/hull/pull/32), inspected at `30410bd79016ac564499745e831a4f71899d6b8e`, corrects retry admission and Retry-After handling and merged as `1d989f0`. Section 3 records those merged signatures. At that exact SHA, an independent run passed all 21 provider library tests, the unchanged public-API regression that failed at the original PR #30 candidate, and strict locked all-targets provider clippy under Rust 1.99.1. Provider wire adapters, the asynchronous `Provider` trait, normalized request/delta types, durable attempt persistence and usage/pricing remain separate implementation work.
 
 F4 subsequently opened [PR #27](https://github.com/tayoonabule/hull/pull/27) at `323f008747761eab60f27679125bafaf68aba56c`. Its candidate uses concrete `McpSession`/pool APIs and a mandatory per-invocation `EffectBroker`, not the illustrative trait/constructor-bound callback below. The private transport is dispatched only after that callback returns approval. Do not treat the candidate as accepted contract drift: reviewer/owner were notified that its initial pool key lacks explicit endpoint/transport identity, and that cancellation while a possibly committed broker future is pending needs an explicit reconciliation contract. The adapter can know no transport request was issued while runtime may still need to recover a committed dispatch intent. Inspect the final fix SHA and public-facade tests before aligning this candidate's complete MCP signatures or claiming isolation/cancellation acceptance.
 
@@ -95,7 +97,7 @@ F2a acceptance uses the production public store facade over real temporary SQLit
 
 ## 2. hull-store: durable commands, fencing and replay
 
-Concrete **synchronous** store methods, not an arbitrary public SQL transaction closure. Lead approved this blocking SQLite boundary on 2026-10-21. The following initial F2a signatures were inspected in core.impl's `slice-03/store-f2a` candidate worktree and acknowledged by its owner, not yet merged at the status revision above:
+Concrete **synchronous** store methods, not an arbitrary public SQL transaction closure. Lead approved this blocking SQLite boundary on 2026-10-21. The following F2a signatures match merged Store PR #31 at `09288a4` (final candidate `0f496f5`), including the subsequent `close_queue_item` addition:
 
 ```rust
 impl Store {
@@ -111,6 +113,10 @@ impl Store {
     pub fn handoff(&self, command_id: CommandId, task: TaskId, source: QueueItemId,
                    successor: QueueItemId, from_owner: SeatId, to_owner: SeatId,
                    fence: OwnerFence) -> Result<CommitReceipt, StoreError>;
+    pub fn close_queue_item(&self, command_id: CommandId, task: TaskId,
+                            item: QueueItemId, owner: SeatId,
+                            reason: QueueItemCloseReason, fence: OwnerFence)
+                            -> Result<CommitReceipt, StoreError>;
     pub fn acquire_owner(&self, seat: SeatId, holder: &str, expires_at: Timestamp)
                          -> Result<OwnerLease, StoreError>;
     pub fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, StoreError>;
@@ -121,7 +127,7 @@ impl Store {
 }
 ```
 
-Canonical payload hashing is internal to the command implementation (canonical JSON through core's SHA-256 ContentHash in the current candidate). The initial snapshot projects that project's tasks/queue items and a coherent cursor, not a full seat/rig/control projection. `events_after` filters the project while cursors may span other projects, so numeric cursor gaps alone do not establish lost history. Initial events are retained; retention-expired and lag-overflow handling must be explicit when implemented. `pending_wakes` filters pending intents by project; marking delivered does not accept a task. No owner renewal or in-place queue-close command is exposed yet, even though close reason/event values exist. Their lifecycle semantics and the broader U1 projection remain follow-up interfaces, not completed behavior.
+Canonical payload hashing is internal to the command implementation (canonical JSON through core's SHA-256 ContentHash in the merged facade). The initial snapshot projects that project's tasks/queue items and a coherent cursor, not a full seat/rig/control projection. `events_after` filters the project while cursors may span other projects, so numeric cursor gaps alone do not establish lost history. Initial events are retained; retention-expired and lag-overflow handling must be explicit when implemented. `pending_wakes` filters pending intents by project; marking delivered does not accept a task. No owner renewal is exposed yet. The merged F2a facade adds the `close_queue_item` method shown above: it accepts only `Completed` or `Cancelled`, rejects `HandedOff` (use the atomic `handoff` command instead), emits a closure with no successor, and creates no successor or wake. Receipt/payload lookup precedes terminal-source validation. Completion does not manufacture acceptance. Independent public Store acceptance passed all nine real-SQLite tests on initial `bc14322` and again on the branch rebased to merged `09288a4`: completed/cancelled closure, ordered handoff, replay after reopening, rollback and wake persistence. The initial candidate's six strict-clippy test diagnostics were fixed before merge. Whole-workspace locked tests, doctests and strict all-targets clippy passed after rebasing to the merged Store. This proves the tested Store paths, not complete Runtime, seat projection or live-provider acceptance. Owner renewal and the broader U1 projection remain follow-up interfaces, not completed behavior.
 
 Callers supply CommandId and typed command arguments, not a trusted caller-asserted payload hash. No generic `apply(DurableCommand)` or `renew_owner` is available in this initial facade. Additional run/attempt/effect/cancel/dormancy commands remain required foundation work, not APIs invented by this block. A commit returns the command identity and committed cursor range; same-ID/same-canonical-payload replay returns its original receipt, while conflicting payload fails. Validation failure leaves no partial state.
 
@@ -155,7 +161,37 @@ pub trait Provider: Send + Sync {
 
 These are object-safe shape proposals. `Cancellation` in these adapter signatures is a local alias for the same `tokio_util::sync::CancellationToken` imported by providers, MCP and runtime, not a core/domain type. core.impl serializes the workspace dependency pin after consumers check the selected version/features/MSRV. Runtime owns a fresh run token and derives child tokens for provider attempts and tool effects. Cancelling an attempt cannot cancel its parent run, while run cancellation reaches all children. Tokens are never reset or reused across runs. The [official CancellationToken docs](https://docs.rs/tokio-util/latest/tokio_util/sync/struct.CancellationToken.html), checked 2026-10-21, describe child propagation and explicitly warn cancellation is not atomic across children. Therefore the committed run-cancel flag and fence are checked in the dispatch transaction, not inferred from a token read. Provider request owns immutable route/model, normalized messages/tools, generation limits, RunId and AttemptId. Shared adapters never race on `set_model` or mutable current-session state. CredentialRef resolution stays inside adapter/auth services and redacts diagnostics.
 
-`Route` pins provider kind, endpoint, model, credential reference/revision, capability requirements and allowed disclosure scope. Seat default and optional task-type route override produce an approved ordered route list. Fallback cannot silently send context to a destination outside that list. `FallbackPolicy::decide(error, attempt_history, budget, now)` is a pure decision returning retry-at, next-approved-route or stop. Runtime persists the decision and next AttemptId before dispatch.
+`Route` pins provider kind, endpoint, model, credential reference/revision, capability requirements and allowed disclosure scope. Seat default and optional task-type route override produce an approved ordered route list. Fallback cannot silently send context to a destination outside that list.
+
+The merged PR #32 routing fix exposes the following concrete API. The `Provider` trait above remains a shape proposal and is not exported by this candidate.
+
+```rust
+impl Route {
+    pub fn new(id: RouteId, provider: ProviderId, endpoint: impl Into<String>,
+               model: impl Into<String>, credential: Option<CredentialRef>,
+               required_capabilities: BTreeSet<String>,
+               allowed_disclosures: BTreeSet<String>) -> Self;
+}
+pub struct Attempt {
+    pub id: hull_core::AttemptId,
+    pub route: RouteId,
+    pub failure: FailureKind,
+}
+impl RetryBudget {
+    pub const fn new(max_attempts: usize, deadline: SystemTime,
+                     max_retry_after: Duration) -> Self;
+}
+pub enum RetryDecision { RetryAt(SystemTime), NextRoute(RouteId), Stop }
+impl FallbackPolicy {
+    pub fn next_route<'a>(routes: &'a [Route], attempts: &[Attempt]) -> Option<&'a Route>;
+    pub fn decide(routes: &[Route], attempts: &[Attempt], budget: &RetryBudget,
+                  now: SystemTime, retry_after: Option<Duration>,
+                  jitter: Duration) -> RetryDecision;
+}
+pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration>;
+```
+
+Failure classification is carried on each `Attempt`, not a separate `decide` error argument. `decide` takes the approved ordered routes and injected clock/jitter values rather than reading time, sleeping or dispatching. The merged policy compares a fallback's capability set as a superset of the first attempted route's requirements, and its disclosure set as a subset of that route's approval bounds. The configuration owner must supply verified capability information and policy-approved disclosure sets, not infer permission from arbitrary strings or these constructors. `Route` fields are public in this increment, so immutability is enforced by Runtime capturing a validated route snapshot per attempt, not by a private-field capability type. `AttemptId` in a policy value does not establish database durability. Runtime must persist the decision and next AttemptId before dispatch, using the final reviewed policy and committed route snapshot. Generation retry must validate approved-route membership too, not only fallback selection. PR #32 checks current-route membership before either branch. `parse_retry_after` preserves the requested delay rather than shortening it to a configured cap; when that delay exceeds `RetryBudget`'s `max_retry_after`, the fixed policy chooses an eligible approved fallback or stops, never retries the same route early merely to fit the cap.
 
 Classify rate limit with Retry-After, transient transport/5xx, authentication, invalid request, unsupported capability and cancellation separately. Use bounded attempt/deadline budgets and jitter for transient retry. Auth failure quarantines the credential across sibling models; bad input is not an endless fallback loop. Failed/partial generations are separate attempts. Uncommitted partial text may be discarded or visibly marked interrupted, never merged into a fabricated completion.
 
