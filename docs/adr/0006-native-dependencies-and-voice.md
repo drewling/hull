@@ -31,6 +31,13 @@ crate build is an explicit native dependency within ADR 0006's accepted
 Rust-owned architecture. Recheck this inventory when changing the RMCP/reqwest
 feature set or refreshing the lockfile.
 
+The same locked graph includes `cc 1.9.0`, a build-time C compiler driver used
+by native dependency build paths including AWS-LC and bundled SQLite, and
+`sha2 0.11.1`, the shared Rust hashing dependency used by `hull-core` for
+content hashes. `cc` is build tooling, not a runtime dependency; `sha2` is a
+pure Rust workspace dependency. Recheck their versions and consumers when
+refreshing the lockfile or changing the native dependency graph.
+
 ## Proposed decision
 
 Hull-owned application, domain, harness, adapters and policies are Rust. Native OS APIs and narrowly wrapped third-party engines, including a SQLite runtime if ADR 0002 is accepted, are allowed with explicit provenance, reproducible builds and separate licence/security review. Do not replace the harness or UI architecture with a non-Rust service. A zero-native-dependencies interpretation would require revisiting store and platform choices, not just voice.
