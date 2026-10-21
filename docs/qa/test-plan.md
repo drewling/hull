@@ -1,13 +1,13 @@
 # Hull test plan
 
-This plan defines how checks grow with the implementation. Keep tests deterministic and local by default. Each slice adds checks for its promised behavior; the CI workflow runs formatting, Clippy, and the workspace test suite on macOS once the root `Cargo.toml` exists.
+This plan defines how checks grow with the implementation. Keep tests deterministic and local by default. Each slice adds checks for its promised behavior; the CI workflow runs formatting, Clippy, workspace targets, and doctests on macOS once the root `Cargo.toml` exists. Until then, it is a no-op only when no tracked Cargo manifest exists; tracked manifests without a root workspace manifest fail fast.
 
 ## Layout
 
 - **Unit tests:** keep close to the implementation in each crate's `src/` modules. Cover domain invariants, parsing, state transitions, policy decisions, and error paths without network, disk-global state, or real provider credentials.
 - **Integration tests:** put crate-level public-contract tests in `crates/<crate>/tests/`. Use temporary directories for persistence and subprocesses only where process behavior is part of the contract. Shared deterministic fixtures belong in the smallest owning crate's test support, not in a new cross-cutting test framework.
 - **End-to-end tests:** exercise a real user flow through the public app or harness boundary. Use fake providers and local test servers by default. Keep tests requiring a real provider or external MCP service explicitly opt-in, with credentials from the environment and no secrets in logs. Record one manual/credentialed result for the foundation proof contract rather than making ordinary CI depend on external availability.
-- **CI:** macOS is the required platform for the first release. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace --all-targets`. Add an OS matrix only when cross-platform support is in scope.
+- **CI:** macOS is the required platform for the first release. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets`, and `cargo test --workspace --doc`. Keep the job bounded with a timeout and cancel superseded runs for the same PR/ref. Add an OS matrix only when cross-platform support is in scope.
 
 ## Deterministic harness and provider tests
 
@@ -36,12 +36,12 @@ Test view state and keyboard/action behavior at the smallest testable UI boundar
 | 07 Autonomy | Away-mode policy, never-without-asking enforcement, accurate return briefing | Simulated away-period integration test; table-driven denial/hold tests for irreversible and external actions; briefing reconstructed and compared with the event log. |
 | 08 Voice | Voice input, push-to-talk/dictation in inputs, measured latency/accuracy, reviewed UX | Audio fixture tests for transcription and insertion; push-to-talk state/action tests; fixed corpus latency/accuracy benchmark; screenshots/review notes. Keep hardware/microphone checks as a documented macOS manual smoke test. |
 
-The checks above are derived from each current slice `SPEC.md`. A future slice that changes its contract should update this map alongside its implementation and proof evidence.
+The checks above are derived from each current slice `SPEC.md`. For GOAL.md requirements 1–12 traceability, use [the architecture validation map](../architecture/validation.md#goal-traceability-and-future-concrete-checks); this slice map complements it. The manifest guard is temporary scaffolding: the separately assigned workspace PR must remove the guard and step conditions so CI runs unconditionally once the root workspace is introduced. If tracked nested `Cargo.toml` files appear before a root workspace manifest, CI fails rather than passing as a no-op. Future slices that change their contract should update the relevant maps alongside implementation and proof evidence.
 
 ## Current CI references
 
-Checked 2026-10-21. The workflow uses the latest stable releases verified at implementation time: `actions/checkout@v7` (latest release v7.0.1, 2026-07-20) and `actions-rust-lang/setup-rust-toolchain@v2` (latest release v2.0.0, 2026-09-07). The Rust setup action installs the requested stable toolchain and enables Cargo dependency/build caching with `cache: true`, so a separate cache action is unnecessary.
+Checked 2026-10-21. The workflow pins `actions/checkout` v7.0.1 to `3d3c42e5aac5ba805825da76410c181273ba90b1` and the third-party `actions-rust-lang/setup-rust-toolchain` v2.0.0 to `ecabd13d1c56bd1345c230e542e9144811ad706f`. Both action refs carry version comments in the workflow. The Rust setup action installs stable and enables Cargo dependency/build caching; no separate cache action is needed. CI has a 30-minute job timeout and cancels superseded runs per PR/ref.
 
 - GitHub Actions documentation, **Dependency caching reference**: https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows (accessed 2026-10-21).
-- `actions/checkout` official latest release: https://github.com/actions/checkout/releases/latest (v7.0.1; accessed 2026-10-21).
-- `actions-rust-lang/setup-rust-toolchain` official README and latest release: https://github.com/actions-rust-lang/setup-rust-toolchain and https://github.com/actions-rust-lang/setup-rust-toolchain/releases/latest (v2.0.0; cache defaults enabled; accessed 2026-10-21).
+- `actions/checkout` v7.0.1 official release/tag: https://github.com/actions/checkout/releases/tag/v7.0.1 (accessed 2026-10-21).
+- `actions-rust-lang/setup-rust-toolchain` v2.0.0 official release/tag and README: https://github.com/actions-rust-lang/setup-rust-toolchain/releases/tag/v2.0.0 and https://github.com/actions-rust-lang/setup-rust-toolchain (accessed 2026-10-21).
