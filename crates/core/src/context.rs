@@ -30,6 +30,19 @@ impl RunContext {
     }
 }
 
+/// Provider-neutral identity for the approved route used by one persisted attempt.
+///
+/// `source_revision` pins the configuration source used to resolve the route. The credential
+/// field is an opaque reference only and must never contain credential material.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AttemptRouteSnapshot {
+    pub provider: String,
+    pub route: String,
+    pub model: String,
+    pub source_revision: SourceRevision,
+    pub credential_ref: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct OwnerFence {
     pub seat: crate::SeatId,

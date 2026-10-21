@@ -119,6 +119,32 @@ pub enum DomainEvent {
         expected_hash: Option<crate::ContentHash>,
         new_hash: crate::ContentHash,
     },
+    FileWriteSettled {
+        command: CommandId,
+        project: crate::ProjectId,
+        run: RunId,
+        path: ProjectRelativePath,
+        status: FileWriteStatus,
+        observed_hash: Option<crate::ContentHash>,
+        conflict_reason: Option<FileWriteConflictReason>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileWriteStatus {
+    Installed,
+    Conflict,
+    MissingStage,
+    CorruptStage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileWriteConflictReason {
+    TargetChanged,
+    PostInstallHashMismatch,
+    ProjectRootChanged,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -1,9 +1,10 @@
 use hull_core::{
-    Actor, AggregateId, ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId,
-    EventCursor, EventEnvelope, EventId, Generation, McpCall, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, QueueItemCloseReason, QueueItemId, Role, RunContext,
-    RunId, Scope, SeatId, SliceId, TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage,
-    ToolCall, ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
+    Actor, AggregateId, AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode,
+    DomainEvent, EffectId, EventCursor, EventEnvelope, EventId, FileWriteConflictReason,
+    FileWriteStatus, Generation, McpCall, Message, MessageId, ProjectId, ProjectRelativePath,
+    ProviderCallId, QueueItemCloseReason, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
+    SliceId, SourceRevision, TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -209,6 +210,52 @@ fn event_envelope_round_trips_with_cursor_and_correlation() {
 
     assert_eq!(decoded, envelope);
     assert_eq!(decoded.cursor.get(), 4);
+}
+
+#[test]
+fn attempt_route_snapshot_pins_the_configuration_source_without_endpoint_or_secret() {
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new(".hull/routes.json").unwrap(),
+        ContentHash::new("c".repeat(64)).unwrap(),
+    );
+    let snapshot = AttemptRouteSnapshot {
+        provider: "provider-x".into(),
+        route: "primary".into(),
+        model: "model-y".into(),
+        source_revision,
+        credential_ref: Some("credential-ref".into()),
+    };
+
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    let decoded: AttemptRouteSnapshot = serde_json::from_str(&encoded).unwrap();
+
+    assert_eq!(decoded, snapshot);
+    assert!(!encoded.contains("endpoint"));
+    assert!(!encoded.contains("secret"));
+}
+
+#[test]
+fn file_write_settlement_round_trips_only_typed_status_and_observed_metadata() {
+    let command = hull_core::CommandId::new();
+    let project = ProjectId::new();
+    let run = RunId::new();
+    let path = ProjectRelativePath::new(".hull/checkpoints/run.json").unwrap();
+    let observed_hash = ContentHash::new("d".repeat(64)).unwrap();
+    let event = DomainEvent::FileWriteSettled {
+        command,
+        project,
+        run,
+        path,
+        status: FileWriteStatus::Conflict,
+        observed_hash: Some(observed_hash.clone()),
+        conflict_reason: Some(FileWriteConflictReason::TargetChanged),
+    };
+
+    let encoded = serde_json::to_string(&event).unwrap();
+    let decoded: DomainEvent = serde_json::from_str(&encoded).unwrap();
+
+    assert_eq!(decoded, event);
+    assert!(!encoded.contains("file contents"));
 }
 
 #[test]
