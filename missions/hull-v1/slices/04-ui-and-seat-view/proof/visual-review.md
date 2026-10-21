@@ -2,6 +2,33 @@
 
 Graded by design.designer against [the U2a brief](../../../../../docs/design/slice-04-workbench.md#8-visual-acceptance-checklist), 2026-10-21.
 
+## PR #80 (U2c) at 599bdd8, merged as a16bdbc
+
+Native light captures at 1280x800 (2x), taken 11:35Z. The static window captures work while the screen is locked. Keys and resizes do not.
+
+**Verdict: no P1s, but two U2c targets are not met.** The columns and the Increase Contrast wiring are in. The age edge and the glyph ink are still off. Both are fixed by the measured patch below.
+
+![](pr80/roster-599bdd8.png) ![](pr80/roster-599bdd8-gray.png)
+
+| Item | Result | Measured |
+| --- | --- | --- |
+| Separate label, held and age columns | Done | Label, then "2 held", then age, in that order, with no ⏸ glyph |
+| Age edge at x 236 | **Not met** | Each row is only as wide as its content, so the ages end at different x: 189.5, 131, 163.5, 159.5, 150 (1x). Cause: the row has `mx(4)` and no `w_full`, so `flex_1` on the name has no width to fill |
+| Long name keeps its age (P2-5) | **Not met** | "provider-agent-20261021…" pushes out its age column. The 1h is missing from the row |
+| Glyph ink 8 px ±1 | **Not met** | Ink at 1x: ● 6.5, ◐ 6.5, ○ 6.5, × 4.0, ◌ 5.0, ■ 6.0. Font size 8 is not 8 px of ink |
+| Idle vs Stale in grayscale (C10) | Weak pass | ○ and ◌ differ in grayscale, but ◌ at 5 px of ink in amber reads as a faint dot |
+| Increase Contrast (P2-3) | Wired, not visually verified | Reads `NSWorkspace` and has palette tests. Not toggled, because that changes the owner's system setting |
+| Keyboard path, overlay ring (P2-1, P2-7), dark mode (C7) | Not verified | Screen locked, and dark mode would change the owner's system setting |
+
+**Proposed fix, measured natively on the same head.** The patch is in `~/.openrig/reports/hull/u2c-fix-proposal.patch` and has three parts:
+- Move the 4 px inset to the list container and give the row `w_full`.
+- Truncate names at 18 characters so the name, label and age fit in 248 px.
+- Set the glyph font sizes to `× 16, ■ 11, ◌ 19, others 10`.
+
+Result: every age ends at x 233.5 to 234 (1x), every glyph measures 8.0 to 8.5 px of ink centered at x 19.25, and the long row shows "1h". The name keeps 18 characters, not 24. That trades the brief's 24 for keeping the age on the row. I am recording the change in the brief. REVISIT if wider sidebars should allow more characters.
+
+![](pr80/proposed-fix.png) ![](pr80/proposed-fix-gray.png)
+
 ## PR #70 (U2b) at b4cb604
 
 **Re-grade at dc68d1b (10:46Z): P2-2 fixed.** In native launch captures, no row shows a focus ring at launch, in either the populated or the disconnected state. ![](pr70/launch-no-ring.png) The code adds a `keyboard_navigation_active` flag. Key navigation sets it, a mouse click clears it, and a unit test covers it. That the ring appears after a key press is **not verified natively**: the screen is still locked. The other open items are unchanged at this head.
