@@ -1,6 +1,7 @@
 //! Provider adapters and provider-owned routing policy.
 
 mod fallback;
+pub mod adapters;
 mod provider;
 mod sse;
 
