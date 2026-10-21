@@ -671,6 +671,68 @@ impl Runtime {
         let snapshot = self
             .store_call(move |store| store.startup_snapshot(project, max_records))
             .await?;
+        let now = chrono::Utc::now();
+        let interrupted_runs = snapshot
+            .runs
+            .iter()
+            .filter(|run| run.state == RunState::Running)
+            .map(|run| run.context.run)
+            .collect::<Vec<_>>();
+
+        for run_id in interrupted_runs {
+            let Some(run) = snapshot.runs.iter().find(|run| run.context.run == run_id) else {
+                continue;
+            };
+            if snapshot
+                .unsettled_effects
+                .iter()
+                .any(|effect| effect.run == run_id)
+            {
+                continue;
+            }
+
+            let owner_seat = run.context.owner.seat;
+            let fence = if let Some(owner) = snapshot
+                .owners
+                .iter()
+                .find(|owner| owner.fence.seat == owner_seat && owner.expires_at.as_utc() > now)
+            {
+                owner.fence
+            } else {
+                let expires_at =
+                    Timestamp::from_utc(now + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
+                let holder = format!("hull-runtime:interrupted-recovery:{run_id}");
+                self.store_call(move |store| store.acquire_owner(owner_seat, &holder, expires_at))
+                    .await?
+                    .fence
+            };
+
+            for attempt in snapshot
+                .attempts
+                .iter()
+                .filter(|attempt| attempt.run == run_id && attempt.state == AttemptState::Running)
+            {
+                let attempt_id = attempt.attempt;
+                self.store_call(move |store| {
+                    store.transition_attempt(
+                        CommandId::new(),
+                        run_id,
+                        attempt_id,
+                        AttemptState::Interrupted,
+                        fence,
+                    )
+                })
+                .await?;
+            }
+            self.store_call(move |store| {
+                store.transition_run(CommandId::new(), run_id, RunState::Interrupted, fence)
+            })
+            .await?;
+        }
+
+        let snapshot = self
+            .store_call(move |store| store.startup_snapshot(project, max_records))
+            .await?;
         let has_running_run = snapshot
             .runs
             .iter()
@@ -3908,6 +3970,90 @@ mod tests {
         let after = runtime.startup_snapshot(project, 100).await.unwrap();
         assert_eq!(after.seats[0].state, previous_state);
         assert_eq!(after.seats[0].revision, previous_revision);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn startup_marks_abandoned_running_turn_interrupted_without_effects() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let queue_item = QueueItemId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "interrupted-recovery".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task,
+                title: "interrupted recovery".into(),
+                queue_item,
+                owner: seat,
+            })
+            .await
+            .unwrap();
+
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let holder = format!("f5c-interrupted:{run}");
+        let lease = runtime
+            .acquire_owner(
+                seat,
+                holder,
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+            )
+            .await
+            .unwrap();
+        let route_source = SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"fixture route"),
+        );
+        let context = RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            lease.fence,
+            vec![route_source.clone()],
+        );
+        let route_snapshot = AttemptRouteSnapshot {
+            provider: "fixture".into(),
+            route: "fixture-route".into(),
+            model: "test-model".into(),
+            source_revision: route_source,
+            credential_ref: None,
+        };
+        runtime
+            .store_call(move |store| {
+                store.begin_run(CommandId::new(), context)?;
+                store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        runtime.reconcile_startup(project, 100).await.unwrap();
+        let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
+        let recovered_run = snapshot
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap();
+        assert_eq!(recovered_run.state, RunState::Interrupted);
+        let recovered_attempt = snapshot
+            .attempts
+            .iter()
+            .find(|record| record.run == run && record.attempt == attempt)
+            .unwrap();
+        assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
