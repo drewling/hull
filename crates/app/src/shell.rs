@@ -1,7 +1,12 @@
 use gpui::{
-    Context, FocusHandle, FontWeight, Render, Subscription, Window, div, prelude::*, px,
-    uniform_list,
+    Context, FocusHandle, FontFeatures, FontWeight, Render, Subscription, Task, Timer, Window, div,
+    prelude::*, px, uniform_list,
 };
+use std::sync::Arc;
+use std::time::Duration;
+
+#[cfg(target_os = "macos")]
+use objc2_app_kit::NSWorkspace;
 
 use crate::{
     fixtures::{FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture},
@@ -14,6 +19,8 @@ use crate::{
 pub struct AppShell {
     snapshot: FixtureSnapshot,
     _appearance_subscription: Subscription,
+    _contrast_task: Task<()>,
+    increase_contrast: bool,
     focus_handle: FocusHandle,
     overlay_focus_handle: FocusHandle,
     rail_index: usize,
@@ -28,12 +35,33 @@ impl AppShell {
         let snapshot = runtime.snapshot();
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
+        let increase_contrast = system_increase_contrast_enabled();
+        let contrast_task = cx.spawn(async move |this, cx| {
+            loop {
+                Timer::after(Duration::from_secs(1)).await;
+                let next = system_increase_contrast_enabled();
+                if this.read_with(cx, |shell, _| shell.increase_contrast).ok() == Some(next) {
+                    continue;
+                }
+                if this
+                    .update(cx, |shell, cx| {
+                        shell.increase_contrast = next;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let focus_handle = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window);
         Self {
             snapshot,
             _appearance_subscription: appearance_subscription,
+            _contrast_task: contrast_task,
+            increase_contrast,
             focus_handle,
             overlay_focus_handle,
             rail_index: 0,
@@ -118,6 +146,16 @@ impl AppShell {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn system_increase_contrast_enabled() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_increase_contrast_enabled() -> bool {
+    false
+}
+
 #[derive(Clone)]
 enum SidebarEntry {
     Group {
@@ -139,7 +177,7 @@ struct SidebarSelection {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance(), false);
+        let theme = Theme::for_appearance(window.appearance(), self.increase_contrast);
         let narrow = window.bounds().size.width < px(960.);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
@@ -362,6 +400,7 @@ fn narrow_sidebar(
                             .flex()
                             .items_center()
                             .justify_center()
+                            .text_size(px(status_glyph_font_size(status_glyph)))
                             .bg(if selected {
                                 theme.selected
                             } else if rail_focus {
@@ -487,6 +526,17 @@ fn seat_row(
     let status_color = row_theme.status_color(status);
     let visible_name = truncate_seat_name(&name, 24);
     let tooltip_text = seat_accessibility_label(&name, status.label(), usize::from(held), age);
+    let mut age_column = div()
+        .w(px(28.))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_faint)
+        .flex_shrink_0()
+        .text_right();
+    age_column
+        .text_style()
+        .get_or_insert_with(Default::default)
+        .font_features = Some(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
+
     let mut row = div()
         .h(px(SEAT_ROW_HEIGHT))
         .px(px(8.))
@@ -494,7 +544,6 @@ fn seat_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.))
         .rounded(px(6.))
         .bg(if selected {
             theme.selected
@@ -509,7 +558,9 @@ fn seat_row(
                 .flex_shrink_0()
                 .flex()
                 .justify_center()
+                .text_size(px(status_glyph_font_size(status.glyph())))
                 .text_color(status_color)
+                .mr(px(6.))
                 .child(status.glyph()),
         )
         .child(
@@ -517,6 +568,7 @@ fn seat_row(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
+                .mr(px(8.))
                 .text_size(px(BODY_SIZE))
                 .child(visible_name),
         )
@@ -525,19 +577,21 @@ fn seat_row(
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .flex_shrink_0()
-                .child(if held > 0 {
-                    format!("{} · {held} held", status.label())
-                } else {
-                    status.label().to_owned()
-                }),
-        )
-        .child(
+                .mr(px(8.))
+                .child(status.label()),
+        );
+    if held > 0 {
+        row = row.child(
             div()
                 .text_size(px(META_SIZE))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_muted)
                 .flex_shrink_0()
-                .child(age),
+                .text_right()
+                .mr(px(8.))
+                .child(format!("{held} held")),
         );
+    }
+    row = row.child(age_column.child(age));
     if keyboard_focused {
         row = row.border_2().border_color(theme.focus);
     }
@@ -558,13 +612,27 @@ fn truncate_seat_name(name: &str, max_chars: usize) -> String {
     }
 
     let visible_chars = max_chars - 1;
-    let prefix_chars = visible_chars.div_ceil(2);
-    let suffix_chars = visible_chars - prefix_chars;
-    let prefix = chars[..prefix_chars].iter().collect::<String>();
-    let suffix = chars[chars.len() - suffix_chars..]
-        .iter()
-        .collect::<String>();
-    format!("{prefix}…{suffix}")
+    if seat_name_has_id_suffix(name) {
+        let prefix_chars = visible_chars.div_ceil(2);
+        let suffix_chars = visible_chars - prefix_chars;
+        let prefix = chars[..prefix_chars].iter().collect::<String>();
+        let suffix = chars[chars.len() - suffix_chars..]
+            .iter()
+            .collect::<String>();
+        format!("{prefix}…{suffix}")
+    } else {
+        let prefix = chars[..visible_chars].iter().collect::<String>();
+        format!("{prefix}…")
+    }
+}
+
+fn seat_name_has_id_suffix(name: &str) -> bool {
+    let suffix = name.rsplit(['-', '_']).next().unwrap_or(name);
+    !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
+}
+
+fn status_glyph_font_size(glyph: &str) -> f32 {
+    if glyph == "◌" { 12.0 } else { 8.0 }
 }
 
 fn seat_accessibility_label(name: &str, primary_status: &str, held: usize, age: &str) -> String {
@@ -885,10 +953,10 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        SidebarEntry, keyboard_row_is_focused, seat_accessibility_label, sidebar_entries,
-        truncate_seat_name,
+        SidebarEntry, keyboard_row_is_focused, seat_accessibility_label, seat_name_has_id_suffix,
+        sidebar_entries, status_glyph_font_size, truncate_seat_name,
     };
-    use crate::fixtures::{FixtureScreen, fixture_snapshot};
+    use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::theme::{GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT};
 
     #[test]
@@ -914,14 +982,32 @@ mod tests {
     }
 
     #[test]
-    fn long_seat_names_are_middle_ellipsized_without_splitting_unicode() {
-        let name = "provider-agent-20261021-very-long-name";
-        let truncated = truncate_seat_name(name, 24);
+    fn long_names_ending_in_an_index_keep_the_id_visible_when_truncated() {
+        let truncated = truncate_seat_name("worker-123456789012345678901", 24);
         assert_eq!(truncated.chars().count(), 24);
         assert!(truncated.contains('…'));
-        assert!(truncated.starts_with("provider-ag"));
-        assert!(truncated.ends_with("-long-name"));
+        assert_eq!(truncated, "worker-12345…12345678901");
+    }
+
+    #[test]
+    fn long_ordinary_names_are_end_ellipsized_without_splitting_unicode() {
+        let truncated = truncate_seat_name("a-very-long-display-name", 12);
+        assert_eq!(truncated, "a-very-long…");
         assert_eq!(truncate_seat_name("短い名前", 24), "短い名前");
+    }
+
+    #[test]
+    fn seat_name_id_suffix_detection_requires_a_numeric_final_segment() {
+        assert!(seat_name_has_id_suffix("worker-123"));
+        assert!(seat_name_has_id_suffix("worker_123"));
+        assert!(!seat_name_has_id_suffix("worker-123-build"));
+        assert!(!seat_name_has_id_suffix("worker-name"));
+    }
+
+    #[test]
+    fn stale_status_glyph_gets_optical_size_compensation() {
+        assert_eq!(status_glyph_font_size(SeatStatus::Stale.glyph()), 12.0);
+        assert_eq!(status_glyph_font_size(SeatStatus::Running.glyph()), 8.0);
     }
 
     #[test]
