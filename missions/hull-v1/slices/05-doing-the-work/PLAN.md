@@ -26,11 +26,28 @@ Use the merged research on [work structure](../../../../docs/research/missions-a
 | [Asana follow-up task, Mobbin](https://mobbin.com/screens/db36d60c-32d6-44b8-8aa7-a68f1112bbb2) | New query and high-resolution inspection: explicit assignee/project chips, original task context and Create task in a compact modal. Useful for capture/routing context, not evidence of project-only validation or keyboard behavior. |
 | [Lemni inbox](https://mobbin.com/screens/a51199fe-5119-4d13-aac6-c93247c6071e), [Asana approval](https://mobbin.com/screens/e94342b0-adf8-4b9e-85ce-c01c0909cf9a), [Snowflake scheduling](https://mobbin.com/screens/e6095f0b-0414-4032-a454-9cd3b351edb9) | Previously inspected high-resolution screens in the merged research: list/detail actor attribution, explicit response alternatives and timezone/ownership summary. Reinspect in W4's board before styling. Static screens do not prove reliable delivery or execution. |
 
-The designer uses /impeccable and /design-taste-frontend to extend the accepted slice 04 surface brief/token authority, not start a second theme. Current root has no PRODUCT.md/DESIGN.md, so do not invent a visual authority from this plan. W4 resolves the existing U2a brief and records any required additional product context. This is a scoped workflow plan, not a visual design deliverable. Do not redistribute Mobbin imagery or copy AGPL application source. Any permitted code adaptation gets exact source/path/license attribution in PROVENANCE before acceptance.
+The designer uses /impeccable and /design-taste-frontend to extend the accepted slice 04 surface brief/token authority, not start a second theme. [PRODUCT.md](../../../../PRODUCT.md) records only confirmed product intent and defers visual authority to the accepted U2a brief; GOAL.md stays the source of truth. The dated designer TODO in PRODUCT.md remains an explicit W5/W6 gate until the brief is accepted. W4 resolves and extends that brief, not an invented visual authority. After slice 04 ships, designer-owned root DESIGN.md documents the shipped system. This is a scoped workflow plan, not a visual design deliverable. Do not redistribute Mobbin imagery or copy AGPL application source. Any permitted code adaptation gets exact source/path/license attribution in PROVENANCE before acceptance.
+
+The author visually inspected the downloaded high-resolution Todoist/Asana images; the independent PR41 reviewer verified their pages/titles but could not independently verify image contents. W4 reinspection remains required before using these references as visual acceptance authority. Static references do not prove Hull behavior.
 
 ## Required behavior contracts
 
 These are requirements for W0's owner-acknowledged interface additions. They do not assert that the named types or files already exist.
+
+### W0 compact DTO and command checklist
+
+Conceptual payload names below are not frozen Rust symbols. W0 publishes exact owner-acknowledged types and errors in `docs/architecture/workflows.md` before W1. All mutations use the existing CommandId/receipt and authority protocol, not a second command bus.
+
+| Payload | Minimum fields | Commands / committed observation |
+|---|---|---|
+| WorkScope / WorkDraft | project, optional mission/slice, target seat, outcome, done condition, source revision | Create/update scope and work; assign/handoff/block/complete/review through normal task/obligation lifecycle; receipt and event cursor |
+| DecisionRequest | decision/revision, origin task/obligation/seat/generation, project/scope, route/current hop/holder, urgency, blocked count/context, allowed response kinds, optional proposal/revision | Request/escalate/revise; inbox snapshot plus committed cursor, no user action at an earlier read-only hop |
+| DecisionAnswer | decision/request revision, actor, permitted response, optional proposal revision, command identity | Record answer and continuation intent atomically; delivery/held/acknowledged projected separately from acceptance |
+| RoutineDefinition | routine/revision, project, target, work/source pins, recurrence or one-off instant, zone/rule revision, next due, enabled/missed/overlap policy | Create/edit/pause/run-now; validated preview before save; old occurrences retain old revision |
+| Occurrence | routine/revision, scheduled_for, occurrence/task/wake identity, eventual run link, state/timestamps/result refs | Unique due production plus task/obligation/wake/next-due transaction; F5 claim then idempotent begin_run; recovery across that gap |
+| NotificationIntent | stable event ID, decision/revision, project, minimal routing metadata and delivery state | Durable local projection with dedup; opening revalidates request; never an authority grant |
+
+**W1 merge gate:** W0's agreed coalescing/overlap, missed/paused interval, DST gap/fold, parser/version, composer target, urgency and notification policies must have an accepted, linked DECISIONS.md commit before W1 merges. A Proposed default paragraph is not approval. main.lead owns that record. If undecided, keep W1 blocked rather than let implementers choose incompatible semantics.
 
 ### Work and optional scope
 
