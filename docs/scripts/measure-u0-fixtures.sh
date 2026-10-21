@@ -38,6 +38,10 @@ case "${1:-}" in
         pid=$!
         printf 'Launched fixture app pid=%s. Press Return as soon as the populated shell is visible and usable.\n' "$pid"
         IFS= read -r _
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "Launch failed: process $pid exited before the visible-shell marker; no success row recorded." >&2
+            exit 1
+        fi
         visible_ns="$(monotonic_ns)"
         elapsed_ms=$(( (visible_ns - start_ns) / 1000000 ))
         if [[ ! -e "$csv" ]]; then
