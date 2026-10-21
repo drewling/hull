@@ -86,7 +86,7 @@ pub trait Provider: Send + Sync {
 }
 ```
 
-These are object-safe shape proposals. Implementers select the existing runtime's cancellation primitive and stream import, rather than add a custom async framework. A one-shot cancellation handle is per run/attempt, never a reusable global boolean whose reset can lose a newer interrupt. Provider request owns immutable route/model, normalized messages/tools, generation limits, RunId and AttemptId. Shared adapters never race on `set_model` or mutable current-session state. CredentialRef resolution stays inside adapter/auth services and redacts diagnostics.
+These are object-safe shape proposals. `Cancellation` in these adapter signatures is a local alias for the same `tokio_util::sync::CancellationToken` imported by providers, MCP and runtime, not a core/domain type. core.impl serializes the workspace dependency pin after consumers check the selected version/features/MSRV. Runtime owns a fresh run token and derives child tokens for provider attempts and tool effects. Cancelling an attempt cannot cancel its parent run, while run cancellation reaches all children. Tokens are never reset or reused across runs. The [official CancellationToken docs](https://docs.rs/tokio-util/latest/tokio_util/sync/struct.CancellationToken.html), checked 2026-10-21, describe child propagation and explicitly warn cancellation is not atomic across children. Therefore the committed run-cancel flag and fence are checked in the dispatch transaction, not inferred from a token read. Provider request owns immutable route/model, normalized messages/tools, generation limits, RunId and AttemptId. Shared adapters never race on `set_model` or mutable current-session state. CredentialRef resolution stays inside adapter/auth services and redacts diagnostics.
 
 `Route` pins provider kind, endpoint, model, credential reference/revision, capability requirements and allowed disclosure scope. Seat default and optional task-type route override produce an approved ordered route list. Fallback cannot silently send context to a destination outside that list. `FallbackPolicy::decide(error, attempt_history, budget, now)` is a pure decision returning retry-at, next-approved-route or stop. Runtime persists the decision and next AttemptId before dispatch.
 
@@ -102,7 +102,7 @@ Fallback retries generation only. Completed tools feed their existing results in
 pub trait McpClient: Send + Sync {
     fn tools<'a>(&'a self, key: SessionKey)
         -> CallFuture<'a, Result<ToolCatalog, McpError>>;
-    fn invoke<'a>(&'a self, call: AuthorizedMcpCall, cancel: Cancellation)
+    fn invoke<'a>(&'a self, call: McpCall, cancel: Cancellation)
         -> CallFuture<'a, Result<McpToolOutcome, McpError>>;
     fn close<'a>(&'a self, key: SessionKey) -> CallFuture<'a, Result<(), McpError>>;
 }
@@ -110,7 +110,7 @@ pub trait McpClient: Send + Sync {
 
 Use official RMCP candidate 3.6.0 per [MCP research](../research/mcp.md); verify actual features/MSRV in its implementation PR. These signatures wrap RMCP instead of promising exact upstream types. Stdio and Streamable HTTP are required. Old two-endpoint HTTP+SSE is not included. Protocol version negotiation is distinct from transport support.
 
-SessionKey includes project/root, endpoint/transport, credential reference/revision and authorization context. Different projects or roots do not share an accidentally privileged session. AuthorizedMcpCall carries RunContext, EffectId, tool schema/catalog revision, arguments, deadline and a runtime-issued authorization grant. The grant is not deserializable user text: runtime can create it only after policy and persisted intent. MCP validates its scope against the configured session, never treats server annotations as trusted permission.
+SessionKey includes project/root, endpoint/transport, credential reference/revision and authorization context. Different projects or roots do not share an accidentally privileged session. `McpCall` is ordinary untrusted request data containing RunContext, EffectId, tool schema/catalog revision, arguments and deadline, not an authorization capability. The production MCP constructor requires the runtime authorization-broker callback. Before every actual invocation the adapter calls that broker, which verifies current policy, persisted intent, scope, fence and committed cancellation state and records the dispatch transition. Only then does the private transport implementation send the request. There is no public grant constructor or `invoke_unchecked` path, and runtime never exposes its configured client/session handle through its app facade. The callback returns approval for that one EffectId, not a transferable/deserializable grant. Tests must attempt an unauthorized call through the public facade and show zero server invocations. MCP never treats server annotations as trusted permission.
 
 List all pages, preserve schema versions, and invalidate catalog on change notifications. Sampling/elicitation/roots callbacks return scoped requests to the invoking runtime policy broker with a timeout/cancellation response. Unsolicited or uncorrelated callbacks are rejected, never assigned to the last selected seat. No auth/login loop on background failure. Reconnect may refresh discovery but never reissue an ambiguous tool call. A tool error result is distinct from a transport failure that leaves the effect outcome unknown. Close/drop must reap owned stdio children without killing unrelated processes.
 
@@ -132,7 +132,7 @@ Run ordering:
 
 1. Validate project/task/owner and approved route. Pin authored context. Commit run + owner generation before work.
 2. Commit AttemptId and route. Call provider, surface bounded provisional deltas, assemble complete tool proposals. Partial arguments cannot dispatch.
-3. Validate tool schema and policy, establish current fence/cancel status. Commit EffectIntent before execution. Record an atomic dispatch transition conditioned on the same live fence/cancellation state. An in-flight call can outlive cancellation, so never equate cancellation with rollback.
+3. Validate tool schema and policy, establish current fence/cancel status. Commit EffectIntent before execution. Record an atomic dispatch transition conditioned on the same live fence/cancellation state. Direct tools do this in the broker; MCP does it through the mandatory callback immediately before its private transport sends, not as a second independent dispatch. An in-flight call can outlive cancellation, so never equate cancellation with rollback.
 4. Execute through the sole tool broker with EffectId. Use remote idempotency keys when supported. Commit result/receipt before continuing generation. On a crash between dispatch and receipt, mark uncertain and reconcile with trusted readback/idempotency or leave unresolved. No general exactly-once claim.
 5. Commit attempt usage and terminal status, then next attempt or result. A final answer is not automatic task acceptance. Failures still retain partial usage and completed effects.
 
