@@ -209,20 +209,27 @@ Acceptance must exercise the production Store facade against actual temporary SQ
 ## 3. hull-providers: immutable requests and separate fallback policy
 
 ```rust
-pub type ProviderStream = Pin<Box<dyn Stream<Item = Result<ProviderDelta, ProviderError>> + Send>>;
-pub type CallFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type ProviderStream = Pin<Box<dyn Stream<Item = Result<ProviderEvent, ProviderError>> + Send>>;
+pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait Provider: Send + Sync {
-    fn capabilities(&self, route: &Route) -> Capabilities;
-    fn stream<'a>(&'a self, request: ProviderRequest,
-                  cancel: Cancellation) -> CallFuture<'a, Result<ProviderStream, ProviderError>>;
+    fn capabilities(&self, route: &Route) -> CapabilityAvailability;
+    fn stream(&self, request: ProviderRequest, cancellation: CancellationToken)
+        -> ProviderFuture<'_, Result<ProviderStream, ProviderError>>;
 }
+pub struct ProviderRequest {
+    // private fields; constructor and read-only accessors
+    run: RunId, attempt: AttemptId, route: Route,
+    messages: Vec<Message>, tools: Vec<ToolSchema>,
+    max_output_tokens: Option<u32>,
+}
+pub enum ProviderEvent { ... } // #[non_exhaustive]
 ```
 
-These are object-safe shape proposals. `Cancellation` in these adapter signatures is a local alias for the same `tokio_util::sync::CancellationToken` imported by providers, MCP and runtime, not a core/domain type. core.impl serializes the workspace dependency pin after consumers check the selected version/features/MSRV. Runtime owns a fresh run token and derives child tokens for provider attempts and tool effects. Cancelling an attempt cannot cancel its parent run, while run cancellation reaches all children. Tokens are never reset or reused across runs. The [official CancellationToken docs](https://docs.rs/tokio-util/latest/tokio_util/sync/struct.CancellationToken.html), checked 2026-10-21, describe child propagation and explicitly warn cancellation is not atomic across children. Therefore the committed run-cancel flag and fence are checked in the dispatch transaction, not inferred from a token read. Provider request owns immutable route/model, normalized messages/tools, generation limits, RunId and AttemptId. Shared adapters never race on `set_model` or mutable current-session state. CredentialRef resolution stays inside adapter/auth services and redacts diagnostics.
+These are now public provider-crate types, with boxed futures keeping the trait object-safe without an async-trait dependency. The stream carries normalized text deltas, incomplete tool-call fragments, complete tool-call proposals, final usage and completion. Consumers must not dispatch a tool call before its complete event. `CancellationToken` is the shared tokio-util primitive used by providers, MCP and runtime, not a core/domain type. Runtime owns a fresh run token and derives child tokens for provider attempts and tool effects. Cancelling an attempt cannot cancel its parent run, while run cancellation reaches all children. Tokens are never reset or reused across runs. The [official CancellationToken docs](https://docs.rs/tokio-util/latest/tokio_util/sync/struct.CancellationToken.html), checked 2026-10-21, describe child propagation and explicitly warn cancellation is not atomic across children. Therefore committed cancellation state and the owner fence are checked in the dispatch transaction, not inferred from a token read. Provider requests own immutable route/model, normalized messages/tools, generation limits, RunId and AttemptId. Shared adapters never race on `set_model` or mutable current-session state. Credential resolution remains inside adapter/auth services and diagnostics redact secrets.
 
 `Route` pins provider kind, endpoint, model, credential reference/revision, capability requirements and allowed disclosure scope. Seat default and optional task-type route override produce an approved ordered route list. Fallback cannot silently send context to a destination outside that list.
 
-The merged PR #35 refinement (candidate `4c15ecf`, merge `f2b0c01`) exposes these concrete routing signatures. The `Provider` trait above remains a shape proposal. Independent verification passed all 23 provider library tests, the unchanged downstream unapproved-route retry regression and strict locked all-targets provider clippy.
+The merged PR #35 refinement (candidate `4c15ecf`, merge `f2b0c01`) exposes these concrete routing signatures. This work's follow-up makes disclosure categories typed and prevents inconsistent fallback routes. The Provider trait below is the public provider boundary added in this increment.
 
 ```rust
 impl Route {
@@ -230,6 +237,13 @@ impl Route {
                model: impl Into<String>, credential: Option<CredentialRef>,
                capabilities: RouteCapabilities,
                allowed_disclosures: DisclosureApprovals) -> Self;
+    pub fn endpoint(&self) -> &str; // explicit transport use, do not log
+}
+#[non_exhaustive]
+pub enum DisclosureCategory { Project, Private }
+pub struct RouteCapabilities {
+    pub required: CapabilityRequirements,
+    pub available: CapabilityAvailability,
 }
 pub struct Attempt {
     pub id: hull_core::AttemptId,
@@ -250,7 +264,7 @@ impl FallbackPolicy {
 pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration>;
 ```
 
-Failure classification is carried on each `Attempt`, not a separate `decide` error argument. `decide` takes the approved ordered routes and injected clock/jitter values rather than reading time, sleeping or dispatching. The merged policy compares a fallback's validated availability against the first attempted route's requirements and its disclosure approvals against that route's bounds. Provider-owned `Capability::{Streaming, ToolCalls}` is non-exhaustive. `RouteCapabilities` separates `required: CapabilityRequirements` from `available: CapabilityAvailability`; both wrap typed capability sets. `DisclosureApprovals` separately wraps approved data-category strings. Configuration owners supply verified adapter availability and policy approvals: these constructors do not discover capabilities or grant authorization. `Route` fields are public in this increment, so immutability is enforced by Runtime capturing a validated route snapshot per attempt, not by a private-field capability type. `AttemptId` in a policy value does not establish database durability. Runtime must persist the decision and next AttemptId before dispatch, using the final reviewed policy and committed route snapshot. Generation retry must validate approved-route membership too, not only fallback selection. PR #32 checks current-route membership before either branch. `parse_retry_after` preserves the requested delay rather than shortening it to a configured cap; when that delay exceeds `RetryBudget`'s `max_retry_after`, the fixed policy chooses an eligible approved fallback or stops, never retries the same route early merely to fit the cap.
+Failure classification is carried on each `Attempt`, not a separate `decide` error argument. `decide` takes the approved ordered routes and injected clock/jitter values rather than reading time, sleeping or dispatching. The policy compares a fallback's validated availability against the request's requirements, verifies that the candidate itself can satisfy its configured requirements, and requires the candidate to represent the same request requirements. Its typed disclosure approvals must be a subset of the primary route's approved categories. Provider-owned `Capability::{Streaming, ToolCalls}` and `DisclosureCategory::{Project, Private}` are non-exhaustive enums. Configuration owners supply verified adapter availability and policy approvals: constructors do not discover capabilities or grant authorization. The endpoint is private and available only through an explicit `endpoint()` accessor for transport construction; `Debug` redacts it, but callers must still avoid logging the accessor result. Runtime captures a validated route snapshot per attempt. `AttemptId` in a policy value does not establish database durability. Runtime must persist the decision and next AttemptId before dispatch, using the final reviewed policy and committed route snapshot. Generation retry validates approved-route membership too, not only fallback selection. PR #32 checks current-route membership before either branch. `parse_retry_after` preserves the requested delay rather than shortening it to a configured cap; when that delay exceeds `RetryBudget`'s `max_retry_after`, the policy chooses an eligible approved fallback or stops, never retries the same route early merely to fit the cap.
 
 Classify rate limit with Retry-After, transient transport/5xx, authentication, invalid request, unsupported capability and cancellation separately. Use bounded attempt/deadline budgets and jitter for transient retry. Auth failure quarantines the credential across sibling models; bad input is not an endless fallback loop. Failed/partial generations are separate attempts. Uncommitted partial text may be discarded or visibly marked interrupted, never merged into a fabricated completion.
 

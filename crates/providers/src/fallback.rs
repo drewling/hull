@@ -61,6 +61,13 @@ impl From<BTreeSet<Capability>> for CapabilityRequirements {
     }
 }
 
+impl CapabilityRequirements {
+    #[must_use]
+    pub fn contains(&self, capability: Capability) -> bool {
+        self.0.contains(&capability)
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CapabilityAvailability(BTreeSet<Capability>);
 
@@ -70,18 +77,44 @@ impl From<BTreeSet<Capability>> for CapabilityAvailability {
     }
 }
 
+impl CapabilityAvailability {
+    #[must_use]
+    pub fn contains(&self, capability: Capability) -> bool {
+        self.0.contains(&capability)
+    }
+
+    #[must_use]
+    pub fn supports(&self, required: &CapabilityRequirements) -> bool {
+        self.0.is_superset(&required.0)
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RouteCapabilities {
     pub required: CapabilityRequirements,
     pub available: CapabilityAvailability,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct DisclosureApprovals(BTreeSet<String>);
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[non_exhaustive]
+pub enum DisclosureCategory {
+    Project,
+    Private,
+}
 
-impl From<BTreeSet<String>> for DisclosureApprovals {
-    fn from(disclosures: BTreeSet<String>) -> Self {
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DisclosureApprovals(BTreeSet<DisclosureCategory>);
+
+impl From<BTreeSet<DisclosureCategory>> for DisclosureApprovals {
+    fn from(disclosures: BTreeSet<DisclosureCategory>) -> Self {
         Self(disclosures)
+    }
+}
+
+impl DisclosureApprovals {
+    #[must_use]
+    pub fn contains(&self, category: DisclosureCategory) -> bool {
+        self.0.contains(&category)
     }
 }
 
@@ -97,8 +130,8 @@ impl FromIterator<Capability> for CapabilityAvailability {
     }
 }
 
-impl FromIterator<String> for DisclosureApprovals {
-    fn from_iter<T: IntoIterator<Item = String>>(disclosures: T) -> Self {
+impl FromIterator<DisclosureCategory> for DisclosureApprovals {
+    fn from_iter<T: IntoIterator<Item = DisclosureCategory>>(disclosures: T) -> Self {
         Self(disclosures.into_iter().collect())
     }
 }
@@ -107,7 +140,7 @@ impl FromIterator<String> for DisclosureApprovals {
 pub struct Route {
     pub id: RouteId,
     pub provider: ProviderId,
-    pub endpoint: String,
+    endpoint: String,
     pub model: String,
     pub credential: Option<CredentialRef>,
     /// Capabilities required by the generation request.
@@ -155,6 +188,14 @@ impl Route {
             available_capabilities: capabilities.available,
             allowed_disclosures,
         }
+    }
+
+    /// Returns the configured endpoint for explicit transport use.
+    ///
+    /// The endpoint can contain sensitive routing data. Do not log it.
+    #[must_use]
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
     }
 }
 
@@ -234,6 +275,11 @@ impl FallbackPolicy {
                 .available_capabilities
                 .0
                 .is_superset(&primary.required_capabilities.0)
+                || !candidate
+                    .available_capabilities
+                    .0
+                    .is_superset(&candidate.required_capabilities.0)
+                || candidate.required_capabilities != primary.required_capabilities
                 || !candidate
                     .allowed_disclosures
                     .0
