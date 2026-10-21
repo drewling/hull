@@ -459,6 +459,14 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     std::fs::write(&stage, b"recovered bytes").unwrap();
     assert_eq!(
         reopened_again
+            .reconcile_staged_writes_for_project(&project_root, project, 10)
+            .unwrap()
+            .len(),
+        0,
+        "startup reconciliation should ignore already settled intents"
+    );
+    assert_eq!(
+        reopened_again
             .reconcile_staged_writes(&project_root, project, new_fence)
             .unwrap(),
         records
