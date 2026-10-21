@@ -166,6 +166,7 @@ pub enum QueueItemCloseReason {
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
     Running,
+    Interrupted,
     Completed,
     Failed,
     Cancelled,
