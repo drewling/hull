@@ -21,3 +21,6 @@ Interpretation: Hull's own code is Rust. Thin FFI to native engines (whisper.cpp
 
 ## 2026-10-21 Review gate with one GitHub account
 All seats share the tayoonabule account, so GitHub cannot record a non-author approval. The reviewer's written verdict on the PR (no blocking findings) is the approval of record. Lead merges after that plus green CI once CI exists. REVISIT: add a bot or second account for formal approvals.
+
+## 2026-10-21 One pin baseline for jcode and OpenRig
+Research docs mixed local-only SHAs (jcode bbdca49, openrig 3ac2864) and remote fork heads (jcode 9aad73a, openrig e69be7b). Baseline is the remote fork heads, because they are reachable and citable. Local-only refs are replaced in one pass. Ports must still cite a pushed SHA.
