@@ -36,6 +36,7 @@ case "${1:-}" in
         HULL_FIXTURE_STATE=populated HULL_FIXTURE_SEAT_COUNT=1000 \
             "$APP_BIN" >"$OUT_DIR/hull-app.log" 2>&1 &
         pid=$!
+        spawn_ns="$(monotonic_ns)"
         printf 'Launched fixture app pid=%s. Press Return as soon as the populated shell is visible and usable.\n' "$pid"
         IFS= read -r _
         if ! kill -0 "$pid" 2>/dev/null; then
@@ -43,6 +44,11 @@ case "${1:-}" in
             exit 1
         fi
         visible_ns="$(monotonic_ns)"
+        since_spawn_ms=$(( (visible_ns - spawn_ns) / 1000000 ))
+        if (( since_spawn_ms < 100 )); then
+            echo "Launch marker rejected: only ${since_spawn_ms} ms elapsed after spawn (minimum 100 ms); no success row recorded." >&2
+            exit 1
+        fi
         elapsed_ms=$(( (visible_ns - start_ns) / 1000000 ))
         if [[ ! -e "$csv" ]]; then
             printf 'launch_monotonic_ns,pid,visible_marker_elapsed_ms,marker_kind\n' >"$csv"
