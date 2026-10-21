@@ -15,8 +15,9 @@ pub use tools::{
 use hull_core::{
     ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock,
     ContentHash, EffectId, EventCursor, McpCall, Message, MessageId, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
-    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ProjectRelativePath, QueueItemCloseReason, QueueItemId, Role, RunContext, RunId, RunState,
+    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
+    ToolCallId,
     ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
@@ -58,6 +59,7 @@ const OWNER_LEASE_SECONDS: i64 = 300;
 const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const MAX_TOOL_ROUNDS: usize = 16;
+const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
     "type",
@@ -99,6 +101,8 @@ pub enum RuntimeError {
     PreviousRunFailed,
     #[error("the previously admitted run has an uncertain outcome")]
     PreviousRunUncertain,
+    #[error("project startup has unresolved durable work and requires reconciliation")]
+    StartupReconciliationRequired,
     #[error("tool registration is invalid or duplicated")]
     InvalidToolRegistration,
     #[error("MCP server registration or discovery failed")]
@@ -331,6 +335,7 @@ struct RuntimeInner {
     store_calls_changed: Notify,
     active_public_operations: AtomicUsize,
     admission_gate: Mutex<()>,
+    startup_reconciled: AsyncMutex<HashSet<ProjectId>>,
 }
 
 /// The only owner of the initial headless run loop.
@@ -518,6 +523,7 @@ impl Runtime {
                 store_calls_changed: Notify::new(),
                 active_public_operations: AtomicUsize::new(0),
                 admission_gate: Mutex::new(()),
+                startup_reconciled: AsyncMutex::new(HashSet::new()),
             }),
         })
     }
@@ -618,6 +624,120 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.startup_snapshot(project, max_records))
             .await
+    }
+
+    /// Reconciles staged writes and verifies that no prior run/effect remains unsafe before
+    /// allowing new provider dispatch for this project. Generate calls this gate automatically;
+    /// supervisors may call it explicitly during startup to surface recovery blockers early.
+    ///
+    /// Pending or uncertain non-file effects are never replayed automatically. If Store state
+    /// cannot be reconciled safely, this returns [`RuntimeError::StartupReconciliationRequired`]
+    /// and keeps the project dispatch gate closed for this Runtime instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store/worker error, or a recovery-required error when durable state is unresolved.
+    pub async fn reconcile_startup(
+        &self,
+        project: ProjectId,
+        max_records: usize,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.reconcile_project_startup(project, max_records).await
+    }
+
+    async fn reconcile_project_startup(
+        &self,
+        project: ProjectId,
+        max_records: usize,
+    ) -> Result<(), RuntimeError> {
+        let mut reconciled = self.inner.startup_reconciled.lock().await;
+        if reconciled.contains(&project) {
+            return Ok(());
+        }
+
+        let snapshot = self
+            .store_call(move |store| store.startup_snapshot(project, max_records))
+            .await?;
+        let write_root = self.project_write_root(project)?;
+        if let Some(root) = write_root {
+            let mut fences = Vec::new();
+            for run in &snapshot.runs {
+                if !fences.contains(&run.context.owner) {
+                    fences.push(run.context.owner);
+                }
+            }
+            if !fences.is_empty() {
+                let mut reconciled_writes = false;
+                // Each run's staged writes are fenced by the immutable owner recorded for that
+                // run. Repeated passes let the Store settle writes for multiple historical runs,
+                // while refusing to treat a stale fence as permission to install anything.
+                for _ in 0..=fences.len() {
+                    for fence in &fences {
+                        let root = root.clone();
+                        let fence = *fence;
+                        match self
+                            .store_call(move |store| {
+                                store.reconcile_staged_writes(root, project, fence)
+                            })
+                            .await
+                        {
+                            Ok(_) => {
+                                reconciled_writes = true;
+                                break;
+                            }
+                            Err(RuntimeError::Store(
+                                StoreError::StaleFence | StoreError::WrongOwner,
+                            )) => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    if reconciled_writes {
+                        break;
+                    }
+                }
+                if !reconciled_writes && !snapshot.unsettled_effects.is_empty() {
+                    return Err(RuntimeError::StartupReconciliationRequired);
+                }
+            }
+        }
+
+        let snapshot = self
+            .store_call(move |store| store.startup_snapshot(project, max_records))
+            .await?;
+        let has_running_run = snapshot
+            .runs
+            .iter()
+            .any(|run| matches!(run.state, RunState::Running | RunState::Uncertain));
+        let has_running_attempt = snapshot
+            .attempts
+            .iter()
+            .any(|attempt| attempt.state == AttemptState::Running);
+        if has_running_run || has_running_attempt || !snapshot.unsettled_effects.is_empty() {
+            return Err(RuntimeError::StartupReconciliationRequired);
+        }
+
+        reconciled.insert(project);
+        Ok(())
+    }
+
+    fn project_write_root(&self, project: ProjectId) -> Result<Option<PathBuf>, RuntimeError> {
+        let roots = self
+            .inner
+            .tools
+            .values()
+            .filter_map(|registration| match &registration.backend {
+                ToolBackend::ProjectFileWrite {
+                    project: tool_project,
+                    root,
+                } if *tool_project == project => Some(root.clone()),
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
+        if roots.len() > 1 {
+            return Err(RuntimeError::StartupReconciliationRequired);
+        }
+        Ok(roots.into_iter().next())
     }
 
     /// Returns due, still-owed wake intents in deterministic Store order.
@@ -1102,6 +1222,9 @@ impl Runtime {
             }
             return Ok(admission.receipt);
         }
+
+        self.reconcile_project_startup(scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .await?;
 
         let route = self
             .inner
@@ -3641,6 +3764,203 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reconcile_idle_rejects_a_released_owner_without_mutating_lifecycle() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "stale-idle-fence".into(),
+            })
+            .await
+            .unwrap();
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let lease = runtime
+            .acquire_owner(
+                seat,
+                "stale-idle-fence-test".into(),
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60)),
+            )
+            .await
+            .unwrap();
+        runtime
+            .release_owner(lease.fence, "stale-idle-fence-test".into())
+            .await
+            .unwrap();
+
+        let result = runtime
+            .reconcile_seat_idle(
+                CommandId::new(),
+                project,
+                seat,
+                lease.fence,
+                SourceRevision::new(
+                    ProjectRelativePath::new("seat.toml").unwrap(),
+                    ContentHash::sha256(b"stale idle policy"),
+                ),
+                now,
+                Some(Timestamp::from_utc(
+                    now.as_utc() - chrono::Duration::hours(1),
+                )),
+                IdlePolicy {
+                    enabled: true,
+                    idle_after: chrono::Duration::seconds(1),
+                },
+                100,
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Store(StoreError::StaleFence))
+        ));
+        let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
+        assert!(snapshot.seats.is_empty(), "stale fence must not persist idle state");
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This public Runtime and real SQLite crash-window test verifies staged-file reconciliation and the no-redispatch gate together."
+    )]
+    async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispatch() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let queue_item = QueueItemId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let effect = EffectId::new();
+        let tool_call = ToolCallId::new();
+        let project_root = root.path().join("project");
+        fs::create_dir_all(&project_root).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ScriptedProvider {
+                calls: Some(calls.clone()),
+            }),
+            vec![ToolRegistration::project_file_write(
+                project,
+                project_root.clone(),
+            )],
+        );
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "staged-startup-recovery".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task,
+                title: "staged startup recovery".into(),
+                queue_item,
+                owner: seat,
+            })
+            .await
+            .unwrap();
+
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let holder = format!("f5b-startup-recovery:{run}");
+        let lease = runtime
+            .acquire_owner(
+                seat,
+                holder,
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+            )
+            .await
+            .unwrap();
+        let route_source = SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"scripted route"),
+        );
+        let context = RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            lease.fence,
+            vec![route_source.clone()],
+        );
+        let route_snapshot = AttemptRouteSnapshot {
+            provider: "scripted".into(),
+            route: "scripted-route".into(),
+            model: "test-model".into(),
+            source_revision: route_source,
+            credential_ref: None,
+        };
+        let project_root_for_store = project_root.clone();
+        runtime
+            .store_call(move |store| {
+                store.begin_run(CommandId::new(), context)?;
+                store.start_attempt(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    route_snapshot,
+                    lease.fence,
+                )?;
+                store.record_effect_intent(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    effect,
+                    tool_call,
+                    "project.write_file",
+                    ContentHash::sha256(b"write arguments"),
+                    lease.fence,
+                )?;
+                store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
+                store.prepare_staged_write(
+                    CommandId::new(),
+                    project_root_for_store,
+                    project,
+                    run,
+                    ProjectRelativePath::new("recovered.txt")
+                        .map_err(|_| StoreError::InvalidStagedWritePath)?,
+                    None,
+                    b"recovered durable write",
+                    lease.fence,
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let result = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "must not dispatch over unresolved startup state",
+                Some(32),
+            ))
+            .await;
+        assert!(matches!(
+            result,
+            Err(RuntimeError::StartupReconciliationRequired)
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            fs::read(project_root.join("recovered.txt")).unwrap(),
+            b"recovered durable write"
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     #[allow(
         clippy::too_many_lines,
         reason = "This public Runtime journey checks durable wake backoff, human-control gating, concurrent claim exclusion, and delivery as one acceptance flow."
@@ -3696,15 +4016,66 @@ mod tests {
             .await
             .unwrap();
 
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let target_expiry =
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
+        let target_holder = "f5b-wake-target".to_owned();
+        let target_lease = runtime
+            .acquire_owner(target, target_holder.clone(), target_expiry)
+            .await
+            .unwrap();
+        let target_fence = target_lease.fence;
+        runtime
+            .store_call(move |store| {
+                store.close_queue_item(
+                    CommandId::new(),
+                    task,
+                    successor_item,
+                    target,
+                    QueueItemCloseReason::Completed,
+                    target_fence,
+                )
+            })
+            .await
+            .unwrap();
+
         let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
+        let idle_revision = SourceRevision::new(
+            ProjectRelativePath::new("seat.toml").unwrap(),
+            ContentHash::sha256(b"wake idle policy"),
+        );
+        let last_activity = Timestamp::from_utc(now.as_utc() - chrono::Duration::minutes(1));
+        let idle_policy = IdlePolicy {
+            enabled: true,
+            idle_after: chrono::Duration::seconds(10),
+        };
+        assert_eq!(
+            runtime
+                .reconcile_seat_idle(
+                    CommandId::new(),
+                    project,
+                    target,
+                    target_lease.fence,
+                    idle_revision.clone(),
+                    now,
+                    Some(last_activity),
+                    idle_policy,
+                    100,
+                )
+                .await
+                .unwrap(),
+            IdleDecision::Awake,
+            "a due wake must block dormancy"
+        );
         let backoff = WakeBackoffPolicy {
             base_delay: chrono::Duration::seconds(5),
             max_delay: chrono::Duration::seconds(30),
             max_attempts: 3,
         };
+        let retry_command = CommandId::new();
         let retry_at = match runtime
             .defer_wake_failure(
-                CommandId::new(),
+                retry_command,
                 wake.clone(),
                 WakeFailure::Transient,
                 now,
@@ -3716,6 +4087,24 @@ mod tests {
             WakeRetryDecision::RetryAt(retry_at) => retry_at,
             WakeRetryDecision::Stop => panic!("first transient failure should be retried"),
         };
+        assert_eq!(
+            runtime
+                .reconcile_seat_idle(
+                    CommandId::new(),
+                    project,
+                    target,
+                    target_lease.fence,
+                    idle_revision,
+                    now,
+                    Some(last_activity),
+                    idle_policy,
+                    100,
+                )
+                .await
+                .unwrap(),
+            IdleDecision::Dormant,
+            "a future-backoff wake must not block dormancy"
+        );
         assert_eq!(
             runtime
                 .pending_wakes_due(project, now, 16)
@@ -3733,13 +4122,6 @@ mod tests {
         assert_eq!(due[0].revision, 1);
         assert_eq!(due[0].last_failure, Some(WakeFailure::Transient));
 
-        let target_expiry =
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
-        let target_holder = "f5b-wake-target".to_owned();
-        let target_lease = runtime
-            .acquire_owner(target, target_holder, target_expiry)
-            .await
-            .unwrap();
         let control_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(600));
         runtime
             .set_human_control_lease(
