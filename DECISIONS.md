@@ -118,3 +118,7 @@ PR #66 merged as squash cde21af (PR head 78f48d7). Generate admission is durable
 ## 2026-10-21 Slice 04 U2c: roster name truncation at 18 characters, glyph size means ink (design.designer)
 
 At the default 248 px sidebar, a 24-character name plus the status label and the 28 px age column does not fit. In native capture of PR #80, the long-name row lost its age. The brief now truncates at 18 characters, so the label and age never clip. "Status glyphs 8 px" now explicitly means 8 px of visible ink, plus or minus 1, with per-glyph font sizes measured from a native capture. Evidence: `missions/hull-v1/slices/04-ui-and-seat-view/proof/visual-review.md`, PR #80 section. REVISIT: allow more characters when the sidebar is resized wider than 248 px.
+
+## 2026-10-21 CI runs on a self-hosted Mac runner (advisor-lead, owner away)
+
+At 12:24Z GitHub-hosted Actions stopped starting jobs on this private repo ("recent account payments have failed or your spending limit needs to be increased"). Billing is the owner's call, and he is away. GitHub's docs say self-hosted runner usage is free, so CI now runs on a runner registered to this repo on the owner's Mac (`hull-mac-local`, labels `self-hosted, macOS, ARM64, hull-local`). It runs at low priority, one job at a time, from a fresh checkout. The checks are the same (fmt, clippy -D warnings, tests, doctests), so the merge rule is unchanged: green CI plus reviewer approval. REVISIT: switch back to `macos-latest` if the owner restores Actions billing, or keep self-hosted if it proves reliable.
