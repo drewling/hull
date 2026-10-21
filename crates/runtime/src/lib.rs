@@ -5,11 +5,15 @@
 //! until its artifact and transcript reference are committed.
 
 use futures_util::StreamExt;
+mod tools;
+pub use tools::{RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration};
+
 use hull_core::{
     ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock,
-    ContentHash, EventCursor, Message, MessageId, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId, TerminalReason,
-    Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    ContentHash, EffectId, EventCursor, Message, MessageId, OwnerFence, ProjectId,
+    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
+    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ToolOutcome, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{
     Capability, DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderId,
@@ -20,9 +24,9 @@ use hull_store::{
     StoreError,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -35,11 +39,14 @@ use tokio::{
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
+use tools::ToolBackend;
 
 const STORE_CONCURRENCY: usize = 4;
 const OWNER_LEASE_SECONDS: i64 = 300;
 const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
+const MAX_TOOL_ROUNDS: usize = 16;
+const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
 /// Stable public receipt returned by accepted commands.
 pub type CommandReceipt = CommitReceipt;
@@ -66,6 +73,20 @@ pub enum RuntimeError {
     ToolsNotSupported,
     #[error("provider stream ended without a Completed event")]
     IncompleteStream,
+    #[error("the previously admitted run failed")]
+    PreviousRunFailed,
+    #[error("the previously admitted run has an uncertain outcome")]
+    PreviousRunUncertain,
+    #[error("tool registration is invalid or duplicated")]
+    InvalidToolRegistration,
+    #[error("provider requested a tool that is not registered")]
+    UnknownTool,
+    #[error("tool call arguments do not match the registered schema")]
+    InvalidToolArguments,
+    #[error("provider exceeded the Runtime tool-round limit")]
+    ToolRoundLimit,
+    #[error("tool execution outcome is uncertain and requires reconciliation")]
+    EffectOutcomeUncertain,
     #[error("provider stream output could not be durably written")]
     ArtifactWrite,
     #[error("blocking Store worker failed")]
@@ -178,6 +199,19 @@ struct LeaseHeartbeat {
     task: Option<JoinHandle<()>>,
 }
 
+struct ProviderTurn {
+    text: String,
+    tokens: Option<TokenUsage>,
+    tool_calls: Vec<ToolCall>,
+}
+
+struct StartedToolCall {
+    provider_call_id: hull_core::ProviderCallId,
+    name: String,
+    argument_fragments: String,
+    complete: Option<ToolCall>,
+}
+
 impl LeaseHeartbeat {
     async fn stop(mut self) {
         self.stop.cancel();
@@ -210,6 +244,7 @@ struct RuntimeInner {
     artifact_root: PathBuf,
     routes: HashMap<RouteId, Route>,
     providers: HashMap<ProviderId, ProviderRegistration>,
+    tools: HashMap<String, ToolRegistration>,
     store_permits: Arc<Semaphore>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     reservations: Mutex<HashSet<RunId>>,
@@ -240,6 +275,20 @@ impl Runtime {
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
     ) -> Result<Self, RuntimeError> {
+        Self::new_with_tools(store, artifact_root, routes, providers, Vec::new())
+    }
+
+    /// Constructs a Runtime with immutable host-registered tools behind its sole dispatch broker.
+    ///
+    /// Tool implementations receive only a scoped invocation and cancellation token. The Runtime
+    /// commits effect intent and dispatch admission before invoking them.
+    pub fn new_with_tools(
+        store: Store,
+        artifact_root: impl Into<PathBuf>,
+        routes: Vec<Route>,
+        providers: Vec<ProviderRegistration>,
+        tools: Vec<ToolRegistration>,
+    ) -> Result<Self, RuntimeError> {
         let mut route_map = HashMap::new();
         for route in routes {
             if route_map.insert(route.id.clone(), route).is_some() {
@@ -252,6 +301,21 @@ impl Runtime {
                 return Err(RuntimeError::UnknownRoute);
             }
         }
+        let mut tool_map = HashMap::new();
+        for tool in tools {
+            let schema = tool.schema();
+            let schema_bytes = serde_json::to_vec(&schema.schema)
+                .map_err(|_| RuntimeError::InvalidToolRegistration)?;
+            let name = schema.name.clone();
+            if name.trim().is_empty()
+                || schema.version == 0
+                || schema.schema_hash != ContentHash::sha256(&schema_bytes)
+                || !schema.schema.is_object()
+                || tool_map.insert(name, tool).is_some()
+            {
+                return Err(RuntimeError::InvalidToolRegistration);
+            }
+        }
         let (provisional, _) = broadcast::channel(PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
@@ -259,6 +323,7 @@ impl Runtime {
                 artifact_root: artifact_root.into(),
                 routes: route_map,
                 providers: provider_map,
+                tools: tool_map,
                 store_permits: Arc::new(Semaphore::new(STORE_CONCURRENCY)),
                 active: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
@@ -496,6 +561,19 @@ impl Runtime {
             .store_call(move |store| store.replay_generate(command_id, &hash_for_replay))
             .await?
         {
+            if let Some(cursor) = admission.receipt.last_cursor {
+                match self
+                    .run_terminal_state(scope.project(), run, cursor)
+                    .await?
+                {
+                    Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
+                    Some(RunState::Cancelled) => {
+                        return Err(RuntimeError::Provider(ProviderError::Cancelled));
+                    }
+                    Some(RunState::Uncertain) => return Err(RuntimeError::PreviousRunUncertain),
+                    Some(RunState::Running | RunState::Completed) | None => {}
+                }
+            }
             return Ok(admission.receipt);
         }
 
@@ -505,11 +583,13 @@ impl Runtime {
             .get(&route_id)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
+        let has_tools = !self.inner.tools.is_empty();
         if !route
             .available_capabilities
             .supports(&route.required_capabilities)
             || !route.available_capabilities.contains(Capability::Streaming)
-            || route.required_capabilities.contains(Capability::ToolCalls)
+            || (route.required_capabilities.contains(Capability::ToolCalls) && !has_tools)
+            || (has_tools && !route.available_capabilities.contains(Capability::ToolCalls))
         {
             return Err(RuntimeError::UnsupportedCapability);
         }
@@ -528,6 +608,7 @@ impl Runtime {
         let adapter_capabilities = provider.adapter.capabilities(&route);
         if !adapter_capabilities.supports(&route.required_capabilities)
             || !adapter_capabilities.contains(Capability::Streaming)
+            || (has_tools && !adapter_capabilities.contains(Capability::ToolCalls))
         {
             return Err(RuntimeError::UnsupportedCapability);
         }
@@ -590,10 +671,23 @@ impl Runtime {
             source_revision: route_source,
             credential_ref: None,
         };
-        self.store_call(move |store| {
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)
-        })
-        .await?;
+        let start_attempt = self
+            .store_call(move |store| {
+                store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)
+            })
+            .await;
+        if let Err(error) = start_attempt {
+            let _ = self
+                .cleanup_failed_attempt_admission(
+                    scope.project(),
+                    run,
+                    attempt,
+                    lease.fence,
+                    holder_for_lease.clone(),
+                )
+                .await;
+            return Err(error);
+        }
 
         let cancellation = CancellationToken::new();
         let finalization = Arc::new(AsyncMutex::new(()));
@@ -622,39 +716,171 @@ impl Runtime {
         let heartbeat =
             self.start_lease_heartbeat(lease.fence, holder_for_lease.clone(), cancellation.clone());
 
-        let result = self
-            .run_provider(
-                run,
-                attempt,
-                route,
-                provider.adapter.clone(),
-                messages,
-                max_output_tokens,
-                cancellation.clone(),
-            )
-            .await;
-        let (provider_error, text, tokens) = match result {
-            Ok((text, tokens)) => (None, text, tokens),
-            Err((error, text, tokens)) => (Some(error), text, tokens),
-        };
+        let project = scope.project();
+        let tool_schemas = self
+            .inner
+            .tools
+            .values()
+            .map(|registration| registration.schema().clone())
+            .collect::<Vec<_>>();
+        let mut tool_schemas = tool_schemas;
+        tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
+        let mut conversation = messages;
+        let mut transcript_sequence = 0_u64;
+        let mut tool_round = 0;
+        let mut final_text = String::new();
+        let mut tokens = None;
+        let mut provider_error = None;
+        let generation_result: Result<(), RuntimeError> = async {
+            loop {
+                let turn = self
+                    .run_provider(
+                        run,
+                        attempt,
+                        route.clone(),
+                        provider.adapter.clone(),
+                        conversation.clone(),
+                        tool_schemas.clone(),
+                        max_output_tokens,
+                        cancellation.clone(),
+                    )
+                    .await;
+                let turn = match turn {
+                    Ok(turn) => turn,
+                    Err((error, partial)) => {
+                        final_text = partial.text;
+                        tokens = merge_usage(tokens, partial.tokens);
+                        provider_error = Some(error);
+                        break;
+                    }
+                };
+                tokens = merge_usage(tokens, turn.tokens);
+                if turn.tool_calls.is_empty() {
+                    final_text = turn.text;
+                    break;
+                }
+                if tool_round >= MAX_TOOL_ROUNDS {
+                    final_text = turn.text;
+                    provider_error = Some(RuntimeError::ToolRoundLimit);
+                    break;
+                }
+                let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
+                if !turn.text.is_empty() {
+                    assistant_content.push(ContentBlock::Text { text: turn.text });
+                }
+                assistant_content
+                    .extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
+                let assistant_message =
+                    Message::new(MessageId::new(), Role::Assistant, assistant_content);
+                transcript_sequence = transcript_sequence.saturating_add(1);
+                self.persist_transcript(
+                    project,
+                    run,
+                    attempt,
+                    transcript_sequence,
+                    assistant_message.clone(),
+                    lease.fence,
+                )
+                .await?;
+                conversation.push(assistant_message);
+                tool_round += 1;
+                for call in turn.tool_calls {
+                    let tool_result = match self
+                        .dispatch_tool(&context, attempt, call.clone(), cancellation.clone())
+                        .await
+                    {
+                        Ok(result) => result,
+                        Err(error) => {
+                            provider_error = Some(error);
+                            break;
+                        }
+                    };
+                    let uncertain = matches!(
+                        tool_result.outcome(),
+                        ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled
+                    );
+                    let result_message = Message::new(
+                        MessageId::new(),
+                        Role::Tool,
+                        vec![ContentBlock::ToolResult(tool_result)],
+                    );
+                    transcript_sequence = transcript_sequence.saturating_add(1);
+                    self.persist_transcript(
+                        project,
+                        run,
+                        attempt,
+                        transcript_sequence,
+                        result_message.clone(),
+                        lease.fence,
+                    )
+                    .await?;
+                    conversation.push(result_message);
+                    if uncertain {
+                        provider_error = Some(RuntimeError::EffectOutcomeUncertain);
+                        break;
+                    }
+                }
+                if provider_error.is_some() {
+                    break;
+                }
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = generation_result {
+            provider_error = Some(error);
+        }
         let _finalization = finalization.lock().await;
         let cancelled = cancellation.is_cancelled();
         let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
-        let completed = provider_error.is_none();
-        let terminal_reason =
-            if cancelled || matches!(provider_error, Some(ProviderError::Cancelled)) {
-                TerminalReason::Cancelled
-            } else if completed {
-                TerminalReason::Completed
-            } else {
-                TerminalReason::Failed
-            };
-        let project = scope.project();
+        let provider_cancelled = matches!(
+            provider_error.as_ref(),
+            Some(RuntimeError::Provider(ProviderError::Cancelled))
+        );
+        let effect_uncertain = matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
+        let was_cancelled = cancelled || provider_cancelled;
+        let mut completed = provider_error.is_none();
+        let mut finalization_error = None;
+
+        if completed && !was_cancelled {
+            transcript_sequence = transcript_sequence.saturating_add(1);
+            let message = Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: final_text.clone(),
+                }],
+            );
+            if let Err(error) = self
+                .persist_transcript(
+                    project,
+                    run,
+                    attempt,
+                    transcript_sequence,
+                    message,
+                    lease.fence,
+                )
+                .await
+            {
+                completed = false;
+                finalization_error = Some(error);
+            }
+        }
+
+        let terminal_reason = if was_cancelled {
+            TerminalReason::Cancelled
+        } else if effect_uncertain {
+            TerminalReason::Interrupted
+        } else if completed {
+            TerminalReason::Completed
+        } else {
+            TerminalReason::Failed
+        };
         let usage = UsageRecord {
             report_key: "provider-final".to_owned(),
             run,
             attempt,
-            scope,
+            scope: scope.clone(),
             seat: owner,
             route: UsageRoute {
                 provider: provider_name,
@@ -670,54 +896,82 @@ impl Runtime {
             },
             terminal_reason,
         };
-        self.store_call(move |store| store.record_usage(CommandId::new(), usage, lease.fence))
-            .await?;
-
-        let was_cancelled = cancelled || matches!(provider_error, Some(ProviderError::Cancelled));
-        if completed && !was_cancelled {
-            let artifact = self.write_transcript(project, run, attempt, text).await?;
-            self.store_call(move |store| {
-                store.commit_transcript(CommandId::new(), run, artifact, 1, lease.fence)
-            })
-            .await?;
+        if let Err(error) = self
+            .store_call(move |store| store.record_usage(CommandId::new(), usage, lease.fence))
+            .await
+        {
+            completed = false;
+            finalization_error.get_or_insert(error);
         }
+
         let _terminal_receipt = if cancellation_committed {
             None
         } else {
             let attempt_state = if was_cancelled {
                 AttemptState::Cancelled
+            } else if effect_uncertain {
+                AttemptState::Interrupted
             } else if completed {
                 AttemptState::Completed
             } else {
                 AttemptState::Failed
             };
-            self.store_call(move |store| {
-                store.transition_attempt(CommandId::new(), run, attempt, attempt_state, lease.fence)
-            })
-            .await?;
-            let terminal_state = if was_cancelled {
-                RunState::Cancelled
-            } else if completed {
-                RunState::Completed
-            } else {
-                RunState::Failed
-            };
-            Some(
-                self.store_call(move |store| {
-                    store.transition_run(CommandId::new(), run, terminal_state, lease.fence)
+            let attempt_transition = self
+                .store_call(move |store| {
+                    store.transition_attempt(
+                        CommandId::new(),
+                        run,
+                        attempt,
+                        attempt_state,
+                        lease.fence,
+                    )
                 })
-                .await?,
-            )
+                .await;
+            match attempt_transition {
+                Err(error) => {
+                    finalization_error.get_or_insert(error);
+                    None
+                }
+                Ok(attempt_receipt) => {
+                    let terminal_state = if was_cancelled {
+                        RunState::Cancelled
+                    } else if effect_uncertain {
+                        RunState::Uncertain
+                    } else if completed && finalization_error.is_none() {
+                        RunState::Completed
+                    } else {
+                        RunState::Failed
+                    };
+                    match self
+                        .store_call(move |store| {
+                            store.transition_run(CommandId::new(), run, terminal_state, lease.fence)
+                        })
+                        .await
+                    {
+                        Ok(run_receipt) => Some((attempt_receipt, run_receipt)),
+                        Err(error) => {
+                            finalization_error.get_or_insert(error);
+                            None
+                        }
+                    }
+                }
+            }
         };
         heartbeat.stop().await;
         let release_holder = holder_for_lease;
-        self.store_call(move |store| store.release_owner(lease.fence, &release_holder))
-            .await?;
+        if let Err(error) = self
+            .store_call(move |store| store.release_owner(lease.fence, &release_holder))
+            .await
+        {
+            finalization_error.get_or_insert(error);
+        }
 
         if was_cancelled {
             Err(RuntimeError::Provider(ProviderError::Cancelled))
+        } else if let Some(error) = finalization_error {
+            Err(error)
         } else if let Some(error) = provider_error {
-            Err(RuntimeError::Provider(error))
+            Err(error)
         } else {
             Ok(admission_receipt)
         }
@@ -731,32 +985,32 @@ impl Runtime {
         route: Route,
         adapter: Arc<dyn Provider>,
         messages: Vec<Message>,
+        tools: Vec<hull_core::ToolSchema>,
         max_output_tokens: Option<u32>,
         cancellation: CancellationToken,
-    ) -> Result<(String, Option<TokenUsage>), (ProviderError, String, Option<TokenUsage>)> {
-        let request =
-            ProviderRequest::new(run, attempt, route, messages, Vec::new(), max_output_tokens);
+    ) -> Result<ProviderTurn, (RuntimeError, ProviderTurn)> {
+        let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens);
         let stream: ProviderStream = tokio::select! {
-            () = cancellation.cancelled() => return Err((ProviderError::Cancelled, String::new(), None)),
+            () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), empty_turn())),
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
-                Err(error) => return Err((error, String::new(), None)),
+                Err(error) => return Err((RuntimeError::Provider(error), empty_turn())),
             }
         };
         let mut stream = stream;
-        let mut text = String::new();
-        let mut tokens = None;
+        let mut turn = empty_turn();
         let mut sequence = 0_u64;
         let mut completed = false;
+        let mut pending = BTreeMap::<u32, StartedToolCall>::new();
         loop {
             let next = tokio::select! {
-                () = cancellation.cancelled() => return Err((ProviderError::Cancelled, text, tokens)),
+                () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), turn)),
                 item = stream.next() => item,
             };
             match next {
                 Some(Ok(ProviderEvent::TextDelta(delta))) => {
                     sequence = sequence.saturating_add(1);
-                    text.push_str(&delta);
+                    turn.text.push_str(&delta);
                     let _ = self.inner.provisional.send(ProvisionalOutput {
                         run,
                         attempt,
@@ -764,58 +1018,382 @@ impl Runtime {
                         text: delta,
                     });
                 }
-                Some(Ok(ProviderEvent::Usage(usage))) => tokens = Some(usage),
+                Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
+                Some(Ok(ProviderEvent::ToolCallStarted {
+                    index,
+                    provider_call_id,
+                    name,
+                })) => {
+                    if name.trim().is_empty()
+                        || pending
+                            .insert(
+                                index,
+                                StartedToolCall {
+                                    provider_call_id,
+                                    name,
+                                    argument_fragments: String::new(),
+                                    complete: None,
+                                },
+                            )
+                            .is_some()
+                    {
+                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                    }
+                }
+                Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
+                    let Some(started) = pending.get_mut(&index) else {
+                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                    };
+                    if started.complete.is_some() {
+                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                    }
+                    started.argument_fragments.push_str(&fragment);
+                }
+                Some(Ok(ProviderEvent::ToolCallComplete {
+                    index,
+                    provider_call_id,
+                    name,
+                    arguments,
+                })) => {
+                    let Some(started) = pending.get_mut(&index) else {
+                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                    };
+                    if started.complete.is_some()
+                        || started.provider_call_id != provider_call_id
+                        || started.name != name
+                    {
+                        return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                    }
+                    if !started.argument_fragments.is_empty() {
+                        let Ok(fragment_arguments) =
+                            serde_json::from_str::<serde_json::Value>(&started.argument_fragments)
+                        else {
+                            return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                        };
+                        if fragment_arguments != arguments {
+                            return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                        }
+                    }
+                    let call = ToolCall::new(ToolCallId::new(), name, arguments)
+                        .expect("provider tool names were checked above")
+                        .with_provider_call_id(provider_call_id);
+                    started.complete = Some(call);
+                }
                 Some(Ok(ProviderEvent::Completed)) => {
                     completed = true;
                     break;
                 }
                 Some(Ok(ProviderEvent::Incomplete)) => {
-                    return Err((ProviderError::Protocol, text, tokens));
+                    return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
                 }
-                Some(Ok(
-                    ProviderEvent::ToolCallStarted { .. }
-                    | ProviderEvent::ToolCallArgumentsDelta { .. }
-                    | ProviderEvent::ToolCallComplete { .. },
-                )) => {
-                    return Err((ProviderError::UnsupportedCapability, text, tokens));
+                Some(Err(error)) => return Err((RuntimeError::Provider(error), turn)),
+                Some(Ok(_)) => {
+                    return Err((
+                        RuntimeError::Provider(ProviderError::UnsupportedCapability),
+                        turn,
+                    ));
                 }
-                Some(Err(error)) => return Err((error, text, tokens)),
-                Some(Ok(_)) => return Err((ProviderError::UnsupportedCapability, text, tokens)),
                 None => break,
             }
         }
         if completed {
-            Ok((text, tokens))
+            for mut started in pending.into_values() {
+                let Some(call) = started.complete.take() else {
+                    return Err((RuntimeError::Provider(ProviderError::Protocol), turn));
+                };
+                turn.tool_calls.push(call);
+            }
+            Ok(turn)
         } else {
-            Err((ProviderError::Protocol, text, tokens))
+            Err((RuntimeError::Provider(ProviderError::Protocol), turn))
         }
     }
 
-    async fn write_transcript(
+    async fn dispatch_tool(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> Result<hull_core::ToolResult, RuntimeError> {
+        let registration = self
+            .inner
+            .tools
+            .get(call.name())
+            .cloned()
+            .ok_or(RuntimeError::UnknownTool)?;
+        if call.provider_call_id().is_none()
+            || !tool_arguments_match(&registration.schema().schema, call.arguments())
+        {
+            return Err(RuntimeError::InvalidToolArguments);
+        }
+        validate_tool_backend(&registration.backend, context, &call)?;
+
+        let arguments = serde_json::to_vec(call.arguments())
+            .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let arguments_hash = ContentHash::sha256(&arguments);
+        let effect = EffectId::new();
+        let run = context.run;
+        let fence = context.owner;
+        let call_id = call.id();
+        let tool_name = call.name().to_owned();
+        self.store_call(move |store| {
+            store.record_effect_intent(
+                CommandId::new(),
+                run,
+                attempt,
+                effect,
+                call_id,
+                &tool_name,
+                arguments_hash,
+                fence,
+            )
+        })
+        .await?;
+
+        if cancellation.is_cancelled() {
+            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        }
+        let effect_for_dispatch = effect;
+        self.store_call(move |store| {
+            store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
+        })
+        .await
+        .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
+
+        let outcome = if cancellation.is_cancelled() {
+            ToolOutcome::Unknown {
+                reason: "dispatch was admitted but execution did not start".into(),
+            }
+        } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
+            match project_file_read(*project, root.clone(), context, &call, cancellation.clone())
+                .await
+            {
+                Ok(outcome) => outcome,
+                Err(_) => ToolOutcome::Error {
+                    code: "file_read_failed".into(),
+                    message: "project file could not be read".into(),
+                },
+            }
+        } else if let ToolBackend::ProjectFileWrite { project, root } = &registration.backend {
+            self.project_file_write(
+                *project,
+                root.clone(),
+                context,
+                &call,
+                fence,
+                cancellation.clone(),
+            )
+            .await
+        } else {
+            let ToolBackend::Host(tool) = &registration.backend else {
+                unreachable!("all registered tool backends are handled above")
+            };
+            match tool
+                .invoke(
+                    ToolExecutionContext {
+                        run: context.clone(),
+                        attempt,
+                        effect,
+                    },
+                    call.clone(),
+                    cancellation,
+                )
+                .await
+            {
+                Ok(ToolOutcome::Cancelled) => ToolOutcome::Unknown {
+                    reason: "tool execution was cancelled after dispatch admission".into(),
+                },
+                Ok(outcome) => outcome,
+                Err(ToolFailure) => ToolOutcome::Unknown {
+                    reason: "tool execution returned no definitive outcome".into(),
+                },
+            }
+        };
+        let effect_for_settlement = effect;
+        let recorded_dispatch_fence = fence;
+        let outcome_for_settlement = outcome.clone();
+        self.store_call(move |store| {
+            store.settle_effect(
+                CommandId::new(),
+                effect_for_settlement,
+                outcome_for_settlement,
+                recorded_dispatch_fence,
+            )
+        })
+        .await
+        .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
+        Ok(hull_core::ToolResult::new(call_id, effect, outcome))
+    }
+
+    async fn project_file_write(
+        &self,
+        project: ProjectId,
+        root: PathBuf,
+        context: &RunContext,
+        call: &ToolCall,
+        fence: OwnerFence,
+        cancellation: CancellationToken,
+    ) -> ToolOutcome {
+        if cancellation.is_cancelled() {
+            return ToolOutcome::Unknown {
+                reason: "write was admitted but did not start".into(),
+            };
+        }
+        let path =
+            match ProjectRelativePath::new(call.arguments()["path"].as_str().unwrap_or_default()) {
+                Ok(path) => path,
+                Err(_) => {
+                    return ToolOutcome::Error {
+                        code: "invalid_path".into(),
+                        message: "project-relative path is invalid".into(),
+                    };
+                }
+            };
+        let content = call.arguments()["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let expected_hash = call.arguments()["expected_hash"]
+            .as_str()
+            .map(|value| ContentHash::new(value.to_owned()))
+            .transpose();
+        let Ok(expected_hash) = expected_hash else {
+            return ToolOutcome::Error {
+                code: "invalid_hash".into(),
+                message: "expected content hash is invalid".into(),
+            };
+        };
+        if content.len() > MAX_PROJECT_FILE_BYTES {
+            return ToolOutcome::Error {
+                code: "file_too_large".into(),
+                message: "project file exceeds the write limit".into(),
+            };
+        }
+        let bytes = content.into_bytes();
+        let run = context.run;
+        let root_for_prepare = root.clone();
+        let prepared = self
+            .store_call(move |store| {
+                store.prepare_staged_write(
+                    CommandId::new(),
+                    root_for_prepare,
+                    project,
+                    run,
+                    path,
+                    expected_hash,
+                    &bytes,
+                    fence,
+                )
+            })
+            .await;
+        let Ok(prepared) = prepared else {
+            return ToolOutcome::Error {
+                code: "write_prepare_failed".into(),
+                message: "project write could not be staged".into(),
+            };
+        };
+        if cancellation.is_cancelled() {
+            return ToolOutcome::Unknown {
+                reason: "write was staged after dispatch admission and awaits reconciliation"
+                    .into(),
+            };
+        }
+        let command = prepared.command_id;
+        let installed = self
+            .store_call(move |store| store.install_staged_write(root, command, fence))
+            .await;
+        match installed {
+            Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: format!("installed {} {}", record.path, record.new_hash),
+                    }],
+                }
+            }
+            Ok(record) if record.status == hull_core::FileWriteStatus::Conflict => {
+                ToolOutcome::Error {
+                    code: "write_conflict".into(),
+                    message: "project file changed before the write could be installed".into(),
+                }
+            }
+            Ok(_) => ToolOutcome::Error {
+                code: "write_stage_invalid".into(),
+                message: "project write stage is unavailable or corrupt".into(),
+            },
+            Err(_) => ToolOutcome::Unknown {
+                reason: "project write installation outcome requires reconciliation".into(),
+            },
+        }
+    }
+
+    async fn cleanup_failed_attempt_admission(
         &self,
         project: ProjectId,
         run: RunId,
         attempt: AttemptId,
-        text: String,
+        fence: OwnerFence,
+        holder: String,
+    ) -> Result<(), RuntimeError> {
+        let snapshot = self
+            .store_call(move |store| store.recovery_snapshot(project))
+            .await?;
+        if snapshot.runs.iter().any(|record| record.context.run == run) {
+            if snapshot.attempts.iter().any(|record| {
+                record.run == run
+                    && record.attempt == attempt
+                    && record.state == AttemptState::Running
+            }) {
+                self.store_call(move |store| {
+                    store.transition_attempt(
+                        CommandId::new(),
+                        run,
+                        attempt,
+                        AttemptState::Failed,
+                        fence,
+                    )
+                })
+                .await?;
+            }
+            self.store_call(move |store| {
+                store.transition_run(CommandId::new(), run, RunState::Failed, fence)
+            })
+            .await?;
+        }
+        self.store_call(move |store| store.release_owner(fence, &holder))
+            .await?;
+        Ok(())
+    }
+
+    async fn persist_transcript(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
+        sequence: u64,
+        message: Message,
+        fence: OwnerFence,
     ) -> Result<ArtifactRef, RuntimeError> {
-        let message = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text { text }],
-        );
         let bytes = serde_json::to_vec(&message).map_err(|_| RuntimeError::ArtifactWrite)?;
-        let path = ProjectRelativePath::new(format!("{project}/transcripts/{run}-{attempt}.json"))
-            .map_err(|_| RuntimeError::ArtifactWrite)?;
+        let path = ProjectRelativePath::new(format!(
+            "{project}/transcripts/{run}-{attempt}-{sequence}.json"
+        ))
+        .map_err(|_| RuntimeError::ArtifactWrite)?;
         let full_path = self.inner.artifact_root.join(path.as_str());
         let hash = ContentHash::sha256(&bytes);
         tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        Ok(ArtifactRef {
+        let artifact = ArtifactRef {
             path,
             content_hash: hash,
             media_type: Some("application/json".to_owned()),
+        };
+        self.store_call(move |store| {
+            store.commit_transcript(CommandId::new(), run, artifact.clone(), sequence, fence)?;
+            Ok(artifact)
         })
+        .await
     }
 
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
@@ -838,6 +1416,34 @@ impl Runtime {
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
         .map_err(RuntimeError::Store)
+    }
+
+    async fn run_terminal_state(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        mut cursor: EventCursor,
+    ) -> Result<Option<RunState>, RuntimeError> {
+        let mut state = None;
+        loop {
+            let page = self
+                .store_call(move |store| store.events_after(project, cursor, 1_000))
+                .await?;
+            if page.events.is_empty() || page.next_cursor <= cursor {
+                return Ok(state);
+            }
+            for envelope in page.events {
+                if let hull_core::DomainEvent::RunTransitioned {
+                    run: event_run,
+                    state: event_state,
+                } = envelope.event
+                    && event_run == run
+                {
+                    state = Some(event_state);
+                }
+            }
+            cursor = page.next_cursor;
+        }
     }
 
     fn start_lease_heartbeat(
@@ -913,11 +1519,205 @@ fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
     result
 }
 
+fn empty_turn() -> ProviderTurn {
+    ProviderTurn {
+        text: String::new(),
+        tokens: None,
+        tool_calls: Vec::new(),
+    }
+}
+
+fn validate_tool_backend(
+    backend: &ToolBackend,
+    context: &RunContext,
+    call: &ToolCall,
+) -> Result<(), RuntimeError> {
+    let (project, is_write) = match backend {
+        ToolBackend::Host(_) => return Ok(()),
+        ToolBackend::ProjectFileRead { project, .. } => (*project, false),
+        ToolBackend::ProjectFileWrite { project, .. } => (*project, true),
+    };
+    if context.scope.project() != project
+        || ProjectRelativePath::new(
+            call.arguments()["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        )
+        .is_err()
+    {
+        return Err(RuntimeError::InvalidToolArguments);
+    }
+    if is_write {
+        if call.arguments()["content"]
+            .as_str()
+            .is_none_or(|content| content.len() > MAX_PROJECT_FILE_BYTES)
+        {
+            return Err(RuntimeError::InvalidToolArguments);
+        }
+        let expected_hash = &call.arguments()["expected_hash"];
+        if !expected_hash.is_null()
+            && expected_hash
+                .as_str()
+                .and_then(|value| ContentHash::new(value.to_owned()).ok())
+                .is_none()
+        {
+            return Err(RuntimeError::InvalidToolArguments);
+        }
+    }
+    Ok(())
+}
+
+async fn project_file_read(
+    project: ProjectId,
+    root: PathBuf,
+    context: &RunContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> Result<ToolOutcome, RuntimeError> {
+    if context.scope.project() != project || cancellation.is_cancelled() {
+        return Ok(ToolOutcome::Denied {
+            reason: "project file read is outside the authorized project".into(),
+        });
+    }
+    let relative = ProjectRelativePath::new(
+        call.arguments()["path"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    )
+    .map_err(|_| RuntimeError::InvalidToolArguments)?;
+    let text = tokio::task::spawn_blocking(move || read_project_text(&root, &relative))
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+    Ok(ToolOutcome::Success {
+        content: vec![ContentBlock::Text { text }],
+    })
+}
+
+fn read_project_text(root: &Path, relative: &ProjectRelativePath) -> Result<String, RuntimeError> {
+    let root = fs::canonicalize(root).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let mut candidate = root.clone();
+    for component in relative.as_str().split('/') {
+        candidate.push(component);
+        let metadata = fs::symlink_metadata(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
+        if metadata.file_type().is_symlink() {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+    }
+    let resolved = fs::canonicalize(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if !resolved.starts_with(&root) {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let metadata = fs::metadata(&resolved).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if !metadata.is_file() || metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    File::open(resolved)
+        .and_then(|file| {
+            file.take((MAX_PROJECT_FILE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| RuntimeError::ArtifactWrite)?;
+    if bytes.len() > MAX_PROJECT_FILE_BYTES {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    String::from_utf8(bytes).map_err(|_| RuntimeError::ArtifactWrite)
+}
+
+fn merge_usage(current: Option<TokenUsage>, next: Option<TokenUsage>) -> Option<TokenUsage> {
+    match (current, next) {
+        (Some(current), Some(next)) => Some(TokenUsage {
+            input: current.input.saturating_add(next.input),
+            output: current.output.saturating_add(next.output),
+            cache_read: current.cache_read.saturating_add(next.cache_read),
+            cache_write: current.cache_write.saturating_add(next.cache_write),
+        }),
+        (Some(current), None) => Some(current),
+        (None, Some(next)) => Some(next),
+        (None, None) => None,
+    }
+}
+
+fn tool_arguments_match(schema: &serde_json::Value, arguments: &serde_json::Value) -> bool {
+    let Some(argument_object) = arguments.as_object() else {
+        return false;
+    };
+    let Some(schema_object) = schema.as_object() else {
+        return false;
+    };
+    if schema_object
+        .get("type")
+        .is_some_and(|kind| kind.as_str() != Some("object"))
+    {
+        return false;
+    }
+    if let Some(required) = schema_object.get("required") {
+        let Some(required) = required.as_array() else {
+            return false;
+        };
+        if required
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|key| !argument_object.contains_key(key))
+        {
+            return false;
+        }
+    }
+    let properties = schema_object
+        .get("properties")
+        .and_then(serde_json::Value::as_object);
+    if let Some(properties) = properties {
+        for (name, value) in argument_object {
+            match properties.get(name) {
+                Some(property_schema) if value_matches_schema(value, property_schema) => {}
+                Some(_) => return false,
+                None if schema_object
+                    .get("additionalProperties")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(false) =>
+                {
+                    return false;
+                }
+                None => {}
+            }
+        }
+    }
+    true
+}
+
+fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
+    if let Some(values) = schema.get("enum").and_then(serde_json::Value::as_array)
+        && !values.contains(value)
+    {
+        return false;
+    }
+    match schema.get("type").and_then(serde_json::Value::as_str) {
+        Some("string") => value.is_string(),
+        Some("boolean") => value.is_boolean(),
+        Some("integer") => value.as_i64().is_some() || value.as_u64().is_some(),
+        Some("number") => value.is_number(),
+        Some("object") => tool_arguments_match(schema, value),
+        Some("array") => schema
+            .get("items")
+            .and_then(|item_schema| value.as_array().map(|items| (item_schema, items)))
+            .is_some_and(|(item_schema, items)| {
+                items
+                    .iter()
+                    .all(|item| value_matches_schema(item, item_schema))
+            }),
+        Some("null") => value.is_null(),
+        None => true,
+        Some(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use futures_util::stream;
-    use hull_core::{ContentHash, ProjectRelativePath, Scope};
+    use hull_core::{ContentHash, ProjectRelativePath, ProviderCallId, Scope, ToolSchema};
     use hull_providers::{
         CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
     };
@@ -929,6 +1729,188 @@ mod tests {
 
     struct ScriptedProvider {
         calls: Option<Arc<AtomicUsize>>,
+    }
+
+    struct ToolLoopProvider {
+        calls: Arc<AtomicUsize>,
+        saw_tool_result: Arc<AtomicBool>,
+    }
+
+    struct ConfigurableToolProvider {
+        calls: Arc<AtomicUsize>,
+        saw_tool_result: Arc<AtomicBool>,
+        arguments: serde_json::Value,
+        fragment: String,
+    }
+
+    impl Provider for ConfigurableToolProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming, Capability::ToolCalls]
+                .into_iter()
+                .collect()
+        }
+
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            let calls = self.calls.clone();
+            let saw_tool_result = self.saw_tool_result.clone();
+            let arguments = self.arguments.clone();
+            let fragment = self.fragment.clone();
+            Box::pin(async move {
+                let invocation = calls.fetch_add(1, Ordering::SeqCst);
+                if invocation > 0 {
+                    saw_tool_result.store(
+                        request.messages().iter().any(|message| {
+                            message
+                                .content()
+                                .iter()
+                                .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+                        }),
+                        Ordering::SeqCst,
+                    );
+                    return Ok(Box::pin(stream::iter(vec![
+                        Ok(ProviderEvent::TextDelta("done".into())),
+                        Ok(ProviderEvent::Completed),
+                    ])) as ProviderStream);
+                }
+                let provider_call_id = ProviderCallId::new("file-call-1").unwrap();
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: request.tools()[0].name.clone(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: request.tools()[0].name.clone(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Usage(TokenUsage {
+                        input: 5,
+                        output: 2,
+                        cache_read: 0,
+                        cache_write: 0,
+                    })),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            })
+        }
+    }
+
+    impl Provider for ToolLoopProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming, Capability::ToolCalls]
+                .into_iter()
+                .collect()
+        }
+
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            let calls = self.calls.clone();
+            let saw_tool_result = self.saw_tool_result.clone();
+            Box::pin(async move {
+                let invocation = calls.fetch_add(1, Ordering::SeqCst);
+                if invocation == 0 {
+                    assert_eq!(request.tools().len(), 1);
+                    let provider_call_id = ProviderCallId::new("provider-call-1").unwrap();
+                    let events = vec![
+                        Ok(ProviderEvent::ToolCallStarted {
+                            index: 0,
+                            provider_call_id: provider_call_id.clone(),
+                            name: "echo".into(),
+                        }),
+                        Ok(ProviderEvent::ToolCallArgumentsDelta {
+                            index: 0,
+                            fragment: r#"{"text":"hello"}"#.into(),
+                        }),
+                        Ok(ProviderEvent::ToolCallComplete {
+                            index: 0,
+                            provider_call_id,
+                            name: "echo".into(),
+                            arguments: serde_json::json!({"text":"hello"}),
+                        }),
+                        Ok(ProviderEvent::Usage(TokenUsage {
+                            input: 3,
+                            output: 1,
+                            cache_read: 0,
+                            cache_write: 0,
+                        })),
+                        Ok(ProviderEvent::Completed),
+                    ];
+                    Ok(Box::pin(stream::iter(events)) as ProviderStream)
+                } else {
+                    saw_tool_result.store(
+                        request.messages().iter().any(|message| {
+                            message
+                                .content()
+                                .iter()
+                                .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+                        }),
+                        Ordering::SeqCst,
+                    );
+                    Ok(Box::pin(stream::iter(vec![
+                        Ok(ProviderEvent::TextDelta("done".into())),
+                        Ok(ProviderEvent::Completed),
+                    ])) as ProviderStream)
+                }
+            })
+        }
+    }
+
+    struct EchoTool {
+        schema: ToolSchema,
+        calls: Arc<AtomicUsize>,
+    }
+
+    struct CancelledTool {
+        schema: ToolSchema,
+    }
+
+    impl RuntimeTool for EchoTool {
+        fn schema(&self) -> &ToolSchema {
+            &self.schema
+        }
+
+        fn invoke<'a>(
+            &'a self,
+            _context: ToolExecutionContext,
+            call: ToolCall,
+            _cancellation: CancellationToken,
+        ) -> ToolFuture<'a> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let value = call.arguments()["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            Box::pin(async move {
+                Ok(ToolOutcome::Success {
+                    content: vec![ContentBlock::Text { text: value }],
+                })
+            })
+        }
+    }
+
+    impl RuntimeTool for CancelledTool {
+        fn schema(&self) -> &ToolSchema {
+            &self.schema
+        }
+
+        fn invoke<'a>(
+            &'a self,
+            _context: ToolExecutionContext,
+            _call: ToolCall,
+            _cancellation: CancellationToken,
+        ) -> ToolFuture<'a> {
+            Box::pin(async { Ok(ToolOutcome::Cancelled) })
+        }
     }
 
     impl Provider for ScriptedProvider {
@@ -1087,6 +2069,40 @@ mod tests {
                 name: "scripted".to_owned(),
                 adapter,
             }],
+        )
+        .unwrap()
+    }
+
+    fn test_runtime_with_tools(
+        root: &Path,
+        adapter: Arc<dyn Provider>,
+        tools: Vec<ToolRegistration>,
+    ) -> Runtime {
+        let store = Store::open(root.join("store.sqlite")).unwrap();
+        let route_id = RouteId::from("scripted-route");
+        let provider_id = ProviderId::from("scripted");
+        let route = Route::new(
+            route_id,
+            provider_id.clone(),
+            "https://example.invalid",
+            "test-model",
+            None,
+            RouteCapabilities {
+                required: BTreeSet::from([Capability::Streaming]).into(),
+                available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
+            },
+            [DisclosureCategory::Project].into_iter().collect(),
+        );
+        Runtime::new_with_tools(
+            store,
+            root.join("artifacts"),
+            vec![route],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "scripted".to_owned(),
+                adapter,
+            }],
+            tools,
         )
         .unwrap()
     }
@@ -1278,6 +2294,640 @@ mod tests {
         assert_eq!(after_last.next_cursor, events.next_cursor);
         let report = runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         assert_eq!(report.still_running, 0);
+    }
+
+    #[tokio::test]
+    async fn public_tool_proposal_is_committed_executed_and_returned_before_next_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let saw_tool_result = Arc::new(AtomicBool::new(false));
+        let schema_value = serde_json::json!({
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+            "additionalProperties": false
+        });
+        let schema = ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+            schema: schema_value,
+        };
+        let tool = ToolRegistration::new(Arc::new(EchoTool {
+            schema,
+            calls: tool_calls.clone(),
+        }));
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ToolLoopProvider {
+                calls: provider_calls.clone(),
+                saw_tool_result: saw_tool_result.clone(),
+            }),
+            vec![tool],
+        );
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let command_id = CommandId::new();
+        let message_id = MessageId::new();
+        let scope = Scope::new(project, None, None).unwrap();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let receipt = runtime
+            .submit(generate_command(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope.clone(),
+                seat,
+                message_id,
+                "echo hello",
+                Some(64),
+            ))
+            .await
+            .unwrap();
+
+        assert!(receipt.last_cursor.is_some());
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+        assert!(saw_tool_result.load(Ordering::SeqCst));
+
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        let proposal_commit = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event.event,
+                    hull_core::DomainEvent::TranscriptCommitted {
+                        run: event_run,
+                        sequence: 1,
+                        ..
+                    } if event_run == run
+                )
+            })
+            .unwrap();
+        let effect_intent = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event.event,
+                    hull_core::DomainEvent::EffectIntent { run: event_run, .. }
+                        if event_run == run
+                )
+            })
+            .unwrap();
+        let effect_settled = events
+            .iter()
+            .position(|event| matches!(event.event, hull_core::DomainEvent::EffectSettled { .. }))
+            .unwrap();
+        let result_commit = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event.event,
+                    hull_core::DomainEvent::TranscriptCommitted {
+                        run: event_run,
+                        sequence: 2,
+                        ..
+                    } if event_run == run
+                )
+            })
+            .unwrap();
+        assert!(proposal_commit < effect_intent);
+        assert!(effect_intent < effect_settled);
+        assert!(effect_settled < result_commit);
+
+        let records = runtime.inner.store.transcripts_for_run(run).unwrap();
+        assert_eq!(records.len(), 3);
+        let proposal: Message = serde_json::from_slice(
+            &fs::read(
+                root.path()
+                    .join("artifacts")
+                    .join(records[0].artifact.path.as_str()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let persisted_call = proposal
+            .content()
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            persisted_call.provider_call_id().unwrap().as_str(),
+            "provider-call-1"
+        );
+        let result: Message = serde_json::from_slice(
+            &fs::read(
+                root.path()
+                    .join("artifacts")
+                    .join(records[1].artifact.path.as_str()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let persisted_result = result
+            .content()
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(persisted_result.call_id(), persisted_call.id());
+        assert_eq!(receipt.last_cursor, receipt.first_cursor);
+
+        let replay = runtime
+            .submit(generate_command(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope.clone(),
+                seat,
+                message_id,
+                "echo hello",
+                Some(64),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(replay, receipt);
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+
+        drop(runtime);
+        let reopened = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let replay_after_reopen = reopened
+            .submit(generate_command(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope,
+                seat,
+                message_id,
+                "echo hello",
+                Some(64),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(replay_after_reopen, receipt);
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn public_project_write_uses_staged_store_protocol_and_returns_before_next_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let project_root = root.path().join("project");
+        fs::create_dir_all(&project_root).unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let saw_result = Arc::new(AtomicBool::new(false));
+        let project = ProjectId::new();
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: provider_calls.clone(),
+                saw_tool_result: saw_result.clone(),
+                arguments: serde_json::json!({
+                    "path": "notes/output.txt",
+                    "content": "durable file",
+                    "expected_hash": null
+                }),
+                fragment:
+                    r#"{"path":"notes/output.txt","content":"durable file","expected_hash":null}"#
+                        .into(),
+            }),
+            vec![ToolRegistration::project_file_write(
+                project,
+                project_root.clone(),
+            )],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "write notes/output.txt",
+                Some(64),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(project_root.join("notes/output.txt")).unwrap(),
+            "durable file"
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert!(saw_result.load(Ordering::SeqCst));
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        let proposal = events
+            .iter()
+            .position(|envelope| {
+                matches!(
+                    envelope.event,
+                    hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
+                        if event_run == run
+                )
+            })
+            .unwrap();
+        let effect_intent = events
+            .iter()
+            .position(|envelope| {
+                matches!(
+                    envelope.event,
+                    hull_core::DomainEvent::EffectIntent { run: event_run, .. }
+                        if event_run == run
+                )
+            })
+            .unwrap();
+        let file_intent = events
+            .iter()
+            .position(|envelope| {
+                matches!(
+                    envelope.event,
+                    hull_core::DomainEvent::FileWriteIntent { .. }
+                )
+            })
+            .unwrap();
+        let file_settled = events
+            .iter()
+            .position(|envelope| {
+                matches!(
+                    envelope.event,
+                    hull_core::DomainEvent::FileWriteSettled {
+                        status: hull_core::FileWriteStatus::Installed,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        let effect_settled = events
+            .iter()
+            .position(|envelope| {
+                matches!(envelope.event, hull_core::DomainEvent::EffectSettled { .. })
+            })
+            .unwrap();
+        let result = events
+            .iter()
+            .position(|envelope| {
+                matches!(
+                    envelope.event,
+                    hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. }
+                        if event_run == run
+                )
+            })
+            .unwrap();
+        assert!(proposal < effect_intent);
+        assert!(effect_intent < file_intent);
+        assert!(file_intent < file_settled);
+        assert!(file_settled < effect_settled);
+        assert!(effect_settled < result);
+    }
+
+    #[tokio::test]
+    async fn public_project_read_returns_bounded_project_content_to_next_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let project_root = root.path().join("project");
+        fs::create_dir_all(project_root.join("docs")).unwrap();
+        fs::write(project_root.join("docs/readme.txt"), "project content").unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let saw_result = Arc::new(AtomicBool::new(false));
+        let project = ProjectId::new();
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: provider_calls.clone(),
+                saw_tool_result: saw_result.clone(),
+                arguments: serde_json::json!({"path": "docs/readme.txt"}),
+                fragment: r#"{"path":"docs/readme.txt"}"#.into(),
+            }),
+            vec![ToolRegistration::project_file_read(project, project_root)],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        runtime
+            .submit(generate_command(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "read docs/readme.txt",
+                Some(32),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert!(saw_result.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn traversal_project_write_is_rejected_before_any_effect_or_file_change() {
+        let root = tempfile::tempdir().unwrap();
+        let project_root = root.path().join("project");
+        fs::create_dir_all(&project_root).unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let saw_result = Arc::new(AtomicBool::new(false));
+        let project = ProjectId::new();
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: provider_calls.clone(),
+                saw_tool_result: saw_result,
+                arguments: serde_json::json!({
+                    "path": "../outside.txt",
+                    "content": "must not escape",
+                    "expected_hash": null
+                }),
+                fragment:
+                    r#"{"path":"../outside.txt","content":"must not escape","expected_hash":null}"#
+                        .into(),
+            }),
+            vec![ToolRegistration::project_file_write(
+                project,
+                project_root.clone(),
+            )],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let result = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "write outside",
+                Some(64),
+            ))
+            .await;
+        assert!(matches!(result, Err(RuntimeError::InvalidToolArguments)));
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        assert!(!project_root.parent().unwrap().join("outside.txt").exists());
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(!events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
+        )));
+    }
+
+    #[tokio::test]
+    async fn malformed_tool_argument_fragments_never_create_an_effect() {
+        let root = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let saw_result = Arc::new(AtomicBool::new(false));
+        let project = ProjectId::new();
+        let schema_value = serde_json::json!({
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+            "additionalProperties": false
+        });
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: calls.clone(),
+                saw_tool_result: saw_result,
+                arguments: serde_json::json!({"text": "hello"}),
+                fragment: "{".into(),
+            }),
+            vec![ToolRegistration::new(Arc::new(EchoTool {
+                schema: ToolSchema {
+                    name: "echo".into(),
+                    version: 1,
+                    schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+                    schema: schema_value,
+                },
+                calls: tool_calls.clone(),
+            }))],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let result = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "malformed tool arguments",
+                Some(32),
+            ))
+            .await;
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::Protocol))
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(!events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
+        )));
+    }
+
+    #[tokio::test]
+    async fn cancelled_tool_after_dispatch_is_persisted_as_uncertain() {
+        let root = tempfile::tempdir().unwrap();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let saw_result = Arc::new(AtomicBool::new(false));
+        let schema_value = serde_json::json!({
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+            "additionalProperties": false
+        });
+        let project = ProjectId::new();
+        let runtime = test_runtime_with_tools(
+            root.path(),
+            Arc::new(ConfigurableToolProvider {
+                calls: provider_calls.clone(),
+                saw_tool_result: saw_result,
+                arguments: serde_json::json!({"text": "hello"}),
+                fragment: r#"{"text":"hello"}"#.into(),
+            }),
+            vec![ToolRegistration::new(Arc::new(CancelledTool {
+                schema: ToolSchema {
+                    name: "echo".into(),
+                    version: 1,
+                    schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+                    schema: schema_value,
+                },
+            }))],
+        );
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let result = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "invoke tool",
+                Some(32),
+            ))
+            .await;
+        assert!(matches!(result, Err(RuntimeError::EffectOutcomeUncertain)));
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::EffectSettled {
+                outcome: ToolOutcome::Unknown { .. },
+                ..
+            }
+        )));
+        assert!(events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::RunTransitioned {
+                run: event_run,
+                state: RunState::Uncertain,
+            } if event_run == run
+        )));
+    }
+
+    #[tokio::test]
+    async fn failed_start_attempt_admission_is_terminalized_and_releases_the_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let runtime = test_runtime_with(
+            root.path(),
+            Arc::new(ScriptedProvider {
+                calls: Some(calls.clone()),
+            }),
+        );
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let scope = Scope::new(project, None, None).unwrap();
+        let failed_run = RunId::new();
+        let failed_attempt = AttemptId::new();
+        let holder = format!("hull-runtime:{failed_run}");
+        let source = SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"route"),
+        );
+        let expires_at = Timestamp::from_utc(
+            chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
+        );
+        let admission = runtime
+            .store_call(move |store| {
+                store.admit_generate(
+                    CommandId::new(),
+                    &GeneratePayloadHashV1(ContentHash::sha256(b"admitted-generate")),
+                    failed_run,
+                    failed_attempt,
+                    task,
+                    &scope,
+                    vec![source],
+                    seat,
+                    &holder,
+                    expires_at,
+                )
+            })
+            .await;
+        let admission = admission.unwrap();
+        assert!(admission.newly_admitted);
+
+        runtime
+            .cleanup_failed_attempt_admission(
+                project,
+                failed_run,
+                failed_attempt,
+                admission.context.owner,
+                format!("hull-runtime:{failed_run}"),
+            )
+            .await
+            .unwrap();
+
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events;
+        assert!(events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::RunTransitioned {
+                run,
+                state: RunState::Failed,
+            } if run == failed_run
+        )));
+
+        runtime
+            .submit(generate_command(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "following run",
+                Some(16),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -1538,6 +3188,44 @@ mod tests {
             event.event,
             hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
         )));
+    }
+
+    #[tokio::test]
+    async fn replay_of_failed_generate_surfaces_the_persisted_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime_with(root.path(), Arc::new(FailingProvider));
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let command_id = CommandId::new();
+        let message_id = MessageId::new();
+        let scope = Scope::new(project, None, None).unwrap();
+        create_project_and_task(&runtime, project, seat, task).await;
+
+        let command = || {
+            generate_command(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope.clone(),
+                seat,
+                message_id,
+                "retry must not hide failure",
+                Some(16),
+            )
+        };
+
+        assert!(matches!(
+            runtime.submit(command()).await,
+            Err(RuntimeError::Provider(ProviderError::Transient))
+        ));
+        assert!(matches!(
+            runtime.submit(command()).await,
+            Err(RuntimeError::PreviousRunFailed)
+        ));
     }
 
     #[tokio::test]
