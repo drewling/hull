@@ -1,4 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 use std::fmt;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -73,6 +74,17 @@ impl ContentHash {
             return Err(InvalidContentHash);
         }
         Ok(Self(value.to_ascii_lowercase()))
+    }
+
+    /// Computes the canonical lowercase SHA-256 digest for content bytes.
+    #[must_use]
+    pub fn sha256(bytes: &[u8]) -> Self {
+        let mut hex = String::with_capacity(64);
+        for byte in Sha256::digest(bytes) {
+            hex.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
+            hex.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
+        }
+        Self(hex)
     }
 
     #[must_use]

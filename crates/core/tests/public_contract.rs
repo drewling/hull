@@ -1,9 +1,9 @@
 use hull_core::{
     Actor, AggregateId, ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId,
     EventCursor, EventEnvelope, EventId, Generation, McpCall, Message, MessageId, ProjectId,
-    ProjectRelativePath, Role, RunContext, RunId, Scope, SeatId, SliceId, TaskContext, TaskId,
-    TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult,
-    UsageRecord, UsageRoute, UsageStatus,
+    ProjectRelativePath, ProviderCallId, Role, RunContext, RunId, Scope, SeatId, SliceId,
+    TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome,
+    ToolResult, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -97,6 +97,51 @@ fn messages_and_tool_results_preserve_call_and_effect_correlation() {
 }
 
 #[test]
+fn provider_call_id_survives_committed_message_round_trip_without_uuid_rewriting() {
+    let call_id = ToolCallId::new();
+    let provider_call_id = ProviderCallId::new("call_abc/opaque:text").unwrap();
+    let call = ToolCall::new(call_id, "write_file", json!({"path":"notes.txt"}))
+        .unwrap()
+        .with_provider_call_id(provider_call_id.clone());
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(call)],
+    );
+
+    let encoded = serde_json::to_string(&message).unwrap();
+    let decoded: Message = serde_json::from_str(&encoded).unwrap();
+    let ContentBlock::ToolCall(call) = &decoded.content()[0] else {
+        panic!("committed assistant message should retain its tool call");
+    };
+
+    assert_eq!(call.id(), call_id);
+    assert_eq!(call.provider_call_id(), Some(&provider_call_id));
+    assert_eq!(provider_call_id.as_str(), "call_abc/opaque:text");
+}
+
+#[test]
+fn provider_call_id_rejects_empty_values_even_from_persisted_json() {
+    assert!(ProviderCallId::new("").is_err());
+    assert!(serde_json::from_str::<ProviderCallId>("\"\"").is_err());
+}
+
+#[test]
+fn tool_call_without_provider_id_remains_deserializable() {
+    let call_id = ToolCallId::new();
+    let wire = json!({
+        "id": call_id,
+        "name": "read_file",
+        "arguments": {"path": "README.md"}
+    });
+
+    let call: ToolCall = serde_json::from_value(wire).unwrap();
+
+    assert_eq!(call.id(), call_id);
+    assert_eq!(call.provider_call_id(), None);
+}
+
+#[test]
 fn source_paths_and_hashes_validate_on_construction_and_deserialization() {
     assert!(ProjectRelativePath::new("../outside.txt").is_err());
     assert!(ProjectRelativePath::new("/absolute.txt").is_err());
@@ -106,6 +151,16 @@ fn source_paths_and_hashes_validate_on_construction_and_deserialization() {
     assert!(serde_json::from_str::<ProjectRelativePath>(&invalid_path).is_err());
     let invalid_hash = serde_json::to_string("not-a-sha256").unwrap();
     assert!(serde_json::from_str::<ContentHash>(&invalid_hash).is_err());
+}
+
+#[test]
+fn content_hash_computes_canonical_sha256_for_schema_bytes() {
+    let hash = ContentHash::sha256(b"abc");
+
+    assert_eq!(
+        hash.as_str(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
 }
 
 #[test]

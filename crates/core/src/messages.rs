@@ -1,4 +1,4 @@
-use crate::{ArtifactRef, ContentHash, EffectId, MessageId, ToolCallId};
+use crate::{ArtifactRef, ContentHash, EffectId, MessageId, ProviderCallId, ToolCallId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -25,6 +25,8 @@ pub struct ToolCall {
     id: ToolCallId,
     name: String,
     arguments: JsonValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_call_id: Option<ProviderCallId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -50,7 +52,15 @@ impl ToolCall {
             id,
             name,
             arguments,
+            provider_call_id: None,
         })
+    }
+
+    /// Attaches the native identifier needed to continue this provider's tool-call turn.
+    #[must_use]
+    pub fn with_provider_call_id(mut self, provider_call_id: ProviderCallId) -> Self {
+        self.provider_call_id = Some(provider_call_id);
+        self
     }
 
     #[must_use]
@@ -66,6 +76,11 @@ impl ToolCall {
     #[must_use]
     pub const fn arguments(&self) -> &JsonValue {
         &self.arguments
+    }
+
+    #[must_use]
+    pub fn provider_call_id(&self) -> Option<&ProviderCallId> {
+        self.provider_call_id.as_ref()
     }
 }
 

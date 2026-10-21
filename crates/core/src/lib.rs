@@ -10,9 +10,9 @@ pub mod usage;
 pub use context::{OwnerFence, RunContext};
 pub use events::{Actor, AggregateId, AttemptState, DomainEvent, EventEnvelope, RunState};
 pub use ids::{
-    AttemptId, CommandId, EffectId, EventCursor, EventId, Generation, InvalidGeneration, MessageId,
-    MissionId, PodId, ProjectId, QueueItemId, RigId, RunId, SeatId, SliceId, TaskId, Timestamp,
-    ToolCallId, WakeId,
+    AttemptId, CommandId, EffectId, EventCursor, EventId, Generation, InvalidGeneration,
+    InvalidProviderCallId, MessageId, MissionId, PodId, ProjectId, ProviderCallId, QueueItemId,
+    RigId, RunId, SeatId, SliceId, TaskId, Timestamp, ToolCallId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
