@@ -18,9 +18,9 @@ These are the three strongest fits among the external candidates inspected, not 
 
 Context7 resolved `/0xplaygrounds/rig` and returned current streaming/hook docs on 2026-10-21. Check against the pinned files above before implementing. General web discovery was attempted, but SearXNG engines returned rate-limit/CAPTCHA/access-denied failures. Candidate selection therefore rests on direct primary-repository inspection, not successful search-engine coverage.
 
-## Source map: take and leave
+## Pinned source: take and leave
 
-Remote jcode owner-fork checkout: `tayoonabule/jcode` at revision `9aad73a2ce973c0c9e3be575b6e77cad317b5055`, inspected 2026-10-21. Its root `LICENSE` is MIT, copyright Jeremy Huang. Paths below are relative to that public repository and pinned in [J1]/[J2]. The separate local working checkout was at `bbdca493d97f6473b71a248764d13bc9c9b803fb` and contains uncommitted changes; it is not the citation baseline.
+Pinned jcode owner-fork baseline: [`9aad73a2ce973c0c9e3be575b6e77cad317b5055`](https://github.com/tayoonabule/jcode/tree/9aad73a2ce973c0c9e3be575b6e77cad317b5055), inspected 2026-10-21. Its root [LICENSE](https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/LICENSE) is MIT, copyright Jeremy Huang. Paths below are relative to that committed tree.
 
 | Exact seam | Take into Hull's shape | Leave behind |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Remote jcode owner-fork checkout: `tayoonabule/jcode` at revision `9aad73a2ce973
 | `crates/jcode-base/src/session/journal.rs` | Explicit persisted metadata and append-versus-full journal changes. | Treating the entire transcript as the only operational checkpoint. |
 | `crates/jcode-storage/src/session_lease.rs` | Single-owner session persistence as a reference for stale-owner protection. Read the complete implementation during porting. | Assuming an OS process identifier alone proves a live, current owner. |
 
-Remote OpenRig owner-fork repository `tayoonabule/openjig`, revision `e69be7b8bd72daefda1cc638d7d0c30fba8b07d3`, Apache-2.0. The local working checkout is named `openrig` and contains uncommitted changes; the cited queue transition source is the public pinned tree [O1]. It makes typed transitions authoritative rather than parsing authored prose. Reuse that distinction at the harness/work boundary.
+Pinned OpenRig owner-fork baseline, published as `openjig`: [`e69be7b8bd72daefda1cc638d7d0c30fba8b07d3`](https://github.com/tayoonabule/openjig/tree/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3), Apache-2.0. Its `packages/daemon/src/domain/queue-transition-log.ts` makes typed transitions authoritative rather than parsing authored prose. Reuse that distinction at the harness/work boundary [O1].
 
 ## Recommendation and minimal contract
 
@@ -55,13 +55,13 @@ The following are Hull proposals, not guarantees inherited from the references.
 
 No new harness screen is designed here. Seat visibility, takeover and provider feedback belong to their dedicated research files. The harness must expose states those views can faithfully render, without letting UI lifecycle control execution ownership.
 
-No source was copied in this research. Any later adapted MIT or Apache-2.0 code needs its original attribution and licence/NOTICE treatment in `docs/PROVENANCE.md`. Public links below are pinned where code behavior is asserted. Some inspected jcode/OpenRig source revisions are local working-tree-only commits, and those worktrees contain uncommitted edits. This document does not cite those mutable files: local observations were rechecked against the public owner-fork revisions linked below, and the public revisions are the citation baseline. No benchmark, macOS integration run, permission-hardening audit or Rust dependency compatibility test was performed.
+No source was copied in this research. Any later adapted MIT or Apache-2.0 code needs its original attribution and licence/NOTICE treatment in `docs/PROVENANCE.md`. jcode and OpenRig behavior references below use the reachable owner-fork baselines selected in `DECISIONS.md`, not local-only checkout SHAs. No benchmark, macOS integration run, permission-hardening audit or Rust dependency compatibility test was performed.
 
-[J1]: https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-agent-runtime/src/lib.rs "jcode owner fork pinned at public revision; MIT"
-[J2]: https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-base/src/session/journal.rs "jcode session journal at public pinned revision"
+[J1]: https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-agent-runtime/src/lib.rs "jcode agent runtime, pinned remote fork; MIT"
+[J2]: https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-base/src/session/journal.rs "jcode session journal, pinned remote fork"
 [G1]: https://github.com/aaif-goose/goose/blob/7143dddf732be1b259f2fde83f225b44d10caf71/crates/goose/src/agents/agent.rs "Goose Agent, Apache-2.0"
 [C1]: https://github.com/openai/codex/blob/c7234c1174b27d9c55199fba0d546dc27d1b0415/codex-rs/core/src/tools/approvals.rs "Codex tool approvals, Apache-2.0"
 [C2]: https://github.com/openai/codex/blob/c7234c1174b27d9c55199fba0d546dc27d1b0415/codex-rs/core/src/rollout.rs "Codex rollout adapter"
 [R1]: https://github.com/0xPlaygrounds/rig/blob/65aec1ffd8d3545596cdbce15962a2724dbeac74/crates/rig-agent/src/agent/streaming.rs "Rig committed stream items, MIT"
 [R2]: https://github.com/0xPlaygrounds/rig/blob/65aec1ffd8d3545596cdbce15962a2724dbeac74/README.md "Rig current architecture"
-[O1]: https://github.com/tayoonabule/openjig/blob/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3/packages/daemon/src/domain/queue-transition-log.ts "OpenRig owner fork pinned at public revision; Apache-2.0"
+[O1]: https://github.com/tayoonabule/openjig/blob/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3/packages/daemon/src/domain/queue-transition-log.ts "OpenRig owner fork, pinned remote baseline; Apache-2.0"

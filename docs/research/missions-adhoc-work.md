@@ -10,15 +10,15 @@ Make a project-scoped work item the unit of obligation. Mission and slice associ
 
 | Example | Revision and source date | What to take | What not to take / licence |
 | --- | --- | --- | --- |
-| OpenRig | Remote owner fork `tayoonabule/openjig`, revision `e69be7b8bd72daefda1cc638d7d0c30fba8b07d3`, inspected 2026-10-21 | [Queue repository and transition log][O1]: explicit owner, transactional handoff, closure reason and lineage. Project source resolution rejects paths outside the selected root. | Apache-2.0. Translate semantics into Rust, not the daemon/CLI/tmux architecture or its historical schema migrations. |
+| OpenRig | Owner-fork baseline `e69be7b8bd72daefda1cc638d7d0c30fba8b07d3`, published as `openjig`, inspected 2026-10-21 | [Queue repository and transition log][O1]: explicit owner, transactional handoff, closure reason and lineage. Project source resolution rejects paths outside the selected root. | Apache-2.0. Translate semantics into Rust, not the daemon/CLI/tmux architecture or its historical schema migrations. |
 | Plane | `6c16585c81bac84d8ce67110c70a69b1bf07f10b`, 2026-10-19 | [Issue model][P1] and [cycle relation][P2]: work items remain first-class while cycle/module membership is a separate concern. | AGPL-3.0. Study behavior only, do not copy code into Hull. Do not import a web-service stack, sprint machinery or dashboards. |
 | Vikunja | `8cc484412b153c6be04c202631fe657247201be3`, 2026-10-21 | [Task model][V1] explicitly requires a project ID. Useful minimal counterweight to large planning hierarchies. | Main source AGPL-3.0-or-later, `desktop/` GPL-3.0-or-later. Behavior reference only. Its repeat-by-reopening-task semantics are not Hull routine-run history. |
 
 Dates are inspected commit dates or an explicitly dated local inspection, not release recommendations. The general search-engine attempt was degraded by rate limits/CAPTCHAs, so this is a fit-based shortlist from directly read current primary sources, not a claim of exhaustive discovery.
 
-## Public source map
+## Local source map
 
-Remote OpenRig owner-fork repository `tayoonabule/openjig` at revision `e69be7b8bd72daefda1cc638d7d0c30fba8b07d3`. The separate local working checkout is named `openrig` and contains uncommitted edits; it is not the citation baseline. Exact public paths at the pinned revision are linked in [O1].
+OpenRig exact file references are pinned to the reachable owner-fork baseline `e69be7b8bd72daefda1cc638d7d0c30fba8b07d3` (published as `openjig`):
 
 - `packages/daemon/src/domain/queue-repository.ts`: `claim`, `handoff`, `handoffAndComplete`, ownership checks, typed closure and transaction boundaries. A handoff creates a successor with lineage. Claim records the occupant generation, not just a reusable seat name.
 - `packages/daemon/src/domain/queue-transition-log.ts`: immutable transition history, semantic events derived from typed state, and explicit warning against deriving event meaning from prose.
@@ -66,7 +66,7 @@ Combined with [P1] and [V1], these support a keyboard-first quick-work action in
 
 Slice 02 chooses exact IDs and storage mapping. A private, authored project can be file-backed without exposing all files as trusted instructions. Role-generation quality, live connector behavior, fairness under load and end-to-end queue guarantees were not tested in this research. No product source was ported. Attribution belongs in `docs/PROVENANCE.md` when ports actually happen.
 
-[O1]: https://github.com/tayoonabule/openjig/blob/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3/packages/daemon/src/domain/queue-repository.ts "OpenRig owner fork pinned at public revision; Apache-2.0"
+[O1]: https://github.com/tayoonabule/openjig/blob/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3/packages/daemon/src/domain/queue-repository.ts "OpenRig owner fork at the pinned remote baseline; Apache-2.0"
 [P1]: https://github.com/makeplane/plane/blob/6c16585c81bac84d8ce67110c70a69b1bf07f10b/apps/api/plane/db/models/issue.py "Plane issue model, AGPL-3.0"
 [P2]: https://github.com/makeplane/plane/blob/6c16585c81bac84d8ce67110c70a69b1bf07f10b/apps/api/plane/db/models/cycle.py "Plane separate cycle relation"
 [V1]: https://github.com/go-vikunja/vikunja/blob/8cc484412b153c6be04c202631fe657247201be3/pkg/models/tasks.go "Vikunja task model, AGPL-3.0-or-later"
