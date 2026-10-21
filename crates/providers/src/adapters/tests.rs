@@ -1,7 +1,7 @@
 use super::{AnthropicAdapter, AuthError, CredentialSource, Secret};
 use crate::{
     Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderRequest, Route,
+    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route,
     RouteCapabilities, RouteId,
 };
 use futures_util::StreamExt;
@@ -118,6 +118,30 @@ fn fixture(
     (format!("http://{address}"), receiver, handle)
 }
 
+fn stalled_stream_fixture(data: &str) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalled stream fixture");
+    let address = listener
+        .local_addr()
+        .expect("stalled stream fixture address");
+    let data = data.to_owned();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept stalled stream request");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("set stalled fixture read timeout");
+        let _request = read_http_request(&mut stream);
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n{:X}\r\n{data}\r\n",
+            data.len()
+        )
+        .expect("write initial SSE chunk");
+        stream.flush().expect("flush initial SSE chunk");
+        thread::sleep(Duration::from_millis(250));
+    });
+    (format!("http://{address}"), handle)
+}
+
 fn redirect_fixture(target: &str) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind redirect fixture");
     let address = listener.local_addr().expect("redirect fixture address");
@@ -228,14 +252,18 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
         json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
         json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Done"}}),
         json!({"type":"content_block_stop","index":1}),
-        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":7,"output_tokens":3,"cache_read_input_tokens":4,"cache_creation_input_tokens":2}}),
         json!({"type":"message_stop"}),
     ]
     .into_iter()
     .map(|data| event(&data))
     .collect::<String>();
     let (endpoint, captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let tool = ToolSchema {
         name: "lookup".to_owned(),
         version: 1,
@@ -286,9 +314,97 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
     )));
     assert!(events.iter().any(|item| matches!(item,
         ProviderEvent::Usage(usage)
-            if usage.input == 5 && usage.output == 3 && usage.cache_read == 2 && usage.cache_write == 1
+            if usage.input == 7 && usage.output == 3 && usage.cache_read == 4 && usage.cache_write == 2
     )));
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
+}
+
+#[tokio::test]
+async fn max_tokens_stop_reason_emits_incomplete_after_usage() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":3}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+
+    assert!(matches!(
+        events.as_slice(),
+        [Ok(ProviderEvent::Usage(_)), Ok(ProviderEvent::Incomplete)]
+    ));
+}
+
+#[tokio::test]
+async fn configured_anthropic_provider_id_is_used_for_route_validation() {
+    let body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", body, None);
+    let provider_id = ProviderId::from("anthropic-custom");
+    let adapter = AnthropicAdapter::new(
+        provider_id.clone(),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let request = request_with_route(
+        route_for_provider(endpoint, "anthropic-custom"),
+        vec![text_message(Role::User, "hi")],
+        Vec::new(),
+    );
+
+    let stream = adapter
+        .stream(request, CancellationToken::new())
+        .await
+        .expect("configured provider id is accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    assert!(matches!(events.last(), Some(Ok(ProviderEvent::Completed))));
+}
+
+#[tokio::test]
+async fn anthropic_idle_read_timeout_maps_to_transient_error() {
+    let start = event(&json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}));
+    let (endpoint, server) = stalled_stream_fixture(&start);
+    let adapter = AnthropicAdapter::with_timeouts(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+        Duration::from_secs(2),
+        Duration::from_millis(50),
+    );
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("fixture response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+
+    assert!(matches!(events.as_slice(), [Err(ProviderError::Transient)]));
 }
 
 #[tokio::test]
@@ -305,7 +421,11 @@ async fn tool_call_without_native_provider_id_is_rejected_before_network_request
         Role::Assistant,
         vec![ContentBlock::ToolCall(call)],
     );
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
 
     let result = adapter
         .stream(
@@ -341,7 +461,11 @@ async fn orphan_tool_result_is_rejected_before_network_request() {
         Role::Tool,
         vec![ContentBlock::ToolResult(result)],
     );
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
 
     let result = adapter
         .stream(
@@ -372,7 +496,11 @@ async fn route_endpoint_mismatch_is_rejected_without_contacting_either_server() 
     );
     let (adapter_requests, adapter_server) = watch_for_request(adapter_listener);
     let (route_requests, route_server) = watch_for_request(route_listener);
-    let adapter = AnthropicAdapter::new(adapter_endpoint, Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        adapter_endpoint,
+        Arc::new(FixtureCredentials),
+    );
 
     let result = adapter
         .stream(
@@ -405,7 +533,11 @@ async fn mismatched_route_provider_is_rejected_before_network_request() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind provider fixture");
     let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
     let (requests, server) = watch_for_request(listener);
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
 
     let result = adapter
         .stream(
@@ -444,7 +576,11 @@ async fn duplicate_internal_tool_call_ids_are_rejected_before_network_request() 
             ContentBlock::ToolCall(second),
         ],
     );
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
 
     let result = adapter
         .stream(
@@ -478,7 +614,11 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
             "sensitive provider response".to_owned(),
             retry_after,
         );
-        let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
         let result = adapter
             .stream(
                 request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
@@ -537,7 +677,11 @@ async fn cross_host_redirect_is_not_followed_or_forwarded_credentials_and_prompt
         }
     });
     let (endpoint, captured, server) = redirect_fixture(&target_url);
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let result = adapter
         .stream(
             request(
@@ -580,7 +724,11 @@ async fn tool_calls_with_no_or_empty_arguments_complete_as_empty_objects() {
     .map(|data| event(&data))
     .collect::<String>();
     let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let stream = adapter
         .stream(
             request(
@@ -630,7 +778,11 @@ async fn cancellation_discards_already_buffered_events_and_emits_only_cancelled(
     .map(|data| event(&data))
     .collect::<String>();
     let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let cancellation = CancellationToken::new();
     let mut stream = adapter
         .stream(
@@ -664,7 +816,11 @@ async fn malformed_or_truncated_stream_fails_as_protocol_error() {
             .to_owned(),
         None,
     );
-    let adapter = AnthropicAdapter::new(endpoint.clone(), Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
     let stream = adapter
         .stream(
             request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
@@ -718,7 +874,11 @@ async fn tool_results_reuse_the_native_anthropic_tool_use_id() {
 
 #[tokio::test]
 async fn cancelled_request_is_not_sent() {
-    let adapter = AnthropicAdapter::new("http://127.0.0.1:1", Arc::new(FixtureCredentials));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        "http://127.0.0.1:1",
+        Arc::new(FixtureCredentials),
+    );
     let cancellation = CancellationToken::new();
     cancellation.cancel();
     let result = adapter
@@ -745,7 +905,11 @@ async fn credential_error_is_redacted_and_does_not_send_request() {
             Err(AuthError)
         }
     }
-    let adapter = AnthropicAdapter::new("http://127.0.0.1:1", Arc::new(Missing));
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        "http://127.0.0.1:1",
+        Arc::new(Missing),
+    );
     let result = adapter
         .stream(
             request(

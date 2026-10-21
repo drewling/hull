@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -27,6 +27,9 @@ pub struct OpenAiAdapter {
     store: bool,
 }
 
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
 impl OpenAiAdapter {
     /// Creates an adapter for the configured provider id with injected credentials and base URL.
     ///
@@ -38,9 +41,27 @@ impl OpenAiAdapter {
         base_url: impl Into<String>,
         credentials: Arc<dyn CredentialSource>,
     ) -> Self {
+        Self::with_timeouts(
+            provider_id,
+            base_url,
+            credentials,
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_IDLE_TIMEOUT,
+        )
+    }
+
+    pub(super) fn with_timeouts(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+        connect_timeout: Duration,
+        idle_timeout: Duration,
+    ) -> Self {
         Self {
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(connect_timeout)
+                .read_timeout(idle_timeout)
                 .build()
                 .expect("static reqwest client configuration is valid"),
             provider_id,
