@@ -38,6 +38,40 @@ Status: protocol design is in `docs/qa/footprint-baseline.md`, aligned to Slice 
 
 The merged Slice 04 plan PR #18 (`e9b1846`) assigns U7a public-facade tests to `seat_control.rs` and `seat_projection.rs`, and U7b native app walkthrough, screenshots, and fixed-workload traces. Slice 03 plan PR #19 (`51a044b`) adds a U7 measurement to repeat the foundation 1/5/20-seat idle/active cells with the UI attached and itemize UI cost against `docs/qa/footprint-baseline.md`. The public-facade tests, native walkthrough, and comparable footprint traces are complementary evidence: headless facade tests do not establish native UI correctness, and screenshots do not establish dispatch/control safety.
 
+## F6 final foundation gate
+
+Status: plan only. Execute against one identified, merged F5a3/F5b candidate after its public facade and diagnostic/launch contract are acknowledged. F5a1 method names, readiness signals, and launch/teardown API are intentionally pending. Do not invent a CLI or substitute a copied agent loop. The acceptance report must distinguish production-facade observations, real local MCP-server observations, credentialed provider evidence, and manual macOS lifecycle evidence.
+
+### End-to-end public-facade run
+
+1. Create a temporary project, rig, seat, and ad-hoc task through the production Runtime facade and real temporary SQLite store. Pin a source revision and capture the candidate SHA, OS, toolchain, and configuration.
+2. Stream a deterministic fake-provider response that proposes a tool call. Verify provisional output is not durable completion, the committed assistant message retains its native provider call ID, and only a complete proposal reaches the broker.
+3. Verify intent is committed before dispatch, persisted cancellation or a stale owner fence prevents dispatch, and the tool result is committed before the next provider generation. Assert the second generation contains the result correlated to the original call. Count fixture-server invocations and require one invocation only.
+4. Configure a model for a seat or task type and assert the production route selection sends that seat/task to the expected provider and model. Force a first-route failure followed by the explicitly approved fallback route. Assert distinct persisted attempts and usage attribution, then verify project-only tasks remain valid. Re-submit identical usage reports and inspect revision/dedup behavior without summing revisions as separate charges. For a mission-scoped task, verify the resulting cost is attributed to both the responsible seat and mission; for project-only work, verify seat cost remains visible without fabricating a mission total.
+5. Exercise the same authorized project tool through a controlled real local MCP server over stdio and Streamable HTTP. Verify negotiated initialization, tool discovery and invocation, then verify a denied or cross-project/root/auth-scoped request yields zero server calls. Disconnect during a call and require unknown/reconciliation state, not automatic replay.
+6. Separately run the SPEC's real-provider proof only with an already-configured, explicitly authorized, non-spending route. Exercise one minimal provider tool-call request and the approved fallback behavior where the route permits it. Redact credentials, headers, prompts, and sensitive response content from output. If no permitted non-spending route is available, record the route/capability as unavailable and leave this proof row blocked; the deterministic fake-provider run above does not substitute for it.
+
+### Crash, restart, and idle proof
+
+Run the production facade in an owned child process rooted in one temporary project directory. Use durable checkpoint markers, never fixed sleeps, and kill only that child. For each crash window, restart against the same store and files and inspect the public recovery snapshot plus event/transcript history:
+
+| Crash point | Required observation after restart |
+| --- | --- |
+| Before effect intent | No effect was dispatched; task can proceed under a valid new fence. |
+| After intent, before dispatch admission | Intent is visible but not treated as externally dispatched. |
+| After dispatch admission or external effect, before receipt | Effect is unknown and is not blindly replayed; reconcile or surface it for resolution. |
+| After receipt/settlement | The settled effect and result remain durable and are not invoked a second time. |
+
+Also cover staged-write missing/truncated/corrupt content, an intervening human edit that remains untouched and settles as conflict, a second coordinator rejection, migration and database/file errors, stale-fence completion, simultaneous wake acquisition, and pending/unknown work preventing idle shutdown. Advance idle deadlines with the injected clock. Record a separate manual macOS sleep/wake observation; do not imply an in-process test proves OS sleep behavior.
+
+### GOAL 13 footprint proof
+
+Run the six idle/active cells at 1, 5, and 20 seats plus a zero-seat coordinator reference through the production facade, using real SQLite, a deterministic provider fixture, and a real controlled local MCP server. Follow `docs/qa/footprint-baseline.md`: fixed history/output and concurrency, consistent warm-up and settle interval, at least five timestamped samples per cell, raw values plus median/range, process-tree and coordinator/child RSS separately, process IDs/count, MCP sessions/connections by pooling key, and file descriptors. Include one grow-to-20/shrink-to-1 cycle and check durable state, cleanup, same-key reuse, and distinct-scope isolation. Report total and amortized/incremental RSS, not fictional directly attributable seat RSS. Record unavailable measurements as unavailable, never zero. End the footprint record with the observed comparison, deviations, unavailable signals, and conclusion for each cell. The 20% comparison is a provisional investigation trigger only, not an accepted product cap.
+
+### Gate decision and evidence
+
+The gate passes only when every applicable Slice 03 SPEC row has a concrete observation on the merged candidate, the workspace format/strict Clippy/tests/doctests pass, independent review is Merge OK, and open limitations are explicit. Attach command, candidate SHA, platform, exit status, raw artifacts or redacted summaries, and requirement-to-check mapping. Fixture-only results cannot close live-provider, real-MCP, subprocess restart, or footprint rows. If an authorized non-spending provider route is unavailable, leave that proof row blocked while completing all other checks; do not make a paid call to close it.
+
 ## Verification record
 
 - 2026-10-21: Read Slice 03 `SPEC.md` and `docs/qa/test-plan.md` on `origin/main`.
@@ -57,3 +91,4 @@ The merged Slice 04 plan PR #18 (`e9b1846`) assigns U7a public-facade tests to `
 - 2026-10-21 06:41Z: Full `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets`, and `cargo test --workspace --doc` all passed on the merged F2a tree. Workspace target counts included core 14, providers 21, runtime support fixtures 7, store 9; doctests passed (0 doctests defined).
 - 2026-10-21 06:41Z: Review of the concrete store suite found remaining direct-case gaps listed in the queue lifecycle row above. They are acceptance coverage gaps, not observed product failures. Runtime public-facade, dispatch, external wake-consumer, F5 crash/restart/idle, and GOAL 13 footprint evidence remain pending their production interfaces.
 - 2026-10-21 06:43Z: Merged architect's PR #33 interface sync (`ce3ad97`) into QA branch at `1eab453`; it documents the merged `Store` signatures and preserves the explicit distinction between store closure/delivery and user acceptance.
+- 2026-10-21 08:25Z: Added the F6 final foundation gate plan above, traced to Slice 03 SPEC/PLAN and the frozen Runtime/Store contracts. This is a plan only; F5a1 names and all Runtime facade, restart, real-MCP, credentialed provider, and footprint observations remain pending.
