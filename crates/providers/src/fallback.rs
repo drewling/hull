@@ -192,6 +192,9 @@ impl FallbackPolicy {
         let Some(latest) = attempts.last() else {
             return RetryDecision::Stop;
         };
+        if !routes.iter().any(|route| route.id == latest.route) {
+            return RetryDecision::Stop;
+        }
         if attempts.len() >= budget.max_attempts || now >= budget.deadline {
             return RetryDecision::Stop;
         }
@@ -200,10 +203,12 @@ impl FallbackPolicy {
             FailureKind::Transient | FailureKind::RateLimited
         );
         if retryable && attempts.len() < budget.max_attempts {
-            let delay = retry_after
-                .unwrap_or_default()
-                .max(jitter)
-                .min(budget.max_retry_after);
+            if retry_after.is_some_and(|delay| delay > budget.max_retry_after) {
+                return Self::next_route(routes, attempts).map_or(RetryDecision::Stop, |route| {
+                    RetryDecision::NextRoute(route.id.clone())
+                });
+            }
+            let delay = retry_after.unwrap_or_default().max(jitter);
             if let Some(at) = now.checked_add(delay).filter(|at| *at <= budget.deadline) {
                 return RetryDecision::RetryAt(at);
             }
@@ -215,10 +220,11 @@ impl FallbackPolicy {
     }
 }
 
-/// Parses Retry-After's delay-seconds or HTTP-date form and clamps it to the
-/// caller's maximum. Past dates become an immediate retry.
+/// Parses Retry-After's delay-seconds or HTTP-date form without shortening it.
+/// The retry policy decides whether the requested delay fits its budget. Past
+/// dates become an immediate retry.
 #[must_use]
-pub fn parse_retry_after(value: &str, now: SystemTime, maximum: Duration) -> Option<Duration> {
+pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
     let delay = if value.bytes().all(|byte| byte.is_ascii_digit()) && !value.is_empty() {
         let seconds = value.bytes().fold(0_u64, |seconds, byte| {
@@ -231,5 +237,5 @@ pub fn parse_retry_after(value: &str, now: SystemTime, maximum: Duration) -> Opt
         let at = httpdate::parse_http_date(value).ok()?;
         at.duration_since(now).unwrap_or(Duration::ZERO)
     };
-    Some(delay.min(maximum))
+    Some(delay)
 }
