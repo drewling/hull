@@ -1,12 +1,14 @@
 ---
 title: One runtime and project-scoped work
 created_at: 2026-10-21
-kind: adr_draft
+kind: adr
 ---
 
 # ADR 0001: One runtime and project-scoped work
 
-Disposition: proposed, final research reconciled, pending independent review. This ADR does not authorize starting foundation before slice 02 acceptance.
+Disposition: accepted 2026-10-21.
+
+Architecture accepted after independent review of PR #6 and merge of workspace PR #12. Implementation evidence remains subject to the slice acceptance gates, not implied by this disposition.
 
 ## Context
 

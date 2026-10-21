@@ -1,12 +1,14 @@
 ---
 title: Rust-owned architecture and isolated native dependencies
 created_at: 2026-10-21
-kind: adr_draft
+kind: adr
 ---
 
 # ADR 0006: Rust-owned architecture and isolated native dependencies
 
-Disposition: proposes codifying the lead's 2026-10-21 interim interpretation, with REVISIT if the owner requires zero C/C++ in the dependency graph. No voice engine is selected and no inference benchmark is claimed.
+Disposition: accepted 2026-10-21.
+
+Accepted interpretation: Rust-owned orchestration with isolated native dependencies, per the lead's 2026-10-21 direction. REVISIT if the owner requires zero C/C++ in the dependency graph. No voice engine is selected and no inference benchmark is claimed.
 
 ## Context
 

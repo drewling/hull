@@ -1,12 +1,14 @@
 ---
 title: File-first resume with one operational store
 created_at: 2026-10-21
-kind: adr_draft
+kind: adr
 ---
 
 # ADR 0002: File-first resume with one operational store
 
-Disposition: proposed, persistence research reconciled, pending dependency selection and independent review.
+Disposition: accepted 2026-10-21.
+
+Open foundation items: select the SQLite Rust crate/bundling, verify its linked SQLite version and prove recovery/transaction behavior. The awake-only limitation and REVISIT below remain in force.
 
 ## Context
 
