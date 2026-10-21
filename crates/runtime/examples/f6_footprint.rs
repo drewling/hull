@@ -71,6 +71,7 @@ struct ProcessSample {
     rss_start_kib: u64,
     rss_end_kib: u64,
     cpu_percent: f64,
+    elapsed_seconds: f64,
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
@@ -115,12 +116,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
             for sample in 1..=SAMPLES {
                 let observation = measure_cell(seats, state, sample).await?;
                 println!(
-                    "{seats},{state},{sample},{:.3},{},{},{:.3},{}",
+                    "{seats},{state},{sample},{:.3},{},{},{:.3},{:.3}",
                     observation.startup_ms,
                     observation.process.rss_start_kib,
                     observation.process.rss_end_kib,
                     observation.process.cpu_percent,
-                    WINDOW.as_secs(),
+                    observation.process.elapsed_seconds,
                 );
             }
         }
@@ -271,6 +272,9 @@ async fn measure_cell(
     };
 
     let process = sample_process(WINDOW).await?;
+    if active_runs.iter().any(tokio::task::JoinHandle::is_finished) {
+        return Err("an active provider run completed before the sampling window ended".into());
+    }
     for handle in active_runs {
         handle.await??;
     }
@@ -340,14 +344,17 @@ fn temporary_root(seats: usize, state: &str, sample: usize) -> Result<PathBuf, B
 
 async fn sample_process(window: Duration) -> Result<ProcessSample, Box<dyn Error>> {
     let pid = std::process::id();
+    let sample_started = Instant::now();
     let (rss_start_kib, cpu_start) = process_usage(pid)?;
     tokio::time::sleep(window).await;
     let (rss_end_kib, cpu_end) = process_usage(pid)?;
-    let cpu_percent = ((cpu_end - cpu_start).max(0.0) / window.as_secs_f64()) * 100.0;
+    let elapsed_seconds = sample_started.elapsed().as_secs_f64();
+    let cpu_percent = ((cpu_end - cpu_start).max(0.0) / elapsed_seconds) * 100.0;
     Ok(ProcessSample {
         rss_start_kib,
         rss_end_kib,
         cpu_percent,
+        elapsed_seconds,
     })
 }
 
