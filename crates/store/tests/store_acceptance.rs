@@ -504,7 +504,13 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
         .unwrap();
     assert_eq!(
         store
-            .commit_transcript(first_command, run, first_artifact, 1, original_fence)
+            .commit_transcript(
+                first_command,
+                run,
+                first_artifact.clone(),
+                1,
+                original_fence
+            )
             .unwrap(),
         first_receipt
     );
@@ -527,6 +533,18 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
         )
         .unwrap();
+    assert_eq!(
+        store
+            .commit_transcript(
+                first_command,
+                run,
+                first_artifact.clone(),
+                1,
+                original_fence,
+            )
+            .unwrap(),
+        first_receipt
+    );
     let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
     store
         .handoff(
@@ -627,7 +645,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     assert_eq!(active.effects[0].dispatch_fence, Some(fence));
 
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Uncertain, fence)
+        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
         .unwrap();
     let terminal = store.recovery_snapshot(project).unwrap();
     assert_eq!(terminal.runs.len(), 0);
