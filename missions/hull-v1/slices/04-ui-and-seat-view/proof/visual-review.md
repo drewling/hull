@@ -1,0 +1,78 @@
+# Slice 04 visual review
+
+Graded by design.designer against [the U2a brief](../../../../../docs/design/slice-04-workbench.md#8-visual-acceptance-checklist), 2026-10-21.
+
+## PR #65 at 23748c5
+
+**Verdict: two merge blockers (P1-1, P1-3).** Both are small rendering bugs that ship broken behavior. Everything else, including C5 truncation (P1-2), moves to U2b as proof items, per the lead's 09:23Z rule. The theme tokens, sizes and state copy already match the brief.
+
+**Method.** I built the PR head in my own worktree and launched the native window. I captured it with `screencapture -l <window>` at 1280x800, at 800x600 (rail) and at 760x480 (minimum). I also captured all five `HULL_FIXTURE_STATE` states and the rail keyboard path (Down, Down, Return, Cmd-\, Escape, Tab). I measured pixels in the Retina captures with PIL. The key captures are in `pr65/`. All captures are in light mode. I did not switch the system appearance on the owner's machine.
+
+### Findings
+
+**P1-1 Seat rows render 24 px, not 28, and overlap.** `uniform_list` sizes every item from item 0, and item 0 is a 24 px group header. Measured row pitch is 24.0 px. The selected row's background spills onto the next row (`crop-top.png`). Fix: give group headers the same 28 px height, or render the groups outside the uniform list. For example, use one `uniform_list` per group, or `list` with variable heights.
+
+**P1-2 (U2b, not a blocker) Long names clip and push the status off the row (C5).** `provider-agent-20261021-very-long-name` is cut at the sidebar edge with no ellipsis, and its "Idle" label and age disappear. Wide rows have no tooltip. The brief (section 4) asks for:
+- end truncation with an ellipsis (middle truncation only for names that end in an index or ID)
+- the full name in a tooltip and in the accessibility label
+- a status column and age that never get pushed out
+
+**P1-3 Cmd-\ overlay is empty (C4).** In rail mode Cmd-\ opens a 248 px panel that shows only the "Hull" header strip, with no roster, because the absolute container has no height. It needs `h_full()` (or top plus bottom 0) and focus on the selected row. Escape does close it.
+
+**P2-1 No keyboard path in wide mode (C4).** Seat rows are not focusable, Tab shows nothing, and Up and Down move `rail_index` with no visible ring at 1280 wide. C4 needs a full Tab traversal at 1280x800. In rail mode, Up, Down and Return work and the ring follows the glyph, which is good.
+
+**P2-2 Focus ring always shows on rail glyph 0 at launch.** It should appear only after keyboard focus. The ring is also drawn as an inside border, while the brief asks for a 2 px ring with a 1 px offset (P3 part).
+
+**P2-3 Increase Contrast is hard-wired off (C8).** `shell.rs:66` passes `false`. Read `NSWorkspace.accessibilityDisplayShouldIncreaseContrast` and re-render on change. The `Theme` already supports it.
+
+**P2-4 Status glyphs are font characters of uneven size (C2, C10).** Stale `◌` renders about 5 px and does not read as dashed. In grayscale it reads as a smaller Idle circle. Failed `×` is a thin text glyph. Draw 8 px shapes (filled circle, half circle, hollow circle, dashed circle, square, cross) so they share one size and stay at least 3:1.
+
+**P2-5 Row layout does not follow section 4.**
+- Secondary indicators and age should be right-aligned in fixed columns. They currently follow the name inline.
+- The held count should read "⏸ 2 held".
+- Age shows "idle" for some seats ("Waiting idle", "You idle"), which uses a status word as an age (C13). Show a time, or nothing.
+
+**P2-6 Error state has two primary buttons.** "Retry" should be the primary (accent) button and "Choose another project" a secondary one (`hover` fill, `text`).
+
+**P3s**
+- The selected row name is not weight 600.
+- There is no hover state on rows.
+- Group headers have no disclosure chevron.
+- The disconnected banner lacks the amber left rule.
+- The "⌄" after the project name sits below the baseline. Use a 16 px chevron icon.
+- The tooltip uses radius 6 with no border or shadow. The brief says floating layers get radius 10, a shadow, and in light mode a 1 px `border`.
+- "Seat details are coming in the next UI increment." is internal wording. Use "Select a seat to see its activity" until the detail view lands.
+
+### Screenshots
+
+- 1280x800 light: ![](pr65/light-1280.png)
+- Row overlap and clipped name (P1-1, P1-2): ![](pr65/crop-top.png)
+- Rail at 760x480 (C6): ![](pr65/light-rail-760x480.png)
+- Rail keys: Down Down Return, then Cmd-\ (empty overlay, P1-3), Escape, Tab: ![](pr65/rail-kbd-strip.png)
+- Section 6 states (no project, loading, error, no seats, disconnected): ![](pr65/states.png)
+- Grayscale roster (C10): ![](pr65/gray-roster.png)
+
+### U2b proof items
+
+P1-2, P2-1 through P2-6, and the P3s above. Also attach dark captures and a live appearance-switch recording for C7.
+
+### Checklist
+
+| # | Result | Evidence |
+| --- | --- | --- |
+| C1 Text contrast | Pass (light, rendered) | `text_muted` renders #52525a on #f4f4f5. Token values were already computed |
+| C2 Non-text contrast | Partial | Stale glyph too small (P2-4). Focus ring #3651d4 is visible |
+| C3 Tokens only | Partial | Colors and sizes are tokens. Row 24 px (P1-1) and tooltip radius are off |
+| C4 Focus visible | Fail | P1-3, P2-1, P2-2. The rail Up, Down and Return path works |
+| C5 Truncation | Fail | P1-2 |
+| C6 Minimum size | Pass | `light-rail-760x480.png`: the rail appears below 960 and nothing clips |
+| C7 Appearance | Not verified | Code subscribes to appearance changes. I did not toggle the system setting. Please attach a dark capture and a live-switch recording |
+| C8 Increase Contrast | Fail | P2-3 |
+| C9 Reduce Motion | Pass | Nothing animates |
+| C10 Not color-only | Partial | Grayscale capture: glyph plus label works, except Stale vs Idle (P2-4) |
+| C11 Human control | N/A | There is no detail view yet. Rows show the violet "You" square |
+| C12 One primary signal | Pass | One glyph and at most two secondaries per row |
+| C13 Copy | Partial | No em dashes, and the state copy matches section 6. "idle" age and the placeholder line need fixing (P2-5, P3) |
+| C14 Density | Pass | About 30 rows visible at 1280x800. That still passes at 28 px rows (about 26) |
+
+After a fix push, I will re-run the same captures and re-grade.
