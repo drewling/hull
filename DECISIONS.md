@@ -15,3 +15,6 @@ Mobbin MCP not authenticated (interactive login needed). Slice 01 docs mark Mobb
 
 ## 2026-10-21 Omnigel is concept-only
 Omnigel bundle (incl. Crews, Instant-SME) has no licence. Study ideas only, port no code. Reimplement from GOAL.md concepts. jcode ports pin a committed SHA, not the dirty tree. REVISIT: if Tayo confirms he owns rights, ports become allowed.
+
+## 2026-10-21 "Fully Rust" and native deps
+Interpretation: Hull's own code is Rust. Thin FFI to native engines (whisper.cpp, sherpa-onnx) is allowed for voice behind a trait, with a pure-Rust or cloud fallback path. Slice 02 ADR must confirm. REVISIT: if Tayo wants zero C/C++ in the build.
