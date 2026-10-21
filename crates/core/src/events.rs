@@ -106,6 +106,8 @@ pub enum DomainEvent {
     },
     UsageRecorded {
         usage: crate::UsageRecord,
+        #[serde(default = "initial_usage_revision")]
+        revision: u32,
     },
     DormancyChanged {
         dormant: bool,
@@ -129,6 +131,10 @@ pub enum DomainEvent {
         observed_hash: Option<crate::ContentHash>,
         conflict_reason: Option<FileWriteConflictReason>,
     },
+}
+
+fn initial_usage_revision() -> u32 {
+    1
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

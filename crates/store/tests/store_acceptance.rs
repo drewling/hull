@@ -1,5 +1,7 @@
 use hull_core::{
-    CommandId, EventCursor, ProjectId, QueueItemCloseReason, QueueItemId, SeatId, TaskId, Timestamp,
+    CommandId, ContentHash, EventCursor, OwnerFence, ProjectId, ProjectRelativePath,
+    QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
+    Timestamp,
 };
 use hull_store::{Store, StoreError, WakeState};
 use std::time::Duration;
@@ -15,6 +17,42 @@ fn create_project(store: &Store) -> ProjectId {
         .create_project(CommandId::new(), project, "Acceptance project")
         .expect("project should be created");
     project
+}
+
+fn create_run(
+    store: &Store,
+    project: ProjectId,
+    owner: SeatId,
+) -> (TaskId, OwnerFence, RunContext) {
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Recovery task",
+            QueueItemId::new(),
+            owner,
+        )
+        .unwrap();
+    let lease = store
+        .acquire_owner(
+            owner,
+            "recovery-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        )
+        .unwrap();
+    let context = RunContext::new(
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        )],
+    );
+    (task, lease.fence, context)
 }
 
 fn version_at_least(found: &str, expected: (u32, u32, u32)) -> bool {
@@ -39,6 +77,585 @@ fn store_uses_supported_linked_sqlite_and_holds_single_coordinator_lock() {
         Err(StoreError::CoordinatorAlreadyRunning)
     ));
     assert_eq!(store.database_path(), directory.path().join("hull.sqlite3"));
+}
+
+#[test]
+fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let target = project_root.join("checkpoint.md");
+    std::fs::write(&target, b"old checkpoint").unwrap();
+    let old_hash = ContentHash::sha256(b"old checkpoint");
+    let new_bytes = b"new checkpoint";
+    let new_hash = ContentHash::sha256(new_bytes);
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+    let command = CommandId::new();
+    let path = ProjectRelativePath::new("checkpoint.md").unwrap();
+
+    let receipt = store
+        .prepare_staged_write(
+            command,
+            &project_root,
+            project,
+            run,
+            path.clone(),
+            Some(old_hash),
+            new_bytes,
+            fence,
+        )
+        .unwrap();
+    assert_eq!(receipt.command_id, command);
+    assert_eq!(receipt.new_hash, new_hash);
+    let installed = store
+        .install_staged_write(&project_root, command, fence)
+        .unwrap();
+    assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
+    assert_eq!(installed.new_hash, new_hash);
+    assert_eq!(installed.observed_hash, Some(new_hash.clone()));
+    assert_eq!(std::fs::read(&target).unwrap(), new_bytes);
+
+    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    assert!(events.events.iter().any(|envelope| matches!(
+        &envelope.event,
+        hull_core::DomainEvent::FileWriteSettled {
+            command: event_command,
+            new_hash: event_hash,
+            status: hull_core::FileWriteStatus::Installed,
+            observed_hash: Some(observed),
+            ..
+        } if *event_command == command && *event_hash == new_hash && *observed == new_hash
+    )));
+    drop(store);
+
+    let reopened = Store::open(database).unwrap();
+    let replayed = reopened
+        .install_staged_write(&project_root, command, fence)
+        .unwrap();
+    assert_eq!(replayed, installed);
+    assert_eq!(
+        reopened
+            .events_after(project, EventCursor::ZERO, 100)
+            .unwrap()
+            .events
+            .iter()
+            .filter(|envelope| matches!(
+                envelope.event,
+                hull_core::DomainEvent::FileWriteSettled { command: id, .. } if id == command
+            ))
+            .count(),
+        1
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    let source_revision = context.sources[0].clone();
+    store.begin_run(CommandId::new(), context).unwrap();
+    let attempt = hull_core::AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision,
+        credential_ref: None,
+    };
+    store
+        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .unwrap();
+    let estimated = hull_core::UsageRecord {
+        report_key: "usage-1".to_owned(),
+        run,
+        attempt,
+        scope: Scope::new(project, None, None).unwrap(),
+        seat: owner,
+        route: hull_core::UsageRoute {
+            provider: "test-provider".to_owned(),
+            model: "test-model".to_owned(),
+            price_catalog_revision: Some("catalog-7".to_owned()),
+        },
+        tokens: Some(hull_core::TokenUsage {
+            input: 10,
+            output: 5,
+            cache_read: 0,
+            cache_write: 0,
+        }),
+        cost: None,
+        status: hull_core::UsageStatus::Estimated,
+        terminal_reason: hull_core::TerminalReason::Completed,
+    };
+    let estimated_command = CommandId::new();
+    let estimated_receipt = store
+        .record_usage(estimated_command, estimated.clone(), fence)
+        .unwrap();
+    assert!(estimated_receipt.first_cursor.is_some());
+    store.release_owner(fence, "recovery-test").unwrap();
+    let newer_lease = store
+        .acquire_owner(
+            owner,
+            "recovery-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        )
+        .unwrap();
+    assert!(newer_lease.fence.generation.get() > fence.generation.get());
+
+    let mut reported = estimated.clone();
+    reported.tokens = Some(hull_core::TokenUsage {
+        input: 12,
+        output: 6,
+        cache_read: 1,
+        cache_write: 0,
+    });
+    reported.status = hull_core::UsageStatus::ProviderReported;
+    let reported_receipt = store
+        .record_usage(CommandId::new(), reported.clone(), fence)
+        .unwrap();
+    assert!(reported_receipt.first_cursor > estimated_receipt.first_cursor);
+
+    assert_eq!(
+        store
+            .record_usage(estimated_command, estimated, fence)
+            .unwrap(),
+        estimated_receipt,
+        "same command replays its original receipt after a later usage revision"
+    );
+    assert!(matches!(
+        store.record_usage(CommandId::new(), reported.clone(), newer_lease.fence),
+        Err(StoreError::WrongOwner)
+    ));
+    let duplicate = store
+        .record_usage(CommandId::new(), reported.clone(), fence)
+        .unwrap();
+    assert!(duplicate.first_cursor.is_none());
+    assert!(matches!(
+        store.record_usage(
+            CommandId::new(),
+            {
+                let mut downgraded = reported.clone();
+                downgraded.status = hull_core::UsageStatus::Estimated;
+                downgraded
+            },
+            fence
+        ),
+        Err(StoreError::UsageConflict)
+    ));
+    assert!(matches!(
+        store.record_usage(
+            CommandId::new(),
+            {
+                let mut invalid_unknown = reported.clone();
+                invalid_unknown.status = hull_core::UsageStatus::Unknown;
+                invalid_unknown
+            },
+            fence
+        ),
+        Err(StoreError::UsageConflict)
+    ));
+
+    let mut unknown = reported.clone();
+    unknown.report_key = "usage-unknown".to_owned();
+    unknown.tokens = None;
+    unknown.cost = None;
+    unknown.status = hull_core::UsageStatus::Unknown;
+    let unknown_receipt = store
+        .record_usage(CommandId::new(), unknown.clone(), fence)
+        .unwrap();
+    assert!(unknown_receipt.first_cursor.is_some());
+    assert!(
+        store
+            .record_usage(CommandId::new(), unknown.clone(), fence)
+            .unwrap()
+            .first_cursor
+            .is_none()
+    );
+    unknown.tokens = Some(hull_core::TokenUsage {
+        input: 11,
+        output: 4,
+        cache_read: 0,
+        cache_write: 0,
+    });
+    unknown.status = hull_core::UsageStatus::Estimated;
+    assert!(
+        store
+            .record_usage(CommandId::new(), unknown, fence)
+            .unwrap()
+            .first_cursor
+            .is_some()
+    );
+
+    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let usage_events = events
+        .events
+        .iter()
+        .filter_map(|envelope| match &envelope.event {
+            hull_core::DomainEvent::UsageRecorded { usage, revision }
+                if usage.report_key == "usage-1" =>
+            {
+                Some((*revision, usage.status))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        usage_events,
+        vec![
+            (1, hull_core::UsageStatus::Estimated),
+            (2, hull_core::UsageStatus::ProviderReported),
+        ]
+    );
+    let unknown_revisions = events
+        .events
+        .iter()
+        .filter_map(|envelope| match &envelope.event {
+            hull_core::DomainEvent::UsageRecorded { usage, revision }
+                if usage.report_key == "usage-unknown" =>
+            {
+                Some(*revision)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(unknown_revisions, vec![1, 2]);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let transcript_bytes = b"durable assistant output";
+    std::fs::write(project_root.join("transcript-0001.md"), transcript_bytes).unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (task, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, fence)
+        .unwrap();
+    let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
+    let successor_owner = SeatId::new();
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            QueueItemId::new(),
+            owner,
+            successor_owner,
+            fence,
+        )
+        .unwrap();
+    let command = CommandId::new();
+    let artifact = hull_core::ArtifactRef {
+        path: ProjectRelativePath::new("transcript-0001.md").unwrap(),
+        content_hash: ContentHash::sha256(transcript_bytes),
+        media_type: Some("text/markdown".to_owned()),
+    };
+
+    let receipt = store
+        .commit_transcript(command, run, artifact.clone(), 1, fence)
+        .unwrap();
+    assert!(receipt.first_cursor.is_some());
+    assert_eq!(
+        store.transcripts_for_run(run).unwrap(),
+        vec![hull_store::TranscriptRecord {
+            run,
+            sequence: 1,
+            artifact: artifact.clone(),
+        }]
+    );
+    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    assert_eq!(
+        events
+            .events
+            .iter()
+            .filter(|event| matches!(
+                &event.event,
+                hull_core::DomainEvent::TranscriptCommitted {
+                    run: event_run,
+                    artifact: event_artifact,
+                    sequence: 1,
+                } if *event_run == run && event_artifact == &artifact
+            ))
+            .count(),
+        1
+    );
+    let successor_fence = store
+        .acquire_owner(
+            successor_owner,
+            "successor-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        )
+        .unwrap()
+        .fence;
+    assert!(matches!(
+        store.commit_transcript(
+            CommandId::new(),
+            run,
+            hull_core::ArtifactRef {
+                path: ProjectRelativePath::new("late-2.md").unwrap(),
+                content_hash: ContentHash::sha256(b"late transcript"),
+                media_type: None,
+            },
+            2,
+            successor_fence,
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+
+    let replayed = store
+        .commit_transcript(command, run, artifact.clone(), 1, fence)
+        .unwrap();
+    assert_eq!(replayed, receipt);
+    assert!(matches!(
+        store.commit_transcript(
+            command,
+            run,
+            hull_core::ArtifactRef {
+                path: ProjectRelativePath::new("different.md").unwrap(),
+                content_hash: ContentHash::sha256(b"different"),
+                media_type: None,
+            },
+            1,
+            fence,
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        store.commit_transcript(
+            CommandId::new(),
+            run,
+            hull_core::ArtifactRef {
+                path: ProjectRelativePath::new("different.md").unwrap(),
+                content_hash: ContentHash::sha256(b"different"),
+                media_type: None,
+            },
+            1,
+            fence,
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    drop(store);
+
+    let reopened = Store::open(database).unwrap();
+    assert_eq!(reopened.transcripts_for_run(run).unwrap().len(), 1);
+    assert_eq!(
+        reopened
+            .events_after(project, EventCursor::ZERO, 100)
+            .unwrap()
+            .events
+            .iter()
+            .filter(|event| matches!(event.event, hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn staged_write_detects_human_edit_and_never_overwrites_it() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let target = project_root.join("checkpoint.md");
+    std::fs::write(&target, b"old checkpoint").unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(database).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+    let command = CommandId::new();
+    let new_bytes = b"agent checkpoint";
+    store
+        .prepare_staged_write(
+            command,
+            &project_root,
+            project,
+            run,
+            ProjectRelativePath::new("checkpoint.md").unwrap(),
+            Some(ContentHash::sha256(b"old checkpoint")),
+            new_bytes,
+            fence,
+        )
+        .unwrap();
+
+    std::fs::write(&target, b"human edit").unwrap();
+    let result = store
+        .install_staged_write(&project_root, command, fence)
+        .unwrap();
+
+    assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
+    assert_eq!(
+        result.conflict_reason,
+        Some(hull_core::FileWriteConflictReason::TargetChanged)
+    );
+    assert_eq!(
+        result.observed_hash,
+        Some(ContentHash::sha256(b"human edit"))
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"human edit");
+}
+
+#[test]
+fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
+    for corrupt in [false, true] {
+        let directory = TempDir::new().unwrap();
+        let project_root = directory.path().join("project");
+        std::fs::create_dir_all(&project_root).unwrap();
+        let database = directory.path().join("hull.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = create_project(&store);
+        let owner = SeatId::new();
+        let (_, fence, context) = create_run(&store, project, owner);
+        let run = context.run;
+        store.begin_run(CommandId::new(), context).unwrap();
+        let command = CommandId::new();
+        let target = project_root.join("checkpoint.md");
+        let bytes = b"staged checkpoint";
+        store
+            .prepare_staged_write(
+                command,
+                &project_root,
+                project,
+                run,
+                ProjectRelativePath::new("checkpoint.md").unwrap(),
+                None,
+                bytes,
+                fence,
+            )
+            .unwrap();
+        let stage = project_root
+            .join(".hull/staging")
+            .join(format!("{command}.stage"));
+        if corrupt {
+            std::fs::write(&stage, b"tampered stage").unwrap();
+        } else {
+            std::fs::remove_file(&stage).unwrap();
+        }
+
+        let result = store
+            .install_staged_write(&project_root, command, fence)
+            .unwrap();
+        assert_eq!(
+            result.status,
+            if corrupt {
+                hull_core::FileWriteStatus::CorruptStage
+            } else {
+                hull_core::FileWriteStatus::MissingStage
+            }
+        );
+        assert!(!target.exists());
+    }
+}
+
+#[test]
+fn staged_write_wrong_root_is_settled_as_conflict_without_touching_either_root() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    let wrong_root = directory.path().join("other-project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&wrong_root).unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+    let command = CommandId::new();
+    let bytes = b"checkpoint";
+    store
+        .prepare_staged_write(
+            command,
+            &project_root,
+            project,
+            run,
+            ProjectRelativePath::new("checkpoint.md").unwrap(),
+            None,
+            bytes,
+            fence,
+        )
+        .unwrap();
+
+    let result = store
+        .install_staged_write(&wrong_root, command, fence)
+        .unwrap();
+    assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
+    assert_eq!(
+        result.conflict_reason,
+        Some(hull_core::FileWriteConflictReason::ProjectRootChanged)
+    );
+    assert!(!project_root.join("checkpoint.md").exists());
+    assert!(!wrong_root.join("checkpoint.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_write_rejects_symlinked_stage_directory_and_target() {
+    use std::os::unix::fs::symlink;
+
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    let outside = directory.path().join("outside");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+
+    symlink(&outside, project_root.join(".hull")).unwrap();
+    let error = store
+        .prepare_staged_write(
+            CommandId::new(),
+            &project_root,
+            project,
+            run,
+            ProjectRelativePath::new("checkpoint.md").unwrap(),
+            None,
+            b"checkpoint",
+            fence,
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidStagedWritePath));
+    assert!(!outside.join("staging").exists());
+
+    std::fs::remove_file(project_root.join(".hull")).unwrap();
+    std::fs::create_dir_all(project_root.join(".hull/staging")).unwrap();
+    symlink(outside.join("target.md"), project_root.join("target.md")).unwrap();
+    let error = store
+        .prepare_staged_write(
+            CommandId::new(),
+            &project_root,
+            project,
+            run,
+            ProjectRelativePath::new("target.md").unwrap(),
+            None,
+            b"checkpoint",
+            fence,
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidStagedWritePath));
+    assert!(!outside.join("target.md").exists());
 }
 
 #[test]
