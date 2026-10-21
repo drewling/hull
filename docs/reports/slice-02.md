@@ -1,6 +1,6 @@
 # Slice 02 report: architecture and domain model
 
-Date: 2026-10-21. Author: main.lead. Status: open, one small PR from closed (ADR acceptance).
+Date: 2026-10-21. Author: main.lead. Status: closed. ADRs accepted in PR #13. Residual P3: some ADR bodies still say "Proposed decision" and the architecture README kind is still architecture_draft.
 
 ## Outcome
 
@@ -16,7 +16,7 @@ Architecture, domain model, durability and event contracts, a GOAL 1 to 12 valid
 
 - The crates are empty. No runtime, durability or crash-safety claim exists yet.
 - Branch protection is unavailable on this private plan (403), so CI is advisory. Green CI plus a reviewer verdict is enforced by process (`DECISIONS.md`).
-- ADR dispositions still read "proposed". design.architect has a PR to mark them accepted, keeping open items (SQLite crate choice, awake-only scheduling) visible.
+- ADR dispositions are accepted (PR #13) with open gates retained: SQLite crate, awake-only scheduling, effect reconciliation, GPUI native gate, MCP SDK validation, zero C/C++ REVISIT.
 
 ## Known gap carried forward
 
