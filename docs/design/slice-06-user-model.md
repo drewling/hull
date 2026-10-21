@@ -1,6 +1,6 @@
 # Slice 06 user-model design brief
 
-Date: 2026-10-21. Status: architect-transferred requirements draft, not an accepted visual design. Owner: design.designer, who finalizes M4 before M5. [Slice plan](../../missions/hull-v1/slices/06-user-model/PLAN.md) owns scope and behavior. [GOAL](../../GOAL.md) remains product authority. [PRODUCT](../../PRODUCT.md) and the accepted U2a/W4 briefs govern visual authority. Reuse their tokens, do not invent values here. Record final native visual review in the slice's `proof/visual-review.md`.
+Date: 2026-10-21. Status: architect-transferred requirements draft, not an accepted visual design. Owner: design.designer, who finalizes M4 before M5. [Slice plan](../../missions/hull-v1/slices/06-user-model/PLAN.md) owns scope and behavior. [GOAL](../../GOAL.md) remains product authority. [PRODUCT](../../PRODUCT.md) and the accepted U2a brief govern visual authority. U2a governs until W4 is written and accepted. Reuse their tokens, do not invent values here. Record final native visual review in the slice's `proof/visual-review.md`.
 
 ## Surfaces and content
 
@@ -8,7 +8,7 @@ Date: 2026-10-21. Status: architect-transferred requirements draft, not an accep
 - Belief rows show a conditional statement, concise grounded reason, evidence/source count, visibility scope, last change, and Correct/Remove source. Distinguish direct user corrections from inferred beliefs.
 - Import preview supports per-candidate adopt/reject and Adopt all remaining, with attributable source scope and partial progress. Rejected candidates do not silently return on retry.
 - Separate Stop learning, Stop using model and Disable self-answer. Stop using disables model-based self-answer and invalidates pending suggestions. Explain the dependency. Paused learning may retain an explicitly usable previous model.
-- Proposals show the answer, concise basis/evidence and evaluated confidence or abstention wording. M0 owns the evaluated band mapping. M4 finalizes a single small copy vocabulary, not arbitrary precision percentages.
+- Proposals show the answer, concise basis/evidence and evaluated confidence or abstention wording. M0 owns the evaluated band mapping. M4 finalizes a single small copy vocabulary, not arbitrary precision percentages. Confidence bands and Answered for you require text/glyph distinctions, never color alone (U2a C10). Use U2a `text_muted` for this informational metadata, not lifecycle `status_*` colors.
 - Extend the existing answered/history view with Answered for you, an unreviewed count, Mark reviewed and Correct. Reviewed is not human endorsement, permission for an effect, or task acceptance.
 - Removal confirmation enumerates active material removed and audits/backups retained under accepted policy. Do not promise deletion of source originals, external systems or unimplemented backup erasure.
 
