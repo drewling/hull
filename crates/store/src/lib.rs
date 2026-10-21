@@ -428,6 +428,97 @@ impl Store {
         })
     }
 
+    /// Closes an active queue item as completed or cancelled without creating a successor.
+    ///
+    /// `HandedOff` is rejected here because only [`Store::handoff`] may create a successor.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the reason is `HandedOff`, the command conflicts with an earlier
+    /// receipt, the owner fence is invalid, the queue item is not active, or persistence fails.
+    pub fn close_queue_item(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        owner: SeatId,
+        reason: QueueItemCloseReason,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        let state = match reason {
+            QueueItemCloseReason::Completed => "completed",
+            QueueItemCloseReason::Cancelled => "cancelled",
+            QueueItemCloseReason::HandedOff => return Err(StoreError::InvalidCloseSuccessor),
+        };
+        if fence.seat != owner {
+            return Err(StoreError::WrongOwner);
+        }
+        let payload_hash = payload_hash("close_queue_item", &(task, item, owner, reason, fence))?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_fence(&transaction, fence)?;
+            let row: Option<(String, String, String)> = transaction
+                .query_row(
+                    "SELECT t.project_id,q.task_id,q.owner FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1 AND q.state='pending' AND q.successor IS NULL",
+                    [item.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((project_text, task_text, owner_text)) = row else {
+                let exists: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM queue_items WHERE id=?1)",
+                    [item.to_string()],
+                    |row| row.get(0),
+                )?;
+                return Err(if exists {
+                    StoreError::QueueItemNotActive
+                } else {
+                    StoreError::QueueItemNotFound
+                });
+            };
+            let project = parse_id::<ProjectId>(&project_text)?;
+            if parse_id::<TaskId>(&task_text)? != task {
+                return Err(StoreError::TaskNotFound);
+            }
+            if parse_id::<SeatId>(&owner_text)? != owner {
+                return Err(StoreError::WrongOwner);
+            }
+            transaction.execute(
+                "UPDATE queue_items SET state=?2,version=version+1 WHERE id=?1 AND state='pending'",
+                params![item.to_string(), state],
+            )?;
+            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::QueueItem(item),
+                2,
+                command_id,
+                Actor::Seat(owner),
+                DomainEvent::QueueItemClosed {
+                    task,
+                    item,
+                    reason,
+                    successor: None,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: Some(task),
+                queue_item: Some(item),
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Creates a project and records its creation event atomically.
     ///
     /// # Errors
