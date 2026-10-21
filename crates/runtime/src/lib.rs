@@ -936,6 +936,34 @@ mod tests {
         }
     }
 
+    struct GatedProvider {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    impl Provider for GatedProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            let started = self.started.clone();
+            let release = self.release.clone();
+            Box::pin(async move {
+                started.notify_one();
+                let events = stream::once(async move {
+                    release.notified().await;
+                    Ok(ProviderEvent::Completed)
+                });
+                Ok(Box::pin(events) as ProviderStream)
+            })
+        }
+    }
+
     fn test_runtime(root: &Path) -> Runtime {
         test_runtime_with(root, Arc::new(ScriptedProvider))
     }
@@ -1235,5 +1263,56 @@ mod tests {
         assert!(matches!(result, Err(RuntimeError::UnknownRoute)));
         let after = runtime.snapshot(project).await.unwrap().cursor;
         assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn drain_shutdown_waits_for_active_provider_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let runtime = test_runtime_with(
+            root.path(),
+            Arc::new(GatedProvider {
+                started: started.clone(),
+                release: release.clone(),
+            }),
+        );
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let generation = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move {
+                runtime
+                    .submit(RuntimeCommand::Generate {
+                        command_id: CommandId::new(),
+                        run: RunId::new(),
+                        attempt: AttemptId::new(),
+                        task,
+                        scope: Scope::new(project, None, None).unwrap(),
+                        owner: seat,
+                        route: RouteId::from("scripted-route"),
+                        route_source: SourceRevision::new(
+                            ProjectRelativePath::new("route.toml").unwrap(),
+                            ContentHash::sha256(b"route"),
+                        ),
+                        messages: Vec::new(),
+                        max_output_tokens: Some(16),
+                    })
+                    .await
+            })
+        };
+        started.notified().await;
+        let shutdown = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move { runtime.shutdown(ShutdownMode::Drain).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!shutdown.is_finished());
+        release.notify_one();
+        assert!(generation.await.unwrap().is_ok());
+        let report = shutdown.await.unwrap().unwrap();
+        assert_eq!(report.still_running, 0);
     }
 }
