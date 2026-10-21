@@ -1,0 +1,190 @@
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use uuid::Uuid;
+
+macro_rules! opaque_id {
+    ($($name:ident),+ $(,)?) => {$ (
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            // Defaulting an identity to a generated value hides allocation at call sites.
+            #[allow(clippy::new_without_default)]
+            #[must_use]
+            pub fn new() -> Self {
+                Self(Uuid::now_v7())
+            }
+
+            #[must_use]
+            pub const fn from_uuid(value: Uuid) -> Self {
+                Self(value)
+            }
+
+            #[must_use]
+            pub const fn as_uuid(self) -> Uuid {
+                self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(formatter)
+            }
+        }
+    )+ };
+}
+
+opaque_id!(
+    ProjectId,
+    MissionId,
+    SliceId,
+    RigId,
+    SeatId,
+    PodId,
+    TaskId,
+    QueueItemId,
+    RunId,
+    AttemptId,
+    EffectId,
+    CommandId,
+    EventId,
+    ToolCallId,
+    MessageId,
+    WakeId,
+);
+
+/// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct ProviderCallId(String);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("provider call ID must not be empty")]
+pub struct InvalidProviderCallId;
+
+impl ProviderCallId {
+    /// Preserves a provider's call identifier without interpreting or normalizing it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidProviderCallId`] when the identifier is empty.
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidProviderCallId> {
+        let value = value.into();
+        if value.is_empty() {
+            return Err(InvalidProviderCallId);
+        }
+        Ok(Self(value))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ProviderCallId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProviderCallId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct Generation(u64);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("generation must be greater than zero")]
+pub struct InvalidGeneration;
+
+impl Generation {
+    pub const FIRST: Self = Self(1);
+
+    /// Creates a positive owner generation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidGeneration`] for zero, which is reserved as an uninitialized value.
+    pub fn new(value: u64) -> Result<Self, InvalidGeneration> {
+        if value == 0 {
+            return Err(InvalidGeneration);
+        }
+        Ok(Self(value))
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    #[must_use]
+    pub fn next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Generation {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = u64::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct EventCursor(u64);
+
+impl EventCursor {
+    pub const ZERO: Self = Self(0);
+
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    #[must_use]
+    pub fn next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Timestamp(chrono::DateTime<chrono::Utc>);
+
+impl Timestamp {
+    #[must_use]
+    pub fn now() -> Self {
+        Self(chrono::Utc::now())
+    }
+
+    #[must_use]
+    pub const fn from_utc(value: chrono::DateTime<chrono::Utc>) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn as_utc(self) -> chrono::DateTime<chrono::Utc> {
+        self.0
+    }
+}

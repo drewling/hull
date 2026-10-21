@@ -1,0 +1,123 @@
+use crate::{
+    ArtifactRef, AttemptId, CommandId, EffectId, EventCursor, EventId, ProjectRelativePath, RunId,
+    Scope, Timestamp, ToolCallId,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EventEnvelope {
+    pub id: EventId,
+    pub cursor: EventCursor,
+    pub schema_version: u32,
+    pub scope: Scope,
+    pub aggregate: AggregateId,
+    pub aggregate_version: u64,
+    pub correlation: CommandId,
+    pub causation: Option<EventId>,
+    pub actor: Actor,
+    pub occurred_at: Timestamp,
+    pub event: DomainEvent,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum AggregateId {
+    Project(crate::ProjectId),
+    Rig(crate::RigId),
+    Seat(crate::SeatId),
+    Pod(crate::PodId),
+    Task(crate::TaskId),
+    QueueItem(crate::QueueItemId),
+    Run(RunId),
+    Attempt(AttemptId),
+    Effect(EffectId),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Actor {
+    System,
+    User,
+    Seat(crate::SeatId),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+pub enum DomainEvent {
+    ProjectCreated {
+        name: String,
+    },
+    SeatCreated {
+        seat: crate::SeatId,
+        name: String,
+    },
+    TaskCreated {
+        task: crate::TaskId,
+        title: String,
+    },
+    OwnershipGenerationChanged {
+        seat: crate::SeatId,
+        generation: crate::Generation,
+    },
+    RunTransitioned {
+        run: RunId,
+        state: RunState,
+    },
+    AttemptTransitioned {
+        run: RunId,
+        attempt: AttemptId,
+        state: AttemptState,
+    },
+    EffectIntent {
+        run: RunId,
+        attempt: AttemptId,
+        effect: EffectId,
+        call: ToolCallId,
+        tool_name: String,
+        arguments_hash: crate::ContentHash,
+    },
+    EffectSettled {
+        effect: EffectId,
+        outcome: crate::ToolOutcome,
+    },
+    TranscriptCommitted {
+        run: RunId,
+        artifact: ArtifactRef,
+        sequence: u64,
+    },
+    UsageRecorded {
+        usage: crate::UsageRecord,
+    },
+    DormancyChanged {
+        dormant: bool,
+    },
+    WakeRequested {
+        wake: crate::WakeId,
+        task: crate::TaskId,
+    },
+    FileWriteIntent {
+        path: ProjectRelativePath,
+        expected_hash: Option<crate::ContentHash>,
+        new_hash: crate::ContentHash,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    Uncertain,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptState {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
