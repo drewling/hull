@@ -1,0 +1,21 @@
+# UI capture
+
+Native screenshots of the built app, taken any time. The app launches in the background, its window is parked off screen, keys go to the process directly, and `screencapture -l` reads the window. It does not take focus, move the owner's windows, or wait for idle time.
+
+```sh
+cargo build -p hull-app
+docs/scripts/ui-capture/capture.sh target/shots/light light 1280x800 docs/scripts/ui-capture/workbench.scn
+docs/scripts/ui-capture/capture.sh target/shots/dark dark 1280x800 docs/scripts/ui-capture/workbench.scn
+docs/scripts/ui-capture/capture.sh target/shots/rail light 760x480 docs/scripts/ui-capture/workbench.scn
+docs/scripts/ui-capture/capture.sh target/shots/noproj light 1280x800 docs/scripts/ui-capture/states.scn HULL_FIXTURE_STATE=no-project
+```
+
+Limits:
+
+- The screen must be unlocked, because macOS does not composite window buffers while locked.
+- The owner must not be in a full-screen app. A new window then opens on another Space, where Accessibility exposes no window and posted keys are not delivered. `capture.sh` exits 5 ("no accessible window"). Retry when the owner is back on a desktop Space. It never switches Spaces itself.
+- The terminal running it needs Accessibility permission. `park` uses the Accessibility API directly, not System Events.
+- Posted keys can be dropped silently, which was seen while a Space transition was settling. The run exits 0 but every frame is identical. A scenario that should change the screen and produces identical frames proves nothing. Compare the frames before grading (`cmp a.png b.png`) and rerun.
+- Hover states need a real pointer and are not covered.
+
+`keys.swift`, `wid.swift` and `park.swift` are compiled into `target/ui-capture/` on first use.
