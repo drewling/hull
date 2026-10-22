@@ -58,6 +58,189 @@ const OWNER_LEASE_SECONDS: i64 = 300;
 const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const MAX_TOOL_ROUNDS: usize = 16;
+const MAX_ROUTE_ATTEMPTS: usize = 4;
+
+#[cfg(test)]
+mod fallback_shutdown_regression {
+    use super::*;
+
+    struct GatedFailure {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    impl hull_providers::Provider for GatedFailure {
+        fn capabilities(&self, _: &Route) -> hull_providers::CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _: ProviderRequest,
+            _: CancellationToken,
+        ) -> hull_providers::ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async move {
+                self.started.notify_one();
+                self.release.notified().await;
+                Err(ProviderError::Transient)
+            })
+        }
+    }
+
+    struct PendingProvider;
+
+    impl hull_providers::Provider for PendingProvider {
+        fn capabilities(&self, _: &Route) -> hull_providers::CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _: ProviderRequest,
+            _: CancellationToken,
+        ) -> hull_providers::ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async { Ok(Box::pin(futures_util::stream::pending()) as ProviderStream) })
+        }
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This reproduces the ordered provider, SQLite, and shutdown scheduling boundary end to end."
+    )]
+    async fn shutdown_cancel_active_reloads_attempt_after_fallback_lock_wait() {
+        let root = tempfile::tempdir().unwrap();
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let routes = ["first", "second"]
+            .into_iter()
+            .map(|name| {
+                Route::new(
+                    RouteId::from(name),
+                    ProviderId::from(name),
+                    "https://example.invalid",
+                    "fixture",
+                    None,
+                    hull_providers::RouteCapabilities {
+                        required: [Capability::Streaming].into_iter().collect(),
+                        available: [Capability::Streaming].into_iter().collect(),
+                    },
+                    [DisclosureCategory::Project].into_iter().collect(),
+                )
+            })
+            .collect();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            routes,
+            vec![
+                ProviderRegistration {
+                    id: ProviderId::from("first"),
+                    name: "first".into(),
+                    adapter: Arc::new(GatedFailure {
+                        started: started.clone(),
+                        release: release.clone(),
+                    }),
+                },
+                ProviderRegistration {
+                    id: ProviderId::from("second"),
+                    name: "second".into(),
+                    adapter: Arc::new(PendingProvider),
+                },
+            ],
+        )
+        .unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "shutdown-fallback-race".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task,
+                title: "shutdown fallback race".into(),
+                queue_item: QueueItemId::new(),
+                owner,
+            })
+            .await
+            .unwrap();
+
+        let generation = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move {
+                runtime
+                    .submit(RuntimeCommand::GenerateRoutes {
+                        command_id: CommandId::new(),
+                        run,
+                        task,
+                        scope: Scope::new(project, None, None).unwrap(),
+                        owner,
+                        routes: vec![
+                            (AttemptId::new(), RouteId::from("first")),
+                            (AttemptId::new(), RouteId::from("second")),
+                        ],
+                        route_source: SourceRevision::new(
+                            ProjectRelativePath::new("routes/test.toml").unwrap(),
+                            ContentHash::sha256(b"shutdown fallback race"),
+                        ),
+                        messages: Vec::new(),
+                        max_output_tokens: Some(1),
+                    })
+                    .await
+            })
+        };
+        started.notified().await;
+        let finalization = runtime
+            .inner
+            .active
+            .lock()
+            .unwrap()
+            .get(&run)
+            .unwrap()
+            .finalization
+            .clone();
+        let held = finalization.lock().await;
+        release.notify_one();
+        // On this single-thread Tokio runtime, let generation enqueue first on the fair mutex.
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let shutdown = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move { runtime.shutdown(ShutdownMode::CancelActive).await })
+        };
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        drop(held);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), shutdown)
+            .await
+            .unwrap()
+            .unwrap();
+        if result.is_err() {
+            generation.abort();
+        }
+        assert!(
+            result.is_ok(),
+            "shutdown used a stale pre-fallback attempt: {result:?}"
+        );
+        assert!(matches!(
+            generation.await.unwrap(),
+            Err(RuntimeError::Provider(ProviderError::Cancelled))
+        ));
+    }
+}
+
+const ROUTE_SET_DEADLINE_SECONDS: u64 = 120;
 const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
@@ -90,6 +273,8 @@ pub enum RuntimeError {
     UnknownRoute,
     #[error("configured route or adapter does not satisfy required capabilities")]
     UnsupportedCapability,
+    #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
+    InvalidRouteSet,
     #[error("route does not approve project data disclosure")]
     DisclosureNotApproved,
     #[error("provider proposed a tool call, but no matching tool is registered")]
@@ -160,6 +345,19 @@ pub enum RuntimeCommand {
         scope: Scope,
         owner: SeatId,
         route: RouteId,
+        route_source: SourceRevision,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+    },
+    /// Generates once over an explicitly ordered, bounded route set.
+    /// Each `(attempt, route)` pair is persisted as a distinct immutable attempt.
+    GenerateRoutes {
+        command_id: CommandId,
+        run: RunId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        routes: Vec<(AttemptId, RouteId)>,
         route_source: SourceRevision,
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
@@ -617,6 +815,9 @@ impl Runtime {
                 )
                 .await
             }
+            command @ RuntimeCommand::GenerateRoutes { .. } => {
+                self.submit_generate_routes(command).await
+            }
             RuntimeCommand::RetryInterrupted {
                 command_id,
                 project,
@@ -724,6 +925,75 @@ impl Runtime {
             messages,
             max_output_tokens,
             false,
+            None,
+        )
+        .await
+    }
+
+    async fn submit_generate_routes(
+        &self,
+        command: RuntimeCommand,
+    ) -> Result<CommandReceipt, RuntimeError> {
+        let RuntimeCommand::GenerateRoutes {
+            command_id,
+            run,
+            task,
+            scope,
+            owner,
+            routes,
+            route_source,
+            messages,
+            max_output_tokens,
+        } = command
+        else {
+            unreachable!("only GenerateRoutes commands are dispatched here")
+        };
+        self.generate_routes(
+            command_id,
+            run,
+            task,
+            scope,
+            owner,
+            routes,
+            route_source,
+            messages,
+            max_output_tokens,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn generate_routes(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        routes: Vec<(AttemptId, RouteId)>,
+        route_source: SourceRevision,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+    ) -> Result<CommandReceipt, RuntimeError> {
+        // The common generation path performs durable replay before route validation. Empty
+        // route plans therefore use inert placeholders that never reach Store or provider setup.
+        let (attempt, route_id) = routes
+            .first()
+            .cloned()
+            .unwrap_or_else(|| (AttemptId::new(), RouteId::from("")));
+        self.generate(
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route_id,
+            route_source,
+            messages,
+            max_output_tokens,
+            false,
+            Some(routes),
         )
         .await
     }
@@ -767,6 +1037,7 @@ impl Runtime {
                     messages,
                     max_output_tokens,
                     false,
+                    None,
                 )
                 .await;
         }
@@ -794,6 +1065,7 @@ impl Runtime {
             messages,
             max_output_tokens,
             true,
+            None,
         )
         .await
     }
@@ -1357,7 +1629,19 @@ impl Runtime {
                     {
                         continue;
                     }
-                    let _finalization = active.finalization.lock().await;
+                    let finalization = active.finalization.clone();
+                    let _finalization = finalization.lock().await;
+                    let active = self
+                        .inner
+                        .active
+                        .lock()
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                        .get(&run)
+                        .cloned()
+                        .filter(|active| Arc::ptr_eq(&active.finalization, &finalization));
+                    let Some(active) = active else {
+                        continue;
+                    };
                     if active.cancellation_committed.load(Ordering::Acquire)
                         || active.terminal_persisted.load(Ordering::Acquire)
                     {
@@ -1418,7 +1702,7 @@ impl Runtime {
         command_id: CommandId,
         run: RunId,
     ) -> Result<CommandReceipt, RuntimeError> {
-        let active = self
+        let initial_active = self
             .inner
             .active
             .lock()
@@ -1426,7 +1710,17 @@ impl Runtime {
             .get(&run)
             .cloned()
             .ok_or(RuntimeError::RunNotActive)?;
-        let _finalization = active.finalization.lock().await;
+        let finalization = initial_active.finalization.clone();
+        let _finalization = finalization.lock().await;
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&run)
+            .cloned()
+            .filter(|active| Arc::ptr_eq(&active.finalization, &finalization))
+            .ok_or(RuntimeError::RunNotActive)?;
         self.cancel_persisted_with_id(command_id, run, &active)
             .await
     }
@@ -1474,18 +1768,42 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         retry_interrupted: bool,
+        route_plan: Option<Vec<(AttemptId, RouteId)>>,
     ) -> Result<CommandReceipt, RuntimeError> {
-        let payload_bytes = serde_json::to_vec(&(
-            run,
-            attempt,
-            task,
-            &scope,
-            owner,
-            route_id.as_str(),
-            &route_source,
-            &messages,
-            max_output_tokens,
-        ))
+        let route_plan_hash = route_plan.as_ref().map(|routes| {
+            routes
+                .iter()
+                .map(|(attempt, route)| (attempt.to_string(), route.as_str().to_owned()))
+                .collect::<Vec<_>>()
+        });
+        let payload_bytes = if route_plan.is_some() {
+            serde_json::to_vec(&(
+                "generate_routes_v1",
+                route_plan_hash
+                    .as_ref()
+                    .expect("route plan hash is present"),
+                run,
+                task,
+                &scope,
+                owner,
+                &route_source,
+                &messages,
+                max_output_tokens,
+            ))
+        } else {
+            // Keep the legacy Generate payload tuple byte-for-byte stable for replay compatibility.
+            serde_json::to_vec(&(
+                run,
+                attempt,
+                task,
+                &scope,
+                owner,
+                route_id.as_str(),
+                &route_source,
+                &messages,
+                max_output_tokens,
+            ))
+        }
         .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
         let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
         let hash_for_replay = external_payload_hash.clone();
@@ -1494,37 +1812,69 @@ impl Runtime {
             .await?
         {
             if let Some(cursor) = admission.receipt.last_cursor {
-                match self
+                let attempt_state = self
                     .attempt_terminal_state(scope.project(), admission.attempt, cursor)
-                    .await?
-                {
-                    Some(AttemptState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-                    Some(AttemptState::Cancelled) => {
-                        return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                    }
-                    Some(AttemptState::Interrupted) => {
-                        return Err(RuntimeError::PreviousRunUncertain);
-                    }
-                    Some(AttemptState::Running | AttemptState::Completed) | None => {
-                        match self
-                            .run_terminal_state(scope.project(), run, cursor)
-                            .await?
-                        {
-                            Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-                            Some(RunState::Cancelled) => {
-                                return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                            }
-                            Some(RunState::Interrupted | RunState::Uncertain) => {
-                                return Err(RuntimeError::PreviousRunUncertain);
-                            }
-                            Some(RunState::Running | RunState::Completed) | None => {}
+                    .await?;
+                if route_plan.is_none() {
+                    match attempt_state {
+                        Some(AttemptState::Failed) => return Err(RuntimeError::PreviousRunFailed),
+                        Some(AttemptState::Cancelled) => {
+                            return Err(RuntimeError::Provider(ProviderError::Cancelled));
                         }
+                        Some(AttemptState::Interrupted) => {
+                            return Err(RuntimeError::PreviousRunUncertain);
+                        }
+                        Some(AttemptState::Running | AttemptState::Completed) | None => {
+                            match self
+                                .run_terminal_state(scope.project(), run, cursor)
+                                .await?
+                            {
+                                Some(RunState::Failed) => {
+                                    return Err(RuntimeError::PreviousRunFailed);
+                                }
+                                Some(RunState::Cancelled) => {
+                                    return Err(RuntimeError::Provider(ProviderError::Cancelled));
+                                }
+                                Some(RunState::Interrupted | RunState::Uncertain) => {
+                                    return Err(RuntimeError::PreviousRunUncertain);
+                                }
+                                Some(RunState::Running | RunState::Completed) | None => {}
+                            }
+                        }
+                    }
+                } else {
+                    match self
+                        .run_terminal_state(scope.project(), run, cursor)
+                        .await?
+                    {
+                        Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
+                        Some(RunState::Cancelled) => {
+                            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+                        }
+                        Some(RunState::Interrupted | RunState::Uncertain) => {
+                            return Err(RuntimeError::PreviousRunUncertain);
+                        }
+                        Some(RunState::Running | RunState::Completed) | None => {}
                     }
                 }
             }
             return Ok(admission.receipt);
         }
 
+        if let Some(routes) = &route_plan {
+            let mut route_ids = HashSet::new();
+            let mut attempt_ids = HashSet::new();
+            if routes.is_empty()
+                || routes.len() > MAX_ROUTE_ATTEMPTS
+                || routes.first() != Some(&(attempt, route_id.clone()))
+                || routes.iter().any(|(candidate_attempt, candidate_route)| {
+                    !route_ids.insert(candidate_route.clone())
+                        || !attempt_ids.insert(*candidate_attempt)
+                })
+            {
+                return Err(RuntimeError::InvalidRouteSet);
+            }
+        }
         self.reconcile_project_startup(scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
 
@@ -1567,6 +1917,63 @@ impl Runtime {
         {
             return Err(RuntimeError::UnsupportedCapability);
         }
+        let mut candidate_routes = vec![(attempt, route.clone(), provider.clone())];
+        if let Some(routes) = &route_plan {
+            for (candidate_attempt, candidate_id) in routes.iter().skip(1) {
+                let candidate_route = self
+                    .inner
+                    .routes
+                    .get(candidate_id)
+                    .cloned()
+                    .ok_or(RuntimeError::UnknownRoute)?;
+                if !candidate_route
+                    .available_capabilities
+                    .supports(&candidate_route.required_capabilities)
+                    || !candidate_route
+                        .available_capabilities
+                        .contains(Capability::Streaming)
+                    || (candidate_route
+                        .required_capabilities
+                        .contains(Capability::ToolCalls)
+                        && !has_tools)
+                    || (has_tools
+                        && !candidate_route
+                            .available_capabilities
+                            .contains(Capability::ToolCalls))
+                    || !candidate_route
+                        .allowed_disclosures
+                        .contains(DisclosureCategory::Project)
+                {
+                    return Err(
+                        if candidate_route
+                            .allowed_disclosures
+                            .contains(DisclosureCategory::Project)
+                        {
+                            RuntimeError::UnsupportedCapability
+                        } else {
+                            RuntimeError::DisclosureNotApproved
+                        },
+                    );
+                }
+                let candidate_provider = self
+                    .inner
+                    .providers
+                    .get(&candidate_route.provider)
+                    .cloned()
+                    .ok_or(RuntimeError::UnknownRoute)?;
+                let capabilities = candidate_provider.adapter.capabilities(&candidate_route);
+                if !capabilities.supports(&candidate_route.required_capabilities)
+                    || !capabilities.contains(Capability::Streaming)
+                    || (has_tools && !capabilities.contains(Capability::ToolCalls))
+                {
+                    return Err(RuntimeError::UnsupportedCapability);
+                }
+                candidate_routes.push((*candidate_attempt, candidate_route, candidate_provider));
+            }
+        }
+        let route_deadline = route_plan.as_ref().map(|_| {
+            tokio::time::Instant::now() + std::time::Duration::from_secs(ROUTE_SET_DEADLINE_SECONDS)
+        });
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
@@ -1687,12 +2094,11 @@ impl Runtime {
         };
         let holder_for_lease = admission_holder;
         let provider_name = provider.name.clone();
-        let model_name = route.model.clone();
         let route_snapshot = AttemptRouteSnapshot {
             provider: provider_name.clone(),
             route: route.id.as_str().to_owned(),
             model: route.model.clone(),
-            source_revision: route_source,
+            source_revision: route_source.clone(),
             credential_ref: None,
         };
         let external_payload_hash_for_retry = external_payload_hash.clone();
@@ -1758,278 +2164,435 @@ impl Runtime {
         let heartbeat =
             self.start_lease_heartbeat(lease.fence, holder_for_lease.clone(), cancellation.clone());
 
-        let project = scope.project();
-        let tool_schemas = self
-            .inner
-            .tools
-            .iter()
-            .filter(|((tool_project, _), _)| {
-                tool_project.is_none() || *tool_project == Some(project)
-            })
-            .map(|(_, registration)| registration)
-            .map(|registration| registration.schema().clone())
-            .collect::<Vec<_>>();
-        let mut tool_schemas = tool_schemas;
-        tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
-        let mut conversation = messages;
-        conversation.extend(transcript_history);
-        let mut transcript_sequence = prior_transcript_sequence;
-        let mut tool_round = 0;
-        let mut final_text = String::new();
-        let mut tokens = None;
-        let mut provider_error = None;
-        let generation_result: Result<(), RuntimeError> = async {
-            loop {
-                let turn = self
-                    .run_provider(
-                        run,
-                        attempt,
-                        route.clone(),
-                        provider.adapter.clone(),
-                        conversation.clone(),
-                        tool_schemas.clone(),
-                        max_output_tokens,
-                        cancellation.clone(),
-                    )
-                    .await;
-                let turn = match turn {
-                    Ok(turn) => turn,
-                    Err((error, partial)) => {
-                        let partial = *partial;
-                        final_text = partial.text;
-                        tokens = merge_usage(tokens, partial.tokens);
-                        provider_error = Some(error);
-                        break;
-                    }
-                };
-                tokens = merge_usage(tokens, turn.tokens);
-                if turn.tool_calls.is_empty() {
-                    final_text = turn.text;
-                    break;
-                }
-                if tool_round >= MAX_TOOL_ROUNDS {
-                    final_text = turn.text;
-                    provider_error = Some(RuntimeError::ToolRoundLimit);
-                    break;
-                }
-                let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
-                if !turn.text.is_empty() {
-                    assistant_content.push(ContentBlock::Text { text: turn.text });
-                }
-                assistant_content
-                    .extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
-                let assistant_message =
-                    Message::new(MessageId::new(), Role::Assistant, assistant_content);
-                transcript_sequence = transcript_sequence.saturating_add(1);
-                self.persist_transcript(
-                    project,
-                    run,
-                    attempt,
-                    transcript_sequence,
-                    assistant_message.clone(),
-                    lease.fence,
-                )
-                .await?;
-                conversation.push(assistant_message);
-                tool_round += 1;
-                for call in turn.tool_calls {
-                    let tool_result = match self
-                        .dispatch_tool(&context, attempt, call.clone(), cancellation.clone())
-                        .await
-                    {
-                        Ok(result) => result,
-                        Err(error) => {
+        for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
+            let attempt = *attempt;
+            let route = route.clone();
+            let provider = provider.clone();
+            let provider_name = provider.name.clone();
+            let model_name = route.model.clone();
+
+            let project = scope.project();
+            let tool_schemas = self
+                .inner
+                .tools
+                .iter()
+                .filter(|((tool_project, _), _)| {
+                    tool_project.is_none() || *tool_project == Some(project)
+                })
+                .map(|(_, registration)| registration)
+                .map(|registration| registration.schema().clone())
+                .collect::<Vec<_>>();
+            let mut tool_schemas = tool_schemas;
+            tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
+            let mut conversation = messages.clone();
+            conversation.extend(transcript_history.clone());
+            let mut transcript_sequence = prior_transcript_sequence;
+            let mut tool_round = 0;
+            let mut final_text = String::new();
+            let mut tokens = None;
+            let mut provider_error = None;
+            let mut committed_turn = false;
+            let generation_result: Result<(), RuntimeError> = async {
+                loop {
+                    let turn = self
+                        .run_provider(
+                            run,
+                            attempt,
+                            route.clone(),
+                            provider.adapter.clone(),
+                            conversation.clone(),
+                            tool_schemas.clone(),
+                            max_output_tokens,
+                            route_deadline,
+                            cancellation.clone(),
+                        )
+                        .await;
+                    let turn = match turn {
+                        Ok(turn) => turn,
+                        Err((error, partial)) => {
+                            let partial = *partial;
+                            final_text = partial.text;
+                            tokens = merge_usage(tokens, partial.tokens);
                             provider_error = Some(error);
                             break;
                         }
                     };
-                    let uncertain = matches!(
-                        tool_result.outcome(),
-                        ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled
-                    );
-                    let result_message = Message::new(
-                        MessageId::new(),
-                        Role::Tool,
-                        vec![ContentBlock::ToolResult(tool_result)],
-                    );
+                    tokens = merge_usage(tokens, turn.tokens);
+                    if turn.tool_calls.is_empty() {
+                        final_text = turn.text;
+                        break;
+                    }
+                    if tool_round >= MAX_TOOL_ROUNDS {
+                        final_text = turn.text;
+                        provider_error = Some(RuntimeError::ToolRoundLimit);
+                        break;
+                    }
+                    let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
+                    if !turn.text.is_empty() {
+                        assistant_content.push(ContentBlock::Text { text: turn.text });
+                    }
+                    assistant_content
+                        .extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
+                    let assistant_message =
+                        Message::new(MessageId::new(), Role::Assistant, assistant_content);
                     transcript_sequence = transcript_sequence.saturating_add(1);
                     self.persist_transcript(
                         project,
                         run,
                         attempt,
                         transcript_sequence,
-                        result_message.clone(),
+                        assistant_message.clone(),
                         lease.fence,
                     )
                     .await?;
-                    conversation.push(result_message);
-                    if uncertain {
-                        provider_error = Some(RuntimeError::EffectOutcomeUncertain);
+                    committed_turn = true;
+                    conversation.push(assistant_message);
+                    tool_round += 1;
+                    for call in turn.tool_calls {
+                        let tool_result = match self
+                            .dispatch_tool(&context, attempt, call.clone(), cancellation.clone())
+                            .await
+                        {
+                            Ok(result) => result,
+                            Err(error) => {
+                                provider_error = Some(error);
+                                break;
+                            }
+                        };
+                        let uncertain = matches!(
+                            tool_result.outcome(),
+                            ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled
+                        );
+                        let result_message = Message::new(
+                            MessageId::new(),
+                            Role::Tool,
+                            vec![ContentBlock::ToolResult(tool_result)],
+                        );
+                        transcript_sequence = transcript_sequence.saturating_add(1);
+                        self.persist_transcript(
+                            project,
+                            run,
+                            attempt,
+                            transcript_sequence,
+                            result_message.clone(),
+                            lease.fence,
+                        )
+                        .await?;
+                        committed_turn = true;
+                        conversation.push(result_message);
+                        if uncertain {
+                            provider_error = Some(RuntimeError::EffectOutcomeUncertain);
+                            break;
+                        }
+                    }
+                    if provider_error.is_some() {
                         break;
                     }
                 }
-                if provider_error.is_some() {
-                    break;
-                }
+                Ok(())
             }
-            Ok(())
-        }
-        .await;
-        if let Err(error) = generation_result {
-            provider_error = Some(error);
-        }
-        let _finalization = finalization.lock().await;
-        let cancelled = cancellation.is_cancelled();
-        let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
-        let provider_cancelled = matches!(
-            provider_error.as_ref(),
-            Some(RuntimeError::Provider(ProviderError::Cancelled))
-        );
-        let effect_uncertain = matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
-        let was_cancelled = cancelled || provider_cancelled;
-        let mut completed = provider_error.is_none();
-        let mut finalization_error = None;
-
-        if completed && !was_cancelled {
-            transcript_sequence = transcript_sequence.saturating_add(1);
-            let message = Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::Text {
-                    text: final_text.clone(),
-                }],
+            .await;
+            if let Err(error) = generation_result {
+                provider_error = Some(error);
+            }
+            let finalization_guard = finalization.lock().await;
+            let cancelled = cancellation.is_cancelled();
+            let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
+            let provider_cancelled = matches!(
+                provider_error.as_ref(),
+                Some(RuntimeError::Provider(ProviderError::Cancelled))
             );
-            if let Err(error) = self
-                .persist_transcript(
-                    project,
+            let effect_uncertain =
+                matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
+            let was_cancelled = cancelled || provider_cancelled;
+            let mut completed = provider_error.is_none();
+            let mut finalization_error = None;
+
+            let may_fallback = route_plan.is_some()
+                && route_index + 1 < candidate_routes.len()
+                && !was_cancelled
+                && !cancellation_committed
+                && !effect_uncertain
+                && !committed_turn
+                && route_deadline.is_some_and(|deadline| tokio::time::Instant::now() < deadline)
+                && matches!(
+                    provider_error.as_ref(),
+                    Some(RuntimeError::Provider(
+                        ProviderError::RateLimited { .. } | ProviderError::Transient
+                    ))
+                );
+            let mut attempt_settled_for_fallback = false;
+            if may_fallback {
+                let usage = UsageRecord {
+                    report_key: format!("provider-attempt-{route_index}"),
                     run,
                     attempt,
-                    transcript_sequence,
-                    message,
-                    lease.fence,
-                )
-                .await
-            {
-                completed = false;
-                finalization_error = Some(error);
-            }
-        }
-
-        let terminal_reason = if was_cancelled {
-            TerminalReason::Cancelled
-        } else if effect_uncertain {
-            TerminalReason::Interrupted
-        } else if completed {
-            TerminalReason::Completed
-        } else {
-            TerminalReason::Failed
-        };
-        let usage = UsageRecord {
-            report_key: "provider-final".to_owned(),
-            run,
-            attempt,
-            scope: scope.clone(),
-            seat: owner,
-            route: UsageRoute {
-                provider: provider_name,
-                model: model_name,
-                price_catalog_revision: None,
-            },
-            tokens,
-            cost: None,
-            status: if tokens.is_some() {
-                UsageStatus::ProviderReported
-            } else {
-                UsageStatus::Unknown
-            },
-            terminal_reason,
-        };
-        if let Err(error) = self
-            .store_call(move |store| store.record_usage(CommandId::new(), usage, lease.fence))
-            .await
-        {
-            completed = false;
-            finalization_error.get_or_insert(error);
-        }
-
-        let _terminal_receipt = if cancellation_committed {
-            None
-        } else {
-            let attempt_state = if was_cancelled {
-                AttemptState::Cancelled
-            } else if effect_uncertain {
-                AttemptState::Interrupted
-            } else if completed {
-                AttemptState::Completed
-            } else {
-                AttemptState::Failed
-            };
-            let attempt_transition = self
-                .store_call(move |store| {
-                    store.transition_attempt(
-                        CommandId::new(),
-                        run,
-                        attempt,
-                        attempt_state,
-                        lease.fence,
-                    )
-                })
-                .await;
-            match attempt_transition {
-                Err(error) => {
-                    finalization_error.get_or_insert(error);
-                    None
-                }
-                Ok(attempt_receipt) => {
-                    let terminal_state = if was_cancelled {
-                        RunState::Cancelled
-                    } else if effect_uncertain {
-                        RunState::Uncertain
-                    } else if completed && finalization_error.is_none() {
-                        RunState::Completed
+                    scope: scope.clone(),
+                    seat: owner,
+                    route: UsageRoute {
+                        provider: provider.name.clone(),
+                        model: route.model.clone(),
+                        price_catalog_revision: None,
+                    },
+                    tokens,
+                    cost: None,
+                    status: if tokens.is_some() {
+                        UsageStatus::ProviderReported
                     } else {
-                        RunState::Failed
-                    };
-                    match self
+                        UsageStatus::Unknown
+                    },
+                    terminal_reason: TerminalReason::Failed,
+                };
+                if let Err(error) = self
+                    .store_call(move |store| {
+                        store.record_usage(CommandId::new(), usage, lease.fence)
+                    })
+                    .await
+                {
+                    finalization_error.get_or_insert(error);
+                }
+                if finalization_error.is_none() {
+                    let failed_attempt = attempt;
+                    if let Err(error) = self
                         .store_call(move |store| {
-                            store.transition_run(CommandId::new(), run, terminal_state, lease.fence)
+                            store.transition_attempt(
+                                CommandId::new(),
+                                run,
+                                failed_attempt,
+                                AttemptState::Failed,
+                                lease.fence,
+                            )
                         })
                         .await
                     {
-                        Ok(run_receipt) => {
-                            active_run.terminal_persisted.store(true, Ordering::Release);
-                            Some((attempt_receipt, run_receipt))
+                        finalization_error.get_or_insert(error);
+                    } else {
+                        attempt_settled_for_fallback = true;
+                    }
+                }
+                if finalization_error.is_none() && !cancellation.is_cancelled() {
+                    let (next_attempt, next_route, next_provider) =
+                        &candidate_routes[route_index + 1];
+                    let next_snapshot = AttemptRouteSnapshot {
+                        provider: next_provider.name.clone(),
+                        route: next_route.id.as_str().to_owned(),
+                        model: next_route.model.clone(),
+                        source_revision: route_source.clone(),
+                        credential_ref: None,
+                    };
+                    let next_attempt_id = *next_attempt;
+                    match self
+                        .store_call(move |store| {
+                            store.validate_owner(
+                                lease.fence,
+                                Timestamp::from_utc(chrono::Utc::now()),
+                            )?;
+                            store.start_attempt(
+                                CommandId::new(),
+                                run,
+                                next_attempt_id,
+                                next_snapshot,
+                                lease.fence,
+                            )
+                        })
+                        .await
+                    {
+                        Ok(_) => {
+                            let next_active = ActiveRun {
+                                cancellation: cancellation.clone(),
+                                fence: lease.fence,
+                                attempt: Some(next_attempt_id),
+                                cancellation_committed: active_run.cancellation_committed.clone(),
+                                terminal_persisted: active_run.terminal_persisted.clone(),
+                                finalization: active_run.finalization.clone(),
+                            };
+                            if let Ok(mut active) = self.inner.active.lock() {
+                                active.insert(run, next_active);
+                            } else {
+                                finalization_error.get_or_insert(RuntimeError::StoreWorkerFailed);
+                            }
                         }
                         Err(error) => {
                             finalization_error.get_or_insert(error);
-                            None
+                        }
+                    }
+                }
+                if finalization_error.is_none() && !cancellation.is_cancelled() {
+                    drop(finalization_guard);
+                    continue;
+                }
+            }
+
+            if completed && !was_cancelled {
+                transcript_sequence = transcript_sequence.saturating_add(1);
+                let message = Message::new(
+                    MessageId::new(),
+                    Role::Assistant,
+                    vec![ContentBlock::Text {
+                        text: final_text.clone(),
+                    }],
+                );
+                if let Err(error) = self
+                    .persist_transcript(
+                        project,
+                        run,
+                        attempt,
+                        transcript_sequence,
+                        message,
+                        lease.fence,
+                    )
+                    .await
+                {
+                    completed = false;
+                    finalization_error = Some(error);
+                }
+            }
+
+            let terminal_reason = if was_cancelled {
+                TerminalReason::Cancelled
+            } else if effect_uncertain {
+                TerminalReason::Interrupted
+            } else if completed {
+                TerminalReason::Completed
+            } else {
+                TerminalReason::Failed
+            };
+            if !attempt_settled_for_fallback {
+                let usage = UsageRecord {
+                    report_key: "provider-final".to_owned(),
+                    run,
+                    attempt,
+                    scope: scope.clone(),
+                    seat: owner,
+                    route: UsageRoute {
+                        provider: provider_name,
+                        model: model_name,
+                        price_catalog_revision: None,
+                    },
+                    tokens,
+                    cost: None,
+                    status: if tokens.is_some() {
+                        UsageStatus::ProviderReported
+                    } else {
+                        UsageStatus::Unknown
+                    },
+                    terminal_reason,
+                };
+                if let Err(error) = self
+                    .store_call(move |store| {
+                        store.record_usage(CommandId::new(), usage, lease.fence)
+                    })
+                    .await
+                {
+                    completed = false;
+                    finalization_error.get_or_insert(error);
+                }
+            }
+
+            if cancellation_committed {
+                // Cancellation already persisted the terminal state.
+            } else if attempt_settled_for_fallback {
+                let terminal_state = if was_cancelled {
+                    RunState::Cancelled
+                } else if effect_uncertain {
+                    RunState::Uncertain
+                } else {
+                    RunState::Failed
+                };
+                match self
+                    .store_call(move |store| {
+                        store.transition_run(CommandId::new(), run, terminal_state, lease.fence)
+                    })
+                    .await
+                {
+                    Ok(_) => {
+                        active_run.terminal_persisted.store(true, Ordering::Release);
+                    }
+                    Err(error) => {
+                        finalization_error.get_or_insert(error);
+                    }
+                }
+            } else {
+                let attempt_state = if was_cancelled {
+                    AttemptState::Cancelled
+                } else if effect_uncertain {
+                    AttemptState::Interrupted
+                } else if completed {
+                    AttemptState::Completed
+                } else {
+                    AttemptState::Failed
+                };
+                let attempt_transition = self
+                    .store_call(move |store| {
+                        store.transition_attempt(
+                            CommandId::new(),
+                            run,
+                            attempt,
+                            attempt_state,
+                            lease.fence,
+                        )
+                    })
+                    .await;
+                match attempt_transition {
+                    Err(error) => {
+                        finalization_error.get_or_insert(error);
+                    }
+                    Ok(_attempt_receipt) => {
+                        let terminal_state = if was_cancelled {
+                            RunState::Cancelled
+                        } else if effect_uncertain {
+                            RunState::Uncertain
+                        } else if completed && finalization_error.is_none() {
+                            RunState::Completed
+                        } else {
+                            RunState::Failed
+                        };
+                        match self
+                            .store_call(move |store| {
+                                store.transition_run(
+                                    CommandId::new(),
+                                    run,
+                                    terminal_state,
+                                    lease.fence,
+                                )
+                            })
+                            .await
+                        {
+                            Ok(_) => {
+                                active_run.terminal_persisted.store(true, Ordering::Release);
+                            }
+                            Err(error) => {
+                                finalization_error.get_or_insert(error);
+                            }
                         }
                     }
                 }
             }
-        };
-        heartbeat.stop().await;
-        let release_holder = holder_for_lease;
-        if let Err(error) = self
-            .store_call(move |store| store.release_owner(lease.fence, &release_holder))
-            .await
-        {
-            finalization_error.get_or_insert(error);
-        }
+            heartbeat.stop().await;
+            let release_holder = holder_for_lease;
+            if let Err(error) = self
+                .store_call(move |store| store.release_owner(lease.fence, &release_holder))
+                .await
+            {
+                finalization_error.get_or_insert(error);
+            }
 
-        if was_cancelled {
-            Err(RuntimeError::Provider(ProviderError::Cancelled))
-        } else if let Some(error) = finalization_error {
-            Err(error)
-        } else if let Some(error) = provider_error {
-            Err(error)
-        } else {
-            Ok(if retry_interrupted {
+            if was_cancelled {
+                return Err(RuntimeError::Provider(ProviderError::Cancelled));
+            }
+            if let Some(error) = finalization_error {
+                return Err(error);
+            }
+            if let Some(error) = provider_error {
+                return Err(error);
+            }
+            return Ok(if retry_interrupted {
                 start_receipt
             } else {
                 admission_receipt
-            })
+            });
         }
+        Err(RuntimeError::Provider(ProviderError::Transient))
     }
 
     #[allow(
@@ -2046,11 +2609,13 @@ impl Runtime {
         messages: Vec<Message>,
         tools: Vec<hull_core::ToolSchema>,
         max_output_tokens: Option<u32>,
+        route_deadline: Option<tokio::time::Instant>,
         cancellation: CancellationToken,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens);
         let stream: ProviderStream = tokio::select! {
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
+            () = wait_for_route_deadline(route_deadline) => return Err((RuntimeError::Provider(ProviderError::Transient), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
                 Err(error) => return Err((RuntimeError::Provider(error), Box::new(empty_turn()))),
@@ -2064,6 +2629,7 @@ impl Runtime {
         loop {
             let next = tokio::select! {
                 () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
+                () = wait_for_route_deadline(route_deadline) => return Err((RuntimeError::Provider(ProviderError::Transient), Box::new(turn))),
                 item = stream.next() => item,
             };
             match next {
@@ -2931,6 +3497,14 @@ fn empty_turn() -> ProviderTurn {
         text: String::new(),
         tokens: None,
         tool_calls: Vec::new(),
+    }
+}
+
+async fn wait_for_route_deadline(deadline: Option<tokio::time::Instant>) {
+    if let Some(deadline) = deadline {
+        tokio::time::sleep_until(deadline).await;
+    } else {
+        std::future::pending::<()>().await;
     }
 }
 
