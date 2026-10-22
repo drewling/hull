@@ -1,5 +1,5 @@
 {
-  "main_hash": "6cb8b819e505e83f33f37938a63979c37626112f",
+  "main_hash": "9d538a0d2171d3b66cd1a0ceabe26f4a36c980b8",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -1235,6 +1235,20 @@
       "slices": [
         "03-foundation"
       ]
+    },
+    {
+      "merge_commit": "9d538a0d2171d3b66cd1a0ceabe26f4a36c980b8",
+      "merged_at": "2026-10-22T03:24:29Z",
+      "number": 140,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
     }
   ],
   "mission": "hull:hull-v1",
@@ -1244,8 +1258,10 @@
     "pr": 135
   },
   "proof_inputs": {
+    "docs/qa/live-provider-proof.md": "9cbcc8e27ec82111270a32f168f780722e9724fbd451e724b381c6b445c2534b",
     "docs/reports/slice-01.md": "ad485f751bc6d9c664b2569f27824970d48a1e0cc119976091c0048d05b92841",
     "docs/reports/slice-02.md": "671c51523f411c736e20ea3981cc6ed719cb266450b6c828943f78c572819343",
+    "docs/reports/slice-03.md": "9da8e9b5f591f17513e1e1ce3fe32c2a3f638f396e9d03f0e5571f2e506b88c7",
     "missions/hull-v1/mission.yaml": "ac815cfaa9a10bfb8ebfee3691fab04d1e5c185b92a9bf1510326ed9cba6d5c4",
     "missions/hull-v1/slices/01-research-and-spec/SPEC.md": "a5a9d678096b8c6848f3f8eff9677b315b65a9b25a29a1bfddf8e599a614366b",
     "missions/hull-v1/slices/01-research-and-spec/proof/judgments/00000001.md": "846970aed2c677fc345b403b97b6c05149acc80130261a38544efddf00aa8d56",
@@ -1333,21 +1349,28 @@
     "03-foundation": {
       "items": [
         {
-          "evidence": [],
+          "evidence": [
+            "docs/reports/slice-03.md",
+            "docs/qa/live-provider-proof.md"
+          ],
           "id": "item-40e82c6894ea86a97e91",
-          "state": "pending",
+          "state": "rejected",
           "text": "Headless end-to-end test: create project, seat, run a task with a tool call through a real provider, force a provider failure and see fallback, see cost recorded."
         },
         {
-          "evidence": [],
+          "evidence": [
+            "docs/reports/slice-03.md"
+          ],
           "id": "item-b86e878d135a517807cb",
-          "state": "pending",
+          "state": "accepted",
           "text": "Crash/restart and idle shutdown/wake tests pass. CI green."
         },
         {
-          "evidence": [],
+          "evidence": [
+            "docs/reports/slice-03.md"
+          ],
           "id": "item-cf9268f90e98b3fa455c",
-          "state": "pending",
+          "state": "withdrawn",
           "text": "Independent review approved, PRs merged to main, DECISIONS.md updated."
         }
       ],
@@ -1445,6 +1468,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T03:21:29Z",
+  "updated_at": "2026-10-22T03:30:23Z",
   "version": 1
 }

@@ -27,7 +27,7 @@ Phase 1: Foundation from GOAL.md, working end to end and verified before the nex
 ## Proof contract
 
 - [ ] Headless end-to-end test: create project, seat, run a task with a tool call through a real provider, force a provider failure and see fallback, see cost recorded.
-- [ ] Crash/restart and idle shutdown/wake tests pass. CI green.
+- [x] Crash/restart and idle shutdown/wake tests pass. CI green.
 - [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.
 
 ---
