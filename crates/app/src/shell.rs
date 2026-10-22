@@ -669,24 +669,12 @@ impl Render for AppShell {
             ));
         }
 
-        let content = if let Some(index) = self.selected_index {
-            selected_seat_detail(
-                &self.snapshot,
-                index,
-                &theme,
-                detail_focused,
-                self.ui.detail_tab,
-                if window.bounds().size.width < px(1_100.) {
-                    18
-                } else {
-                    32
-                },
-                cx.entity().downgrade(),
-            )
-            .into_any_element()
+        let name_limit = if window.bounds().size.width < px(1_100.) {
+            18
         } else {
-            main_region(&self.snapshot, &theme, detail_focused, cx).into_any_element()
+            32
         };
+        let content = self.render_main_content(&theme, detail_focused, name_limit, cx);
         let mut root = root.child(content);
         if self.ui.roster.sidebar_overlay {
             root = root.child(sidebar_overlay(
@@ -719,6 +707,31 @@ impl Render for AppShell {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))
+    }
+}
+
+impl AppShell {
+    fn render_main_content(
+        &mut self,
+        theme: &Theme,
+        detail_focused: bool,
+        name_limit: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if let Some(index) = self.selected_index {
+            selected_seat_detail(
+                &self.snapshot,
+                index,
+                theme,
+                detail_focused,
+                self.ui.detail_tab,
+                name_limit,
+                cx.entity().downgrade(),
+            )
+            .into_any_element()
+        } else {
+            main_region(&self.snapshot, theme, detail_focused, cx).into_any_element()
+        }
     }
 }
 
