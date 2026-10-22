@@ -163,6 +163,35 @@ Each action is a typed entry with a stable ID, label, group, keywords, optional 
 - ⌘⇧T maps to whichever of Take control and Hand back is runnable. At most one of the two is runnable at a time, so only that row shows the keycap. The other shows its reason.
 - ui.impl may add an action in the PR if the label, group, reason wording and binding follow these rules. New bindings need a line in the PR description so I can check them against macOS and terminal conventions.
 
+### 7.1a Settings commands (U3-10)
+
+Scope and the single settings registry are in [U3-10-SETTINGS.md](../../missions/hull-v1/slices/04-ui-and-seat-view/U3-10-SETTINGS.md). This section owns the names, aliases, grouping and state copy. Agreed with design.architect on #226 at 5b5743d (2026-10-22).
+
+- **Group** `Settings`, sorted after View and before Project. IDs are `settings.<setting>.<value>` for an enum choice and `settings.<setting>.toggle` for a boolean. Every later preference uses this group and pattern. No settings row gets a shortcut.
+- **Appearance** is three explicit set commands, never a toggle:
+
+| ID | Label | Context | Aliases |
+| --- | --- | --- | --- |
+| `settings.appearance.system` | Match system appearance | "Settings", plus "now Dark" or "now Light" when current | theme, mode, auto, system, color scheme, appearance |
+| `settings.appearance.light` | Use light appearance | "Settings" | theme, mode, light, day, appearance |
+| `settings.appearance.dark` | Use dark appearance | "Settings" | theme, mode, dark, night, appearance |
+
+- The current choice shows "Current" in the trailing slot in `text_faint` (free, since settings rows have no keycaps). It stays runnable. Running it again changes nothing and closes the palette.
+- **Increase contrast** is one boolean app request (`settings.increase_contrast.toggle`, aliases contrast, high contrast, accessibility, a11y, legibility). Effective contrast is macOS OR the Hull request:
+
+| Hull request | macOS | Label | Context |
+| --- | --- | --- | --- |
+| off | off | Increase contrast in Hull | Settings · Off |
+| on | off | Stop increasing contrast in Hull | Settings · On |
+| off | on | Increase contrast in Hull | Settings · On in macOS |
+| on | on | Stop increasing contrast in Hull | Settings · macOS keeps it on |
+
+- The contrast row is always runnable. In the last state it records the request off and the view does not change, which the context already explains. No reason row and no disabled state.
+- **Reduce motion**, when motion consumers honor it: `settings.reduce_motion.toggle`, "Reduce motion in Hull" and "Stop reducing motion in Hull", same four contexts. Not registered before then.
+- **Feedback**, inline and never a modal. A failed write: "Couldn't save. Dark applies until Hull quits." (with the real value). Never say "Saved". An unreadable file at launch: "Settings file couldn't be read. Using defaults." Success shows nothing extra.
+- **Search.** "theme", "dark", "light" and "contrast" rank these rows above seats. The empty query does not list Settings rows. They appear once you type.
+- **Not settings:** fixture env vars, sidebar visibility, selected seat and tab, delivery, takeover, away mode and providers.
+
 ### 7.2 Matching and ranking
 
 - Case-insensitive. The query is split on whitespace, and every word must match, either in the label or in the keywords. Seats match on name, pod and status label, so "waiting" lists every waiting seat.
