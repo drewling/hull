@@ -400,7 +400,7 @@ fn start_attempt_in_transaction(
     command_id: CommandId,
     run: RunId,
     attempt: AttemptId,
-    route: AttemptRouteSnapshot,
+    route: &AttemptRouteSnapshot,
     fence: OwnerFence,
     receipt_hash: &ContentHash,
 ) -> Result<(CommitReceipt, RunContext), StoreError> {
@@ -474,7 +474,7 @@ fn start_attempt_in_transaction(
         params![
             run.to_string(),
             attempt.to_string(),
-            serde_json::to_string(&route)?,
+            serde_json::to_string(route)?,
             fence.seat.to_string(),
             i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
         ],
@@ -1170,7 +1170,7 @@ impl Store {
         external_payload_hash: &GeneratePayloadHashV1,
         run: RunId,
         attempt: AttemptId,
-        route: AttemptRouteSnapshot,
+        route: &AttemptRouteSnapshot,
         fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
         let receipt_hash = payload_hash("runtime.generate.v1", external_payload_hash)?;
@@ -2669,7 +2669,7 @@ impl Store {
                 command_id,
                 run,
                 attempt,
-                route,
+                &route,
                 fence,
                 &payload_hash,
             )?;
@@ -3424,6 +3424,26 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
+        })
+    }
+
+    /// Returns the latest committed transcript sequence for a run.
+    ///
+    /// Returns `None` when the run has no committed transcript messages.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::MalformedRecord`] for a negative sequence or a database error.
+    pub fn latest_transcript_sequence(&self, run: RunId) -> Result<Option<u64>, StoreError> {
+        self.with_connection(|connection| {
+            let latest: Option<i64> = connection.query_row(
+                "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            latest
+                .map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord))
+                .transpose()
         })
     }
 

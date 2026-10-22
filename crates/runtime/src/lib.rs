@@ -120,6 +120,8 @@ pub enum RuntimeError {
     EffectOutcomeUncertain,
     #[error("provider stream output could not be durably written")]
     ArtifactWrite,
+    #[error("committed transcript history could not be read or verified")]
+    TranscriptRead,
     #[error("blocking Store worker failed")]
     StoreWorkerFailed,
     #[error("Generate command payload could not be encoded")]
@@ -1539,7 +1541,8 @@ impl Runtime {
         );
         let admission_holder = format!("hull-runtime:{run}");
         let hash_for_admission = external_payload_hash.clone();
-        let (admission, lease) = if retry_interrupted {
+        let (admission, lease, transcript_history, prior_transcript_sequence) = if retry_interrupted
+        {
             let project = scope.project();
             let snapshot = self
                 .store_call(move |store| {
@@ -1574,6 +1577,11 @@ impl Runtime {
             if prior_attempt.route != route_snapshot {
                 return Err(RuntimeError::StartupReconciliationRequired);
             }
+            let transcript_history = self.load_transcript_history(run).await?;
+            let prior_transcript_sequence = self
+                .store_call(move |store| store.latest_transcript_sequence(run))
+                .await?
+                .unwrap_or_default();
             let holder = admission_holder.clone();
             let owner_lease = self
                 .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
@@ -1590,7 +1598,12 @@ impl Runtime {
                 attempt,
                 newly_admitted: true,
             };
-            (admission, owner_lease)
+            (
+                admission,
+                owner_lease,
+                transcript_history,
+                prior_transcript_sequence,
+            )
         } else {
             let holder_for_admission = admission_holder.clone();
             let scope_for_admission = scope.clone();
@@ -1615,7 +1628,7 @@ impl Runtime {
                 fence: admission.context.owner,
                 expires_at: expiry,
             };
-            (admission, lease)
+            (admission, lease, Vec::new(), 0)
         };
         let hull_store::GenerateAdmission {
             receipt: admission_receipt,
@@ -1661,7 +1674,7 @@ impl Runtime {
                         &external_payload_hash_for_retry,
                         run,
                         attempt,
-                        route_snapshot,
+                        &route_snapshot,
                         lease.fence,
                     )
                 } else {
@@ -1728,7 +1741,8 @@ impl Runtime {
         let mut tool_schemas = tool_schemas;
         tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
         let mut conversation = messages;
-        let mut transcript_sequence = 0_u64;
+        conversation.extend(transcript_history);
+        let mut transcript_sequence = prior_transcript_sequence;
         let mut tool_round = 0;
         let mut final_text = String::new();
         let mut tokens = None;
@@ -2646,6 +2660,28 @@ impl Runtime {
         .await
     }
 
+    async fn load_transcript_history(&self, run: RunId) -> Result<Vec<Message>, RuntimeError> {
+        let transcripts = self
+            .store_call(move |store| store.transcripts_for_run(run))
+            .await?;
+        let artifact_root = self.inner.artifact_root.clone();
+        tokio::task::spawn_blocking(move || {
+            transcripts
+                .into_iter()
+                .map(|transcript| {
+                    let bytes = fs::read(artifact_root.join(transcript.artifact.path.as_str()))
+                        .map_err(|_| RuntimeError::TranscriptRead)?;
+                    if ContentHash::sha256(&bytes) != transcript.artifact.content_hash {
+                        return Err(RuntimeError::TranscriptRead);
+                    }
+                    serde_json::from_slice(&bytes).map_err(|_| RuntimeError::TranscriptRead)
+                })
+                .collect()
+        })
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
     where
         T: Send + 'static,
@@ -3542,7 +3578,8 @@ mod tests {
     use super::*;
     use futures_util::stream;
     use hull_core::{
-        ContentHash, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, Scope, ToolSchema,
+        ContentHash, EffectId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, Scope,
+        ToolCallId, ToolResult, ToolSchema,
     };
     use hull_providers::{
         CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
@@ -3555,6 +3592,11 @@ mod tests {
 
     struct ScriptedProvider {
         calls: Option<Arc<AtomicUsize>>,
+    }
+
+    struct RetryHistoryProvider {
+        calls: Arc<AtomicUsize>,
+        saw_committed_tool_history: Arc<AtomicBool>,
     }
 
     struct ToolLoopProvider {
@@ -3820,6 +3862,48 @@ mod tests {
                         cache_read: 0,
                         cache_write: 0,
                     })),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            })
+        }
+    }
+
+    impl Provider for RetryHistoryProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            let calls = self.calls.clone();
+            let saw_committed_tool_history = self.saw_committed_tool_history.clone();
+            Box::pin(async move {
+                let messages = request.messages();
+                let tool_call_position = messages.iter().position(|message| {
+                    message
+                        .content()
+                        .iter()
+                        .any(|block| matches!(block, ContentBlock::ToolCall(_)))
+                });
+                let tool_result_position = messages.iter().position(|message| {
+                    message
+                        .content()
+                        .iter()
+                        .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+                });
+                saw_committed_tool_history.store(
+                    matches!(
+                        (tool_call_position, tool_result_position),
+                        (Some(call), Some(result)) if call < result
+                    ),
+                    Ordering::SeqCst,
+                );
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::TextDelta("retry completed".to_owned())),
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream)
             })
@@ -4381,10 +4465,12 @@ mod tests {
     async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertainty() {
         let root = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
+        let saw_committed_tool_history = Arc::new(AtomicBool::new(false));
         let runtime = test_runtime_with(
             root.path(),
-            Arc::new(ScriptedProvider {
-                calls: Some(calls.clone()),
+            Arc::new(RetryHistoryProvider {
+                calls: calls.clone(),
+                saw_committed_tool_history: saw_committed_tool_history.clone(),
             }),
         );
         let project = ProjectId::new();
@@ -4432,7 +4518,30 @@ mod tests {
             source_revision: route_source.clone(),
             credential_ref: None,
         };
-        runtime
+        let call_id = ToolCallId::new();
+        let tool_call =
+            ToolCall::new(call_id, "echo", serde_json::json!({"text": "before retry"})).unwrap();
+        let tool_result = ToolResult::new(
+            call_id,
+            EffectId::new(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "committed before interruption".to_owned(),
+                }],
+            },
+        );
+        let original_assistant = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(tool_call)],
+        );
+        let original_tool_result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(tool_result)],
+        );
+        let holder_for_admission = holder.clone();
+        let fence = runtime
             .store_call(move |store| {
                 let admission = store.admit_generate(
                     original_command_id,
@@ -4443,7 +4552,7 @@ mod tests {
                     &scope,
                     vec![route_source],
                     seat,
-                    &holder,
+                    &holder_for_admission,
                     expiry,
                 )?;
                 store.start_attempt(
@@ -4453,20 +4562,36 @@ mod tests {
                     route_snapshot,
                     admission.context.owner,
                 )?;
+                Ok(admission.context.owner)
+            })
+            .await
+            .unwrap();
+        runtime
+            .persist_transcript(project, run, original_attempt, 1, original_assistant, fence)
+            .await
+            .unwrap();
+        runtime
+            .persist_transcript(
+                project,
+                run,
+                original_attempt,
+                2,
+                original_tool_result,
+                fence,
+            )
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
                 store.transition_attempt(
                     CommandId::new(),
                     run,
                     original_attempt,
                     AttemptState::Interrupted,
-                    admission.context.owner,
+                    fence,
                 )?;
-                store.transition_run(
-                    CommandId::new(),
-                    run,
-                    RunState::Interrupted,
-                    admission.context.owner,
-                )?;
-                store.release_owner(admission.context.owner, &holder)?;
+                store.transition_run(CommandId::new(), run, RunState::Interrupted, fence)?;
+                store.release_owner(fence, &holder)?;
                 Ok(())
             })
             .await
@@ -4503,6 +4628,7 @@ mod tests {
             Some(16),
         );
         let retry_receipt = runtime.submit(retry_command).await.unwrap();
+        assert!(saw_committed_tool_history.load(Ordering::SeqCst));
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
         let reopened = test_runtime_with(
