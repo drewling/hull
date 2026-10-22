@@ -265,7 +265,7 @@ async fn main() -> ExitCode {
                 );
             }
             for (call_id, result) in &summary.tool_calls {
-                println!("tool_call_row call_id={call_id} result={result}");
+                println!("tool_call_row source=live call_id={call_id} result={result}");
             }
             ExitCode::SUCCESS
         }
@@ -373,9 +373,17 @@ async fn sign_in(
             {
                 let adapter: Arc<dyn Provider> =
                     Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions));
-                println!("provider={provider} auth=reused_hull_siwc_session");
+                println!("provider={provider} auth=reused_saved_hull_session");
                 return Ok((provider_id, reference.clone(), adapter));
             }
+            println!(
+                "provider={provider} auth=consent_required reason={}",
+                if existing_reference.is_some() {
+                    "saved_session_unavailable"
+                } else {
+                    "registration_selector_missing"
+                }
+            );
             let attempt = sessions
                 .begin_sign_in(existing_reference)
                 .await
@@ -409,9 +417,10 @@ async fn sign_in(
                 let adapter: Arc<dyn Provider> = Arc::new(
                     AnthropicAdapter::with_subscription_oauth(provider_id.clone(), sessions),
                 );
-                println!("provider={provider} auth=reused_hull_siwc_session");
+                println!("provider={provider} auth=reused_saved_hull_session");
                 return Ok((provider_id, credential, adapter));
             }
+            println!("provider={provider} auth=consent_required reason=saved_session_unavailable");
             let attempt = sessions
                 .begin_sign_in(credential.clone())
                 .await
@@ -677,10 +686,16 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
     let tool_calls = persisted_tool_calls(&events.events, run);
     let attempts_ok = if options.fallback_proof {
         attempts.len() == 2
-            && attempts[0].1 == AttemptState::Failed
-            && attempts[1].1 == AttemptState::Completed
-            && attempts[0].2 == primary_route_id.as_str()
-            && attempts[1].2 == secondary_route_id.as_str()
+            && attempts.iter().any(|(attempt, state, route)| {
+                *attempt == first_attempt
+                    && *state == AttemptState::Failed
+                    && route == primary_route_id.as_str()
+            })
+            && attempts.iter().any(|(attempt, state, route)| {
+                *attempt == second_attempt
+                    && *state == AttemptState::Completed
+                    && route == secondary_route_id.as_str()
+            })
             && usages.len() == 2
             && usages.iter().any(|usage| {
                 usage.attempt == first_attempt
