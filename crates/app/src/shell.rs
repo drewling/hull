@@ -41,6 +41,7 @@ struct ShellUiState {
     increase_contrast: bool,
     roster: RosterUiState,
     palette_enter_latched: bool,
+    detail_tab: DetailTab,
 }
 
 #[derive(Default)]
@@ -61,6 +62,13 @@ enum WideFocusTarget {
 enum PaletteFocusTarget {
     Shell,
     SidebarOverlay,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DetailTab {
+    #[default]
+    Transcript,
+    Terminal,
 }
 
 fn toggle_sidebar_state(roster: &mut RosterUiState) -> PaletteFocusTarget {
@@ -111,6 +119,22 @@ fn wide_focus_target_is_visible(
     expected: WideFocusTarget,
 ) -> bool {
     !narrow && target == Some(expected)
+}
+
+fn detail_tab_shortcut(
+    key: &str,
+    platform_modifier: bool,
+    has_selected_seat: bool,
+    detail_has_focus: bool,
+) -> Option<DetailTab> {
+    if !platform_modifier || !has_selected_seat || !detail_has_focus {
+        return None;
+    }
+    match key {
+        "1" => Some(DetailTab::Transcript),
+        "2" => Some(DetailTab::Terminal),
+        _ => None,
+    }
 }
 
 impl AppShell {
@@ -312,6 +336,18 @@ impl AppShell {
         }
         if self.palette.is_open() {
             self.handle_palette_key_down(event, window, cx);
+            return;
+        }
+        let detail_has_focus = window.bounds().size.width >= px(960.)
+            && self.ui.roster.wide_focus_target == Some(WideFocusTarget::Detail);
+        if let Some(tab) = detail_tab_shortcut(
+            key,
+            event.keystroke.modifiers.platform,
+            self.selected_index.is_some(),
+            detail_has_focus,
+        ) {
+            self.ui.detail_tab = tab;
+            cx.notify();
             return;
         }
         self.handle_roster_key_down(event, window, cx);
@@ -625,8 +661,20 @@ impl Render for AppShell {
         }
 
         let content = if let Some(index) = self.selected_index {
-            selected_seat_placeholder(&self.snapshot, index, &theme, detail_focused)
-                .into_any_element()
+            selected_seat_detail(
+                &self.snapshot,
+                index,
+                &theme,
+                detail_focused,
+                self.ui.detail_tab,
+                if window.bounds().size.width < px(1_100.) {
+                    18
+                } else {
+                    32
+                },
+                cx.entity().downgrade(),
+            )
+            .into_any_element()
         } else {
             main_region(&self.snapshot, &theme, detail_focused, cx).into_any_element()
         };
@@ -1734,17 +1782,159 @@ fn main_region(
     region
 }
 
-fn selected_seat_placeholder(
+fn selected_seat_detail(
     snapshot: &FixtureSnapshot,
     index: usize,
     theme: &Theme,
     focused: bool,
+    active_tab: DetailTab,
+    name_limit: usize,
+    shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
-    let name = snapshot
-        .seats
-        .get(index)
-        .map_or_else(|| "Seat".to_owned(), |seat| seat.name.clone());
+    let Some(seat) = snapshot.seats.get(index) else {
+        return empty_state("Seat unavailable", "Select a seat from the sidebar.", theme);
+    };
     let mut detail = div()
+        .flex_1()
+        .w_full()
+        .flex()
+        .flex_col()
+        .bg(theme.bg)
+        .child(detail_header(seat, name_limit, theme))
+        .child(detail_tabs(active_tab, theme, shell))
+        .child(detail_content(active_tab, theme))
+        .child(detail_control_bar(theme));
+    if focused {
+        detail = detail.border_2().border_color(theme.focus);
+    }
+    detail
+}
+
+fn detail_header(seat: &SeatFixture, name_limit: usize, theme: &Theme) -> impl IntoElement {
+    let pod = seat.pod.unwrap_or("Ungrouped");
+    let name = truncate_seat_name(&seat.name, name_limit);
+    div()
+        .h(px(48.))
+        .w_full()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .bg(theme.bg)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(TITLE_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!("· {pod} · model unavailable")),
+                ),
+        )
+        .child(detail_status_pill(seat, theme))
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .child("cost unavailable"),
+        )
+        .child(disabled_detail_action("Control", theme))
+}
+
+fn detail_status_pill(seat: &SeatFixture, theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(24.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(theme.surface)
+        .text_size(px(META_SIZE))
+        .text_color(theme.status_color(seat.status))
+        .flex_shrink_0()
+        .child(seat.status.glyph())
+        .child(seat.status.label())
+}
+
+fn detail_tabs(
+    active_tab: DetailTab,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    div()
+        .h(px(32.))
+        .w_full()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .bg(theme.surface)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(detail_tab_button(
+            "Transcript",
+            DetailTab::Transcript,
+            active_tab,
+            theme,
+            shell.clone(),
+        ))
+        .child(detail_tab_button(
+            "Terminal",
+            DetailTab::Terminal,
+            active_tab,
+            theme,
+            shell,
+        ))
+}
+
+fn detail_tab_button(
+    label: &'static str,
+    tab: DetailTab,
+    active_tab: DetailTab,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    div()
+        .id(label)
+        .h(px(28.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .rounded(px(CONTROL_RADIUS))
+        .text_size(px(META_SIZE))
+        .text_color(if active_tab == tab {
+            theme.text
+        } else {
+            theme.text_muted
+        })
+        .when(active_tab == tab, |element| element.bg(theme.selected))
+        .focusable()
+        .focus(|style| style.border_2().border_color(theme.focus))
+        .on_click(move |_, _, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.ui.detail_tab = tab;
+                cx.notify();
+            });
+        })
+        .child(label)
+}
+
+fn detail_content(active_tab: DetailTab, theme: &Theme) -> impl IntoElement {
+    let (title, description) = detail_empty_copy(active_tab);
+    div()
         .flex_1()
         .w_full()
         .flex()
@@ -1756,18 +1946,64 @@ fn selected_seat_placeholder(
             div()
                 .text_size(px(TITLE_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(name),
+                .child(title),
         )
         .child(
             div()
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
-                .child("Seat details are coming in the next UI increment."),
-        );
-    if focused {
-        detail = detail.border_2().border_color(theme.focus);
+                .child(description),
+        )
+}
+
+fn detail_empty_copy(active_tab: DetailTab) -> (&'static str, &'static str) {
+    match active_tab {
+        DetailTab::Transcript => (
+            "No transcript entries",
+            "This fixture has no recorded seat activity.",
+        ),
+        DetailTab::Terminal => (
+            "No terminal output",
+            "This fixture has no recorded process output.",
+        ),
     }
-    detail
+}
+
+fn detail_control_bar(theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(40.))
+        .w_full()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .bg(theme.surface)
+        .border_t_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Observing · read-only"),
+        )
+        .child(disabled_detail_action("Take control", theme))
+        .child(disabled_detail_action("Pause delivery", theme))
+}
+
+fn disabled_detail_action(label: &'static str, theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(CONTROL_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_faint)
+        .flex_shrink_0()
+        .child(label)
 }
 
 struct TooltipText(String, Theme);
@@ -1889,12 +2125,13 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget, appearance_override,
-        consume_palette_enter_key_up, keyboard_row_is_focused, palette_row_child_index,
-        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
-        sidebar_entries, status_glyph_font_size, step_wide_focus_target,
-        swallow_held_palette_enter, toggle_sidebar_state, truncate_palette_query,
-        truncate_seat_name, wide_focus_target_is_visible,
+        DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
+        appearance_override, consume_palette_enter_key_up, detail_empty_copy, detail_tab_shortcut,
+        keyboard_row_is_focused, palette_row_child_index, seat_accessibility_label,
+        seat_name_has_id_suffix, selected_seat_unavailability, sidebar_entries,
+        status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
+        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+        wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -2042,6 +2279,39 @@ mod tests {
             Some(WideFocusTarget::Detail),
             WideFocusTarget::Detail,
         ));
+    }
+
+    #[test]
+    fn detail_tabs_have_explicit_fixture_empty_states() {
+        assert_eq!(
+            detail_empty_copy(DetailTab::Transcript),
+            (
+                "No transcript entries",
+                "This fixture has no recorded seat activity."
+            )
+        );
+        assert_eq!(
+            detail_empty_copy(DetailTab::Terminal),
+            (
+                "No terminal output",
+                "This fixture has no recorded process output."
+            )
+        );
+    }
+
+    #[test]
+    fn detail_tab_shortcuts_require_selected_focused_seat() {
+        assert_eq!(
+            detail_tab_shortcut("1", true, true, true),
+            Some(DetailTab::Transcript)
+        );
+        assert_eq!(
+            detail_tab_shortcut("2", true, true, true),
+            Some(DetailTab::Terminal)
+        );
+        assert_eq!(detail_tab_shortcut("2", false, true, true), None);
+        assert_eq!(detail_tab_shortcut("2", true, false, true), None);
+        assert_eq!(detail_tab_shortcut("2", true, true, false), None);
     }
 
     #[test]
