@@ -1,6 +1,6 @@
 use crate::{
-    Actor, ArtifactRef, CommandId, CostAmount, EventCursor, Generation, HeldDeliveryId, PodId,
-    ProjectId, RunId, SeatId, TaskId, Timestamp, TokenUsage, UsageStatus,
+    Actor, ArtifactRef, CommandId, ControlHolderId, CostAmount, EventCursor, Generation,
+    HeldDeliveryId, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, TokenUsage, UsageStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -192,6 +192,15 @@ pub enum SeatControlReason {
     UnsupportedOperation,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatControlOutcome {
+    Pending,
+    Blocked,
+    Acquired,
+    Released,
+}
+
 /// Observed control state. Only desired policy, revision, and held count are Store-owned;
 /// effectiveness and execution/quiescence are Runtime observations, not authority grants.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -231,4 +240,79 @@ pub struct SeatViewSnapshot {
     /// Seats are authoritative only when this is `Available(())`.
     pub availability: ViewAvailability<()>,
     pub seats: Vec<SeatView>,
+}
+
+/// Opaque continuation for a stable, bounded transcript read. The high-water sequence and event
+/// cursor are fixed by the first page, so later transcript commits do not shift an in-progress
+/// pagination session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptCursor {
+    project: ProjectId,
+    run: RunId,
+    after_sequence: Option<u64>,
+    high_water_sequence: u64,
+    snapshot_cursor: EventCursor,
+}
+
+impl TranscriptCursor {
+    #[must_use]
+    pub const fn new(
+        project: ProjectId,
+        run: RunId,
+        after_sequence: Option<u64>,
+        high_water_sequence: u64,
+        snapshot_cursor: EventCursor,
+    ) -> Self {
+        Self {
+            project,
+            run,
+            after_sequence,
+            high_water_sequence,
+            snapshot_cursor,
+        }
+    }
+
+    #[must_use]
+    pub const fn project(self) -> ProjectId {
+        self.project
+    }
+
+    #[must_use]
+    pub const fn run(self) -> RunId {
+        self.run
+    }
+
+    #[must_use]
+    pub const fn after_sequence(self) -> Option<u64> {
+        self.after_sequence
+    }
+
+    #[must_use]
+    pub const fn high_water_sequence(self) -> u64 {
+        self.high_water_sequence
+    }
+
+    #[must_use]
+    pub const fn snapshot_cursor(self) -> EventCursor {
+        self.snapshot_cursor
+    }
+}
+
+/// Durable transcript reference returned by Store without loading artifact bytes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptRecord {
+    pub run: RunId,
+    pub sequence: u64,
+    pub artifact: ArtifactRef,
+}
+
+/// One bounded page of durable transcript artifact references.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptPage {
+    pub project: ProjectId,
+    pub run: RunId,
+    pub snapshot_cursor: EventCursor,
+    pub high_water_sequence: Option<u64>,
+    pub records: Vec<crate::TranscriptRecord>,
+    pub next_cursor: Option<TranscriptCursor>,
 }

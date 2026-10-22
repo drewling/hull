@@ -3,10 +3,12 @@ use hull_core::{
     CostAmount, CurrencyCode, DeliveryGuardState, DeliveryPolicy, EventCursor, Generation,
     HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason,
     HeldDeliverySource, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
-    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord,
-    UsageRoute, UsageStatus, ViewAvailability,
+    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, TranscriptCursor,
+    UsageRecord, UsageRoute, UsageStatus, ViewAvailability,
 };
-use hull_store::{HeldDeliveryInput, RetireHeldDeliveryInput, Store, StoreError};
+use hull_store::{
+    GeneratePayloadHashV1, HeldDeliveryInput, RetireHeldDeliveryInput, Store, StoreError,
+};
 use tempfile::TempDir;
 
 fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
@@ -138,6 +140,64 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
 }
 
 #[test]
+fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_roster(&store, project, &[seat]);
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Paused Generate admission",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Paused,
+        )
+        .unwrap();
+    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"guarded instructions"),
+    );
+    let run = RunId::new();
+    let result = store.admit_generate(
+        CommandId::new(),
+        &GeneratePayloadHashV1(ContentHash::sha256(b"guarded Generate payload")),
+        run,
+        AttemptId::new(),
+        task,
+        &Scope::new(project, None, None).unwrap(),
+        vec![source],
+        seat,
+        "guarded-admission-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    );
+    assert!(matches!(result, Err(StoreError::ControlBlocked)));
+    assert_eq!(
+        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
+        before,
+        "failed admission neither creates a run event nor advances the cursor"
+    );
+    assert!(matches!(
+        store.transcript_page(project, run, None, 1, 1024),
+        Err(StoreError::RunNotFound)
+    ));
+}
+
+#[test]
 fn held_delivery_pages_keep_the_initial_sequence_boundary() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -265,6 +325,109 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
     );
     assert_eq!(usage.costs.len(), 2);
     assert_eq!(usage.catalog_revisions, vec!["catalog-a", "catalog-b"]);
+}
+
+#[test]
+fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let other_project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    create_roster(&store, project, &[seat]);
+    create_roster(&store, other_project, &[SeatId::new()]);
+
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Transcript pages",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    let fence = store
+        .acquire_owner(
+            seat,
+            "transcript-page-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+        )
+        .unwrap()
+        .fence;
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"transcript instructions"),
+    );
+    let run = RunId::new();
+    store
+        .begin_run(
+            CommandId::new(),
+            RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                vec![source],
+            ),
+        )
+        .unwrap();
+
+    let artifact = |sequence| ArtifactRef {
+        path: ProjectRelativePath::new(format!("transcript/{sequence}.json")).unwrap(),
+        content_hash: ContentHash::sha256(sequence.to_string().as_bytes()),
+        media_type: Some("application/json".into()),
+    };
+    for sequence in 0..2 {
+        store
+            .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
+            .unwrap();
+    }
+
+    let first = store.transcript_page(project, run, None, 1, 4096).unwrap();
+    assert_eq!(first.high_water_sequence, Some(1));
+    assert_eq!(
+        first
+            .records
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        vec![0]
+    );
+    let cursor = first
+        .next_cursor
+        .expect("second record remains in this snapshot");
+
+    store
+        .commit_transcript(CommandId::new(), run, artifact(2), 2, fence)
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open(&database).unwrap();
+    let second = reopened
+        .transcript_page(project, run, Some(cursor), 1, 4096)
+        .unwrap();
+    assert_eq!(second.snapshot_cursor, first.snapshot_cursor);
+    assert_eq!(second.high_water_sequence, Some(1));
+    assert_eq!(
+        second
+            .records
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert!(second.next_cursor.is_none());
+    assert!(matches!(
+        reopened.transcript_page(other_project, run, Some(cursor), 1, 4096),
+        Err(StoreError::InvalidTranscriptCursor)
+    ));
+    assert!(matches!(
+        reopened.transcript_page(project, run, None, 1, 1),
+        Err(StoreError::LimitExceeded)
+    ));
 }
 
 #[test]

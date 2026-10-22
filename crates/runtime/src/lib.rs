@@ -7,6 +7,10 @@
 use futures_util::StreamExt;
 pub mod lifecycle;
 mod seat_view;
+pub use seat_view::{
+    ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
+    TranscriptMessageBlock,
+};
 mod tools;
 pub use hull_store::{
     HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, RetireHeldDeliveryInput,
@@ -17,11 +21,11 @@ pub use tools::{
 };
 
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails, CommandId,
-    ContentBlock, ContentHash, EffectId, EventCursor, McpCall, Message, MessageId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
-    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
-    ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails,
+    CommandId, ContentBlock, ContentHash, ControlHolderId, EffectId, EventCursor, McpCall, Message,
+    MessageId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId,
+    RunState, Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage,
+    ToolCall, ToolCallId, ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
@@ -543,6 +547,21 @@ struct RuntimeInner {
     mcp_sessions: Vec<Arc<McpSession>>,
     store_permits: Arc<Semaphore>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
+    runtime_epoch: CommandId,
+    active_control: Mutex<HashMap<(ProjectId, SeatId), (Option<hull_core::Generation>, u64)>>,
+    issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
+    seat_control_observations: Mutex<
+        HashMap<
+            (ProjectId, SeatId),
+            (
+                u64,
+                hull_core::DeliveryGuardState,
+                hull_core::ExecutionState,
+                hull_core::QuiescenceState,
+                Option<hull_core::SeatControlReason>,
+            ),
+        >,
+    >,
     reservations: Mutex<HashSet<RunId>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     shutting_down: AtomicBool,
@@ -731,6 +750,10 @@ impl Runtime {
                 mcp_sessions,
                 store_permits: Arc::new(Semaphore::new(STORE_CONCURRENCY)),
                 active: Mutex::new(HashMap::new()),
+                runtime_epoch: CommandId::new(),
+                active_control: Mutex::new(HashMap::new()),
+                issued_control_leases: Mutex::new(HashMap::new()),
+                seat_control_observations: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
                 provisional,
                 shutting_down: AtomicBool::new(false),
@@ -930,6 +953,7 @@ impl Runtime {
             max_output_tokens,
             false,
             None,
+            None,
         )
         .await
     }
@@ -998,6 +1022,7 @@ impl Runtime {
             max_output_tokens,
             false,
             Some(routes),
+            None,
         )
         .await
     }
@@ -1042,6 +1067,7 @@ impl Runtime {
                     max_output_tokens,
                     false,
                     None,
+                    None,
                 )
                 .await;
         }
@@ -1069,6 +1095,7 @@ impl Runtime {
             messages,
             max_output_tokens,
             true,
+            None,
             None,
         )
         .await
@@ -1773,6 +1800,7 @@ impl Runtime {
         max_output_tokens: Option<u32>,
         retry_interrupted: bool,
         route_plan: Option<Vec<(AttemptId, RouteId)>>,
+        held_submission: Option<hull_store::HeldGenerateAdmission>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let route_plan_hash = route_plan.as_ref().map(|routes| {
             routes
@@ -1780,7 +1808,24 @@ impl Runtime {
                 .map(|(attempt, route)| (attempt.to_string(), route.as_str().to_owned()))
                 .collect::<Vec<_>>()
         });
-        let payload_bytes = if route_plan.is_some() {
+        let payload_bytes = if let Some(held) = held_submission.as_ref() {
+            if route_plan.is_some() {
+                return Err(RuntimeError::InvalidRouteSet);
+            }
+            serde_json::to_vec(&(
+                "submit_held_delivery_v1",
+                held,
+                run,
+                attempt,
+                task,
+                &scope,
+                owner,
+                route_id.as_str(),
+                &route_source,
+                &messages,
+                max_output_tokens,
+            ))
+        } else if route_plan.is_some() {
             serde_json::to_vec(&(
                 "generate_routes_v1",
                 route_plan_hash
@@ -2050,20 +2095,37 @@ impl Runtime {
             let holder_for_admission = admission_holder.clone();
             let scope_for_admission = scope.clone();
             let route_source_for_admission = route_source.clone();
+            let held_for_admission = held_submission;
             let admission = self
                 .store_call(move |store| {
-                    store.admit_generate(
-                        command_id,
-                        &hash_for_admission,
-                        run,
-                        attempt,
-                        task,
-                        &scope_for_admission,
-                        vec![route_source_for_admission],
-                        owner,
-                        &holder_for_admission,
-                        expiry,
-                    )
+                    let sources = vec![route_source_for_admission];
+                    match held_for_admission {
+                        Some(held) => store.admit_held_generate(
+                            command_id,
+                            &hash_for_admission,
+                            run,
+                            attempt,
+                            task,
+                            &scope_for_admission,
+                            sources,
+                            owner,
+                            &holder_for_admission,
+                            expiry,
+                            held,
+                        ),
+                        None => store.admit_generate(
+                            command_id,
+                            &hash_for_admission,
+                            run,
+                            attempt,
+                            task,
+                            &scope_for_admission,
+                            sources,
+                            owner,
+                            &holder_for_admission,
+                            expiry,
+                        ),
+                    }
                 })
                 .await?;
             let lease = OwnerLease {
@@ -3355,6 +3417,28 @@ impl Runtime {
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
         .map_err(RuntimeError::Store)
+    }
+
+    /// Runs blocking non-Store work under the same shutdown accounting as Store workers.
+    /// The guard lives inside the blocking closure, so cancelling this async caller cannot make
+    /// shutdown believe the worker has drained while filesystem work is still running.
+    async fn blocking_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
+    {
+        self.inner
+            .in_flight_store_calls
+            .fetch_add(1, Ordering::AcqRel);
+        let worker_guard = StoreCallGuard {
+            inner: self.inner.clone(),
+        };
+        tokio::task::spawn_blocking(move || {
+            let _worker_guard = worker_guard;
+            operation()
+        })
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {
