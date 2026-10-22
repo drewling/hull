@@ -1,5 +1,26 @@
 # Slice 06 implementation plan
 
+<!-- mission-status:start -->
+## Generated plan delivery status
+
+Done means all listed delivery PRs merged. It is not proof-contract acceptance. Unmapped items remain open.
+
+| Plan item | State | Delivery PRs |
+|---|---|---|
+| M0 | open | none recorded |
+| M1 | open | none recorded |
+| M2a | open | none recorded |
+| M2b | open | none recorded |
+| M3a | open | none recorded |
+| M3b | open | none recorded |
+| M4 | open | none recorded |
+| M5a | open | none recorded |
+| M5b | open | none recorded |
+| M6a | open | none recorded |
+| M6b | open | none recorded |
+| M6c | open | none recorded |
+<!-- mission-status:end -->
+
 Design owner: design.architect. Routing/merge owner: main.lead. Date: 2026-10-21. Documentation only. [SPEC](SPEC.md) and [GOAL](../../../../GOAL.md) are acceptance authority. This plan names proposed payloads, not implemented public APIs.
 
 ## Scope and entry gate

@@ -1,5 +1,15 @@
 # Progress — Phase 5: Autonomy
 
+<!-- mission-status:start -->
+## Generated mission status
+
+Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
+Updated: 2026-10-22T03:07:05Z. Observed main: `c78263eb8baef586e5fd98e3e6c459c5d2c9e573`.
+State: **not-ready**. Proof: **0/2 accepted**.
+Merged PRs: none.
+Plan: no plan yet.
+<!-- mission-status:end -->
+
 > Current state and retained outcomes for this slice. In-process steps belong
 > in the working agent's todo tool. For current acceptance under the selected
 > proof policy, run `rig proof show <slice>`; this log is not a second checklist.

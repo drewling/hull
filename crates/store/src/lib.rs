@@ -14,11 +14,13 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
+const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -131,6 +133,7 @@ pub struct GeneratePayloadHashV1(pub ContentHash);
 pub struct GenerateAdmission {
     pub receipt: CommitReceipt,
     pub context: RunContext,
+    pub attempt: AttemptId,
     pub newly_admitted: bool,
 }
 
@@ -392,14 +395,141 @@ type StagedWriteIntentRow = (
     Option<String>,
 );
 
+fn start_attempt_in_transaction(
+    transaction: &rusqlite::Transaction<'_>,
+    command_id: CommandId,
+    run: RunId,
+    attempt: AttemptId,
+    route: &AttemptRouteSnapshot,
+    fence: OwnerFence,
+    receipt_hash: &ContentHash,
+) -> Result<(CommitReceipt, RunContext), StoreError> {
+    let (project, retrying_interrupted_run) =
+        validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
+    let human_controlled: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
+        params![project.to_string(), fence.seat.to_string(), chrono::Utc::now().to_rfc3339()],
+        |row| row.get(0),
+    )?;
+    if human_controlled {
+        return Err(StoreError::HumanControlActive);
+    }
+    let context = load_run_context(transaction, run)?;
+    if !context.sources.contains(&route.source_revision) {
+        return Err(StoreError::UnpinnedRouteRevision);
+    }
+    let existing: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
+        params![run.to_string(), attempt.to_string()],
+        |row| row.get(0),
+    )?;
+    if existing {
+        return Err(StoreError::InvalidTransition);
+    }
+    let has_unsettled_effect: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if has_unsettled_effect {
+        return Err(StoreError::InvalidTransition);
+    }
+    let mut first_cursor = None;
+    if retrying_interrupted_run {
+        let has_running_attempt: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+            [run.to_string()],
+            |row| row.get(0),
+        )?;
+        let has_interrupted_attempt: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='interrupted')",
+            [run.to_string()],
+            |row| row.get(0),
+        )?;
+        if has_running_attempt || !has_interrupted_attempt {
+            return Err(StoreError::InvalidTransition);
+        }
+        let changed = transaction.execute(
+            "UPDATE runs SET state='running' WHERE id=?1 AND state='interrupted'",
+            [run.to_string()],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::InvalidTransition);
+        }
+        first_cursor = Some(append_event(
+            transaction,
+            &context.scope,
+            AggregateId::Run(run),
+            next_aggregate_version(transaction, "run", &run.to_string())?,
+            command_id,
+            Actor::Seat(fence.seat),
+            DomainEvent::RunTransitioned {
+                run,
+                state: RunState::Running,
+            },
+        )?);
+    }
+    transaction.execute(
+        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation) VALUES(?1,?2,'running',?3,?4,?5)",
+        params![
+            run.to_string(),
+            attempt.to_string(),
+            serde_json::to_string(route)?,
+            fence.seat.to_string(),
+            i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+        ],
+    )?;
+    let cursor = append_event(
+        transaction,
+        &context.scope,
+        AggregateId::Attempt(attempt),
+        1,
+        command_id,
+        Actor::Seat(fence.seat),
+        DomainEvent::AttemptTransitioned {
+            run,
+            attempt,
+            state: AttemptState::Running,
+        },
+    )?;
+    let receipt = CommitReceipt {
+        command_id,
+        first_cursor: Some(first_cursor.unwrap_or(cursor)),
+        last_cursor: Some(cursor),
+        task: Some(context.task),
+        queue_item: None,
+    };
+    save_receipt(transaction, receipt_hash, &receipt)?;
+    Ok((receipt, context))
+}
+
 impl Store {
     /// Opens a local `SQLite` database and holds an exclusive coordinator lock until drop.
     ///
     /// # Errors
     ///
-    /// Returns an error if the lock is held, the linked `SQLite` version or durability settings
-    /// are unsupported, or opening and migrating the database fails.
+    /// Returns an error if the coordinator lock remains held for 500 ms, the linked `SQLite`
+    /// version or durability settings are unsupported, or opening and migrating the database
+    /// fails.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        Self::open_with_lock_wait(path, COORDINATOR_LOCK_WAIT)
+    }
+
+    /// Opens a local `SQLite` database, waiting up to `lock_wait` for its exclusive coordinator
+    /// lock and holding that lock until drop.
+    ///
+    /// A zero duration makes the lock attempt immediate. Other lock errors are returned without
+    /// retrying.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CoordinatorAlreadyRunning`] if the lock remains held for `lock_wait`,
+    /// the linked `SQLite` version or durability settings are unsupported, or opening and
+    /// migrating the database fails.
+    pub fn open_with_lock_wait(
+        path: impl AsRef<Path>,
+        lock_wait: Duration,
+    ) -> Result<Self, StoreError> {
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path
             .parent()
@@ -414,11 +544,7 @@ impl Store {
             .read(true)
             .write(true)
             .open(lock_path)?;
-        match FileExt::try_lock(&lock) {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(StoreError::CoordinatorAlreadyRunning),
-            Err(TryLockError::Error(error)) => return Err(error.into()),
-        }
+        acquire_coordinator_lock(&lock, lock_wait)?;
 
         let mut connection = Connection::open(&path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
@@ -913,6 +1039,7 @@ impl Store {
                 return Ok(GenerateAdmission {
                     receipt,
                     context,
+                    attempt,
                     newly_admitted: false,
                 });
             }
@@ -1020,8 +1147,73 @@ impl Store {
             Ok(GenerateAdmission {
                 receipt,
                 context,
+                attempt,
                 newly_admitted: true,
             })
+        })
+    }
+
+    /// Atomically admits a fresh Generate command as a retry of an interrupted run.
+    ///
+    /// The caller must acquire a fresh owner generation first. The retry command is recorded with
+    /// the external Generate payload hash and its own `(run, attempt)` association, so it cannot
+    /// conflict with the original Generate command or a `start_attempt` receipt.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CommandPayloadConflict`] when the command ID is already bound to a
+    /// different payload, [`StoreError::InvalidTransition`] if the run is not retryable, or a
+    /// fence/database error if the retry cannot be committed.
+    pub fn admit_interrupted_generate(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        route: &AttemptRouteSnapshot,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        let receipt_hash = payload_hash("runtime.generate.v1", external_payload_hash)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) =
+                replay_receipt::<CommitReceipt>(&transaction, command_id, &receipt_hash)?
+            {
+                let (stored_run, stored_attempt): (String, String) = transaction.query_row(
+                    "SELECT run_id,attempt_id FROM generate_admissions WHERE command_id=?1",
+                    [command_id.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                if parse_id::<RunId>(&stored_run)? != run
+                    || parse_id::<AttemptId>(&stored_attempt)? != attempt
+                {
+                    return Err(StoreError::CommandPayloadConflict);
+                }
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+
+            let (_, retrying_interrupted_run) =
+                validate_run_owner_fence_for_attempt_start(&transaction, run, fence)?;
+            if !retrying_interrupted_run {
+                return Err(StoreError::InvalidTransition);
+            }
+            let (receipt, _) = start_attempt_in_transaction(
+                &transaction,
+                command_id,
+                run,
+                attempt,
+                route,
+                fence,
+                &receipt_hash,
+            )?;
+            transaction.execute(
+                "INSERT INTO generate_admissions(command_id,run_id,attempt_id) VALUES(?1,?2,?3)",
+                params![command_id.to_string(), run.to_string(), attempt.to_string()],
+            )?;
+            transaction.commit()?;
+            Ok(receipt)
         })
     }
 
@@ -1050,16 +1242,17 @@ impl Store {
                 transaction.commit()?;
                 return Ok(None);
             };
-            let run: String = transaction.query_row(
-                "SELECT run_id FROM generate_admissions WHERE command_id=?1",
+            let (run, attempt): (String, String) = transaction.query_row(
+                "SELECT run_id,attempt_id FROM generate_admissions WHERE command_id=?1",
                 [command_id.to_string()],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             let context = load_run_context(&transaction, parse_id::<RunId>(&run)?)?;
             transaction.commit()?;
             Ok(Some(GenerateAdmission {
                 receipt,
                 context,
+                attempt: parse_id::<AttemptId>(&attempt)?,
                 newly_admitted: false,
             }))
         })
@@ -2466,103 +2659,20 @@ impl Store {
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash("start_attempt", &(run, attempt, &route, fence))?;
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            let (project, retrying_interrupted_run) =
-                validate_run_owner_fence_for_attempt_start(&transaction, run, fence)?;
-            let human_controlled: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
-                params![project.to_string(), fence.seat.to_string(), chrono::Utc::now().to_rfc3339()],
-                |row| row.get(0),
-            )?;
-            if human_controlled {
-                return Err(StoreError::HumanControlActive);
-            }
-            let context = load_run_context(&transaction, run)?;
-            if !context.sources.contains(&route.source_revision) {
-                return Err(StoreError::UnpinnedRouteRevision);
-            }
-            let existing: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
-                params![run.to_string(), attempt.to_string()],
-                |row| row.get(0),
-            )?;
-            if existing {
-                return Err(StoreError::InvalidTransition);
-            }
-            let has_unsettled_effect: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
-                [run.to_string()],
-                |row| row.get(0),
-            )?;
-            if has_unsettled_effect {
-                return Err(StoreError::InvalidTransition);
-            }
-            let mut first_cursor = None;
-            if retrying_interrupted_run {
-                let has_running_attempt: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-                    [run.to_string()],
-                    |row| row.get(0),
-                )?;
-                let has_interrupted_attempt: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='interrupted')",
-                    [run.to_string()],
-                    |row| row.get(0),
-                )?;
-                if has_running_attempt || !has_interrupted_attempt {
-                    return Err(StoreError::InvalidTransition);
-                }
-                transaction.execute(
-                    "UPDATE runs SET state='running' WHERE id=?1 AND state='interrupted'",
-                    [run.to_string()],
-                )?;
-                first_cursor = Some(append_event(
-                    &transaction,
-                    &context.scope,
-                    AggregateId::Run(run),
-                    next_aggregate_version(&transaction, "run", &run.to_string())?,
-                    command_id,
-                    Actor::Seat(fence.seat),
-                    DomainEvent::RunTransitioned {
-                        run,
-                        state: RunState::Running,
-                    },
-                )?);
-            }
-            transaction.execute(
-                "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation) VALUES(?1,?2,'running',?3,?4,?5)",
-                params![
-                    run.to_string(),
-                    attempt.to_string(),
-                    serde_json::to_string(&route)?,
-                    fence.seat.to_string(),
-                    i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
-                ],
-            )?;
-            let cursor = append_event(
+            let (receipt, _) = start_attempt_in_transaction(
                 &transaction,
-                &context.scope,
-                AggregateId::Attempt(attempt),
-                1,
                 command_id,
-                Actor::Seat(fence.seat),
-                DomainEvent::AttemptTransitioned {
-                    run,
-                    attempt,
-                    state: AttemptState::Running,
-                },
+                run,
+                attempt,
+                &route,
+                fence,
+                &payload_hash,
             )?;
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(first_cursor.unwrap_or(cursor)),
-                last_cursor: Some(cursor),
-                task: Some(context.task),
-                queue_item: None,
-            };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -3234,8 +3344,9 @@ impl Store {
     /// Durably records an artifact reference and its transcript event after the caller has
     /// written and verified the artifact bytes.
     ///
-    /// Terminal-run commits are allowed only with the immutable fence stored in the original run
-    /// context, including after queue handoff. This method does not verify filesystem bytes.
+    /// Commits are allowed with the immutable original run fence or a fence recorded for an
+    /// attempt. This preserves late terminal commits while allowing retries to use a fresh owner
+    /// generation. This method does not verify filesystem bytes.
     ///
     /// # Errors
     ///
@@ -3257,7 +3368,7 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_transcript_fence(fence, &context)?;
+            validate_transcript_fence(&transaction, run, fence, &context)?;
             let sequence_sql = i64::try_from(sequence).map_err(|_| StoreError::LimitExceeded)?;
             let existing: Option<String> = transaction
                 .query_row(
@@ -3313,6 +3424,26 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
+        })
+    }
+
+    /// Returns the latest committed transcript sequence for a run.
+    ///
+    /// Returns `None` when the run has no committed transcript messages.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::MalformedRecord`] for a negative sequence or a database error.
+    pub fn latest_transcript_sequence(&self, run: RunId) -> Result<Option<u64>, StoreError> {
+        self.with_connection(|connection| {
+            let latest: Option<i64> = connection.query_row(
+                "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            latest
+                .map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord))
+                .transpose()
         })
     }
 
@@ -3838,6 +3969,29 @@ fn coordinator_lock_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), StoreError> {
+    let started = Instant::now();
+    let mut attempted = false;
+    loop {
+        if attempted && started.elapsed() >= lock_wait {
+            return Err(StoreError::CoordinatorAlreadyRunning);
+        }
+        attempted = true;
+
+        match FileExt::try_lock(lock) {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) => {
+                let remaining = lock_wait.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Err(StoreError::CoordinatorAlreadyRunning);
+                }
+                std::thread::sleep(COORDINATOR_LOCK_RETRY_INTERVAL.min(remaining));
+            }
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
+}
+
 fn load_unsettled_effects(
     transaction: &Transaction<'_>,
     run: RunId,
@@ -4285,8 +4439,23 @@ fn validate_run_owner_fence_for_attempt_start(
     Ok((parse_id(&project)?, interrupted))
 }
 
-fn validate_transcript_fence(fence: OwnerFence, context: &RunContext) -> Result<(), StoreError> {
-    if context.owner == fence {
+fn validate_transcript_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    fence: OwnerFence,
+    context: &RunContext,
+) -> Result<(), StoreError> {
+    let owns_run = context.owner == fence;
+    let owns_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND owner_seat=?2 AND owner_generation=?3)",
+        params![
+            run.to_string(),
+            fence.seat.to_string(),
+            i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+        ],
+        |row| row.get(0),
+    )?;
+    if owns_run || owns_attempt {
         Ok(())
     } else {
         Err(StoreError::WrongOwner)

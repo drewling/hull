@@ -1,5 +1,26 @@
 # Slice 04 implementation plan
 
+<!-- mission-status:start -->
+## Generated plan delivery status
+
+Done means all listed delivery PRs merged. It is not proof-contract acceptance. Unmapped items remain open.
+
+| Plan item | State | Delivery PRs |
+|---|---|---|
+| U0 | open | none recorded |
+| U1a | open | none recorded |
+| U1b | open | none recorded |
+| U2a | done | #132, #138 |
+| U2b | open | none recorded |
+| U3 | done | #130 |
+| U4 | open | none recorded |
+| U5 | open | none recorded |
+| U6a | open | none recorded |
+| U6b | open | none recorded |
+| U7a | open | none recorded |
+| U7b | done | #136 |
+<!-- mission-status:end -->
+
 Design owner: design.architect. Routing and merge owner: main.lead. Date: 2026-10-21. Status: implementation plan, not slice acceptance. [SPEC](SPEC.md) and [GOAL](../../../../GOAL.md) are authoritative. This plan extends the [foundation contract](../../../../docs/architecture/foundation-interfaces.md), not a second harness or a second source of operational truth.
 
 ## Scope and entry gates
@@ -110,6 +131,19 @@ Use actual Hull app images at the accepted SHA, not a browser mock, spike screen
 Each proof index entry names screenshot/state, theme/window dimensions, candidate SHA, reference URL, reviewer, findings and fix PR/recheck. U2a supplies the pass/fail checklist before U2b: token values/row height/type scale match the brief; long names follow explicit truncation/full-value access rules; controls remain usable at the specified minimum size; every interactive control has visible focus; system appearance changes live; Increase Contrast and Reduce Motion preserve understandable state. Adopt at least 4.5:1 ordinary text contrast and 3:1 meaningful UI/state/focus indicator contrast in both themes, using [W3C text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) and [non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html), checked 2026-10-21, as product design criteria rather than a blanket native-app compliance claim. U7b grades each image and behavior against the checklist and records failing rows, not only a subjective similarity verdict. Compare shell density/alignment/typography and palette focus/row hierarchy against inspected Zed/Zeron images and the cited Mobbin patterns. U2a adds pinned Zeron palette PNGs under `docs/screenshots/command-palette/` at `911ec56e412786f706f58b7d0bda5729c9d5d488` to its board after inspection; this plan does not claim those images were inspected here. Retire weak marketing references when stronger screen evidence exists. Do not mistake decorative similarity for guard correctness. Native recording plus committed dispatch audit proves takeover/typing safety separately.
 
 Store review notes in this slice's `proof/` and durable build/test reports in `docs/reports/`. Use `rig proof add` when the installed scope resolver works. Current known resolver selects another workspace and rejects Hull paths, so the lead-approved temporary report/index path must record that blocked proof-registration step, not manufacture a proof record or claim a clean scope audit. Lead registers/audits when tooling is repaired.
+
+### UI merge gate (added 2026-10-22)
+
+The [UI quality audit](../../../../docs/reports/ui-quality-audit.md) found nine UI PRs merged with no formal review and no pre-merge pixel check, and grades written after the code they graded. From now on, a PR that changes anything visible in `crates/app` merges only when all of these hold:
+
+1. **Before and after captures inline in the PR body.** The implementer runs [`docs/scripts/ui-capture`](../../../../docs/scripts/ui-capture/README.md) on the PR head and on its `origin/main` base. It needs no idle time and takes no focus, so there is no reason to skip it. Light and dark at 1280 x 800, plus 760 x 480 when layout changed, embedded as images in the PR body (not only linked), each shown as before, after and its pinned reference from the brief board (Zeron `911ec56e` or a cited Mobbin screen). Captures use the realistic default fixture (workbench brief 10, item 3). The stress fixture (`HULL_FIXTURE_SEAT_COUNT`) is added only when density or overflow is in scope.
+2. **Designer native grade before merge.** design.designer builds the PR head and grades the running app, not only the PR images, against the brief checklist and the reference, then leaves a GitHub review: approve or request changes. Every checklist row is Pass, Fail, or Not graded. A row read from code is Not graded, never Pass. There is no Partial and no "Pass, minor": if any part of a row fails, the row is Fail and the part that failed is named.
+3. **Taste pass.** The same review runs /impeccable (critique) and /hallmark (audit) and answers one question in a sentence: would this screen look finished next to the reference? A no is a finding even when every measured row passes.
+4. **Fail blocks.** A Fail row, or an open finding the PR touches, blocks merge unless the lead logs an accepted limit in `DECISIONS.md`. A Not graded row that the PR changes also blocks until it is graded or the lead logs the limit. Earlier open findings are tracked in `proof/visual-review.md` and are fixed before new visual surface is added on top of them.
+5. **No placeholder product copy.** No visible text describes the development process ("coming in the next increment"). Unbuilt regions use the brief's empty or skeleton state.
+6. **Brief changes are proven in pixels.** When the designer changes a token, a layout or a row rule, the brief PR includes a capture or a mock next to the reference before ui.impl builds it.
+
+The designer reviews within one working pass of the PR going green. If the designer seat is down, the lead or review.reviewer performs the same pixel review from the captures. The gate is never skipped.
 
 ### Measurement protocol and budget decision
 

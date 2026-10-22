@@ -1,0 +1,15 @@
+# Workbench at rest, a selected seat, and the palette states.
+shot base
+down
+down
+enter
+shot seat-detail
+cmd+k
+shot palette-empty
+text:qa
+shot palette-qa
+esc
+cmd+k
+text:zzq
+shot palette-nomatch
+esc

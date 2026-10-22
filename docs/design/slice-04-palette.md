@@ -56,7 +56,7 @@ All rows are one line, 32 px, radius 6.
 
 | Row kind | Icon slot | Label | Context (`type_meta`, `text_muted`) | Right slot |
 | --- | --- | --- | --- | --- |
-| Action | 16 px line icon, `text_muted` | `type_body`, `text` | "{Group} · {target}", for example "Run · impl" | Shortcut keycaps, or nothing |
+| Action | 16 px line icon from workbench 3.4 (per-action names listed there), `text_muted` | `type_body`, `text` | "{Group} · {target}", for example "Run · impl" | Shortcut keycaps, or nothing |
 | Unavailable action | same icon, `text_faint` | `type_body`, `text_faint` | same | The reason, `type_meta`, `text_faint` (replaces the keycaps) |
 | Seat | Status glyph, 8 px ink in the 16 px slot, status color (workbench 5.2) | Seat name, `type_body`, `text` | "{pod} · {status label}", for example "core · Waiting" | Age, `type_meta`, `text_faint`, tabular, right-aligned |
 | Project | 16 px folder icon, `text_muted` | Project name | none | "Current" in `text_faint` for the open project |
