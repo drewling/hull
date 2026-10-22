@@ -57,20 +57,183 @@ The author visually inspected the downloaded high-resolution Todoist/Asana image
 
 These are requirements for W0's owner-acknowledged interface additions. They do not assert that the named types or files already exist.
 
-### W0 compact DTO and command checklist
+### W0 and W1 contract authority
 
-Conceptual payload names below are not frozen Rust symbols. W0 publishes exact owner-acknowledged types and errors in `docs/architecture/workflows.md` before W1. All mutations use the existing CommandId/receipt and authority protocol, not a second command bus.
+`DECISIONS.md` is the authority for accepted W0 policy. The W1 Core value shapes below were ACKed by the design architect and owner on 2026-10-22. They freeze values only. They do not claim compilation, Store or Runtime implementation, Store/Runtime acceptance, scheduler behavior, or closure of the slice 03/04 entry gate. If a value description conflicts with an accepted W0 decision, the decision record wins. All mutations continue to use the existing `CommandId`, receipt, and authority protocol rather than a second command bus.
 
-| Payload | Minimum fields | Commands / committed observation |
-|---|---|---|
-| WorkScope / WorkDraft | project, optional mission/slice, target seat, outcome, done condition, source revision | Create/update scope and work; assign/handoff/block/complete/review through normal task/obligation lifecycle; receipt and event cursor |
-| DecisionRequest | decision/revision, origin task/obligation/seat/generation, project/scope, route/current hop/holder, urgency, blocked count/context, allowed response kinds, optional proposal/revision | Request/escalate/revise; inbox snapshot plus committed cursor, no user action at an earlier read-only hop |
-| DecisionAnswer | decision/request revision, actor, permitted response, optional proposal revision, command identity | Record answer and continuation intent atomically; delivery/held/acknowledged projected separately from acceptance |
-| RoutineDefinition | routine/revision, project, target, work/source pins, recurrence or one-off instant, zone/rule revision, next due, enabled/missed/overlap policy | Create/edit/pause/run-now; validated preview before save; old occurrences retain old revision |
-| Occurrence | routine/revision, scheduled_for, occurrence/task/wake identity, eventual run link, state/timestamps/result refs | Unique due production plus task/obligation/wake/next-due transaction; F5 claim then idempotent begin_run; recovery across that gap |
-| NotificationIntent | stable event ID, decision/revision, project, minimal routing metadata and delivery state | Durable local projection with dedup; opening revalidates request; never an authority grant |
+### W1 frozen Core value contract
 
-**W1 merge gate:** W0's agreed coalescing/overlap, missed/paused interval, DST gap/fold, parser/version, composer target, urgency and notification policies must have an accepted, linked DECISIONS.md commit before W1 merges. A Proposed default paragraph is not approval. main.lead owns that record. If undecided, keep W1 blocked rather than let implementers choose incompatible semantics.
+Existing `Scope`, `Actor`, and shared IDs remain the foundation. Add opaque UUID-v7 `DecisionId`, `DecisionOptionId`, `RoutineId`, and `OccurrenceId`, plus positive `DecisionRevision` and `RoutineRevision` values. Revisions reject zero and use checked increment. These values are not authorization tokens.
+
+```rust
+struct DecisionRequest {
+    id: DecisionId,
+    revision: DecisionRevision,
+    scope: Scope,
+    created_at: Timestamp,
+    origin: DecisionOrigin,
+    route: Vec<DecisionRouteHop>,
+    current_hop: Option<u32>,
+    state: DecisionState,
+    urgency: DecisionUrgency,
+    blocked: BlockedWorkContext,
+    question_kind: DecisionQuestionKind,
+    question: String,
+    response_options: Vec<DecisionOption>,
+    evidence: Vec<ArtifactRef>,
+    proposal: Option<PinnedProposal>,
+}
+
+struct DecisionOrigin {
+    task: Option<TaskId>, obligation: Option<QueueItemId>,
+    requester: SeatId, requester_generation: Generation,
+}
+struct DecisionRouteHop { holder: Actor, entered_at: Timestamp, state: DecisionHopState }
+enum DecisionHopState { Waiting, Current, Answered, Superseded }
+enum DecisionState { Open, Answered, Cancelled }
+enum DecisionUrgency { Normal, Urgent }
+enum DecisionQuestionKind { Choose, ApproveAction, ResolveBlock }
+
+struct BlockedWorkContext { count: u32, items: Vec<BlockedWorkItem>, summary: String }
+struct BlockedWorkItem { task: Option<TaskId>, obligation: Option<QueueItemId>, scope: Scope, summary: String }
+struct DecisionOption {
+    id: DecisionOptionId,
+    response: DecisionResponseKind,
+    label: String,
+    constraints: Vec<DecisionConstraint>,
+    action: Option<PinnedAction>,
+}
+enum DecisionResponseKind { Choose, Approve, Reject, Defer, ResolveBlock }
+enum DecisionConstraint {
+    AllowedValues(Vec<DecisionValue>), NonEmptyText, MaximumTextBytes(u32),
+    MustPreserveScope(Scope), RequiresGeneration(Generation), RequiresExplicitConfirmation,
+}
+enum DecisionValue { Text(String), Count(u32), Scope(Scope) }
+struct PinnedAction { artifact: ArtifactRef, source_revision: SourceRevision }
+struct PinnedProposal { artifact: ArtifactRef, source_revision: SourceRevision }
+struct DecisionAnswer {
+    decision: DecisionId,
+    expected_revision: DecisionRevision,
+    command: CommandId,
+    actor: Actor,
+    origin: AnswerOrigin,
+    selected_option: DecisionOptionId,
+    payload: DecisionResponsePayload,
+    proposal: Option<PinnedProposal>,
+    note: Option<String>,
+}
+enum AnswerOrigin { Manual, Automatic { delegating_authority: Actor } }
+enum DecisionResponsePayload {
+    Choose { value: DecisionValue }, Approve, Reject { reason: Option<String> },
+    Defer { until: Option<Timestamp> }, ResolveBlock { answer: String },
+}
+```
+
+Decision values require non-empty question, route, and response options. Option IDs are unique, labels are non-empty, question kind and response kind agree, and approval options carry an immutable action pin. An answer selects an option from the current revision and carries a payload of the matching kind that satisfies its typed constraints. `ResolveBlock` records an actual answer payload. `note` is explanatory only. Text does not authorize tools or alter action arguments. A manual answer may omit the request's optional proposal. If supplied, a proposal pin must match the current request. An automatic answer records `Actor::System` and a separate delegating authority. Runtime and Store validate current membership, holder, generation, delegation, and command replay at mutation time.
+
+```rust
+struct RoutineDefinition {
+    id: RoutineId,
+    revision: RoutineRevision,
+    scope: Scope,
+    target: SeatId,
+    work: PinnedRoutineWork,
+    recurrence: Recurrence,
+    enabled: bool,
+    missed_policy: MissedRunPolicy,
+    paused_ranges: Vec<PausedRange>,
+    next_due: Option<NextDue>,
+}
+struct PinnedRoutineWork {
+    outcome: String, done_condition: String,
+    payload: ArtifactRef, source_revision: SourceRevision,
+}
+enum Recurrence {
+    OneOff { at: Timestamp },
+    Daily { at_local: jiff::civil::Time, zone: ValidatedZone },
+    Weekly { weekdays: Vec<jiff::civil::Weekday>, at_local: jiff::civil::Time, zone: ValidatedZone },
+}
+struct ValidatedZone { /* private canonical IANA name and timezone-data revision */ }
+enum MissedRunPolicy { CoalesceLatestWithin24Hours }
+struct PausedRange {
+    paused_at: Timestamp, resumed_at: Option<Timestamp>,
+    first: Option<NominalScheduledOccurrenceKey>,
+    last: Option<NominalScheduledOccurrenceKey>, skipped_count: u64,
+}
+struct NextDue { nominal: NominalScheduledOccurrenceKey, resolved_at: Option<Timestamp> }
+```
+
+The recurrence grammar is exactly one-off, daily, and weekly. One-off values are absolute instants with no zone. Recurring values use a validated named zone and civil time. Weekly weekdays are non-empty, unique, and in canonical order. `ValidatedZone` is opaque and resolves and deserializes only through the bundled Jiff timezone database. Pin `jiff = "=0.2.38"` with `default-features = false` and features `std`, `serde`, and `tzdb-bundle-always`, plus `jiff-tzdb = "=0.1.9"` with default features disabled. The bundled IANA revision is `2026e`. Reject `Etc/Unknown`, invalid or unavailable zone data, invalid civil values, out-of-range conversion, and unresolved mappings as visible typed errors. A positively identified gap is skipped. A fold resolves once to the earlier instant. Do not fall back to host timezone data or silently shift a gap. Preview and execution use the same pinned resolver. Paused intervals can be open-ended. Due occurrences in a paused interval are recorded as skipped and are not held for later replay. Missed eligible work coalesces into at most one catch-up within 24 hours with its skipped range and count recorded. `next_due` is a projection of the definition and occurrence history, not source of truth. The work payload and source revision are independent immutable pins.
+
+```rust
+enum OccurrenceKey { Scheduled(NominalScheduledOccurrenceKey), RunNow { command: CommandId } }
+enum NominalScheduledOccurrenceKey {
+    OneOff { routine: RoutineId, revision: RoutineRevision, at: Timestamp },
+    Recurring {
+        routine: RoutineId, revision: RoutineRevision,
+        local: jiff::civil::DateTime, zone_name: String, tzdata_revision: String,
+    },
+}
+struct Occurrence {
+    id: OccurrenceId, key: OccurrenceKey, routine: RoutineId,
+    routine_revision: RoutineRevision, timing: OccurrenceTiming,
+    disposition: OccurrenceDisposition,
+    task: Option<TaskId>, obligation: Option<QueueItemId>,
+    wake: Option<WakeId>, run: Option<RunId>, created_at: Timestamp,
+    delivered_at: Option<Timestamp>, started_at: Option<Timestamp>,
+    finished_at: Option<Timestamp>, result: Option<ArtifactRef>,
+}
+enum OccurrenceTiming { Scheduled { resolution: OccurrenceResolution }, RunNow { requested_at: Timestamp } }
+enum OccurrenceResolution {
+    Resolved { scheduled_for: Timestamp, offset_seconds: i32 },
+    SkippedGap { local: jiff::civil::DateTime, zone_name: String, tzdata_revision: String },
+    Error { reason: OccurrenceResolutionError },
+}
+enum OccurrenceDisposition {
+    Pending, Held { reason: HoldReason }, Skipped { reason: SkipReason },
+    Coalesced { into: OccurrenceId, covered: NominalRange, count: u64 },
+    Enqueued, Delivered, Running, Completed, Failed { reason: OccurrenceFailureReason },
+}
+enum HoldReason { HumanControl, ActiveOccurrence, ResolutionError }
+enum SkipReason { DstGap, RoutinePaused, ExplicitSkip, SupersededByCatchUp }
+enum OccurrenceFailureReason {
+    TargetUnavailable, AuthorizationDenied, CredentialUnavailable,
+    AdmissionRejected, EffectUncertain, ExecutionFailed,
+}
+struct NominalRange { first: NominalScheduledOccurrenceKey, last: NominalScheduledOccurrenceKey }
+
+enum DecisionError {
+    EmptyQuestion, EmptyRoute, InvalidCurrentHop, MissingBlockedContext,
+    NoResponseOptions, DuplicateOptionId, EmptyOptionLabel,
+    QuestionResponseMismatch, MissingActionPin, ResponseKindMismatch,
+    ResponseConstraintViolation, StaleRevision, NotCurrentHolder,
+    ActorNotAuthorized, OptionNotAllowed, ProposalRevisionMismatch,
+    AlreadyAnswered, ScopeMismatch,
+}
+enum RoutineError {
+    EmptyOutcome, EmptyDoneCondition, MissingWorkPayload, InvalidScope,
+    TargetNotAuthorized, EmptyWeekdays, DuplicateWeekday, NonCanonicalWeekdays,
+    InvalidCivilTime, InvalidZone, UnknownZone, ForbiddenUnknownZone, MissingTzdata,
+    InvalidTzdataRevision, AmbiguousOneOff, UnclassifiedLocalTime,
+    InvalidTimestampRange, InvalidPausedRange, InvalidNextDue, RevisionConflict,
+}
+enum OccurrenceResolutionError {
+    InvalidZone, UnknownZone, ForbiddenUnknownZone, InvalidCivilTime,
+    UnclassifiedLocalTime, MissingTzdata, InvalidTzdataRevision, TimestampOutOfRange,
+}
+enum OccurrenceError {
+    IdempotencyPayloadConflict, ScheduledKeyPayloadConflict, MissingRoutineRevision,
+    StaleRoutineRevision, InvalidTransition, InvalidRange, EmptyRange, CountOverflow,
+    ScopeMismatch, TargetNotAuthorized, ActiveOccurrenceExists, ResolutionBlocked,
+}
+struct InvalidWorkflowRevision;
+```
+
+A recurring nominal key includes local civil time, routine revision, zone, and timezone-data revision, so it also represents a DST gap without inventing an instant. Run-now uses its caller's `CommandId` as its key and keeps `requested_at` separate from any scheduled time. Resolution is separate from execution disposition. A resolution error is held without work links. A positively identified gap is skipped without work links. Optional task, obligation, wake, and run links appear only when those records exist. A human-control hold may preserve links to real existing work. Failed occurrences carry a typed reason and finish time. Delivery and start timestamps appear only when observed. `EffectUncertain` is a classification only. It does not settle an effect or authorize a retry. Paused skips and coalescence retain nominal ranges and counts. Runtime dispatch remains on F5's existing claim and idempotent `begin_run` path.
+
+This subsection records source-approved values only. Compilation, Core integration, Store schema/transactions, Runtime APIs, and public Runtime/SQLite acceptance remain pending. These values grant no lease, authorization, delivery, or command admission.
+
+**W1 merge gate:** accepted W0 policy remains in `DECISIONS.md`. If required policy or an implementation boundary is unresolved, keep the dependent work blocked rather than select incompatible semantics.
 
 ### Work and optional scope
 
@@ -107,8 +270,8 @@ Files listed as new are proposed paths, created only during their assigned task.
 
 | Task / wave | Owner and exclusive files | Deliverable and dependency | Acceptance before merge |
 |---|---|---|---|
-| W0 / planning gate | design.architect: `docs/architecture/workflows.md`, this PLAN; main.lead owns `DECISIONS.md` | Freeze minimal work/inbox/routine DTOs/commands/events and recurrence/missed-run/DST policy with core/store/runtime/app/QA ACK. Reconcile actual F2b/F5/U1/U6 seams. Docs can precede entry acceptance, code cannot. | Each SPEC row mapped below, exact command replay/cancel/guard semantics acknowledged; parser/license/MSRV and permissions checked before selection; no claimed implemented method from a proposal. |
-| W1 / 1 | core.impl: `crates/core/**` | Add only required scope/decision/routine/occurrence and event values; reuse current IDs/receipts/source pins. Depends W0 and accepted 03/04. | Valid project-only/mission/slice shapes, typed response alternatives, immutable revision/occurrence serialization; foreign scope, invalid revision and secret-bearing debug/error tests. Consumer ACK before use. |
+| W0 / planning gate | design.architect owns this PLAN. main.lead owns `DECISIONS.md` | Freeze minimal work/inbox/routine DTOs/commands/events and recurrence/missed-run/DST policy with core/store/runtime/app/QA ACK. Reconcile actual F2b/F5/U1/U6 seams. Docs can precede entry acceptance, code cannot. | Each SPEC row mapped below, exact command replay/cancel/guard semantics acknowledged. Check parser/license/MSRV and permissions before selection. No proposal is an implemented method. |
+| W1 / 1 | core.impl: `crates/core/**` | Add only required scope/decision/routine/occurrence and event values. Reuse current IDs/receipts/source pins. Depends W0 and accepted 03/04. | Valid project-only/mission/slice shapes, typed response alternatives, immutable revision/occurrence serialization. Test foreign scope, invalid revision, `Etc/Unknown` rejection, and secret-bearing debug/error cases. Assert `Cargo.lock` pins `jiff` 0.2.38 and `jiff-tzdb` 0.1.9. Consumer ACK before use. |
 | W2a / 2 | core.impl: `crates/store/**` | Scope/work intent metadata, blocked state, routing/evidence and explicit acceptance persistence on the existing queue protocol. Depends W1. | `crates/store/tests/work_contract.rs`: real SQLite create/handoff/reopen, rollback, stale owner and scope rejection, one active chain leaf; prose cannot manufacture acceptance. |
 | W2b / 2, serial | core.impl: same store files after W2a | Decision request/escalation/answer/history and notification outbox; atomic answer+continuation intent. Depends W1/W2a. | `crates/store/tests/decision_contract.rs`: competing answers/windows, command replay/payload conflict, revision/authority rejection, transactional rollback and restart; answer != delivery != acceptance. |
 | W2c / 2, serial | core.impl: same store files after W2b | Routine definitions/revisions, unique occurrence/task production, next-due and history transaction. Depends W1/W2a. | `crates/store/tests/routine_contract.rs`: two competing dispatchers one occurrence, injected SQL failure rollback, reopen/replay, edit/pause/delete race, history retains old revision; change IANA zone or tzdata/rule revision after prior occurrences and prove old scheduled instants/history immutable while only future calculation changes. |
