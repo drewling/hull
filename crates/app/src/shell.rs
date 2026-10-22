@@ -787,7 +787,7 @@ impl AppShell {
         layout: DetailLayout,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if let Some(index) = self.selected_index {
+        let content = if let Some(index) = self.selected_index {
             selected_seat_detail(
                 &self.snapshot,
                 index,
@@ -800,8 +800,26 @@ impl AppShell {
             .into_any_element()
         } else {
             main_region(&self.snapshot, theme, detail_focused, cx).into_any_element()
+        };
+
+        if disconnected_banner_visible(&self.snapshot) {
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .bg(theme.bg)
+                .child(disconnected_banner(theme))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
         }
     }
+}
+
+fn disconnected_banner_visible(snapshot: &FixtureSnapshot) -> bool {
+    matches!(snapshot.screen, FixtureScreen::Disconnected)
 }
 
 fn app_shell_palette_overlay(
@@ -1845,16 +1863,11 @@ fn main_region(
             "Seats appear here after they join this project.",
             theme,
         ),
-        FixtureScreen::Disconnected => div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(disconnected_banner(theme))
-            .child(empty_state(
-                "Select a seat",
-                "Choose a seat from the sidebar.",
-                theme,
-            )),
+        FixtureScreen::Disconnected => div().size_full().flex().flex_col().child(empty_state(
+            "Select a seat",
+            "Choose a seat from the sidebar.",
+            theme,
+        )),
         FixtureScreen::Populated => empty_state(
             "Select a seat",
             "Choose a seat from the sidebar to view its activity.",
@@ -2223,12 +2236,12 @@ mod tests {
     use super::{
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
-        detail_focus_is_visible, detail_tab_shortcut, focus_narrow_detail, focus_roster_seat,
-        keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
-        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
-        sidebar_entries, status_glyph_font_size, step_wide_focus_target,
-        swallow_held_palette_enter, toggle_sidebar_state, truncate_palette_query,
-        truncate_seat_name, wide_focus_target_is_visible,
+        detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
+        focus_narrow_detail, focus_roster_seat, keyboard_row_is_focused, move_narrow_focus_for_tab,
+        palette_row_child_index, seat_accessibility_label, seat_name_has_id_suffix,
+        selected_seat_unavailability, sidebar_entries, status_glyph_font_size,
+        step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
+        truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -2570,6 +2583,16 @@ mod tests {
                 .iter()
                 .all(|seat| seat.status.label() == "Stale")
         );
+    }
+
+    #[test]
+    fn disconnected_banner_visibility_follows_runtime_state() {
+        assert!(disconnected_banner_visible(&fixture_snapshot(
+            FixtureScreen::Disconnected
+        )));
+        assert!(!disconnected_banner_visible(&fixture_snapshot(
+            FixtureScreen::Populated
+        )));
     }
 
     #[test]
