@@ -2,14 +2,21 @@
 
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 
-async fn consume_error_body_prefix(response: &mut reqwest::Response) {
+async fn consume_error_body_prefix(response: &mut reqwest::Response) -> Vec<u8> {
     let mut consumed = 0;
+    let mut body = Vec::with_capacity(MAX_ERROR_BODY_BYTES);
     while consumed < MAX_ERROR_BODY_BYTES {
         match response.chunk().await {
-            Ok(Some(chunk)) => consumed += chunk.len().min(MAX_ERROR_BODY_BYTES - consumed),
+            Ok(Some(chunk)) => {
+                let remaining = MAX_ERROR_BODY_BYTES - consumed;
+                let count = chunk.len().min(remaining);
+                body.extend_from_slice(&chunk[..count]);
+                consumed += count;
+            }
             Ok(None) | Err(_) => break,
         }
     }
+    body
 }
 
 mod anthropic;

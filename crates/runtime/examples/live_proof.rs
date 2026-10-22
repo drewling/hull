@@ -13,7 +13,7 @@ use hull_core::{
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderId, Route, RouteCapabilities, RouteId,
+    DisclosureCategory, Provider, ProviderError, ProviderId, Route, RouteCapabilities, RouteId,
     adapters::{
         AnthropicAdapter, AnthropicOAuthSessionManager, OpenAiAdapter, OpenAiSiwcSessionManager,
     },
@@ -39,15 +39,22 @@ struct Failure {
 enum FailureReason {
     KeychainDenied,
     ToolFormat,
+    HttpResponse {
+        status: u16,
+        error_type: &'static str,
+    },
     Other,
 }
 
 impl FailureReason {
-    const fn as_str(self) -> &'static str {
+    fn as_string(self) -> String {
         match self {
-            Self::KeychainDenied => "keychain_denied",
-            Self::ToolFormat => "tool_format",
-            Self::Other => "other",
+            Self::KeychainDenied => "keychain_denied".to_owned(),
+            Self::ToolFormat => "tool_format".to_owned(),
+            Self::HttpResponse { status, error_type } => {
+                format!("http_{status}_{error_type}")
+            }
+            Self::Other => "other".to_owned(),
         }
     }
 }
@@ -71,7 +78,7 @@ async fn main() -> ExitCode {
             println!(
                 "provider={provider} model={model} status=failed stage={} reason={} tool_result_ok=false",
                 failure.stage,
-                failure.reason.as_str()
+                failure.reason.as_string()
             );
             ExitCode::FAILURE
         }
@@ -333,6 +340,19 @@ async fn run(provider: &'static str, model: &str) -> Result<(), Failure> {
         Err(Failure {
             stage: "tool_result",
             reason: FailureReason::ToolFormat,
+        })
+    } else if let Err(hull_runtime::RuntimeError::Provider(ProviderError::HttpResponse {
+        status,
+        error_type,
+        ..
+    })) = &generated
+    {
+        Err(Failure {
+            stage: "generate",
+            reason: FailureReason::HttpResponse {
+                status: *status,
+                error_type,
+            },
         })
     } else {
         Err(Failure {
