@@ -41,7 +41,7 @@ generated_status: {
       "state": "accepted"
     },
     {
-      "accepted_proof_items": 1,
+      "accepted_proof_items": 3,
       "merged_prs": [
         14,
         16,
@@ -323,7 +323,7 @@ generated_status: {
       ],
       "proof_items": 3,
       "slice": "03-foundation",
-      "state": "not-ready"
+      "state": "accepted"
     },
     {
       "accepted_proof_items": 0,
@@ -725,7 +725,7 @@ generated_status: {
     90,
     125
   ],
-  "updated_at": "2026-10-22T17:33:08Z"
+  "updated_at": "2026-10-22T17:41:25Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
