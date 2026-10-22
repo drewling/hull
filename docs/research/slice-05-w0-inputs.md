@@ -16,10 +16,10 @@ Implication for W0: W0 must name the fold rule explicitly. It must also map `Non
 
 - chrono-tz builds its zone table from the IANA database with a build script. Source: https://github.com/chronotope/chrono-tz
 - chrono-tz exposes the database version it was built with (`IANA_TZDB_VERSION`). Source: https://docs.rs/chrono-tz
-- The chrono-tz GitHub release page lists TZDB 2024b for chrono-tz v0.10.0. https://github.com/chronotope/chrono-tz/releases
+- The chrono-tz GitHub release page is the only place I found a TZDB note by version, and it is not the source for the 0.10.4 value. See the crate-level reading below. https://github.com/chronotope/chrono-tz/releases
 - crates.io reports chrono-tz 0.10.4 as the current stable version (checked 2026-10-22). W0 still records the TZDB version of the chosen release before pinning.
 
-Open for W0: the TZDB version embedded in the chosen chrono-tz release (not yet read from the crate; the 2024b line above is for v0.10.0 and is not confirmed for the current release), and the pin decision. Checked 2026-10-22 on crates.io: chrono 0.4.45 (MIT OR Apache-2.0, rust_version 1.62.0, not yanked) and chrono-tz 0.10.4 (MIT OR Apache-2.0, rust_version 1.65, not yanked). Storing the TZDB version with each occurrence is still required, because picking a crate does not by itself protect past occurrences from later tzdata changes.
+chrono-tz 0.10.4 embeds TZDB 2025b. Read from the published crate on 2026-10-22: `src/prebuilt/directory.rs` sets `IANA_TZDB_VERSION = "2025b"`, and the bundled `tz/NEWS` top entry is release 2025b (2025-03-22). W0 still owns the pin decision. Checked 2026-10-22 on crates.io: chrono 0.4.45 (MIT OR Apache-2.0, rust_version 1.62.0, not yanked) and chrono-tz 0.10.4 (MIT OR Apache-2.0, rust_version 1.65, not yanked). Storing the TZDB version with each occurrence is still required, because picking a crate does not by itself protect past occurrences from later tzdata changes.
 
 ## 3. Recurrence grammar
 
