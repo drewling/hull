@@ -1,5 +1,5 @@
 {
-  "main_hash": "32a4bed5f7fa31ab866e6c84af96470ca7d3c9bd",
+  "main_hash": "c78263eb8baef586e5fd98e3e6c459c5d2c9e573",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -1100,6 +1100,20 @@
       ]
     },
     {
+      "merge_commit": "388dfbc33afcfb58e2d1f8f6c3ff4f76828a0b6e",
+      "merged_at": "2026-10-22T02:55:23Z",
+      "number": 130,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
       "merge_commit": "6e4dc1d58dbc92dee02681be709d0aa04e08ebbc",
       "merged_at": "2026-10-22T02:31:17Z",
       "number": 131,
@@ -1107,6 +1121,20 @@
       "slices": [
         "01-research-and-spec",
         "02-architecture",
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "c2d4ed588877954133e1f7780d2be46744b2c25a",
+      "merged_at": "2026-10-22T02:54:53Z",
+      "number": 132,
+      "plan_items": [
+        {
+          "item": "U2a",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
         "04-ui-and-seat-view"
       ]
     },
@@ -1136,6 +1164,48 @@
       ],
       "slices": [
         "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "4a057906f23096d0f2c45fd90c456ca79b416e65",
+      "merged_at": "2026-10-22T02:54:58Z",
+      "number": 136,
+      "plan_items": [
+        {
+          "item": "U7b",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "ab218c15a1391c82885cf71a42a9778dbe37ab14",
+      "merged_at": "2026-10-22T03:01:48Z",
+      "number": 137,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "c78263eb8baef586e5fd98e3e6c459c5d2c9e573",
+      "merged_at": "2026-10-22T03:06:56Z",
+      "number": 138,
+      "plan_items": [
+        {
+          "item": "U2a",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
       ]
     }
   ],
@@ -1343,6 +1413,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T02:51:10Z",
+  "updated_at": "2026-10-22T03:07:05Z",
   "version": 1
 }
