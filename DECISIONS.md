@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Obvious defaults, do not wait for the owner
+Owner rule (icons sat undecided until he asked). When a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records it in `DECISIONS.md` and `docs/PROVENANCE.md`, and proceeds. Escalate only for paid or irreversible choices, or ones that change product direction. The icon pick, Lucide 1.61.0 (ISC), is recorded in the UI brief PR #132. REVISIT only if a seat picks something the owner later rejects.
+
 ## 2026-10-22 UI audit decisions (owner, via advisor)
 Accepted from `docs/reports/ui-quality-audit.md`. R10: the next UI PR after #130 builds a static seat header, tab strip and control bar on the fixture before other polish, and removes the "coming in the next UI increment" copy. G4: show the status label only for Waiting, Failed, Stale and You, brief changed first, then built. G3: one SVG line-icon set, in the same push. The default fixture becomes a realistic roster (mostly Idle and Running, real-looking names), with the 100-seat stress fixture kept as a non-default state. Merge gate from now on: no UI merge without an inline before/after capture and the designer's native grade in the PR, and no Partial rows. REVISIT after the next UI PR is graded.
 

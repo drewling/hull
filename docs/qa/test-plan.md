@@ -79,3 +79,7 @@ When a seat hits an integration bug (auth 401, protocol or stream parse errors, 
 
 ## Proof evidence must be immutable
 When judging a slice item with `rig proof judge`, cite only files under `proof/` or `docs/reports/` and merged PR refs. Never cite living docs such as `PROGRESS.md` or `status.yaml`: the judgment pins the file hash, so a later edit marks the proof "evidence missing or changed" and the slice drops back to not ready (this happened to slices 01 and 02 after #98).
+
+
+## Obvious defaults
+Obvious defaults: when a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records it in `DECISIONS.md` and `docs/PROVENANCE.md`, and proceeds. Do not wait for the owner. Escalate only for paid or irreversible choices, or ones that change product direction.
