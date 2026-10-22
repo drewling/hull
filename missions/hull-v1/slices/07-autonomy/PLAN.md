@@ -11,7 +11,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | A1 | open | none recorded |
 | A2 | open | none recorded |
 | A3 | open | none recorded |
-| A4 | open | none recorded |
+| A4 | done | #202 |
 | A5 | open | none recorded |
 | A6 | open | none recorded |
 <!-- mission-status:end -->

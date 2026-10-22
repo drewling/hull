@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "bf6efe9f5fd16b0490aa05b8887541153662054e"
+      "hash": "3f6a23dceec200180e3cc9a39e20cd080bfbc0d7"
     }
   },
   "slices": [
@@ -156,7 +156,9 @@ generated_status: {
         184,
         186,
         187,
-        189
+        189,
+        190,
+        191
       ],
       "plan": [
         {
@@ -203,7 +205,8 @@ generated_status: {
             171,
             174,
             184,
-            189
+            189,
+            190
           ],
           "state": "done"
         },
@@ -309,7 +312,8 @@ generated_status: {
             172,
             178,
             182,
-            186
+            186,
+            191
           ],
           "state": "done"
         },
@@ -367,13 +371,21 @@ generated_status: {
         173,
         181,
         185,
-        188
+        188,
+        192,
+        209,
+        213,
+        214,
+        216,
+        217
       ],
       "plan": [
         {
           "id": "R10",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            192
+          ],
+          "state": "done"
         },
         {
           "id": "U0",
@@ -398,6 +410,14 @@ generated_status: {
           "state": "done"
         },
         {
+          "id": "U1c",
+          "prs": [
+            214,
+            217
+          ],
+          "state": "done"
+        },
+        {
           "id": "U2a",
           "prs": [
             132,
@@ -414,7 +434,9 @@ generated_status: {
           "id": "U3",
           "prs": [
             130,
-            165
+            165,
+            209,
+            213
           ],
           "state": "done"
         },
@@ -440,8 +462,10 @@ generated_status: {
         },
         {
           "id": "U7a",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            216
+          ],
+          "state": "done"
         },
         {
           "id": "U7b",
@@ -464,7 +488,11 @@ generated_status: {
         168,
         175,
         177,
-        180
+        180,
+        194,
+        196,
+        199,
+        218
       ],
       "plan": [
         {
@@ -473,7 +501,9 @@ generated_status: {
             168,
             175,
             177,
-            180
+            180,
+            199,
+            218
           ],
           "state": "done"
         },
@@ -553,13 +583,23 @@ generated_status: {
         47,
         50,
         51,
-        52
+        52,
+        193,
+        197,
+        198,
+        201,
+        206,
+        210
       ],
       "plan": [
         {
           "id": "M0",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            198,
+            201,
+            210
+          ],
+          "state": "done"
         },
         {
           "id": "M1",
@@ -603,8 +643,10 @@ generated_status: {
         },
         {
           "id": "M6a",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            206
+          ],
+          "state": "done"
         },
         {
           "id": "M6b",
@@ -624,7 +666,9 @@ generated_status: {
     {
       "accepted_proof_items": 0,
       "merged_prs": [
-        169
+        169,
+        202,
+        203
       ],
       "plan": [
         {
@@ -651,8 +695,10 @@ generated_status: {
         },
         {
           "id": "A4",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            202
+          ],
+          "state": "done"
         },
         {
           "id": "A5",
@@ -672,13 +718,18 @@ generated_status: {
     {
       "accepted_proof_items": 0,
       "merged_prs": [
-        170
+        170,
+        195,
+        200,
+        204,
+        215
       ],
       "plan": [
         {
           "id": "V0",
           "prs": [
-            170
+            170,
+            195
           ],
           "state": "done"
         },
@@ -699,8 +750,11 @@ generated_status: {
         },
         {
           "id": "V4",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            204,
+            215
+          ],
+          "state": "done"
         },
         {
           "id": "V5",
@@ -725,7 +779,7 @@ generated_status: {
     90,
     125
   ],
-  "updated_at": "2026-10-22T17:41:25Z"
+  "updated_at": "2026-10-22T20:58:53Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
