@@ -68,7 +68,7 @@ async fn runtime_seat_view_and_control_facade_reopen_and_replay_without_waking()
     );
     assert_eq!(
         before.seats[0].delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Automatic)
+        ViewAvailability::Unknown
     );
     assert!(matches!(
         runtime.seat_view_snapshot(project, 0).await,
