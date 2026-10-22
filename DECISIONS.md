@@ -2,6 +2,37 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Slice 05 W0 time, urgency and notification policies (main.lead accepted)
+
+main.lead accepted these four policies at 13:31 UTC, delegating the gap/error split to design.architect. Plan item: `05-doing-the-work/W0`. Research input is PR #168 at `e1b84c2ca246026f3739938ab7d79d886708429d`; the policies below are accepted product choices, not claims that the research implements them or that W0 is complete.
+
+### Recurring local time: earlier fold once, proven gap skipped
+
+For a repeated local wall-clock time, choose the earlier UTC instant exactly once. Show the selected zone, offset and fold choice in the editor preview. Retain the scheduled local value, resolved instant and rule/zone-data revision in occurrence history so future timezone changes do not rewrite past occurrences. This earlier-fold choice agrees with [RFC 5545 section 3.3.5](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.5). Hull's gap-skip policy is a separate product choice, not a claim to implement RFC 5545's missing-time interpretation.
+
+The resolver boundary must distinguish `Resolved`, `SkippedGap` and `ResolutionError` outcomes (conceptual names, not frozen Rust symbols):
+
+- Validate the local date/time and named zone first. A unique mapping resolves normally; a fold uses its earlier instant.
+- Only a positively identified timezone transition gap becomes `SkippedGap`. Persist a visible skipped occurrence and reason before advancing the routine under its accepted recurrence policy. Never silently shift it to a different wall-clock time.
+- An unclassified missing mapping, unavailable/corrupt zone data, invalid zone, range/overflow or platform failure is a visible `ResolutionError`, not a skipped occurrence. Do not dispatch or advance past it as though it succeeded. Keep the routine visibly blocked until repaired or explicitly changed, without a retry storm.
+- Chrono's bare `LocalResult::None` does not prove a gap. The selected resolver adapter must supply transition evidence for the gap classification; without it, fail closed as `ResolutionError`. Preview and execution use the same rule. One-off work still requires an unambiguous validated instant before save, rather than silently dropping the request.
+
+Primary API evidence checked 2026-10-22: [Chrono LocalResult](https://docs.rs/chrono/0.4.45/chrono/offset/enum.LocalResult.html) documents `Ambiguous` in earliest/latest order and `None` for both gaps and resolution failures. No concrete gap-detection API has been selected or established by PR #168; that remains an open W0 obligation, not an available capability. W0 must verify the selected adapter's concrete gap-detection API before freezing its dependency/version. Acceptance must cover a real named-zone fold and gap plus forced invalid-zone/resolution failure, with visible durable history/error distinctions. These are implementation requirements, not completed test evidence.
+
+### Decision urgency and local notification policy
+
+Urgency is requester-set `Normal` or `Urgent`, adjustable by the authorized lead. Sort urgency first, then oldest request within that urgency, with a stable identity tie-break. Blocked impact/count remains separate context, not an implicit urgency conversion. Do not infer urgency from model output or question text. These enum and privacy choices are lead-approved product policy, not conclusions attributed to external research.
+
+Notify only for newly user-actionable decisions and delivery failures requiring user action. Routine success and every escalation hop do not generate banners. Consume the same durable notification event/decision IDs and revisions as the inbox, deduplicate event replays and suppress a foreground banner when that inbox already visibly presents the item. An edit alone is not a new actionable transition. Notification opening revalidates current scope, revision and authority before action. Permission denial must not break the durable inbox; the badge reflects Waiting on you.
+
+Default previews are generic and reveal no question, project or asker, including on the lock screen. Richer previews require explicit opt-in. Notification content never includes credentials or tool arguments. This is optional local OS delivery while Hull is running under its existing lifecycle, not a remote transport, background helper or promise of delivery after Quit.
+
+### Native macOS scheduling scope and remaining W0 gates
+
+The execution target is native macOS. This is an accepted product scope statement, not a research finding. Wasm Local-time behavior is unsupported and cannot stand in for native DST acceptance. Recurrence resolves a stored named zone, not an implicit machine-local zone that changes an existing routine's meaning.
+
+These decisions close only the four requested policy questions. Recurrence grammar/parser and exact timezone-data pin, coalescing/overlap, missed/paused interval handling, composer target and the owner-acknowledged workflow DTOs remain W0 obligations under the PLAN's W1 merge gate. No scheduler, notification delivery or acceptance pass is claimed by this documentation PR. REVISIT through a separate reviewed decision if a supported platform or any of these policies changes.
+
 ## 2026-10-22 Slice 03 item 1 is judged on OpenAI, Anthropic is out of item 1 (owner)
 The live proof on Tayo's machine at 11:41Z passed on OpenAI (`provider=openai model=gpt-6.1-sol status=success stage=complete tool_result_ok=true`). Anthropic consent and token exchange worked but generation returned `status=failed stage=generate reason=other`; the old output did not include enough detail to establish the cause. Owner direction: one working provider is enough, so Anthropic diagnostics are a side track for one seat and do not block item 1 or any other slice. The reviewer accepts item 1 on OpenAI alone if: cost is recorded non-None (add `gpt-6.1-sol` rates from a primary source, or use `gpt-6-astra`), a first-route failure shows real second-route completion with two persisted attempts and usage rows, and a persisted tool-call row exists. Evidence goes in `docs/reports/slice-03-item1-evidence.md`, which supersedes `live-proof-retraction.md`. Item 3 stays withheld until the evidence lands. REVISIT when the redacted Console HTTP status and Anthropic `error.type` are available.
 
