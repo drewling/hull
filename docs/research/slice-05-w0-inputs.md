@@ -1,6 +1,6 @@
 # Slice 05 W0 research inputs
 
-Checked 2026-10-22 UTC. Research input for the architect's W0 document (`docs/architecture/workflows.md`) and main.lead's DECISIONS entries. It does not freeze any DTO, command, or policy. Nothing here was built or benchmarked.
+Checked 2026-10-22 UTC. Research input for the architect's W0 decision work and main.lead's DECISIONS entries. The approved W1 value contract is in the W1 subsection of `missions/hull-v1/slices/05-doing-the-work/PLAN.md`. This note does not freeze any DTO, command, or policy. Nothing here was built or benchmarked.
 
 ## 1. Local-time mapping (DST gap and fold)
 
