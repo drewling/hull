@@ -120,6 +120,8 @@ pub enum RuntimeError {
     EffectOutcomeUncertain,
     #[error("provider stream output could not be durably written")]
     ArtifactWrite,
+    #[error("committed transcript history could not be read or verified")]
+    TranscriptRead,
     #[error("blocking Store worker failed")]
     StoreWorkerFailed,
     #[error("Generate command payload could not be encoded")]
@@ -156,6 +158,16 @@ pub enum RuntimeCommand {
         owner: SeatId,
         route: RouteId,
         route_source: SourceRevision,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+    },
+    /// Explicitly retries an interrupted run with a caller-supplied fresh attempt ID.
+    /// The route, task, scope, and owner are recovered from the immutable persisted run history.
+    RetryInterrupted {
+        command_id: CommandId,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
     },
@@ -576,7 +588,7 @@ impl Runtime {
                 messages,
                 max_output_tokens,
             } => {
-                self.generate(
+                self.generate_or_retry_interrupted(
                     command_id,
                     run,
                     attempt,
@@ -590,8 +602,169 @@ impl Runtime {
                 )
                 .await
             }
+            RuntimeCommand::RetryInterrupted {
+                command_id,
+                project,
+                run,
+                attempt,
+                messages,
+                max_output_tokens,
+            } => {
+                self.retry_interrupted(
+                    command_id,
+                    project,
+                    run,
+                    attempt,
+                    messages,
+                    max_output_tokens,
+                )
+                .await
+            }
             RuntimeCommand::Cancel { command_id, run } => self.cancel(command_id, run).await,
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn generate_or_retry_interrupted(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        route: RouteId,
+        route_source: SourceRevision,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+    ) -> Result<CommandReceipt, RuntimeError> {
+        let snapshot_project = scope.project();
+        let snapshot = self
+            .store_call(move |store| {
+                store.startup_snapshot(snapshot_project, DEFAULT_STARTUP_RECOVERY_LIMIT)
+            })
+            .await?;
+        let interrupted = snapshot
+            .runs
+            .iter()
+            .find(|record| record.context.run == run && record.state == RunState::Interrupted);
+        let attempt_already_exists = snapshot
+            .attempts
+            .iter()
+            .any(|record| record.run == run && record.attempt == attempt);
+        if let Some(record) = interrupted.filter(|_| !attempt_already_exists) {
+            let context = &record.context;
+            let prior_route = snapshot
+                .attempts
+                .iter()
+                .rev()
+                .find(|record| record.run == run)
+                .map(|record| &record.route);
+            if context.task != task
+                || context.scope != scope
+                || context.owner.seat != owner
+                || prior_route.is_none_or(|prior| {
+                    prior.route != route.as_str() || prior.source_revision != route_source
+                })
+            {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
+            return self
+                .retry_interrupted(
+                    command_id,
+                    scope.project(),
+                    run,
+                    attempt,
+                    messages,
+                    max_output_tokens,
+                )
+                .await;
+        }
+
+        self.generate(
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route,
+            route_source,
+            messages,
+            max_output_tokens,
+            false,
+        )
+        .await
+    }
+
+    async fn retry_interrupted(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+    ) -> Result<CommandReceipt, RuntimeError> {
+        let snapshot = self
+            .store_call(move |store| {
+                store.startup_snapshot(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
+            })
+            .await?;
+        let run_record = snapshot
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .ok_or(RuntimeError::StartupReconciliationRequired)?;
+        let context = run_record.context.clone();
+        let existing_attempt = snapshot
+            .attempts
+            .iter()
+            .find(|record| record.run == run && record.attempt == attempt);
+        if let Some(existing_attempt) = existing_attempt {
+            let route = existing_attempt.route.clone();
+            return self
+                .generate(
+                    command_id,
+                    run,
+                    attempt,
+                    context.task,
+                    context.scope,
+                    context.owner.seat,
+                    RouteId::from(route.route.as_str()),
+                    route.source_revision,
+                    messages,
+                    max_output_tokens,
+                    false,
+                )
+                .await;
+        }
+        if run_record.state != RunState::Interrupted {
+            return Err(RuntimeError::StartupReconciliationRequired);
+        }
+        let prior_attempt = snapshot
+            .attempts
+            .iter()
+            .rev()
+            .find(|record| record.run == run);
+        let route = prior_attempt
+            .map(|record| record.route.clone())
+            .ok_or(RuntimeError::StartupReconciliationRequired)?;
+        let route_id = RouteId::from(route.route.as_str());
+        self.generate(
+            command_id,
+            run,
+            attempt,
+            context.task,
+            context.scope,
+            context.owner.seat,
+            route_id,
+            route.source_revision,
+            messages,
+            max_output_tokens,
+            true,
+        )
+        .await
     }
 
     /// Returns the Store's coherent project task snapshot and durable cursor.
@@ -645,6 +818,7 @@ impl Runtime {
         self.reconcile_project_startup(project, max_records).await
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn reconcile_project_startup(
         &self,
         project: ProjectId,
@@ -664,6 +838,84 @@ impl Runtime {
             };
             self.store_call(move |store| {
                 store.reconcile_staged_writes_for_project(root, project, max_records)
+            })
+            .await?;
+        }
+
+        let snapshot = self
+            .store_call(move |store| store.startup_snapshot(project, max_records))
+            .await?;
+        let now = chrono::Utc::now();
+        let interrupted_runs = snapshot
+            .runs
+            .iter()
+            .filter(|run| run.state == RunState::Running)
+            .map(|run| run.context.run)
+            .collect::<Vec<_>>();
+
+        for run_id in interrupted_runs {
+            let Some(run) = snapshot.runs.iter().find(|run| run.context.run == run_id) else {
+                continue;
+            };
+            if snapshot
+                .unsettled_effects
+                .iter()
+                .any(|effect| effect.run == run_id)
+            {
+                continue;
+            }
+
+            // Store::open holds the exclusive coordinator lock for this Runtime lifetime. A second
+            // Runtime cannot share this database, so a persisted Running attempt cannot still
+            // have a live Runtime worker when startup reconciliation begins.
+            let owner_seat = run.context.owner.seat;
+            let (fence, holder) = if let Some(owner) = snapshot
+                .owners
+                .iter()
+                .find(|owner| owner.fence.seat == owner_seat && owner.expires_at.as_utc() > now)
+            {
+                let owns_running_attempt = snapshot.attempts.iter().any(|attempt| {
+                    attempt.run == run_id
+                        && attempt.state == AttemptState::Running
+                        && attempt.owner == owner.fence
+                });
+                if !owns_running_attempt {
+                    return Err(RuntimeError::StartupReconciliationRequired);
+                }
+                (owner.fence, format!("hull-runtime:{run_id}"))
+            } else {
+                let expires_at =
+                    Timestamp::from_utc(now + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
+                let holder = format!("hull-runtime:interrupted-recovery:{run_id}");
+                let lease = self
+                    .store_call({
+                        let holder = holder.clone();
+                        move |store| store.acquire_owner(owner_seat, &holder, expires_at)
+                    })
+                    .await?;
+                (lease.fence, holder)
+            };
+
+            for attempt in snapshot
+                .attempts
+                .iter()
+                .filter(|attempt| attempt.run == run_id && attempt.state == AttemptState::Running)
+            {
+                let attempt_id = attempt.attempt;
+                self.store_call(move |store| {
+                    store.transition_attempt(
+                        CommandId::new(),
+                        run_id,
+                        attempt_id,
+                        AttemptState::Interrupted,
+                        fence,
+                    )
+                })
+                .await?;
+            }
+            self.store_call(move |store| {
+                store.transition_run(CommandId::new(), run_id, RunState::Interrupted, fence)?;
+                store.release_owner(fence, &holder)
             })
             .await?;
         }
@@ -1190,6 +1442,7 @@ impl Runtime {
         route_source: SourceRevision,
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
+        retry_interrupted: bool,
     ) -> Result<CommandReceipt, RuntimeError> {
         let payload_bytes = serde_json::to_vec(&(
             run,
@@ -1211,17 +1464,31 @@ impl Runtime {
         {
             if let Some(cursor) = admission.receipt.last_cursor {
                 match self
-                    .run_terminal_state(scope.project(), run, cursor)
+                    .attempt_terminal_state(scope.project(), admission.attempt, cursor)
                     .await?
                 {
-                    Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-                    Some(RunState::Cancelled) => {
+                    Some(AttemptState::Failed) => return Err(RuntimeError::PreviousRunFailed),
+                    Some(AttemptState::Cancelled) => {
                         return Err(RuntimeError::Provider(ProviderError::Cancelled));
                     }
-                    Some(RunState::Interrupted | RunState::Uncertain) => {
+                    Some(AttemptState::Interrupted) => {
                         return Err(RuntimeError::PreviousRunUncertain);
                     }
-                    Some(RunState::Running | RunState::Completed) | None => {}
+                    Some(AttemptState::Running | AttemptState::Completed) | None => {
+                        match self
+                            .run_terminal_state(scope.project(), run, cursor)
+                            .await?
+                        {
+                            Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
+                            Some(RunState::Cancelled) => {
+                                return Err(RuntimeError::Provider(ProviderError::Cancelled));
+                            }
+                            Some(RunState::Interrupted | RunState::Uncertain) => {
+                                return Err(RuntimeError::PreviousRunUncertain);
+                            }
+                            Some(RunState::Running | RunState::Completed) | None => {}
+                        }
+                    }
                 }
             }
             return Ok(admission.receipt);
@@ -1273,28 +1540,100 @@ impl Runtime {
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
         let admission_holder = format!("hull-runtime:{run}");
-        let holder_for_admission = admission_holder.clone();
-        let scope_for_admission = scope.clone();
-        let route_source_for_admission = route_source.clone();
-        let admission = self
-            .store_call(move |store| {
-                store.admit_generate(
+        let hash_for_admission = external_payload_hash.clone();
+        let (admission, lease, transcript_history, prior_transcript_sequence) = if retry_interrupted
+        {
+            let project = scope.project();
+            let snapshot = self
+                .store_call(move |store| {
+                    store.startup_snapshot(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
+                })
+                .await?;
+            let run_record = snapshot
+                .runs
+                .iter()
+                .find(|record| record.context.run == run)
+                .ok_or(RuntimeError::StartupReconciliationRequired)?;
+            if run_record.state != RunState::Interrupted
+                || run_record.context.task != task
+                || run_record.context.scope != scope
+                || run_record.context.owner.seat != owner
+            {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
+            let route_snapshot = AttemptRouteSnapshot {
+                provider: provider.name.clone(),
+                route: route.id.as_str().to_owned(),
+                model: route.model.clone(),
+                source_revision: route_source.clone(),
+                credential_ref: None,
+            };
+            let prior_attempt = snapshot
+                .attempts
+                .iter()
+                .rev()
+                .find(|record| record.run == run)
+                .ok_or(RuntimeError::StartupReconciliationRequired)?;
+            if prior_attempt.route != route_snapshot {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
+            let transcript_history = self.load_transcript_history(run).await?;
+            let prior_transcript_sequence = self
+                .store_call(move |store| store.latest_transcript_sequence(run))
+                .await?
+                .unwrap_or_default();
+            let holder = admission_holder.clone();
+            let owner_lease = self
+                .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
+                .await?;
+            let admission = hull_store::GenerateAdmission {
+                receipt: CommitReceipt {
                     command_id,
-                    &external_payload_hash,
-                    run,
-                    attempt,
-                    task,
-                    &scope_for_admission,
-                    vec![route_source_for_admission],
-                    owner,
-                    &holder_for_admission,
-                    expiry,
-                )
-            })
-            .await?;
+                    first_cursor: None,
+                    last_cursor: None,
+                    task: Some(task),
+                    queue_item: None,
+                },
+                context: run_record.context.clone(),
+                attempt,
+                newly_admitted: true,
+            };
+            (
+                admission,
+                owner_lease,
+                transcript_history,
+                prior_transcript_sequence,
+            )
+        } else {
+            let holder_for_admission = admission_holder.clone();
+            let scope_for_admission = scope.clone();
+            let route_source_for_admission = route_source.clone();
+            let admission = self
+                .store_call(move |store| {
+                    store.admit_generate(
+                        command_id,
+                        &hash_for_admission,
+                        run,
+                        attempt,
+                        task,
+                        &scope_for_admission,
+                        vec![route_source_for_admission],
+                        owner,
+                        &holder_for_admission,
+                        expiry,
+                    )
+                })
+                .await?;
+            let lease = OwnerLease {
+                fence: admission.context.owner,
+                expires_at: expiry,
+            };
+            (admission, lease, Vec::new(), 0)
+        };
         let hull_store::GenerateAdmission {
             receipt: admission_receipt,
             context,
+            attempt: _,
             newly_admitted,
         } = admission;
         if !newly_admitted {
@@ -1315,10 +1654,6 @@ impl Runtime {
             inner: self.inner.clone(),
             run,
         };
-        let lease = OwnerLease {
-            fence: context.owner,
-            expires_at: expiry,
-        };
         let holder_for_lease = admission_holder;
         let provider_name = provider.name.clone();
         let model_name = route.model.clone();
@@ -1329,24 +1664,39 @@ impl Runtime {
             source_revision: route_source,
             credential_ref: None,
         };
+        let external_payload_hash_for_retry = external_payload_hash.clone();
         let start_attempt = self
             .store_call(move |store| {
                 store.validate_owner(lease.fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)
+                if retry_interrupted {
+                    store.admit_interrupted_generate(
+                        command_id,
+                        &external_payload_hash_for_retry,
+                        run,
+                        attempt,
+                        &route_snapshot,
+                        lease.fence,
+                    )
+                } else {
+                    store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)
+                }
             })
             .await;
-        if let Err(error) = start_attempt {
-            let _ = self
-                .cleanup_failed_attempt_admission(
-                    scope.project(),
-                    run,
-                    attempt,
-                    lease.fence,
-                    holder_for_lease.clone(),
-                )
-                .await;
-            return Err(error);
-        }
+        let start_receipt = match start_attempt {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                let _ = self
+                    .cleanup_failed_attempt_admission(
+                        scope.project(),
+                        run,
+                        attempt,
+                        lease.fence,
+                        holder_for_lease.clone(),
+                    )
+                    .await;
+                return Err(error);
+            }
+        };
 
         let cancellation = CancellationToken::new();
         let finalization = Arc::new(AsyncMutex::new(()));
@@ -1391,7 +1741,8 @@ impl Runtime {
         let mut tool_schemas = tool_schemas;
         tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
         let mut conversation = messages;
-        let mut transcript_sequence = 0_u64;
+        conversation.extend(transcript_history);
+        let mut transcript_sequence = prior_transcript_sequence;
         let mut tool_round = 0;
         let mut final_text = String::new();
         let mut tokens = None;
@@ -1642,7 +1993,11 @@ impl Runtime {
         } else if let Some(error) = provider_error {
             Err(error)
         } else {
-            Ok(admission_receipt)
+            Ok(if retry_interrupted {
+                start_receipt
+            } else {
+                admission_receipt
+            })
         }
     }
 
@@ -2244,10 +2599,20 @@ impl Runtime {
         fence: OwnerFence,
         holder: String,
     ) -> Result<(), RuntimeError> {
-        let snapshot = self
-            .store_call(move |store| store.recovery_snapshot(project))
-            .await?;
-        if snapshot.runs.iter().any(|record| record.context.run == run) {
+        let cleanup_result = async {
+            let snapshot = self
+                .store_call(move |store| store.recovery_snapshot(project))
+                .await?;
+            let Some(run_record) = snapshot
+                .runs
+                .iter()
+                .find(|record| record.context.run == run)
+            else {
+                return Ok(());
+            };
+            if run_record.state == RunState::Interrupted {
+                return Ok(());
+            }
             if snapshot.attempts.iter().any(|record| {
                 record.run == run
                     && record.attempt == attempt
@@ -2264,13 +2629,20 @@ impl Runtime {
                 })
                 .await?;
             }
-            self.store_call(move |store| {
-                store.transition_run(CommandId::new(), run, RunState::Failed, fence)
-            })
-            .await?;
+            if run_record.state == RunState::Running {
+                self.store_call(move |store| {
+                    store.transition_run(CommandId::new(), run, RunState::Failed, fence)
+                })
+                .await?;
+            }
+            Ok::<(), RuntimeError>(())
         }
-        self.store_call(move |store| store.release_owner(fence, &holder))
-            .await?;
+        .await;
+        let release_result = self
+            .store_call(move |store| store.release_owner(fence, &holder))
+            .await;
+        cleanup_result?;
+        release_result?;
         Ok(())
     }
 
@@ -2303,6 +2675,28 @@ impl Runtime {
             Ok(artifact)
         })
         .await
+    }
+
+    async fn load_transcript_history(&self, run: RunId) -> Result<Vec<Message>, RuntimeError> {
+        let transcripts = self
+            .store_call(move |store| store.transcripts_for_run(run))
+            .await?;
+        let artifact_root = self.inner.artifact_root.clone();
+        tokio::task::spawn_blocking(move || {
+            transcripts
+                .into_iter()
+                .map(|transcript| {
+                    let bytes = fs::read(artifact_root.join(transcript.artifact.path.as_str()))
+                        .map_err(|_| RuntimeError::TranscriptRead)?;
+                    if ContentHash::sha256(&bytes) != transcript.artifact.content_hash {
+                        return Err(RuntimeError::TranscriptRead);
+                    }
+                    serde_json::from_slice(&bytes).map_err(|_| RuntimeError::TranscriptRead)
+                })
+                .collect()
+        })
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
@@ -2391,6 +2785,35 @@ impl Runtime {
                     state: event_state,
                 } = envelope.event
                     && event_run == run
+                {
+                    state = Some(event_state);
+                }
+            }
+            cursor = page.next_cursor;
+        }
+    }
+
+    async fn attempt_terminal_state(
+        &self,
+        project: ProjectId,
+        attempt: AttemptId,
+        mut cursor: EventCursor,
+    ) -> Result<Option<AttemptState>, RuntimeError> {
+        let mut state = None;
+        loop {
+            let page = self
+                .store_call(move |store| store.events_after(project, cursor, 1_000))
+                .await?;
+            if page.events.is_empty() || page.next_cursor <= cursor {
+                return Ok(state);
+            }
+            for envelope in page.events {
+                if let hull_core::DomainEvent::AttemptTransitioned {
+                    attempt: event_attempt,
+                    state: event_state,
+                    ..
+                } = envelope.event
+                    && event_attempt == attempt
                 {
                     state = Some(event_state);
                 }
@@ -3172,7 +3595,8 @@ mod tests {
     use super::*;
     use futures_util::stream;
     use hull_core::{
-        ContentHash, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, Scope, ToolSchema,
+        ContentHash, EffectId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, Scope,
+        ToolCallId, ToolResult, ToolSchema,
     };
     use hull_providers::{
         CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
@@ -3185,6 +3609,11 @@ mod tests {
 
     struct ScriptedProvider {
         calls: Option<Arc<AtomicUsize>>,
+    }
+
+    struct RetryHistoryProvider {
+        calls: Arc<AtomicUsize>,
+        saw_committed_tool_history: Arc<AtomicBool>,
     }
 
     struct ToolLoopProvider {
@@ -3450,6 +3879,48 @@ mod tests {
                         cache_read: 0,
                         cache_write: 0,
                     })),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            })
+        }
+    }
+
+    impl Provider for RetryHistoryProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            let calls = self.calls.clone();
+            let saw_committed_tool_history = self.saw_committed_tool_history.clone();
+            Box::pin(async move {
+                let messages = request.messages();
+                let tool_call_position = messages.iter().position(|message| {
+                    message
+                        .content()
+                        .iter()
+                        .any(|block| matches!(block, ContentBlock::ToolCall(_)))
+                });
+                let tool_result_position = messages.iter().position(|message| {
+                    message
+                        .content()
+                        .iter()
+                        .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+                });
+                saw_committed_tool_history.store(
+                    matches!(
+                        (tool_call_position, tool_result_position),
+                        (Some(call), Some(result)) if call < result
+                    ),
+                    Ordering::SeqCst,
+                );
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::TextDelta("retry completed".to_owned())),
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream)
             })
@@ -3909,6 +4380,486 @@ mod tests {
         assert_eq!(after.seats[0].state, previous_state);
         assert_eq!(after.seats[0].revision, previous_revision);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
+        let root = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let runtime = test_runtime_with(
+            root.path(),
+            Arc::new(ScriptedProvider {
+                calls: Some(calls.clone()),
+            }),
+        );
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let old_attempt = AttemptId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let holder = format!("hull-runtime:{run}");
+        let lease = runtime
+            .acquire_owner(
+                seat,
+                holder,
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+            )
+            .await
+            .unwrap();
+        let route_source = SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"fixture route"),
+        );
+        let context = RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            lease.fence,
+            vec![route_source.clone()],
+        );
+        let route_snapshot = AttemptRouteSnapshot {
+            provider: "scripted".into(),
+            route: "scripted-route".into(),
+            model: "test-model".into(),
+            source_revision: route_source,
+            credential_ref: None,
+        };
+        runtime
+            .store_call(move |store| {
+                store.begin_run(CommandId::new(), context)?;
+                store.start_attempt(
+                    CommandId::new(),
+                    run,
+                    old_attempt,
+                    route_snapshot,
+                    lease.fence,
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        runtime.reconcile_startup(project, 100).await.unwrap();
+
+        let command_id = CommandId::new();
+        let new_attempt = AttemptId::new();
+        let retry = || RuntimeCommand::RetryInterrupted {
+            command_id,
+            project,
+            run,
+            attempt: new_attempt,
+            messages: Vec::new(),
+            max_output_tokens: Some(16),
+        };
+        let first = runtime.submit(retry()).await.unwrap();
+        let replay = runtime.submit(retry()).await.unwrap();
+        assert_eq!(first, replay);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
+        let recovered_run = snapshot
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap();
+        assert_eq!(recovered_run.context.owner, lease.fence);
+        let retried_attempt = snapshot
+            .attempts
+            .iter()
+            .find(|record| record.run == run && record.attempt == new_attempt)
+            .unwrap();
+        assert_ne!(retried_attempt.owner, lease.fence);
+        assert!(snapshot.attempts.iter().any(|record| {
+            record.run == run
+                && record.attempt == new_attempt
+                && record.state == AttemptState::Completed
+        }));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertainty() {
+        let root = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let saw_committed_tool_history = Arc::new(AtomicBool::new(false));
+        let runtime = test_runtime_with(
+            root.path(),
+            Arc::new(RetryHistoryProvider {
+                calls: calls.clone(),
+                saw_committed_tool_history: saw_committed_tool_history.clone(),
+            }),
+        );
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let original_attempt = AttemptId::new();
+        let scope = Scope::new(project, None, None).unwrap();
+        create_project_and_task(&runtime, project, seat, task).await;
+
+        let original_command_id = CommandId::new();
+        let original_message_id = MessageId::new();
+        let route_source = SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"route"),
+        );
+        let messages = vec![Message::new(
+            original_message_id,
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "retry after interruption".to_owned(),
+            }],
+        )];
+        let payload_bytes = serde_json::to_vec(&(
+            run,
+            original_attempt,
+            task,
+            &scope,
+            seat,
+            "scripted-route",
+            &route_source,
+            &messages,
+            Some(16),
+        ))
+        .unwrap();
+        let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let holder = format!("hull-runtime:{run}");
+        let expiry =
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
+        let route_snapshot = AttemptRouteSnapshot {
+            provider: "scripted".into(),
+            route: "scripted-route".into(),
+            model: "test-model".into(),
+            source_revision: route_source.clone(),
+            credential_ref: None,
+        };
+        let call_id = ToolCallId::new();
+        let tool_call =
+            ToolCall::new(call_id, "echo", serde_json::json!({"text": "before retry"})).unwrap();
+        let tool_result = ToolResult::new(
+            call_id,
+            EffectId::new(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "committed before interruption".to_owned(),
+                }],
+            },
+        );
+        let original_assistant = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(tool_call)],
+        );
+        let original_tool_result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(tool_result)],
+        );
+        let holder_for_admission = holder.clone();
+        let fence = runtime
+            .store_call(move |store| {
+                let admission = store.admit_generate(
+                    original_command_id,
+                    &payload_hash,
+                    run,
+                    original_attempt,
+                    task,
+                    &scope,
+                    vec![route_source],
+                    seat,
+                    &holder_for_admission,
+                    expiry,
+                )?;
+                store.start_attempt(
+                    CommandId::new(),
+                    run,
+                    original_attempt,
+                    route_snapshot,
+                    admission.context.owner,
+                )?;
+                Ok(admission.context.owner)
+            })
+            .await
+            .unwrap();
+        runtime
+            .persist_transcript(project, run, original_attempt, 1, original_assistant, fence)
+            .await
+            .unwrap();
+        runtime
+            .persist_transcript(
+                project,
+                run,
+                original_attempt,
+                2,
+                original_tool_result,
+                fence,
+            )
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
+                store.transition_attempt(
+                    CommandId::new(),
+                    run,
+                    original_attempt,
+                    AttemptState::Interrupted,
+                    fence,
+                )?;
+                store.transition_run(CommandId::new(), run, RunState::Interrupted, fence)?;
+                store.release_owner(fence, &holder)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        runtime.reconcile_startup(project, 100).await.unwrap();
+        assert!(matches!(
+            runtime
+                .submit(generate_command(
+                    original_command_id,
+                    run,
+                    original_attempt,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    seat,
+                    original_message_id,
+                    "retry after interruption",
+                    Some(16),
+                ))
+                .await,
+            Err(RuntimeError::PreviousRunUncertain)
+        ));
+
+        let human_control_expiry = Timestamp::from_utc(
+            chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
+        );
+        let control_holder = "f5c-retry-human-control".to_owned();
+        let control_owner = runtime
+            .acquire_owner(seat, control_holder.clone(), human_control_expiry)
+            .await
+            .unwrap();
+        runtime
+            .set_human_control_lease(
+                CommandId::new(),
+                project,
+                seat,
+                0,
+                Some(HumanControlLease {
+                    project,
+                    seat,
+                    generation: control_owner.fence.generation,
+                    control_revision: 1,
+                    expires_at: human_control_expiry,
+                }),
+            )
+            .await
+            .unwrap();
+        runtime
+            .release_owner(control_owner.fence, control_holder)
+            .await
+            .unwrap();
+        let blocked_retry = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                original_message_id,
+                "retry after interruption",
+                Some(16),
+            ))
+            .await;
+        assert!(matches!(
+            blocked_retry,
+            Err(RuntimeError::Store(StoreError::HumanControlActive))
+        ));
+        let after_blocked_retry = runtime.startup_snapshot(project, 100).await.unwrap();
+        assert_eq!(
+            after_blocked_retry
+                .runs
+                .iter()
+                .find(|record| record.context.run == run)
+                .unwrap()
+                .state,
+            RunState::Interrupted
+        );
+        runtime
+            .set_human_control_lease(CommandId::new(), project, seat, 1, None)
+            .await
+            .unwrap();
+
+        let retry_command_id = CommandId::new();
+        let retry_attempt = AttemptId::new();
+        let retry_command = generate_command(
+            retry_command_id,
+            run,
+            retry_attempt,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            original_message_id,
+            "retry after interruption",
+            Some(16),
+        );
+        let retry_receipt = runtime.submit(retry_command).await.unwrap();
+        assert!(saw_committed_tool_history.load(Ordering::SeqCst));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+        let reopened = test_runtime_with(
+            root.path(),
+            Arc::new(ScriptedProvider {
+                calls: Some(calls.clone()),
+            }),
+        );
+        let replayed_retry = reopened
+            .submit(generate_command(
+                retry_command_id,
+                run,
+                retry_attempt,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                original_message_id,
+                "retry after interruption",
+                Some(16),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(replayed_retry, retry_receipt);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            reopened
+                .submit(generate_command(
+                    original_command_id,
+                    run,
+                    original_attempt,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    seat,
+                    original_message_id,
+                    "retry after interruption",
+                    Some(16),
+                ))
+                .await,
+            Err(RuntimeError::PreviousRunUncertain)
+        ));
+        reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn architect_recovery_allows_new_generation_without_stale_recovery_lease() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let queue_item = QueueItemId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "interrupted-recovery".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task,
+                title: "interrupted recovery".into(),
+                queue_item,
+                owner: seat,
+            })
+            .await
+            .unwrap();
+
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let holder = format!("hull-runtime:{run}");
+        let lease = runtime
+            .acquire_owner(
+                seat,
+                holder,
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+            )
+            .await
+            .unwrap();
+        let route_source = SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"fixture route"),
+        );
+        let context = RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            lease.fence,
+            vec![route_source.clone()],
+        );
+        let route_snapshot = AttemptRouteSnapshot {
+            provider: "fixture".into(),
+            route: "fixture-route".into(),
+            model: "test-model".into(),
+            source_revision: route_source,
+            credential_ref: None,
+        };
+        runtime
+            .store_call(move |store| {
+                store.begin_run(CommandId::new(), context)?;
+                store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        runtime.reconcile_startup(project, 100).await.unwrap();
+        let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
+        let recovered_run = snapshot
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap();
+        assert_eq!(recovered_run.state, RunState::Interrupted);
+        let recovered_attempt = snapshot
+            .attempts
+            .iter()
+            .find(|record| record.run == run && record.attempt == attempt)
+            .unwrap();
+        assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
+        let fresh = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                MessageId::new(),
+                "fresh work after recovery",
+                Some(32),
+            ))
+            .await;
+        assert!(
+            fresh.is_ok(),
+            "recovery must not leave a stale owner lease: {fresh:?}"
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn runtime_holds_exclusive_store_coordinator_while_open() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        assert!(matches!(
+            Store::open(root.path().join("store.sqlite")),
+            Err(StoreError::CoordinatorAlreadyRunning)
+        ));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert!(Store::open(root.path().join("store.sqlite")).is_ok());
     }
 
     #[tokio::test]
