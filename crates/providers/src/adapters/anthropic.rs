@@ -468,6 +468,12 @@ struct ActiveTool {
     arguments: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolUseState {
+    NotSeen,
+    Seen,
+}
+
 struct AnthropicStreamState {
     body: futures_util::stream::BoxStream<'static, Result<Vec<u8>, reqwest::Error>>,
     cancellation: CancellationToken,
@@ -475,6 +481,7 @@ struct AnthropicStreamState {
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
+    tool_use_state: ToolUseState,
     tool_names: HashMap<String, String>,
     event_types: Vec<&'static str>,
     stop_reason: Option<&'static str>,
@@ -503,6 +510,7 @@ impl AnthropicStreamState {
             pending: VecDeque::new(),
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
+            tool_use_state: ToolUseState::NotSeen,
             tool_names,
             event_types: Vec::with_capacity(MAX_DIAGNOSTIC_EVENT_TYPES),
             stop_reason: None,
@@ -688,6 +696,12 @@ impl AnthropicStreamState {
             }
             "message_stop" => {
                 self.stop_seen = true;
+                if self.stop_reason == Some("max_tokens")
+                    && self.tool_use_state == ToolUseState::Seen
+                {
+                    self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
+                    return Err(ProviderError::MaxTokens);
+                }
                 let completed_tools = self
                     .tools
                     .iter()
@@ -761,6 +775,7 @@ impl AnthropicStreamState {
             .and_then(Value::as_str)
             .ok_or(ProviderError::Protocol)?;
         if block_type == "tool_use" {
+            self.tool_use_state = ToolUseState::Seen;
             let id = block
                 .get("id")
                 .and_then(Value::as_str)
