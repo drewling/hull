@@ -1,0 +1,258 @@
+use hull_core::{CommandId, EventCursor, ProjectId, SeatId};
+use hull_store::{Store, StoreError};
+use rusqlite::Connection;
+use tempfile::TempDir;
+
+fn open_store(directory: &TempDir) -> Store {
+    Store::open(directory.path().join("hull.sqlite3")).expect("store should open")
+}
+
+#[test]
+fn project_and_seat_roster_persists_events_and_replays_after_reopen() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let create_project = CommandId::new();
+    let create_seat = CommandId::new();
+    let seat = SeatId::new();
+
+    let store = Store::open(&database).unwrap();
+    let project_receipt = store
+        .create_project(create_project, project, "Hull")
+        .unwrap();
+    let seat_receipt = store
+        .create_seat(create_seat, project, seat, "Builder", "implementer")
+        .unwrap();
+    let initial = store.project_roster(project, 10).unwrap();
+    assert_eq!(initial.project.id, project);
+    assert_eq!(initial.project.name, "Hull");
+    assert!(initial.project.created_at.is_some());
+    assert_eq!(initial.seats.len(), 1);
+    assert_eq!(initial.seats[0].id, seat);
+    assert_eq!(initial.seats[0].project, project);
+    assert_eq!(initial.seats[0].name, "Builder");
+    assert_eq!(initial.seats[0].role, "implementer");
+    assert!(initial.seats[0].created_at <= hull_core::Timestamp::now());
+    assert_eq!(initial.cursor, seat_receipt.last_cursor.unwrap());
+    assert_eq!(project_receipt.command_id, create_project);
+    assert_eq!(seat_receipt.command_id, create_seat);
+    drop(store);
+
+    let reopened = Store::open(&database).unwrap();
+    assert_eq!(
+        reopened
+            .create_project(create_project, project, "Hull")
+            .unwrap(),
+        project_receipt
+    );
+    assert!(matches!(
+        reopened.create_project(create_project, project, "Renamed"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert_eq!(
+        reopened
+            .create_seat(create_seat, project, seat, "Builder", "implementer")
+            .unwrap(),
+        seat_receipt
+    );
+    let roster = reopened.project_roster(project, 10).unwrap();
+    assert_eq!(roster, initial);
+    let events = reopened
+        .events_after(project, EventCursor::ZERO, 20)
+        .unwrap()
+        .events;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::ProjectCreated { .. }
+                    | hull_core::DomainEvent::SeatCreated { .. }
+            ))
+            .count(),
+        2
+    );
+    assert!(events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::SeatCreated { seat: event_seat, role, .. }
+            if *event_seat == seat && role == "implementer"
+    )));
+}
+
+#[test]
+fn roster_rejects_conflicting_replay_invalid_role_and_missing_project_without_events() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "Hull")
+        .unwrap();
+
+    let command = CommandId::new();
+    let seat = SeatId::new();
+    let first = store
+        .create_seat(command, project, seat, "Builder", "implementer")
+        .unwrap();
+    assert!(matches!(
+        store.create_seat(command, project, seat, "Builder", "reviewer"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(
+        store
+            .create_seat(CommandId::new(), project, SeatId::new(), "Invalid", "  ")
+            .is_err()
+    );
+    assert!(matches!(
+        store.create_seat(
+            CommandId::new(),
+            project,
+            SeatId::new(),
+            "Invalid",
+            &"r".repeat(129)
+        ),
+        Err(StoreError::InvalidSeatRole)
+    ));
+    assert!(matches!(
+        store.create_seat(
+            CommandId::new(),
+            project,
+            SeatId::new(),
+            "Invalid",
+            "bad\nrole"
+        ),
+        Err(StoreError::InvalidSeatRole)
+    ));
+    assert!(matches!(
+        store.create_seat(
+            CommandId::new(),
+            ProjectId::new(),
+            SeatId::new(),
+            "Orphan",
+            "implementer"
+        ),
+        Err(StoreError::ProjectNotFound)
+    ));
+    let other_project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), other_project, "Other")
+        .unwrap();
+    assert!(matches!(
+        store.create_seat(
+            CommandId::new(),
+            other_project,
+            seat,
+            "Wrong project",
+            "implementer"
+        ),
+        Err(StoreError::SeatAlreadyExists)
+    ));
+    assert_eq!(
+        store
+            .events_after(other_project, EventCursor::ZERO, 20)
+            .unwrap()
+            .events
+            .len(),
+        1
+    );
+    let roster = store.project_roster(project, 10).unwrap();
+    assert_eq!(roster.seats.len(), 1);
+    assert_eq!(roster.seats[0].id, seat);
+    assert_eq!(
+        store
+            .events_after(project, EventCursor::ZERO, 20)
+            .unwrap()
+            .events
+            .len(),
+        2
+    );
+    assert_eq!(
+        store
+            .create_seat(command, project, seat, "Builder", "implementer")
+            .unwrap(),
+        first
+    );
+}
+
+#[test]
+fn roster_read_is_bounded_and_has_deterministic_order() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "Hull")
+        .unwrap();
+    for index in 0..3 {
+        store
+            .create_seat(
+                CommandId::new(),
+                project,
+                SeatId::new(),
+                &format!("Seat {index}"),
+                "worker",
+            )
+            .unwrap();
+    }
+    let page = store.project_roster(project, 2).unwrap();
+    assert_eq!(page.seats.len(), 2);
+    assert!(page.has_more);
+    assert!(
+        page.seats
+            .windows(2)
+            .all(|pair| { (pair[0].created_at, pair[0].id) <= (pair[1].created_at, pair[1].id) })
+    );
+    assert!(store.project_roster(project, 0).is_err());
+    assert!(store.project_roster(project, 501).is_err());
+    assert!(matches!(
+        store.project_roster(ProjectId::new(), 1),
+        Err(StoreError::ProjectNotFound)
+    ));
+}
+
+#[test]
+fn version_nine_projects_migrate_with_unknown_creation_time() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    {
+        let connection = Connection::open(&database).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+                 CREATE TABLE events(cursor INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL REFERENCES projects(id), payload TEXT NOT NULL);
+                 INSERT INTO projects(id,name) VALUES ('PLACEHOLDER','Legacy');
+                 PRAGMA user_version=9;",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE projects SET id=?1 WHERE id='PLACEHOLDER'",
+                [project.to_string()],
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&database).unwrap();
+    let roster = store.project_roster(project, 10).unwrap();
+    assert_eq!(roster.project.id, project);
+    assert_eq!(roster.project.name, "Legacy");
+    assert_eq!(roster.project.created_at, None);
+    assert_eq!(roster.seats, Vec::new());
+}
+
+#[test]
+fn old_seat_created_event_without_role_remains_decodable() {
+    let seat = SeatId::new();
+    let event: hull_core::DomainEvent = serde_json::from_value(serde_json::json!({
+        "kind": "seat_created",
+        "data": {
+            "seat": seat,
+            "name": "Legacy seat"
+        }
+    }))
+    .unwrap();
+    assert!(matches!(
+        event,
+        hull_core::DomainEvent::SeatCreated { seat: event_seat, name, role }
+            if event_seat == seat && name == "Legacy seat" && role.is_empty()
+    ));
+}
