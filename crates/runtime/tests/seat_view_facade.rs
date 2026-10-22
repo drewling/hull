@@ -267,7 +267,7 @@ async fn runtime_held_delivery_facade_preserves_page_and_real_retirement_actor()
             .is_empty()
     );
     let events = runtime
-        .events_after(project, EventCursor::ZERO, 20)
+        .events_after(project, EventCursor::ZERO)
         .await
         .unwrap();
     let retirement = events
