@@ -98,6 +98,7 @@ impl Provider for InterruptedProvider {
                             output: 2,
                             cache_read: 0,
                             cache_write: 0,
+                            cache_write_details: None,
                         })),
                         Ok(ProviderEvent::Completed),
                     ])) as ProviderStream)
@@ -125,6 +126,7 @@ impl Provider for InterruptedProvider {
                         output: 3,
                         cache_read: 0,
                         cache_write: 0,
+                        cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream),

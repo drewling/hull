@@ -102,6 +102,7 @@ fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> U
             output: 4,
             cache_read: 0,
             cache_write: 0,
+            cache_write_details: None,
         }),
         cost: None,
         status: UsageStatus::Estimated,
@@ -263,6 +264,7 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
         output: 5,
         cache_read: 1,
         cache_write: 0,
+        cache_write_details: None,
     });
     let reported_receipt = store
         .record_usage(CommandId::new(), reported.clone(), old_fence)

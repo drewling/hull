@@ -277,7 +277,7 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
         json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
         json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Done"}}),
         json!({"type":"content_block_stop","index":1}),
-        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":7,"output_tokens":3,"cache_read_input_tokens":4,"cache_creation_input_tokens":2}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":7,"output_tokens":3,"cache_read_input_tokens":4,"cache_creation_input_tokens":2,"cache_creation":{"ephemeral_5m_input_tokens":1,"ephemeral_1h_input_tokens":1}}}),
         json!({"type":"message_stop"}),
     ]
     .into_iter()
@@ -339,7 +339,14 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
     )));
     assert!(events.iter().any(|item| matches!(item,
         ProviderEvent::Usage(usage)
-            if usage.input == 7 && usage.output == 3 && usage.cache_read == 4 && usage.cache_write == 2
+            if usage.input == 7
+                && usage.output == 3
+                && usage.cache_read == 4
+                && usage.cache_write == 2
+                && usage.cache_write_details.as_ref().is_some_and(|details|
+                    matches!(details, hull_core::CacheWriteDetails::Anthropic {
+                        cache_write_5m: Some(1), cache_write_1h: Some(1)
+                    }))
     )));
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
 }
