@@ -39,6 +39,12 @@ impl From<&str> for CredentialRef {
     }
 }
 
+impl CredentialRef {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl fmt::Debug for CredentialRef {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("CredentialRef([REDACTED])")
