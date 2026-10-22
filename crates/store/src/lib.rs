@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 mod seat_view;
-pub use seat_view::{HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage};
+pub use seat_view::{
+    HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, RetireHeldDeliveryInput,
+};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
