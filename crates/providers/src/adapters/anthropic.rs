@@ -8,7 +8,7 @@ use futures_util::{
     future::{Either, select},
     pin_mut,
 };
-use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
+use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome, ToolSchema};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
 use std::{
@@ -149,6 +149,7 @@ impl Provider for AnthropicAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
+            let tool_names = anthropic_tool_names(request.tools())?;
             let mut url = Self::messages_url(route.endpoint());
             let credential_ref = request
                 .route()
@@ -201,11 +202,6 @@ impl Provider for AnthropicAdapter {
                 }
             };
             let response = checked_response(response).await?;
-            let tool_names = request
-                .tools()
-                .iter()
-                .map(|tool| (anthropic_tool_name(&tool.name), tool.name.clone()))
-                .collect();
             let state = AnthropicStreamState::new(response, cancellation, tool_names);
             let stream =
                 futures_util::stream::unfold(
@@ -230,6 +226,7 @@ fn add_jcode_oauth_system_identity(body: &mut Value) {
 }
 
 pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
+    anthropic_tool_names(request.tools())?;
     let mut system = Vec::new();
     let mut messages = Vec::new();
     let mut provider_call_ids = HashMap::new();
@@ -324,9 +321,10 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
 }
 
 fn anthropic_tool_name(name: &str) -> String {
-    if name
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    if !name.starts_with("hull_")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
     {
         return name.to_owned();
     }
@@ -338,6 +336,19 @@ fn anthropic_tool_name(name: &str) -> String {
         encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     encoded
+}
+
+fn anthropic_tool_names(tools: &[ToolSchema]) -> Result<HashMap<String, String>, ProviderError> {
+    let mut names = HashMap::new();
+    for tool in tools {
+        if names
+            .insert(anthropic_tool_name(&tool.name), tool.name.clone())
+            .is_some()
+        {
+            return Err(ProviderError::InvalidRequest);
+        }
+    }
+    Ok(names)
 }
 
 fn tool_result_text(outcome: &ToolOutcome) -> String {

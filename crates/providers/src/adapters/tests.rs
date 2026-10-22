@@ -280,7 +280,6 @@ fn event(data: &Value) -> String {
 async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":2,"cache_creation_input_tokens":1}}}),
-        json!({"type":"ping"}),
         json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_native_12","name":"lookup","input":{}}}),
         json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}),
         json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"hi\"}"}}),
@@ -555,6 +554,100 @@ async fn tool_call_without_native_provider_id_is_rejected_before_network_request
     let result = adapter
         .stream(
             request(endpoint, vec![message], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await;
+
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+}
+
+#[tokio::test]
+async fn anthropic_tool_wire_names_round_trip_without_aliasing() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu-dot","name":"hull_612e62","input":{}}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ].into_iter().map(|data| event(&data)).collect::<String>();
+    let (endpoint, captured, server) = fixture("200 OK", stream_body, None);
+    let schema = |name: &str| ToolSchema {
+        name: name.to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(name.as_bytes()),
+    };
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let result = adapter
+        .stream(
+            request(
+                endpoint,
+                vec![text_message(Role::User, "validate names")],
+                vec![schema("a.b"), schema("hull_612e62")],
+            ),
+            CancellationToken::new(),
+        )
+        .await;
+    let events = result
+        .expect("distinct names should stream")
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("tool events decode");
+    server.join().expect("fixture server joined");
+    let request = captured.recv().expect("request captured");
+    let request_body = request.split_once("\r\n\r\n").expect("HTTP body").1;
+    let request_json: Value = serde_json::from_str(request_body).expect("request JSON");
+    assert_eq!(request_json["tools"][0]["name"], "hull_612e62");
+    assert_eq!(
+        request_json["tools"][1]["name"],
+        "hull_68756c6c5f363132653632"
+    );
+    assert!(events.iter().any(|item| matches!(item,
+        ProviderEvent::ToolCallStarted { provider_call_id, name, .. }
+            if provider_call_id.as_str() == "toolu-dot" && name == "a.b"
+    )));
+    assert!(events.iter().any(|item| matches!(item,
+        ProviderEvent::ToolCallComplete { provider_call_id, name, .. }
+            if provider_call_id.as_str() == "toolu-dot" && name == "a.b"
+    )));
+}
+
+#[tokio::test]
+async fn duplicate_anthropic_tool_wire_names_are_rejected_before_network_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind no-request fixture");
+    listener
+        .set_nonblocking(true)
+        .expect("set no-request fixture nonblocking");
+    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
+    let schema = || ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let result = adapter
+        .stream(
+            request(
+                endpoint,
+                vec![text_message(Role::User, "validate names")],
+                vec![schema(), schema()],
+            ),
             CancellationToken::new(),
         )
         .await;

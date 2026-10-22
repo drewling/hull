@@ -15,7 +15,7 @@ Both providers were called using the local Jcode OAuth sources. OpenAI used the 
 | Anthropic | `claude-sonnet-4-5` | 4253 ms | 1465 | 131 | Yes | $0.00636000 |
 | OpenAI | `gpt-6-astra` | 6106 ms | 484 | 68 | Yes | $0.00824000 |
 
-The cost estimate applies standard public API token rates to reported input and output token counts, without cache discounts or cache-write surcharges. These OAuth subscription calls are not metered API-key charges, so the estimate is a comparable API list-price estimate, not a statement of the user's subscription bill.
+The table supersedes an earlier OpenAI estimate of $0.00107000. That earlier estimate was miscalculated. Recomputing from the rates stated below gives 484 × $10 / 1,000,000 + 68 × $50 / 1,000,000 = $0.00824000. This is a corrected estimate, not a rate change. The estimates use standard public API token rates without cache discounts or cache-write surcharges. These OAuth subscription calls are not metered API-key charges, so the estimates are comparable API list-price estimates, not statements of the user's subscription bill.
 
 Pricing references checked 2026-10-22:
 
@@ -24,6 +24,6 @@ Pricing references checked 2026-10-22:
 
 ## Stream fixture and diagnostic note
 
-The first live Anthropic attempt returned `Provider(Protocol)` after receiving an HTTP success response. After consulting Jcode's Anthropic stream implementation, the next diagnostic run captured only SSE event type names. It observed `ping` keepalives among normal `message_start`, `content_block_*`, and message completion events, with no failing event shape. That run completed the Runtime tool call successfully. The earlier protocol failure did not reproduce. A local fixture now places a `ping` keepalive between the message start and tool block, protecting the observed event sequence.
+The first live Anthropic attempt returned `Provider(Protocol)` after an HTTP success response. A later safe diagnostic captured event type names only, including `ping` among normal `message_start`, `content_block_*`, and message-completion events, but did not capture or identify the failing event shape. Subsequent live calls completed successfully, so the original error was not reproduced and its root cause remains unknown. No Anthropic stream fix is claimed for that failure, and no ping fixture is included because it also passes against main.
 
 The runtime example and provider tests are run with Cargo jobs set to 4 and the shared build lock.

@@ -8,7 +8,7 @@ use futures_util::{
     future::{Either, select},
     pin_mut,
 };
-use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
+use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome, ToolSchema};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
 use std::{
@@ -142,6 +142,7 @@ impl Provider for OpenAiAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
+            let tool_names = openai_tool_names(request.tools())?;
             let credential_ref = request
                 .route()
                 .credential
@@ -191,11 +192,6 @@ impl Provider for OpenAiAdapter {
                 }
             };
             let response = checked_response(response).await?;
-            let tool_names = request
-                .tools()
-                .iter()
-                .map(|tool| (openai_tool_name(&tool.name), tool.name.clone()))
-                .collect();
             let state = OpenAiStreamState::new(response, cancellation, tool_names);
             let stream =
                 futures_util::stream::unfold(
@@ -208,6 +204,7 @@ impl Provider for OpenAiAdapter {
 }
 
 fn request_body(request: &ProviderRequest, codex_mode: bool) -> Result<Value, ProviderError> {
+    openai_tool_names(request.tools())?;
     let (input, instructions) = request_input(request, codex_mode)?;
     let mut body = json!({
         "model": request.route().model,
@@ -327,9 +324,10 @@ fn request_input(
 }
 
 fn openai_tool_name(name: &str) -> String {
-    if name
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    if !name.starts_with("hull_")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
     {
         return name.to_owned();
     }
@@ -341,6 +339,19 @@ fn openai_tool_name(name: &str) -> String {
         encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     encoded
+}
+
+fn openai_tool_names(tools: &[ToolSchema]) -> Result<BTreeMap<String, String>, ProviderError> {
+    let mut names = BTreeMap::new();
+    for tool in tools {
+        if names
+            .insert(openai_tool_name(&tool.name), tool.name.clone())
+            .is_some()
+        {
+            return Err(ProviderError::InvalidRequest);
+        }
+    }
+    Ok(names)
 }
 
 fn tool_result_text(outcome: &ToolOutcome) -> String {
