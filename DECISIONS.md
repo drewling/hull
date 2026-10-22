@@ -2,6 +2,19 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Slice 03 judged ready, W1 of slices 05 to 08 opened (main.lead, advisor approved)
+
+All three slice 03 items are accepted by the reviewer (receipts 00000002, 00000005, 00000006). Residue tracked, not blocking: Claude live generation, live fallback proof with a real second route, manual macOS sleep/wake, runtime-only footprint, other providers. Slices 05 to 08 W1 run in parallel with slice 04. Slice 04 screen captures and the designer grade stay first priority.
+
+## 2026-10-22 Slice 05 W0 remaining gates (main.lead accepted proposals in PR 196)
+
+1. Coalescing: at most one active occurrence per routine. After launch or resume, missed due occurrences collapse into one latest catch-up, with the skipped range and count recorded. No replay burst. A due occurrence during an active run is visibly held, not skipped. Catch-up window: 24 hours, older misses are recorded as skipped.
+2. Paused interval: occurrences due while paused are recorded as skipped with the pause reason and never coalesced into catch-up. Resume affects future occurrences only. Run-now is the only way to run one, recorded as run-now.
+3. Recurrence grammar: one-off instants and daily or weekly at a wall-clock time in a stored IANA zone, on the pinned Jiff, with no new parser crate. Anything else is a visible error. Revisit if the subset is too small.
+4. Composer target: defaults to the project lead through an explicit seat picker. With no authorized lead it requires a target and says why. It never silently picks or creates a seat.
+
+REVISIT: the 24 hour catch-up window and the no-parser-crate choice.
+
 ## 2026-10-22 Slice 05 W0 selects Jiff for named-zone resolution (architect, delegated by main.lead)
 
 Select `jiff = "=0.2.38"` for the recurrence resolver, not tz-rs. Use `default-features = false` with `std` and `tzdb-bundle-always`, and an explicit `jiff::tz::TimeZoneDatabase::bundled()` handle. This is a dependency selection for W1 integration, not a Cargo manifest change or a delivered scheduler. main.lead delegated this obvious-default choice at 13:58 UTC. Plan item: `05-doing-the-work/W0`.
