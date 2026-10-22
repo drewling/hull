@@ -39,6 +39,7 @@ Decoration that doesn't serve those three is out. No gradients, glass, shadows o
 - **Main region**: a seat header (48 px), a tab strip (32 px, Transcript and Terminal), the content, and a control bar (40 px) that is always visible when a seat is selected.
 - **No seat selected**: the main region shows the project's empty state (section 6).
 - **Minimum window**: 760 x 480 px. Below 960 px wide, the sidebar collapses to a 48 px rail of status glyphs. Hovering or focusing a glyph shows the seat name. Cmd-\ toggles the full sidebar as an overlay. Text is never squeezed below its truncation rules.
+- **Toggle sidebar at 960 px and wider**: Cmd-\ and the palette's "Toggle sidebar" hide the sidebar completely, and the main region takes the full window width. There is no overlay, no rail, and no darkened divider. Toggling again shows the sidebar at its last width. If focus was in the sidebar when it hid, focus moves to the main region. When it shows again, focus returns to the selected row. The hidden state lasts for the window session. Below 960 px the overlay rule above applies. This matches Zed's left dock toggle (`workspace::ToggleLeftDock`, Cmd-B in [`assets/keymaps/default-macos.json`](https://github.com/zed-industries/zed/blob/main/assets/keymaps/default-macos.json), read 2026-10-22), which hides the dock instead of floating it.
 - **Default window**: 1280 x 800 px.
 - **Title bar**: native macOS traffic lights with a transparent title bar. The sidebar starts below the traffic lights, and the project switcher sits 28 px from the top. No custom window controls.
 
@@ -279,7 +280,7 @@ U7b grades every screenshot and recording against these rows. A failing row is a
 | C3 | Tokens only | Every color, size, radius and spacing in the screenshot maps to a token in section 3. |
 | C4 | Focus visible | Every interactive element shows the 2 px focus ring when focused from the keyboard. A full Tab traversal is recorded at 1280 x 800 and again in rail mode at 760 x 480. Rail path: Tab reaches the rail, Up and Down move between seat glyphs with the ring on the glyph and the name shown as a tooltip, Return selects the seat and moves focus to the detail, Cmd-\ opens the sidebar overlay with focus on the selected row, Escape closes it and returns focus to the rail glyph. |
 | C5 | Truncation | Long seat, project and model names follow section 4. The full value is reachable by tooltip and by the accessibility label. |
-| C6 | Minimum size | At 760 x 480 every control is reachable and no text overlaps or clips. The rail mode appears below 960 px. |
+| C6 | Minimum size | At 760 x 480 every control is reachable and no text overlaps or clips. The rail mode appears below 960 px. At 1280 x 800, Toggle sidebar (Cmd-\ and the palette) hides the sidebar and the main region fills the window. Showing the sidebar overlaid or with only the divider changed is a Fail. |
 | C7 | Appearance | Switching the macOS light/dark setting updates the open window live, with no restart. |
 | C8 | Increase Contrast | With Increase Contrast on, `border` becomes `border_strong` and `text_faint` becomes `text_muted`. Status remains understandable. |
 | C9 | Reduce Motion | With Reduce Motion on, nothing animates except the caret. |

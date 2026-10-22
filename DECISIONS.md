@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Wide Toggle sidebar hides the sidebar (design.designer)
+The brief only defined Cmd-\ below 960 px (overlay over the rail). The PR #130 grade found that at 1280 x 800 the toggle switches the sidebar to overlay mode, which changes almost nothing on screen while the palette says "Show or hide the seat sidebar". Decision: at 960 px and wider, Toggle sidebar hides the sidebar and the main region takes the full width, the same as Zed's `workspace::ToggleLeftDock`. Workbench section 2 and C6 are updated. Not a REVISIT.
+
 ## 2026-10-22 Slice 04 brief: attention-only status labels, Lucide icons, realistic fixture, stricter UI gate (design.designer, owner-accepted audit items)
 The owner, via advisor-lead and main.lead, accepted audit items G4, G3 and the realistic default fixture. Workbench brief changes: roster rows show the status word only for Waiting, Failed, Stale and You. Running and Idle show the glyph alone, with the word kept in tooltip and accessibility label. Proven by a before/after mock from the native capture next to Zeron. Icons are Lucide 1.61.0 (ISC) at stroke 1.5, 16 px, vendored per file. Status glyphs are Hull-drawn SVGs. Lucide was picked over copying Zeron's Solar-style icons because Zeron records no license for them and Solar is CC BY 4.0. The default fixture becomes a 12-seat realistic team, and the 1 to 1,000 stress roster stays behind `HULL_FIXTURE_SEAT_COUNT`. UI merge gate: before and after captures inline in every UI PR, designer native grade of the built head, rows Pass, Fail or Not graded, no Partial. REVISIT: the owner may prefer Zeron-exact icons with CC BY attribution.
 
