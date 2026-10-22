@@ -662,8 +662,6 @@ impl Render for AppShell {
                 &self.palette_scroll_handle,
             ));
         }
-        // Palette Enter closes the overlay and may restore focus to a roster row.
-        // Prevent GPUI's focused-row keyboard click before it reaches that row.
         root.track_focus(&self.focus_handle)
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
                 this.handle_key_up(event, window);
