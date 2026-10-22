@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "e05db9d2cdd06934c2e1523062b62a3e907ac9fa"
+      "hash": "01bf5248720308e83d80e3f6337b6f6206b23eef"
     }
   },
   "slices": [
@@ -131,7 +131,10 @@ generated_status: {
         147,
         148,
         150,
-        151
+        151,
+        152,
+        153,
+        154
       ],
       "plan": [
         {
@@ -183,7 +186,9 @@ generated_status: {
             147,
             148,
             150,
-            151
+            151,
+            153,
+            154
           ],
           "state": "done"
         },
@@ -258,7 +263,8 @@ generated_status: {
             141,
             143,
             144,
-            146
+            146,
+            152
           ],
           "state": "done"
         },
@@ -564,7 +570,7 @@ generated_status: {
     90,
     125
   ],
-  "updated_at": "2026-10-22T05:06:54Z"
+  "updated_at": "2026-10-22T06:54:18Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
