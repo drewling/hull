@@ -10,7 +10,7 @@ Checked 2026-10-22 UTC. Cites `docs/research/voice.md` on `slice-08/voice-shortl
 |---|---|---|---|---|
 | Candle Whisper | huggingface/candle `12bb5d1f6350f4ea9827d9086f213feec1f0af6a`, committed 2026-10-14 | candle-core 0.11.0, MIT OR Apache-2.0 | not declared | Example loads OpenAI Whisper checkpoints `tiny` through `large-v3`, plus Distil-Whisper. |
 | sherpa-onnx official Rust API | k2-fsa/sherpa-onnx `a63f82130d91d99a23a43f346104706881b31ff`, committed 2026-10-21. Crate sherpa-onnx 1.13.8. | Apache-2.0 | not declared | Native sherpa-onnx runtime, not pure Rust. Examples download model files automatically when needed. V0 must pin and disable that download. |
-| whisper-rs (alternate) | Codeberg `tazz4843/whisper-rs`, crate 0.16.0 | Unlicense | not declared | GitHub copy is archived; cite Codeberg. Native whisper.cpp underneath. |
+| whisper-rs (alternate) | Codeberg `tazz4843/whisper-rs`, crate 0.16.0 | Unlicense | not declared | The GitHub copy is archived, so cite Codeberg. Native whisper.cpp underneath. |
 
 Excluded: sherpa-rs 0.6.8. Its crate README says it is deprecated and points to the official bindings.
 
