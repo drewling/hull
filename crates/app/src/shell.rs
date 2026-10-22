@@ -10,7 +10,10 @@ use std::time::Duration;
 use objc2_app_kit::NSWorkspace;
 
 use crate::{
-    fixtures::{FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture},
+    fixtures::{
+        FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture,
+        SeatStatus,
+    },
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
         TOGGLE_SIDEBAR_SHORTCUT, fixture_palette_results, label_match_ranges,
@@ -198,11 +201,11 @@ impl AppShell {
         let snapshot = runtime.snapshot();
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
-        let increase_contrast = system_increase_contrast_enabled();
+        let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = cx.spawn(async move |this, cx| {
             loop {
                 Timer::after(Duration::from_secs(1)).await;
-                let next = system_increase_contrast_enabled();
+                let next = fixture_increase_contrast(system_increase_contrast_enabled());
                 if this
                     .read_with(cx, |shell, _| shell.ui.increase_contrast)
                     .ok()
@@ -651,6 +654,24 @@ fn system_increase_contrast_enabled() -> bool {
 #[cfg(not(target_os = "macos"))]
 fn system_increase_contrast_enabled() -> bool {
     false
+}
+
+fn fixture_increase_contrast(system_setting: bool) -> bool {
+    if !cfg!(debug_assertions) {
+        return system_setting;
+    }
+    increase_contrast_override(
+        std::env::var("HULL_INCREASE_CONTRAST").ok().as_deref(),
+        system_setting,
+    )
+}
+
+fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
+    match value {
+        Some("1") => true,
+        Some("0") => false,
+        _ => fallback,
+    }
 }
 
 #[derive(Clone)]
@@ -1641,15 +1662,17 @@ fn seat_row(
                 .mr(px(8.))
                 .text_size(px(BODY_SIZE))
                 .child(visible_name),
-        )
-        .child(
+        );
+    if let Some(status_label) = roster_status_label(status) {
+        row = row.child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .flex_shrink_0()
                 .mr(px(8.))
-                .child(status.label()),
+                .child(status_label),
         );
+    }
     if held > 0 {
         row = row.child(
             div()
@@ -1707,6 +1730,15 @@ fn status_glyph_font_size(glyph: &str) -> f32 {
         "■" => 11.0,
         "◌" => 19.0,
         _ => 10.0,
+    }
+}
+
+fn roster_status_label(status: SeatStatus) -> Option<&'static str> {
+    match status {
+        SeatStatus::Waiting | SeatStatus::Failed | SeatStatus::Stale | SeatStatus::Human => {
+            Some(status.label())
+        }
+        SeatStatus::Running | SeatStatus::Idle => None,
     }
 }
 
@@ -2237,8 +2269,9 @@ mod tests {
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
         detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
-        focus_narrow_detail, focus_roster_seat, keyboard_row_is_focused, move_narrow_focus_for_tab,
-        palette_row_child_index, seat_accessibility_label, seat_name_has_id_suffix,
+        focus_narrow_detail, focus_roster_seat, increase_contrast_override,
+        keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
+        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
         selected_seat_unavailability, sidebar_entries, status_glyph_font_size,
         step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
         truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
@@ -2325,6 +2358,16 @@ mod tests {
             seat_accessibility_label("worker", "Idle", 0, "3m"),
             "worker, Idle, last active 3m"
         );
+    }
+
+    #[test]
+    fn roster_status_words_are_limited_to_attention_states() {
+        assert_eq!(roster_status_label(SeatStatus::Running), None);
+        assert_eq!(roster_status_label(SeatStatus::Idle), None);
+        assert_eq!(roster_status_label(SeatStatus::Waiting), Some("Waiting"));
+        assert_eq!(roster_status_label(SeatStatus::Failed), Some("Failed"));
+        assert_eq!(roster_status_label(SeatStatus::Stale), Some("Stale"));
+        assert_eq!(roster_status_label(SeatStatus::Human), Some("You"));
     }
 
     #[test]
@@ -2633,6 +2676,14 @@ mod tests {
             appearance_override(Some("automatic"), gpui::WindowAppearance::Dark),
             gpui::WindowAppearance::Dark
         );
+    }
+
+    #[test]
+    fn app_local_increase_contrast_override_is_explicit_and_falls_back() {
+        assert!(increase_contrast_override(Some("1"), false));
+        assert!(!increase_contrast_override(Some("0"), true));
+        assert!(increase_contrast_override(Some("invalid"), true));
+        assert!(!increase_contrast_override(None, false));
     }
 
     #[test]

@@ -116,6 +116,11 @@ enum FailureReason {
     UnsupportedCapability,
     Cancelled,
     Protocol,
+    ProtocolDiagnostic {
+        event_type: &'static str,
+        block_type: Option<&'static str>,
+        delta_type: Option<&'static str>,
+    },
     ProviderUnknown,
     RuntimeFailed,
     KeychainDenied,
@@ -139,6 +144,16 @@ impl FailureReason {
             Self::UnsupportedCapability => "unsupported_capability".to_owned(),
             Self::Cancelled => "cancelled".to_owned(),
             Self::Protocol => "protocol".to_owned(),
+            Self::ProtocolDiagnostic {
+                event_type,
+                block_type,
+                delta_type,
+            } => format!(
+                "protocol event_type={} block_type={} delta_type={}",
+                safe_protocol_event_type(event_type),
+                block_type.map_or("none", safe_protocol_block_type),
+                delta_type.map_or("none", safe_protocol_delta_type)
+            ),
             Self::ProviderUnknown => "provider_unknown".to_owned(),
             Self::RuntimeFailed => "runtime_failed".to_owned(),
             Self::KeychainDenied => "keychain_denied".to_owned(),
@@ -159,6 +174,15 @@ fn provider_failure_reason(error: &ProviderError) -> FailureReason {
         ProviderError::UnsupportedCapability => FailureReason::UnsupportedCapability,
         ProviderError::Cancelled => FailureReason::Cancelled,
         ProviderError::Protocol => FailureReason::Protocol,
+        ProviderError::ProtocolDiagnostic {
+            event_type,
+            block_type,
+            delta_type,
+        } => FailureReason::ProtocolDiagnostic {
+            event_type,
+            block_type: *block_type,
+            delta_type: *delta_type,
+        },
         ProviderError::HttpResponse {
             status, error_type, ..
         } => FailureReason::HttpResponse {
@@ -166,6 +190,45 @@ fn provider_failure_reason(error: &ProviderError) -> FailureReason {
             error_type: safe_http_error_type(error_type),
         },
         _ => FailureReason::ProviderUnknown,
+    }
+}
+
+fn safe_protocol_event_type(value: &str) -> &'static str {
+    match value {
+        "message_start" => "message_start",
+        "content_block_start" => "content_block_start",
+        "content_block_delta" => "content_block_delta",
+        "content_block_stop" => "content_block_stop",
+        "message_delta" => "message_delta",
+        "message_stop" => "message_stop",
+        "error" => "error",
+        _ => "other",
+    }
+}
+
+fn safe_protocol_block_type(value: &str) -> &'static str {
+    match value {
+        "text" => "text",
+        "tool_use" => "tool_use",
+        "server_tool_use" => "server_tool_use",
+        "thinking" => "thinking",
+        "redacted_thinking" => "redacted_thinking",
+        "web_search_tool_result" => "web_search_tool_result",
+        "bash_code_execution_tool_result" => "bash_code_execution_tool_result",
+        "text_editor_code_execution_tool_result" => "text_editor_code_execution_tool_result",
+        _ => "other",
+    }
+}
+
+fn safe_protocol_delta_type(value: &str) -> &'static str {
+    match value {
+        "text_delta" => "text_delta",
+        "input_json_delta" => "input_json_delta",
+        "thinking_delta" => "thinking_delta",
+        "signature_delta" => "signature_delta",
+        "citations_delta" => "citations_delta",
+        "text_signature" => "text_signature",
+        _ => "other",
     }
 }
 
@@ -838,5 +901,30 @@ mod tests {
             .as_string(),
             "http_400_unknown"
         );
+    }
+
+    #[test]
+    fn protocol_diagnostic_failure_reports_only_allowlisted_fields() {
+        let known = ProviderError::ProtocolDiagnostic {
+            event_type: "content_block_delta",
+            block_type: Some("thinking"),
+            delta_type: Some("signature_delta"),
+        };
+        assert_eq!(
+            provider_failure_reason(&known).as_string(),
+            "protocol event_type=content_block_delta block_type=thinking delta_type=signature_delta"
+        );
+
+        let unknown = ProviderError::ProtocolDiagnostic {
+            event_type: "private error text",
+            block_type: Some("private block text"),
+            delta_type: Some("private delta text"),
+        };
+        let rendered = provider_failure_reason(&unknown).as_string();
+        assert_eq!(
+            rendered,
+            "protocol event_type=other block_type=other delta_type=other"
+        );
+        assert!(!rendered.contains("private"));
     }
 }
