@@ -38,7 +38,7 @@ The popover is `raised`, radius 10, 320 px wide, anchored to the footer row. Con
 
 - **Title**: "Go away" in `type_body_strong`.
 - **What changes**, one line in `type_body`. The copy depends on M4's "Let the lead answer for me" control:
-  - On: "While you're away, the lead answers questions it has been tested on and logs each one for you to review."
+  - On: "While you're away, within tested topics, the lead may answer for you and logs each one for you to review."
   - Off: "Let the lead answer for me is off, so questions wait for you. Work that doesn't need you keeps going." Plus a text button "Open controls" that opens the M4 Controls segment.
 - **Always asks you**, a `type_label` header and the never-list (section 4) with a `lock` icon per row. Read-only here.
 - **Awake-only notice**, `type_meta` `text_muted`: "Hull works only while this Mac is awake and Hull is open." (ADR 0002. Away is not a background service.)
@@ -55,7 +55,7 @@ There is no expiry picker. The domain model sets no mandatory expiry. Slack's "R
 
 ## 4. Never-list
 
-Four kinds, always shown in this order and these words. They match the M4 hard-boundary abstention ("Hull always asks you about this").
+Five rows, always shown in this order and these words. They are the five items of the M4 hard-boundary abstention ("Hull always asks you about this", slice 06 brief section 4), in the same order. M4's "access and credential changes" is one row here, as in M4.
 
 | Kind | Row text |
 | --- | --- |
@@ -63,6 +63,7 @@ Four kinds, always shown in this order and these words. They match the M4 hard-b
 | Client-facing | Sending anything to a client or publishing |
 | Irreversible | Anything that can't be undone |
 | Access | Changing access or credentials |
+| Configured | Anything you've told Hull to always ask about |
 
 - The list also appears read-only in the M4 Controls segment under "Always asks you", below the three M4 switches, so it is findable when not going away.
 - Rows have no switches. A hard limit is not a preference. The line under the list reads "These always wait for you, away or not."
@@ -113,7 +114,7 @@ Hull was not running from 16:40 to 17:05.
 | Nothing happened | "Nothing happened while you were away." in `type_body`, the interval line above it, Done reviewing still available. Confluence's quiet end state is the reference ([Confluence for you](https://mobbin.com/screens/074d1008-22d5-4aee-a263-bc15b5a3492d)), without the illustration |
 | Loading | Rows show nothing for 150 ms, then 3 skeleton bars per section (U2a loading rule). The header and counts appear only when the first page is committed |
 | Long interval | Sections page at 50 rows with "Show {n} more" at the end of each. Counts in the header are totals, not page counts |
-| Hull not running | An inline row in time order, `type_meta` `text_muted`: "Hull was not running from {t1} to {t2}." Also "This Mac was asleep" when that is what the record says |
+| Hull not running | An inline row in time order, `type_meta` `text_muted`: "Hull was not running from {t1} to {t2}." Also "This Mac was asleep" when that is what the record says. If Hull reopened after the away period ended, the row reads "Hull was not running from {t1}. It reopened at {t2}." so nothing between those times is implied to have happened |
 | Answer raced the return | "Was being answered when you came back. Now waiting on you." in Waiting on you, not in Answered |
 | Policy or request changed | "Not answered: the question changed while you were away." in Waiting on you |
 | Failed or uncertain | Not finished, kind label "Failed" with `circle-alert` in `status_error`, or "Attempted · result unknown" in `text_muted`. Never retried by viewing |
@@ -134,7 +135,7 @@ Done reviewing (⌘↵) marks the briefing read and closes it. The text next to 
 
 ## 7. Reference board
 
-Every Mobbin screen below came back from `search_screens` (platform web) on 2026-10-22 and was viewed at full resolution.
+Every Mobbin screen below came back from `search_screens` (platform web) on 2026-10-22 and was viewed at full resolution by design.designer on that date. A5 reinspects each one (PLAN A4 row) and records the checker.
 
 | Use | Reference | What to take | What not to take |
 | --- | --- | --- | --- |
@@ -156,13 +157,13 @@ These apply U2a C1 to C14 to the slice 07 surfaces, plus the checks below. A fai
 | A4-1 | Tokens | Every value maps to a U2a token. Only `moon`, `lock` and `external-link` are new icon uses (C3). |
 | A4-2 | Contrast and themes | C1, C2, C7, C8 hold on the popover, footer row, rail button, held inbox line and briefing, in both themes. |
 | A4-3 | Away is unmistakable, not a status | The away footer row or rail button is identifiable in a grayscale screenshot and at 25% scale. It uses no `status_*` color. |
-| A4-4 | Never-list visible | The four rows in section 4 are visible in the go-away popover and in Controls, in the words given, with no switches. |
+| A4-4 | Never-list visible | The five rows in section 4 are visible in the go-away popover and in Controls, in the words given, with no switches. |
 | A4-5 | Keyboard | Go away and come back by keyboard only (⌘⇧A or Cmd-K, Return). Briefing fully usable with ↑↓, Return, Space, M, C, ⌘↵, Escape, focus visible (C4). Escape returns focus to the origin. |
 | A4-6 | VoiceOver | Section 6 labels and announcements, headings for sections, reading order equals visual order. |
 | A4-7 | Truth in copy | No briefing line says "done" for attempted work, "delivered" for a recorded answer, or "$0" for unknown cost. Checked against the event fixture used by A6. |
 | A4-8 | Minimum size | At 760 x 480 the rail shows the away button, the popover fits, and the briefing scrolls with its header and Done reviewing visible (C5, C6). |
 | A4-9 | Reduce Motion | Popover and sheet appear without animation (C9). |
-| A4-10 | Copy | Section words only, sentence case, no em dashes (C13). "Approved" never appears in the briefing. |
+| A4-10 | Copy | Section words only, sentence case, no em dashes (C13). "Approved" as a past-tense outcome never appears in the briefing. Action labels such as "Approve $40 domain renewal" in Waiting on you are allowed. |
 | A4-11 | States | Every row in 5.3 plus present, away, away with answering off, held item in inbox, restart while away, and reviewed briefing is screenshotted on fixture data in both themes. |
 | A4-12 | Privacy | Redacted or unavailable records show "Record unavailable", never partial content. No screenshot shows tool arguments or secrets. |
 
