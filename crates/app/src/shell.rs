@@ -845,9 +845,6 @@ impl Render for AppShell {
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_keyboard_navigation(cx);
             }))
-            .on_mouse_move(cx.listener(|this, _, _, cx| {
-                this.clear_keyboard_navigation(cx);
-            }))
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
                 this.handle_key_up(event, window);
             }))
@@ -2431,7 +2428,7 @@ mod tests {
         assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
         assert_eq!(focus_ring_visibility(&roster, true), (false, false, false));
 
-        // Mouse click/hover clears keyboard modality before click handlers run.
+        // Mouse down clears keyboard modality before click handlers run.
         set_keyboard_navigation_active(&mut roster, false);
         roster.wide_focus_target = Some(WideFocusTarget::Roster);
         roster.narrow_detail_focus_active = true;
