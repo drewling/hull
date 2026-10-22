@@ -1,5 +1,6 @@
 use super::{
-    AnthropicAdapter, AuthError, CredentialSource, JcodeAnthropicOAuthCredentialSource, Secret,
+    AnthropicAdapter, AuthError, CredentialSource, JcodeAnthropicOAuthCredentialSource,
+    OpenAiAdapter, Secret,
 };
 use crate::{
     Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
@@ -894,6 +895,33 @@ async fn large_error_body_is_not_read_to_completion() {
         Duration::from_secs(2),
         adapter.stream(
             request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        ),
+    )
+    .await;
+    let _ = shutdown.send(());
+    server.join().expect("partial error fixture joined");
+    let result = result.expect("error mapping must not wait for the complete provider body");
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+}
+
+#[tokio::test]
+async fn openai_large_error_body_is_not_read_to_completion() {
+    let (endpoint, shutdown, server) = partial_error_body_fixture();
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        adapter.stream(
+            request_with_route(
+                route_for_provider(endpoint, "openai"),
+                vec![text_message(Role::User, "hi")],
+                Vec::new(),
+            ),
             CancellationToken::new(),
         ),
     )
