@@ -4,9 +4,9 @@
 ## Generated mission status
 
 Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
-Updated: 2026-10-22T20:58:53Z. Observed main: `3f6a23dceec200180e3cc9a39e20cd080bfbc0d7`.
+Updated: 2026-10-22T21:23:01Z. Observed main: `b15450979dfd59e31bacf23dd2027e955ba116db`.
 State: **not-ready**. Proof: **0/3 accepted**.
-Merged PRs: #18, #26, #48, #49, #65, #67, #69, #70, #71, #72, #78, #80, #81, #82, #83, #84, #85, #87, #91, #94, #97, #102, #104, #108, #113, #121, #127, #129, #130, #131, #132, #136, #138, #163, #165, #167, #173, #181, #185, #188, #192, #209, #213, #214, #216, #217.
+Merged PRs: #18, #26, #48, #49, #65, #67, #69, #70, #71, #72, #78, #80, #81, #82, #83, #84, #85, #87, #91, #94, #97, #102, #104, #108, #113, #121, #127, #129, #130, #131, #132, #136, #138, #163, #165, #167, #173, #181, #185, #188, #192, #209, #213, #214, #216, #217, #220.
 Plan: 9/14 items done (merged delivery, not slice acceptance).
 <!-- mission-status:end -->
 
