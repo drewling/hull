@@ -1,5 +1,5 @@
 {
-  "main_hash": "627e73e3253162b06d05f599020948c5181cdd7c",
+  "main_hash": "e05db9d2cdd06934c2e1523062b62a3e907ac9fa",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -1321,6 +1321,20 @@
       ]
     },
     {
+      "merge_commit": "e05db9d2cdd06934c2e1523062b62a3e907ac9fa",
+      "merged_at": "2026-10-22T05:06:41Z",
+      "number": 145,
+      "plan_items": [
+        {
+          "item": "F8",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
       "merge_commit": "14254bed48bdde83877dc69402dc2ccd8b1478c8",
       "merged_at": "2026-10-22T04:21:22Z",
       "number": 146,
@@ -1338,6 +1352,48 @@
       "merge_commit": "627e73e3253162b06d05f599020948c5181cdd7c",
       "merged_at": "2026-10-22T04:30:00Z",
       "number": 147,
+      "plan_items": [
+        {
+          "item": "F3c",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "a74e98e2924b7671363665fba3609ce9997e1cf5",
+      "merged_at": "2026-10-22T04:33:22Z",
+      "number": 148,
+      "plan_items": [
+        {
+          "item": "F3c",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "245d5e8ecd9818e6efc151b8f976f34eae1bbf42",
+      "merged_at": "2026-10-22T04:46:55Z",
+      "number": 150,
+      "plan_items": [
+        {
+          "item": "F3c",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "824cfed59e98344869ace5b2eda380a0f5c35275",
+      "merged_at": "2026-10-22T05:06:07Z",
+      "number": 151,
       "plan_items": [
         {
           "item": "F3c",
@@ -1566,6 +1622,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T04:30:30Z",
+  "updated_at": "2026-10-22T05:06:54Z",
   "version": 1
 }
