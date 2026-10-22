@@ -1,6 +1,8 @@
 # Away mode and return briefing
 
-Checked 2026-10-21 UTC for GOAL.md requirements 9-10. This is autonomy policy research, not authorization to send messages, spend money, or change an authenticated owner environment. Away mode must expire or be explicitly turned off; it cannot make hard limits disappear.
+Checked 2026-10-21 UTC for GOAL.md requirements 9-10. This is autonomy policy research, not authorization to send messages, spend money, or change an authenticated owner environment.
+
+**Superseded policy recommendation, clarified 2026-10-22:** the accepted domain model and slice 07 PLAN use app-wide presence with no mandatory expiry. Historical time-bounded/auto-expiry recommendations and proof targets below apply only if optional user-selected expiry is separately accepted. They do not require expiry or override the accepted policy. Hard limits remain enforced.
 
 ## OSS examples and adjacent evidence
 
