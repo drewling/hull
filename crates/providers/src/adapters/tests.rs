@@ -355,6 +355,103 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
 }
 
 #[tokio::test]
+async fn messages_stream_ignores_unknown_events_and_content_blocks() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"ping"}),
+        json!({"type":"future_event","payload":"must not surface"}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srvtool_1","name":"search","input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"hidden\"}"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"redacted"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
+        json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"visible"}}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    let events = events
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("unknown event and block extensions are ignored");
+
+    assert!(matches!(
+        events.as_slice(),
+        [
+            ProviderEvent::TextDelta(text),
+            ProviderEvent::Usage(usage),
+            ProviderEvent::Completed,
+        ] if text == "visible"
+            && usage.input == 1
+            && usage.output == 1
+            && usage.cache_read == 0
+            && usage.cache_write == 0
+            && usage.cache_write_details.is_none()
+    ));
+}
+
+#[tokio::test]
+async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
+    let secret_payload = "do-not-log-this-tool-argument";
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"content_block_delta","index":7,"delta":{"type":"input_json_delta","partial_json":secret_payload}}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+
+    let error = events
+        .into_iter()
+        .find_map(Result::err)
+        .expect("invalid tool delta reports a protocol diagnostic");
+    assert!(matches!(
+        error,
+        ProviderError::ProtocolDiagnostic {
+            event_type: "content_block_delta",
+            block_type: None,
+            delta_type: Some("input_json_delta"),
+        }
+    ));
+    assert!(!error.to_string().contains(secret_payload));
+}
+
+#[tokio::test]
 async fn max_tokens_stop_reason_emits_incomplete_after_usage() {
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),

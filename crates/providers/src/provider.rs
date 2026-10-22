@@ -119,6 +119,14 @@ pub enum ProviderError {
     Cancelled,
     #[error("provider returned an invalid response")]
     Protocol,
+    #[error(
+        "provider response protocol error at event={event_type}, block={block_type:?}, delta={delta_type:?}"
+    )]
+    ProtocolDiagnostic {
+        event_type: &'static str,
+        block_type: Option<&'static str>,
+        delta_type: Option<&'static str>,
+    },
     #[error("provider returned HTTP {status} ({error_type})")]
     HttpResponse {
         status: u16,
@@ -157,7 +165,7 @@ impl ProviderError {
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
-            Self::Protocol => FailureKind::Other,
+            Self::Protocol | Self::ProtocolDiagnostic { .. } => FailureKind::Other,
             Self::HttpResponse { source, .. } => source.failure_kind(),
         }
     }
