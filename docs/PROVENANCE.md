@@ -16,4 +16,8 @@ Ported files are listed below as they land (source path, SHA, Hull path).
 
 | Source (SHA) | Hull path | Use |
 |---|---|---|
-| No provider authentication implementation is ported from Jcode. | N/A | Provider credentials and request identity are Hull-owned. Anthropic uses API keys. Any future OpenAI sign-in requires an eligible Hull-owned client registration. |
+| No provider authentication implementation is ported from Jcode. | N/A | Provider credentials and request identity are Hull-owned. PR2 provides API-key fallback storage in Hull's Keychain. Future OpenAI and Anthropic sign-in are separate Hull implementations per the current owner decision. No other tool's credential files, environment, client identity, headers, prompts, or user agent are used. |
+
+## Anthropic subscription sign-in source check (2026-10-22)
+
+The owner directed a future Hull-owned Claude subscription OAuth/PKCE flow. Anthropic's [official CLI authentication documentation](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/authentication) says `ant auth login` opens a browser OAuth flow against the Claude Console and stores credentials locally; its [CLI scripting documentation](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/scripting) documents using the resulting bearer access token with `https://api.anthropic.com/v1/messages`. The [official API authentication reference](https://platform.claude.com/docs/en/manage-claude/authentication) describes API keys, Workload Identity Federation, and App Attest. These public primary sources do **not** publish a reusable third-party Claude subscription OAuth client ID, authorization URL, or token URL. Therefore this provenance record does not invent or borrow those values. PR4 must cite an official primary source for exact OAuth registration/endpoint values before implementation. This research note does not alter the owner's planned PR4 direction. Sources checked 2026-10-22.
