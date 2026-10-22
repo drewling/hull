@@ -83,3 +83,7 @@ When judging a slice item with `rig proof judge`, cite only files under `proof/`
 
 ## Obvious defaults
 Obvious defaults: when a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records it in `DECISIONS.md` and `docs/PROVENANCE.md`, and proceeds. Do not wait for the owner. Escalate only for paid or irreversible choices, or ones that change product direction.
+
+
+## Reference repos are study-only
+jcode, OpenRig and Zed are for study. Hull code must not read their files or env (`~/.jcode`, `JCODE_HOME`, `~/.openrig`), call their binaries at runtime, or send their client identity (user agents, system prompts, headers). The "read the reference source first" rule above means read to learn, then build Hull's own version. A CI guard (`docs/scripts/check-no-reference-deps`) fails if `crates/` contains those paths; fixture display names are allowlisted.

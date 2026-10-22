@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Reference repos are study-only (owner correction)
+Owner correction: "learn from existing repos" never meant depending on them. jcode, OpenRig and Zed are study-only. Hull code must never read their files or environment (`~/.jcode`, `JCODE_HOME`, `~/.openrig`), call their binaries at runtime, or send their client identity (user agents, system prompts, headers). Hull owns its own auth, credentials (macOS Keychain under Hull's own name, plus API-key entry) and sign-in. This reverses what #117 and #128 did, which accepted the read-only Jcode credential source under the earlier "mirror what works" rule, a lead mistake. Removal, a CI guard and Hull's own auth are tracked as slice 03 F3c. The earlier "read the reference source first" rule stands, as reading to learn, not to depend. REVISIT only if the owner says otherwise.
+
 ## 2026-10-22 Obvious defaults, do not wait for the owner
 Owner rule (icons sat undecided until he asked). When a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records it in `DECISIONS.md` and `docs/PROVENANCE.md`, and proceeds. Escalate only for paid or irreversible choices, or ones that change product direction. The icon pick, Lucide 1.61.0 (ISC), is recorded in the UI brief PR #132. REVISIT only if a seat picks something the owner later rejects.
 
