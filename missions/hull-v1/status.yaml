@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "32a4bed5f7fa31ab866e6c84af96470ca7d3c9bd"
+      "hash": "c78263eb8baef586e5fd98e3e6c459c5d2c9e573"
     }
   },
   "slices": [
@@ -116,7 +116,8 @@ generated_status: {
         126,
         128,
         134,
-        135
+        135,
+        137
       ],
       "plan": [
         {
@@ -229,7 +230,8 @@ generated_status: {
         {
           "id": "F7",
           "prs": [
-            135
+            135,
+            137
           ],
           "state": "done"
         }
@@ -269,7 +271,11 @@ generated_status: {
         121,
         127,
         129,
-        131
+        130,
+        131,
+        132,
+        136,
+        138
       ],
       "plan": [
         {
@@ -289,8 +295,11 @@ generated_status: {
         },
         {
           "id": "U2a",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            132,
+            138
+          ],
+          "state": "done"
         },
         {
           "id": "U2b",
@@ -299,8 +308,10 @@ generated_status: {
         },
         {
           "id": "U3",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            130
+          ],
+          "state": "done"
         },
         {
           "id": "U4",
@@ -329,8 +340,10 @@ generated_status: {
         },
         {
           "id": "U7b",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            136
+          ],
+          "state": "done"
         }
       ],
       "proof_items": 3,
@@ -517,7 +530,7 @@ generated_status: {
     90,
     125
   ],
-  "updated_at": "2026-10-22T02:51:10Z"
+  "updated_at": "2026-10-22T03:07:05Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
