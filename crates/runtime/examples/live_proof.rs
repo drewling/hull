@@ -1,68 +1,232 @@
+//! Opt-in live `OpenAI` or `Anthropic` sign-in and Runtime tool-call proof.
+//! Requires macOS and Tayo's browser consent. The authorization URL and credentials are never printed.
+//! Successful sign-in persists credentials in Hull's Keychain; this example does not sign them out.
+//! Run `cargo run --locked -p hull-runtime --example live_proof -- --provider openai`
+//! or `cargo run --locked -p hull-runtime --example live_proof -- --provider anthropic`.
+//! Add `--model <model-id>` to use a different model. The `OpenAI` default follows the SIWC
+//! models-and-inference example, which recommends selecting from the signed-in account's catalog
+//! (checked 2026-10-22): <https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference>.
+
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, DisclosureApprovals,
-    DisclosureCategory, ProviderId, Route, RouteCapabilities, RouteId,
-    adapters::{AnthropicAdapter, OpenAiAdapter},
+    DisclosureCategory, Provider, ProviderId, Route, RouteCapabilities, RouteId,
+    adapters::{
+        AnthropicAdapter, AnthropicOAuthSessionManager, OpenAiAdapter, OpenAiSiwcSessionManager,
+    },
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
 use hull_store::Store;
-use std::{fs, sync::Arc, time::Instant};
+use std::{
+    fs,
+    process::{Command, ExitCode, Stdio},
+    sync::Arc,
+};
+
+const OPENAI_MODEL: &str = "gpt-6.1-sol";
+const ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
+
+#[derive(Clone, Copy)]
+struct Failure {
+    stage: &'static str,
+    reason: FailureReason,
+}
+
+#[derive(Clone, Copy)]
+enum FailureReason {
+    KeychainDenied,
+    ToolFormat,
+    Other,
+}
+
+impl FailureReason {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::KeychainDenied => "keychain_denied",
+            Self::ToolFormat => "tool_format",
+            Self::Other => "other",
+        }
+    }
+}
 
 #[tokio::main]
-#[allow(clippy::too_many_lines)]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let provider = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "anthropic".into());
-    let (provider_id, adapter, model, input_rate, output_rate): (
-        ProviderId,
-        Arc<dyn hull_providers::Provider>,
-        &'static str,
-        u64,
-        u64,
-    ) = match provider.as_str() {
-        "anthropic" => {
-            let id = ProviderId::from("anthropic");
-            (
-                id.clone(),
-                Arc::new(AnthropicAdapter::from_env(id, "https://api.anthropic.com")),
-                "claude-sonnet-4-5",
-                3_000_000,
-                15_000_000,
-            )
-        }
-        "openai" => {
-            let id = ProviderId::from("openai");
-            (
-                id.clone(),
-                Arc::new(OpenAiAdapter::from_env(id, "https://api.openai.com/v1")),
-                "gpt-6-astra",
-                10_000_000,
-                50_000_000,
-            )
-        }
-        _ => return Err("provider must be anthropic or openai".into()),
+async fn main() -> ExitCode {
+    let Some((provider, model)) = parse_arguments() else {
+        println!(
+            "provider=unknown model=unknown status=failed stage=arguments reason=other tool_result_ok=false"
+        );
+        return ExitCode::FAILURE;
     };
-    let root = tempfile::tempdir()?;
+    match run(provider, &model).await {
+        Ok(()) => {
+            println!(
+                "provider={provider} model={model} status=success stage=complete tool_result_ok=true"
+            );
+            ExitCode::SUCCESS
+        }
+        Err(failure) => {
+            println!(
+                "provider={provider} model={model} status=failed stage={} reason={} tool_result_ok=false",
+                failure.stage,
+                failure.reason.as_str()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse_arguments() -> Option<(&'static str, String)> {
+    let mut args = std::env::args().skip(1);
+    let mut provider = None;
+    let mut model = None;
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--provider" if provider.is_none() => {
+                provider = match args.next()?.as_str() {
+                    "openai" => Some("openai"),
+                    "anthropic" => Some("anthropic"),
+                    _ => return None,
+                };
+            }
+            "--model" if model.is_none() => {
+                let requested = args.next()?;
+                if !valid_model_id(&requested) {
+                    return None;
+                }
+                model = Some(requested);
+            }
+            _ => return None,
+        }
+    }
+    let provider = provider?;
+    Some((
+        provider,
+        model.unwrap_or_else(|| model_for(provider).to_owned()),
+    ))
+}
+
+fn valid_model_id(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 128
+        && model
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn model_for(provider: &str) -> &'static str {
+    match provider {
+        "openai" => OPENAI_MODEL,
+        _ => ANTHROPIC_MODEL,
+    }
+}
+
+fn open_browser(url: &str) -> Result<(), ()> {
+    let opened = Command::new("open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| ())?;
+    opened.success().then_some(()).ok_or(())
+}
+
+async fn sign_in(
+    provider: &'static str,
+) -> Result<(ProviderId, CredentialRef, Arc<dyn Provider>), Failure> {
+    let provider_id = ProviderId::from(provider);
+    match provider {
+        "openai" => {
+            let sessions = Arc::new(OpenAiSiwcSessionManager::new().map_err(|_| Failure {
+                stage: "sign_in",
+                reason: FailureReason::KeychainDenied,
+            })?);
+            let attempt = sessions.begin_sign_in(None).await.map_err(|_| Failure {
+                stage: "sign_in",
+                reason: FailureReason::Other,
+            })?;
+            println!("provider={provider} status=waiting_for_Tayo_browser_consent");
+            open_browser(attempt.authorization_url().as_str()).map_err(|()| Failure {
+                stage: "sign_in",
+                reason: FailureReason::Other,
+            })?;
+            let credential = sessions
+                .complete_sign_in(attempt)
+                .await
+                .map_err(|_| Failure {
+                    stage: "sign_in",
+                    reason: FailureReason::Other,
+                })?;
+            let adapter: Arc<dyn Provider> =
+                Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions));
+            Ok((provider_id, credential, adapter))
+        }
+        "anthropic" => {
+            let sessions = Arc::new(AnthropicOAuthSessionManager::new().map_err(|_| Failure {
+                stage: "sign_in",
+                reason: FailureReason::KeychainDenied,
+            })?);
+            let credential = CredentialRef::from("live-auth-proof-anthropic");
+            let attempt = sessions
+                .begin_sign_in(credential.clone())
+                .await
+                .map_err(|_| Failure {
+                    stage: "sign_in",
+                    reason: FailureReason::Other,
+                })?;
+            println!("provider={provider} status=waiting_for_Tayo_browser_consent");
+            open_browser(attempt.authorization_url().as_str()).map_err(|()| Failure {
+                stage: "sign_in",
+                reason: FailureReason::Other,
+            })?;
+            sessions
+                .complete_sign_in(attempt)
+                .await
+                .map_err(|_| Failure {
+                    stage: "sign_in",
+                    reason: FailureReason::Other,
+                })?;
+            let adapter: Arc<dyn Provider> = Arc::new(AnthropicAdapter::with_subscription_oauth(
+                provider_id.clone(),
+                sessions,
+            ));
+            Ok((provider_id, credential, adapter))
+        }
+        _ => Err(Failure {
+            stage: "sign_in",
+            reason: FailureReason::Other,
+        }),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run(provider: &'static str, model: &str) -> Result<(), Failure> {
+    let (provider_id, credential, adapter) = sign_in(provider).await?;
+    let setup_failure = || Failure {
+        stage: "setup",
+        reason: FailureReason::Other,
+    };
+    let root = tempfile::tempdir().map_err(|_| setup_failure())?;
     let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root)?;
+    fs::create_dir_all(&project_root).map_err(|_| setup_failure())?;
     let project = ProjectId::new();
     let owner = SeatId::new();
     let task = TaskId::new();
-    let route_id = RouteId::from("live-proof-route");
+    let route_id = RouteId::from("live-auth-proof-route");
+    let base_url = if provider == "openai" {
+        "https://api.openai.com/v1"
+    } else {
+        "https://api.anthropic.com"
+    };
     let route = Route::new(
         route_id.clone(),
         provider_id.clone(),
-        match provider.as_str() {
-            "anthropic" => "https://api.anthropic.com",
-            "openai" => "https://api.openai.com/v1",
-            _ => unreachable!(),
-        },
+        base_url,
         model,
-        Some(CredentialRef::from("live-proof-credential")),
+        Some(credential),
         RouteCapabilities {
             required: CapabilityRequirements::from_iter([
                 Capability::Streaming,
@@ -75,91 +239,121 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         DisclosureApprovals::from_iter([DisclosureCategory::Project]),
     );
-    let artifacts = root.path().join("artifacts");
     let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite"))?,
-        &artifacts,
+        Store::open(root.path().join("store.sqlite")).map_err(|_| setup_failure())?,
+        root.path().join("artifacts"),
         vec![route],
         vec![ProviderRegistration {
-            id: provider_id.clone(),
-            name: provider.clone(),
+            id: provider_id,
+            name: provider.to_owned(),
             adapter,
         }],
         vec![ToolRegistration::project_file_write(
             project,
             project_root.clone(),
         )],
-    )?;
+    )
+    .map_err(|_| setup_failure())?;
+
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
             project,
-            name: "live-proof".into(),
+            name: "live-auth-proof".to_owned(),
         })
-        .await?;
+        .await
+        .map_err(|_| setup_failure())?;
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "live-proof-seat".to_owned(),
+            role: "assistant".to_owned(),
+        })
+        .await
+        .map_err(|_| setup_failure())?;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project,
             task,
-            title: "write one proof file".into(),
+            title: "write one live proof file".to_owned(),
             queue_item: QueueItemId::new(),
             owner,
         })
-        .await?;
-    let command_id = CommandId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let start = Instant::now();
-    let result = runtime.submit(RuntimeCommand::Generate {
-        command_id, run, attempt, task, scope: Scope::new(project, None, None)?, owner,
-        route: route_id,
-        route_source: SourceRevision::new(ProjectRelativePath::new("routes/live-proof.toml")?, ContentHash::sha256(b"live-proof")),
-        messages: vec![
-            Message::new(MessageId::new(), Role::System, vec![ContentBlock::Text {
-                text: "You are a coding assistant. Use the requested tool exactly once.".into(),
-            }]),
-            Message::new(MessageId::new(), Role::User, vec![ContentBlock::Text {
-                text: "Use project.write_file exactly once to create proof.txt with the content `runtime tool call ok`. Then confirm briefly.".into(),
-            }]),
-        ],
-        max_output_tokens: None,
-    }).await;
-    let latency_ms = start.elapsed().as_millis();
-    let output = project_root.join("proof.txt");
-    let tool_ok = fs::read_to_string(output).is_ok_and(|s| s == "runtime tool call ok");
-    let mut input = 0_u64;
-    let mut output_tokens = 0_u64;
-    if result.is_ok()
-        && let Ok(events) = runtime
-            .events_after(project, hull_core::EventCursor::ZERO)
-            .await
-    {
-        for envelope in events.events {
-            if let hull_core::DomainEvent::UsageRecorded { usage, .. } = envelope.event
-                && usage.run == run
-                && let Some(tokens) = usage.tokens
-            {
-                input = tokens.input;
-                output_tokens = tokens.output;
-            }
-        }
+        .await
+        .map_err(|_| setup_failure())?;
+
+    let generated = runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).map_err(|_| setup_failure())?,
+            owner,
+            route: route_id,
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes/live-auth-proof.toml").map_err(|_| setup_failure())?,
+                ContentHash::sha256(b"live-auth-proof"),
+            ),
+            messages: vec![
+                Message::new(
+                    MessageId::new(),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: "Use the requested project.write_file tool exactly once.".into(),
+                    }],
+                ),
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Call project.write_file once to create proof.txt with the exact content `Hull live sign-in tool call succeeded`. Then finish.".into(),
+                    }],
+                ),
+            ],
+            max_output_tokens: Some(128),
+        })
+        .await;
+    let tool_result_ok = generated.is_ok()
+        && fs::read_to_string(project_root.join("proof.txt"))
+            .is_ok_and(|text| text == "Hull live sign-in tool call succeeded");
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .map_err(|_| Failure {
+            stage: "shutdown",
+            reason: FailureReason::Other,
+        })?;
+    if tool_result_ok {
+        Ok(())
+    } else if generated.is_ok() {
+        Err(Failure {
+            stage: "tool_result",
+            reason: FailureReason::ToolFormat,
+        })
+    } else {
+        Err(Failure {
+            stage: "generate",
+            reason: FailureReason::Other,
+        })
     }
-    let cost_micros = (u128::from(input) * u128::from(input_rate)
-        + u128::from(output_tokens) * u128::from(output_rate))
-        / 1_000_000;
-    match result {
-        Ok(_) => println!(
-            "provider={provider} model={model} latency_ms={latency_ms} input_tokens={input} output_tokens={output_tokens} tool_result_ok={tool_ok} estimated_cost_usd={}.{:06}",
-            cost_micros / 1_000_000,
-            cost_micros % 1_000_000
-        ),
-        Err(error) => {
-            println!(
-                "provider={provider} model={model} latency_ms={latency_ms} error={error:?} message={error}"
-            );
-        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_model_id;
+
+    #[test]
+    fn model_override_accepts_ids_and_rejects_output_injection() {
+        assert!(valid_model_id("gpt-6.1-sol"));
+        assert!(valid_model_id("claude-sonnet-5-5"));
+        assert!(valid_model_id("custom_model.v2"));
+        assert!(!valid_model_id(""));
+        assert!(!valid_model_id("two words"));
+        assert!(!valid_model_id("model\nstatus=success"));
+        assert!(!valid_model_id(&"m".repeat(129)));
     }
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(())
 }
