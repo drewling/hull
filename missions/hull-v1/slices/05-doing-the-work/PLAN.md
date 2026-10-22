@@ -1,5 +1,28 @@
 # Slice 05 implementation plan
 
+<!-- mission-status:start -->
+## Generated plan delivery status
+
+Done means all listed delivery PRs merged. It is not proof-contract acceptance. Unmapped items remain open.
+
+| Plan item | State | Delivery PRs |
+|---|---|---|
+| W0 | open | none recorded |
+| W1 | open | none recorded |
+| W2a | open | none recorded |
+| W2b | open | none recorded |
+| W2c | open | none recorded |
+| W3a | open | none recorded |
+| W3b | open | none recorded |
+| W3c | open | none recorded |
+| W4 | open | none recorded |
+| W5a | open | none recorded |
+| W5b | open | none recorded |
+| W5c | open | none recorded |
+| W6a | open | none recorded |
+| W6b | open | none recorded |
+<!-- mission-status:end -->
+
 Design owner: design.architect. Routing and merge owner: main.lead. Date: 2026-10-21. Documentation only, not permission to start product code. [SPEC](SPEC.md) and [GOAL](../../../../GOAL.md) are acceptance authority. Exact public Rust additions are frozen by their owners before dependent PRs, not invented by this plan.
 
 ## Scope, current evidence and entry gate

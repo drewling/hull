@@ -27,8 +27,8 @@ One consistent architecture for all six phases, designed from slice 01's finding
 
 ## Proof contract
 
-- [ ] ADRs merged, workspace builds, CI green on the PR.
-- [ ] Reviewer approves the domain model against GOAL.md requirements 1 to 12.
+- [x] ADRs merged, workspace builds, CI green on the PR.
+- [x] Reviewer approves the domain model against GOAL.md requirements 1 to 12.
 
 ---
 

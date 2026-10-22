@@ -1,5 +1,15 @@
 # Progress: Architecture and domain model
 
+<!-- mission-status:start -->
+## Generated mission status
+
+Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
+Updated: 2026-10-22T02:43:37Z. Observed main: `6206c7ea31148c4ed17cf5848ce7094ff22abd83`.
+State: **accepted**. Proof: **2/2 accepted**.
+Merged PRs: #6, #8, #12, #13, #15, #131.
+Plan: no plan yet.
+<!-- mission-status:end -->
+
 > Current state and retained outcomes for this slice. In-process steps belong
 > in the working agent's todo tool. For current acceptance under the selected
 > proof policy, run `rig proof show <slice>`; this log is not a second checklist.

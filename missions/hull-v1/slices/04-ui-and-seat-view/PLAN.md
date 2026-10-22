@@ -1,5 +1,26 @@
 # Slice 04 implementation plan
 
+<!-- mission-status:start -->
+## Generated plan delivery status
+
+Done means all listed delivery PRs merged. It is not proof-contract acceptance. Unmapped items remain open.
+
+| Plan item | State | Delivery PRs |
+|---|---|---|
+| U0 | open | none recorded |
+| U1a | open | none recorded |
+| U1b | open | none recorded |
+| U2a | open | none recorded |
+| U2b | open | none recorded |
+| U3 | open | none recorded |
+| U4 | open | none recorded |
+| U5 | open | none recorded |
+| U6a | open | none recorded |
+| U6b | open | none recorded |
+| U7a | open | none recorded |
+| U7b | open | none recorded |
+<!-- mission-status:end -->
+
 Design owner: design.architect. Routing and merge owner: main.lead. Date: 2026-10-21. Status: implementation plan, not slice acceptance. [SPEC](SPEC.md) and [GOAL](../../../../GOAL.md) are authoritative. This plan extends the [foundation contract](../../../../docs/architecture/foundation-interfaces.md), not a second harness or a second source of operational truth.
 
 ## Scope and entry gates
