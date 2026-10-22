@@ -1,5 +1,7 @@
 pub use crate::ids::{DecisionId, DecisionOptionId, OccurrenceId, RoutineId};
 
+use serde::{Deserialize, Serialize};
+
 macro_rules! positive_revision {
     ($name:ident) => {
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -9,6 +11,11 @@ macro_rules! positive_revision {
         impl $name {
             pub const FIRST: Self = Self(std::num::NonZeroU64::MIN);
 
+            /// Creates a revision from a positive integer.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`InvalidWorkflowRevision`] when `value` is zero.
             pub fn new(value: u64) -> Result<Self, InvalidWorkflowRevision> {
                 std::num::NonZeroU64::new(value)
                     .map(Self)
@@ -64,8 +71,8 @@ pub use occurrence::{
     OccurrenceResolutionError, OccurrenceTiming, SkipReason,
 };
 pub use routine::{
-    MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
-    RoutineError, ValidatedZone,
+    IANA_TZDATA_REVISION, MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence,
+    RoutineDefinition, RoutineError, ValidatedZone,
 };
 
 #[cfg(test)]

@@ -209,6 +209,10 @@ pub enum DecisionError {
 
 impl DecisionRequest {
     /// Checks structural invariants that do not require Store membership lookups.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecisionError`] when the request has invalid scope, routing, options, or state.
     pub fn validate(&self) -> Result<(), DecisionError> {
         if self.question.trim().is_empty() {
             return Err(DecisionError::EmptyQuestion);
@@ -298,6 +302,10 @@ impl DecisionRequest {
 
 impl DecisionAnswer {
     /// Validates option, typed payload, and current-holder authority before Store admission.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecisionError`] when the request, option, payload, revision, or authority is invalid.
     pub fn validate_for(
         &self,
         request: &DecisionRequest,
@@ -417,8 +425,8 @@ fn payload_text(payload: &DecisionResponsePayload) -> Option<&str> {
         DecisionResponsePayload::Choose {
             value: DecisionValue::Text(text),
         }
-        | DecisionResponsePayload::ResolveBlock { answer: text } => Some(text),
-        DecisionResponsePayload::Reject { reason: Some(text) } => Some(text),
+        | DecisionResponsePayload::ResolveBlock { answer: text }
+        | DecisionResponsePayload::Reject { reason: Some(text) } => Some(text),
         _ => None,
     }
 }

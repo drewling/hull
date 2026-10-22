@@ -171,6 +171,10 @@ pub enum OccurrenceError {
 
 impl Occurrence {
     /// Verifies timing, nominal identity, resolution, and execution disposition agree.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`OccurrenceError`] when identity, resolution, disposition, work links, or lifecycle timestamps conflict.
     pub fn validate(&self) -> Result<(), OccurrenceError> {
         let (key_routine, key_revision) = self.routine_revision_for_key();
         if self.routine != key_routine {
@@ -182,10 +186,15 @@ impl Occurrence {
         match (&self.key, &self.timing) {
             (OccurrenceKey::RunNow { .. }, OccurrenceTiming::RunNow { .. }) => {}
             (OccurrenceKey::Scheduled(key), OccurrenceTiming::Scheduled { resolution }) => {
-                validate_resolution_key(key, resolution)?
+                validate_resolution_key(key, resolution)?;
             }
             _ => return Err(OccurrenceError::InvalidTransition),
         }
+        self.validate_disposition()?;
+        self.validate_observations()
+    }
+
+    fn validate_disposition(&self) -> Result<(), OccurrenceError> {
         match (&self.timing, &self.disposition) {
             (
                 OccurrenceTiming::Scheduled {
@@ -194,16 +203,8 @@ impl Occurrence {
                 OccurrenceDisposition::Held {
                     reason: HoldReason::ResolutionError,
                 },
-            ) => {
-                if self.task.is_some()
-                    || self.obligation.is_some()
-                    || self.wake.is_some()
-                    || self.run.is_some()
-                {
-                    return Err(OccurrenceError::ResolutionBlocked);
-                }
-            }
-            (
+            )
+            | (
                 OccurrenceTiming::Scheduled {
                     resolution: OccurrenceResolution::SkippedGap { .. },
                 },
@@ -211,12 +212,10 @@ impl Occurrence {
                     reason: SkipReason::DstGap,
                 },
             ) => {
-                if self.task.is_some()
-                    || self.obligation.is_some()
-                    || self.wake.is_some()
-                    || self.run.is_some()
-                {
-                    return Err(OccurrenceError::ResolutionBlocked);
+                if self.has_work_links() {
+                    Err(OccurrenceError::ResolutionBlocked)
+                } else {
+                    Ok(())
                 }
             }
             (
@@ -225,16 +224,19 @@ impl Occurrence {
                         OccurrenceResolution::Error { .. } | OccurrenceResolution::SkippedGap { .. },
                 },
                 _,
-            ) => return Err(OccurrenceError::ResolutionBlocked),
+            ) => Err(OccurrenceError::ResolutionBlocked),
             (
                 OccurrenceTiming::Scheduled {
                     resolution: OccurrenceResolution::Resolved { .. },
                 },
                 OccurrenceDisposition::Skipped {
                     reason: SkipReason::DstGap,
+                }
+                | OccurrenceDisposition::Held {
+                    reason: HoldReason::ResolutionError,
                 },
-            ) => return Err(OccurrenceError::InvalidTransition),
-            (
+            )
+            | (
                 OccurrenceTiming::RunNow { .. },
                 OccurrenceDisposition::Skipped {
                     reason: SkipReason::RoutinePaused | SkipReason::DstGap,
@@ -242,15 +244,7 @@ impl Occurrence {
                 | OccurrenceDisposition::Held {
                     reason: HoldReason::ResolutionError,
                 },
-            ) => return Err(OccurrenceError::InvalidTransition),
-            (
-                OccurrenceTiming::Scheduled {
-                    resolution: OccurrenceResolution::Resolved { .. },
-                },
-                OccurrenceDisposition::Held {
-                    reason: HoldReason::ResolutionError,
-                },
-            ) => return Err(OccurrenceError::InvalidTransition),
+            ) => Err(OccurrenceError::InvalidTransition),
             (
                 _,
                 OccurrenceDisposition::Coalesced {
@@ -269,25 +263,19 @@ impl Occurrence {
                 if !covered.contains(key) {
                     return Err(OccurrenceError::InvalidRange);
                 }
-                if self.task.is_some()
-                    || self.obligation.is_some()
-                    || self.wake.is_some()
-                    || self.run.is_some()
-                {
+                if self.has_work_links() {
                     return Err(OccurrenceError::InvalidTransition);
                 }
+                Ok(())
             }
-            (_, OccurrenceDisposition::Skipped { .. }) => {
-                if self.task.is_some()
-                    || self.obligation.is_some()
-                    || self.wake.is_some()
-                    || self.run.is_some()
-                {
-                    return Err(OccurrenceError::InvalidTransition);
-                }
+            (_, OccurrenceDisposition::Skipped { .. }) if self.has_work_links() => {
+                Err(OccurrenceError::InvalidTransition)
             }
-            _ => {}
+            _ => Ok(()),
         }
+    }
+
+    fn validate_observations(&self) -> Result<(), OccurrenceError> {
         let observations_valid = match &self.disposition {
             OccurrenceDisposition::Pending
             | OccurrenceDisposition::Held { .. }
@@ -321,7 +309,7 @@ impl Occurrence {
                 .is_some_and(|delivered| delivered < self.created_at)
             || self.started_at.is_some_and(|started| {
                 self.delivered_at
-                    .map_or(true, |delivered| started < delivered)
+                    .is_none_or(|delivered| started < delivered)
             })
             || self.finished_at.is_some_and(|finished| {
                 finished < self.created_at
@@ -336,18 +324,23 @@ impl Occurrence {
         Ok(())
     }
 
+    fn has_work_links(&self) -> bool {
+        self.task.is_some()
+            || self.obligation.is_some()
+            || self.wake.is_some()
+            || self.run.is_some()
+    }
+
     fn routine_revision_for_key(&self) -> (RoutineId, RoutineRevision) {
         match &self.key {
-            OccurrenceKey::Scheduled(NominalScheduledOccurrenceKey::OneOff {
-                routine,
-                revision,
-                ..
-            })
-            | OccurrenceKey::Scheduled(NominalScheduledOccurrenceKey::Recurring {
-                routine,
-                revision,
-                ..
-            }) => (*routine, *revision),
+            OccurrenceKey::Scheduled(
+                NominalScheduledOccurrenceKey::OneOff {
+                    routine, revision, ..
+                }
+                | NominalScheduledOccurrenceKey::Recurring {
+                    routine, revision, ..
+                },
+            ) => (*routine, *revision),
             OccurrenceKey::RunNow { .. } => (self.routine, self.routine_revision),
         }
     }
@@ -403,6 +396,11 @@ fn valid_pinned_zone(name: &str, revision: &str) -> bool {
 }
 
 impl NominalRange {
+    /// Checks that both endpoints belong to the same routine and form an ordered range.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OccurrenceError`] when endpoints have incompatible identities or are not ordered.
     pub fn validate(&self) -> Result<(), OccurrenceError> {
         let (first_routine, first_revision) = self.first.routine_revision();
         let (last_routine, last_revision) = self.last.routine_revision();
@@ -643,7 +641,7 @@ mod tests {
             routine,
             routine_revision: revision,
             timing: OccurrenceTiming::RunNow {
-                requested_at: created_at.clone(),
+                requested_at: created_at,
             },
             disposition: OccurrenceDisposition::Failed {
                 reason: OccurrenceFailureReason::CredentialUnavailable,
@@ -652,7 +650,7 @@ mod tests {
             obligation: None,
             wake: None,
             run: None,
-            created_at: created_at.clone(),
+            created_at,
             delivered_at: None,
             started_at: None,
             finished_at: Some(created_at),
@@ -702,7 +700,7 @@ mod tests {
             revision,
             local: jiff::civil::date(2026, 1, day).at(9, 0, 0, 0),
             zone_name: "America/Los_Angeles".to_owned(),
-            tzdata_revision: super::super::IANA_TZDATA_REVISION.to_owned(),
+            tzdata_revision: super::IANA_TZDATA_REVISION.to_owned(),
         };
         let covered = NominalRange {
             first: recurring_key(1),
@@ -729,8 +727,11 @@ mod tests {
         let different_zone = NominalRange {
             first: recurring_key(1),
             last: NominalScheduledOccurrenceKey::Recurring {
+                routine,
+                revision,
+                local: jiff::civil::date(2026, 1, 3).at(9, 0, 0, 0),
                 zone_name: "America/New_York".to_owned(),
-                ..recurring_key(3)
+                tzdata_revision: super::IANA_TZDATA_REVISION.to_owned(),
             },
         };
         assert_eq!(

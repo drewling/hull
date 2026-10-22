@@ -38,6 +38,7 @@ pub enum Recurrence {
         zone: ValidatedZone,
     },
     Weekly {
+        #[serde(with = "weekday_serde")]
         weekdays: Vec<jiff::civil::Weekday>,
         at_local: jiff::civil::Time,
         zone: ValidatedZone,
@@ -58,6 +59,10 @@ struct ValidatedZoneRepr {
 
 impl ValidatedZone {
     /// Resolves a canonical IANA name against the pinned bundled timezone database.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RoutineError`] when the zone is empty, unknown, forbidden, or unavailable.
     pub fn parse(name: &str) -> Result<Self, RoutineError> {
         let database = jiff::tz::TimeZoneDatabase::bundled();
         if name.trim().is_empty() {
@@ -176,8 +181,38 @@ pub enum RoutineError {
     RevisionConflict,
 }
 
+mod weekday_serde {
+    use jiff::civil::Weekday;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S>(weekdays: &[Weekday], serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        weekdays
+            .iter()
+            .map(|weekday| weekday.to_monday_one_offset())
+            .collect::<Vec<_>>()
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<Weekday>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Vec::<i8>::deserialize(deserializer)?
+            .into_iter()
+            .map(|offset| Weekday::from_monday_one_offset(offset).map_err(serde::de::Error::custom))
+            .collect()
+    }
+}
+
 impl RoutineDefinition {
     /// Checks definition data that is independent of Store membership and authorization.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RoutineError`] when the work, recurrence, pause history, or next-due projection is invalid.
     pub fn validate(&self) -> Result<(), RoutineError> {
         if self.work.outcome.trim().is_empty() {
             return Err(RoutineError::EmptyOutcome);
@@ -251,6 +286,11 @@ fn validate_local_time(
 }
 
 impl PausedRange {
+    /// Checks pause bounds and the optional nominal range recorded during the pause.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RoutineError::InvalidPausedRange`] when pause timestamps or nominal bounds are inconsistent.
     pub fn validate(&self) -> Result<(), RoutineError> {
         if self
             .resumed_at
@@ -373,6 +413,26 @@ mod tests {
             zone,
         };
         assert_eq!(unsorted.validate(), Err(RoutineError::NonCanonicalWeekdays));
+    }
+
+    #[test]
+    fn weekly_weekdays_round_trip_as_iso_numbers_and_reject_invalid_offsets() {
+        let recurrence = Recurrence::Weekly {
+            weekdays: vec![jiff::civil::Weekday::Monday, jiff::civil::Weekday::Sunday],
+            at_local: jiff::civil::time(9, 30, 0, 0),
+            zone: ValidatedZone::parse("America/Los_Angeles").unwrap(),
+        };
+        let mut encoded = serde_json::to_value(&recurrence).unwrap();
+        assert_eq!(encoded["schedule"]["weekdays"], serde_json::json!([1, 7]));
+        assert_eq!(
+            serde_json::from_value::<Recurrence>(encoded.clone()).unwrap(),
+            recurrence
+        );
+
+        encoded["schedule"]["weekdays"] = serde_json::json!([0]);
+        assert!(serde_json::from_value::<Recurrence>(encoded.clone()).is_err());
+        encoded["schedule"]["weekdays"] = serde_json::json!([8]);
+        assert!(serde_json::from_value::<Recurrence>(encoded).is_err());
     }
 
     #[test]
