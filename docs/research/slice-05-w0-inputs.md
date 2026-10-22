@@ -23,8 +23,10 @@ Open for W0: the exact crates.io version, the TZDB version it embeds, its MSRV, 
 ## 3. Recurrence grammar
 
 - The routines research names tokio-cron-scheduler as an option, with timezone-aware constructors. It does not select a grammar. See `docs/research/routines-scheduling.md`.
-- The plan forbids an ad hoc cron parser. The smallest W0 grammar is likely a one-off instant plus a daily or weekly wall time in an IANA zone. Any other form should be rejected with a visible error. This is a proposal, not a checked decision.
-- No primary-docs check of a cron grammar was done for this note. W0 must close that gap before freezing the grammar.
+- The primary grammar reference is RFC 5545 section 3.3.10 (RECUR). Its rule parts are unordered, `FREQ` is required and may appear only once, and `UNTIL` and `COUNT` must not appear together. Source: https://datatracker.ietf.org/doc/html/rfc5545
+- RFC 5545 also settles the DST case that W0 needs. A recurrence whose local start time does not exist, or occurs twice, in the named zone is interpreted as an explicit local date-time, as section 3.3.5 defines. Source: https://tools.ietf.org/html/rfc5545
+- The plan forbids an ad hoc cron parser. RFC 5545 is a candidate grammar, not a mandate: Hull can accept a strict subset (for example daily or weekly with an explicit wall time, and one-off instants) and reject the rest with a visible error. That subset is still a proposal for W0 to freeze.
+- Cron grammars are out of scope for this note because the plan asks for the smallest supported form, not a cron dialect. W0 still needs to name the parser crate, its version, and its MSRV before selection.
 
 ## 4. Conflicts and limits
 
