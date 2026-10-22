@@ -10,6 +10,11 @@ docs/scripts/ui-capture/capture.sh target/shots/rail light 760x480 docs/scripts/
 docs/scripts/ui-capture/capture.sh target/shots/noproj light 1280x800 docs/scripts/ui-capture/states.scn HULL_FIXTURE_STATE=no-project
 ```
 
-Limits: the screen must be unlocked, because macOS does not composite window buffers while locked. The terminal running it needs Accessibility permission for System Events. Hover states need a real pointer and are not covered.
+Limits:
 
-`keys.swift` and `wid.swift` are compiled into `target/ui-capture/` on first use.
+- The screen must be unlocked, because macOS does not composite window buffers while locked.
+- The owner must not be in a full-screen app. A new window then opens on another Space, where Accessibility exposes no window and posted keys are not delivered. `capture.sh` exits 5 ("no accessible window"). Retry when the owner is back on a desktop Space. It never switches Spaces itself.
+- The terminal running it needs Accessibility permission. `park` uses the Accessibility API directly, not System Events.
+- Hover states need a real pointer and are not covered.
+
+`keys.swift`, `wid.swift` and `park.swift` are compiled into `target/ui-capture/` on first use.
