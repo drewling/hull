@@ -1,21 +1,35 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, CommandId, CommitReceipt,
-    Deserialize, DomainEvent, EventCursor, Generation, OptionalExtension, ProjectId, RunId, Scope,
-    SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction, TransactionBehavior,
-    UsageRecord, UsageStatus, append_event, is_unexpired, params, parse_id,
-    parse_seat_lifecycle_state, parse_timestamp, payload_hash, replay_receipt, save_receipt,
+    ContentHash, ControlHolderId, Deserialize, DomainEvent, EventCursor, Generation,
+    OptionalExtension, ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId,
+    Timestamp, Transaction, TransactionBehavior, UsageRecord, UsageStatus, append_event,
+    is_unexpired, params, parse_id, parse_seat_lifecycle_state, parse_timestamp, payload_hash,
+    replay_receipt, save_receipt,
 };
 use hull_core::{
     CacheWriteDetails, CostAmount, DeliveryGuardState, DeliveryPolicy, ExecutionState,
     HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRecord,
     HeldDeliveryRetirementReason, HeldDeliverySource, LastActivity, QuiescenceState, SeatAttention,
-    SeatDeliveryControl, SeatTaskSummary, SeatUsage, SeatView, SeatViewSnapshot, TokenUsage,
+    SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary, SeatUsage,
+    SeatView, SeatViewSnapshot, TokenUsage, TranscriptCursor, TranscriptPage, TranscriptRecord,
     UsageCoverage, ViewAvailability,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_HELD_DELIVERY_PAGE_LIMIT: usize = 100;
+const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
+const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
+
+type SeatControlSessionRow = (
+    String,
+    Option<i64>,
+    i64,
+    String,
+    String,
+    String,
+    Option<String>,
+);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HeldDeliveryInput {
@@ -40,6 +54,93 @@ pub struct RetireHeldDeliveryInput {
     pub reason: HeldDeliveryRetirementReason,
 }
 
+/// Admission preconditions for explicitly submitting one held artifact as a new Generate.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HeldGenerateAdmission {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub delivery: hull_core::HeldDeliveryId,
+    pub expected_delivery_revision: u64,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    /// Exact immutable artifact reference covered by the Generate command hash.
+    pub payload: ArtifactRef,
+    pub actor: Actor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RequestSeatControlInput {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    pub actor: Actor,
+    pub holder: ControlHolderId,
+    pub runtime_epoch: CommandId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AcquireSeatControlInput {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub request: CommandId,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    pub actor: Actor,
+    pub holder: ControlHolderId,
+    pub runtime_epoch: CommandId,
+    pub lease_hash: ContentHash,
+    /// Runtime-observed drain state captured after the durable guard was paused. Store still
+    /// checks persisted runs/effects in this transaction; this additional bit prevents a local
+    /// provider/tool finalizer from being mistaken for quiescence after its durable row settles.
+    pub runtime_quiescent: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UpdateSeatControlOutcomeInput {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub request: CommandId,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    pub actor: Actor,
+    pub holder: ControlHolderId,
+    pub runtime_epoch: CommandId,
+    pub outcome: SeatControlOutcome,
+    pub reason: Option<SeatControlReason>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReleaseSeatControlInput {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub request: CommandId,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    pub actor: Actor,
+    pub holder: ControlHolderId,
+    pub runtime_epoch: CommandId,
+    pub lease_hash: ContentHash,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatControlStatus {
+    pub command_id: CommandId,
+    pub receipt: super::CommitReceipt,
+    pub request: CommandId,
+    pub outcome: SeatControlOutcome,
+    pub control_revision: u64,
+    pub reason: Option<SeatControlReason>,
+}
+
+/// Store result for takeover acquisition. `lease_valid` is true only when the caller's supplied
+/// digest matches the currently acquired lease, so a replay after Runtime restart returns its
+/// receipt without resurrecting the process-local capability.
+pub struct AcquireSeatControlResult {
+    pub status: SeatControlStatus,
+    pub lease_valid: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HeldDeliveryCursor {
     project: ProjectId,
@@ -59,6 +160,383 @@ pub struct HeldDeliveryPage {
 }
 
 impl Store {
+    /// Persists the delivery guard before a Runtime takeover checks for quiescence.
+    ///
+    /// The operation is replay-first and atomically changes the desired policy to `Paused` while
+    /// recording a pending request. It does not grant an input lease or imply that active work has
+    /// drained.
+    ///
+    /// # Errors
+    /// Returns an error if the command conflicts with a prior receipt, the seat/generation or
+    /// control revision is stale, or the database cannot persist the policy and event atomically.
+    pub fn request_seat_control(
+        &self,
+        command_id: CommandId,
+        input: RequestSeatControlInput,
+    ) -> Result<super::CommitReceipt, StoreError> {
+        // Runtime epoch is process-local invalidation context, not part of the caller's durable
+        // command payload. Keeping it out of the hash preserves receipt replay after restart.
+        let payload_hash = payload_hash(
+            "request_seat_control",
+            &(
+                input.project,
+                input.seat,
+                input.expected_generation,
+                input.expected_control_revision,
+                input.actor,
+                input.holder,
+            ),
+        )?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_project_seat(&transaction, input.project, input.seat)?;
+            validate_expected_generation(
+                &transaction,
+                input.seat,
+                input.expected_generation,
+                Timestamp::now(),
+            )?;
+            let revision = current_control_revision(&transaction, input.project, input.seat)?;
+            if revision != input.expected_control_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            let existing: Option<(String, String, Option<i64>)> = transaction
+                .query_row(
+                    "SELECT runtime_epoch,outcome,expected_generation FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    params![input.project.to_string(), input.seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let current_generation = current_occupant_generation(
+                &transaction,
+                input.seat,
+                Timestamp::now(),
+            )?;
+            if let Some((epoch, outcome, stored_generation)) = existing {
+                let stored_generation = stored_generation
+                    .map(|value| {
+                        Generation::new(u64::try_from(value).map_err(|_| StoreError::MalformedRecord)?)
+                            .map_err(|_| StoreError::MalformedRecord)
+                    })
+                    .transpose()?;
+                if epoch == input.runtime_epoch.to_string()
+                    && outcome == "acquired"
+                    && stored_generation == current_generation
+                {
+                    return Err(StoreError::ControlBlocked);
+                }
+            }
+
+            let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+            transaction.execute(
+                "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'paused',?3)
+                 ON CONFLICT(project_id,seat_id) DO UPDATE SET desired_policy='paused',control_revision=excluded.control_revision",
+                params![
+                    input.project.to_string(),
+                    input.seat.to_string(),
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                ],
+            )?;
+            transaction.execute(
+                "INSERT INTO seat_control_sessions(project_id,seat_id,request_id,expected_generation,control_revision,holder,runtime_epoch,actor_json,outcome,reason,lease_hash)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending',NULL,NULL)
+                 ON CONFLICT(project_id,seat_id) DO UPDATE SET request_id=excluded.request_id,expected_generation=excluded.expected_generation,control_revision=excluded.control_revision,holder=excluded.holder,runtime_epoch=excluded.runtime_epoch,actor_json=excluded.actor_json,outcome='pending',reason=NULL,lease_hash=NULL",
+                params![
+                    input.project.to_string(),
+                    input.seat.to_string(),
+                    command_id.to_string(),
+                    input.expected_generation.map(|generation| i64::try_from(generation.get()).map_err(|_| StoreError::MalformedRecord)).transpose()?,
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    input.holder.to_string(),
+                    input.runtime_epoch.to_string(),
+                    serde_json::to_string(&input.actor)?,
+                ],
+            )?;
+            let receipt = append_control_event(
+                &transaction,
+                command_id,
+                input.project,
+                input.seat,
+                command_id,
+                input.expected_generation,
+                next_revision,
+                Some(input.holder),
+                SeatControlOutcome::Pending,
+                None,
+                input.actor,
+            )?;
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Acquires an opaque Runtime control lease only after the durable Store is quiescent.
+    ///
+    /// A blocked attempt is itself recorded and leaves the paused guard in place.
+    ///
+    /// # Errors
+    /// Returns an error if the request, generation, control revision, or lease transition is
+    /// stale, or if the database cannot persist the outcome and receipt atomically.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    pub fn acquire_seat_control(
+        &self,
+        command_id: CommandId,
+        input: AcquireSeatControlInput,
+    ) -> Result<AcquireSeatControlResult, StoreError> {
+        let payload_hash = payload_hash(
+            "acquire_seat_control",
+            &(
+                input.project,
+                input.seat,
+                input.request,
+                input.expected_generation,
+                input.expected_control_revision,
+                input.actor,
+                input.holder,
+            ),
+        )?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(status) = replay_receipt::<SeatControlStatus>(
+                &transaction,
+                command_id,
+                &payload_hash,
+            )? {
+                let lease_valid = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
+                     WHERE project_id=?1 AND seat_id=?2 AND request_id=?3
+                       AND control_revision=?4 AND outcome='acquired' AND lease_hash=?5)",
+                    params![
+                        input.project.to_string(),
+                        input.seat.to_string(),
+                        input.request.to_string(),
+                        i64::try_from(status.control_revision).map_err(|_| StoreError::MalformedRecord)?,
+                        input.lease_hash.as_str(),
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                transaction.commit()?;
+                return Ok(AcquireSeatControlResult { status, lease_valid });
+            }
+            validate_project_seat(&transaction, input.project, input.seat)?;
+            validate_expected_generation(
+                &transaction,
+                input.seat,
+                input.expected_generation,
+                Timestamp::now(),
+            )?;
+            let row: Option<(String, i64, String, String, String)> = transaction
+                .query_row(
+                    "SELECT request_id,control_revision,holder,runtime_epoch,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    params![input.project.to_string(), input.seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )
+                .optional()?;
+            let Some((request, revision, holder, epoch, outcome)) = row else {
+                return Err(StoreError::InvalidTransition);
+            };
+            if parse_id::<CommandId>(&request)? != input.request
+                || u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)? != input.expected_control_revision
+                || holder != input.holder.to_string()
+                || epoch != input.runtime_epoch.to_string()
+                || outcome != "pending"
+            {
+                return Err(StoreError::RevisionConflict);
+            }
+            let current_revision = current_control_revision(&transaction, input.project, input.seat)?;
+            if current_revision != input.expected_control_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            ensure_delivery_paused(&transaction, input.project, input.seat)?;
+            let reason = if input.runtime_quiescent {
+                store_quiescence_blocker(&transaction, input.project, input.seat)?
+            } else {
+                Some(SeatControlReason::ExecutionInFlight)
+            };
+            let (outcome, lease_hash_text) = if reason.is_some() {
+                (SeatControlOutcome::Blocked, None)
+            } else {
+                (SeatControlOutcome::Acquired, Some(input.lease_hash.as_str().to_owned()))
+            };
+            let next_revision = input.expected_control_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+            let changed = transaction.execute(
+                "UPDATE seat_delivery_controls SET control_revision=?3 WHERE project_id=?1 AND seat_id=?2 AND control_revision=?4 AND desired_policy='paused'",
+                params![
+                    input.project.to_string(),
+                    input.seat.to_string(),
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(input.expected_control_revision).map_err(|_| StoreError::MalformedRecord)?,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+            let changed = transaction.execute(
+                "UPDATE seat_control_sessions SET outcome=?3,reason=?4,lease_hash=?5,control_revision=?8 WHERE project_id=?1 AND seat_id=?2 AND request_id=?6 AND control_revision=?7",
+                params![
+                    input.project.to_string(),
+                    input.seat.to_string(),
+                    control_outcome_text(outcome),
+                    reason.map(control_reason_text),
+                    lease_hash_text,
+                    input.request.to_string(),
+                    i64::try_from(input.expected_control_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+            let receipt = append_control_event(
+                &transaction,
+                command_id,
+                input.project,
+                input.seat,
+                input.request,
+                input.expected_generation,
+                next_revision,
+                Some(input.holder),
+                outcome,
+                reason,
+                input.actor,
+            )?;
+            let status = SeatControlStatus {
+                command_id,
+                receipt: receipt.clone(),
+                request: input.request,
+                outcome,
+                control_revision: next_revision,
+                reason,
+            };
+            save_receipt(&transaction, &payload_hash, &status)?;
+            transaction.commit()?;
+            Ok(AcquireSeatControlResult {
+                lease_valid: outcome == SeatControlOutcome::Acquired,
+                status,
+            })
+        })
+    }
+
+    /// Commits explicit handback, revoking the lease and reopening automatic admission atomically.
+    ///
+    /// # Errors
+    /// Returns an error if the command conflicts with a prior receipt, the seat/generation,
+    /// request, lease, or control revision is stale, or the database cannot commit the handback.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    pub fn release_seat_control(
+        &self,
+        command_id: CommandId,
+        input: ReleaseSeatControlInput,
+    ) -> Result<SeatControlStatus, StoreError> {
+        let payload_hash = payload_hash("release_seat_control", &input)?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(status) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(status);
+            }
+            validate_project_seat(&transaction, input.project, input.seat)?;
+            validate_expected_generation(
+                &transaction,
+                input.seat,
+                input.expected_generation,
+                Timestamp::now(),
+            )?;
+            let row: Option<SeatControlSessionRow> = transaction
+                .query_row(
+                    "SELECT request_id,expected_generation,control_revision,holder,runtime_epoch,outcome,lease_hash FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    params![input.project.to_string(), input.seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+                )
+                .optional()?;
+            let Some((request, expected_generation, revision, holder, epoch, outcome, lease_hash)) = row else {
+                return Err(StoreError::StaleFence);
+            };
+            let stored_generation = expected_generation
+                .map(|generation| {
+                    Generation::new(u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?)
+                        .map_err(|_| StoreError::MalformedRecord)
+                })
+                .transpose()?;
+            if parse_id::<CommandId>(&request)? != input.request
+                || stored_generation != input.expected_generation
+                || u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)? != input.expected_control_revision
+                || holder != input.holder.to_string()
+                || epoch != input.runtime_epoch.to_string()
+                || outcome != "acquired"
+                || lease_hash.as_deref() != Some(input.lease_hash.as_str())
+            {
+                return Err(StoreError::StaleFence);
+            }
+            let next_revision = input.expected_control_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+            let changed = transaction.execute(
+                "UPDATE seat_delivery_controls SET desired_policy='automatic',control_revision=?3 WHERE project_id=?1 AND seat_id=?2 AND control_revision=?4",
+                params![
+                    input.project.to_string(),
+                    input.seat.to_string(),
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(input.expected_control_revision).map_err(|_| StoreError::MalformedRecord)?,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+            let changed = transaction.execute(
+                "UPDATE seat_control_sessions SET control_revision=?3,outcome='released',reason=NULL,lease_hash=NULL WHERE project_id=?1 AND seat_id=?2 AND request_id=?4 AND control_revision=?5",
+                params![
+                    input.project.to_string(),
+                    input.seat.to_string(),
+                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    input.request.to_string(),
+                    i64::try_from(input.expected_control_revision).map_err(|_| StoreError::MalformedRecord)?,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+            if let Some(generation) = input.expected_generation {
+                let expired = transaction.execute(
+                    "UPDATE owner_leases SET expires_at=?3 WHERE seat_id=?1 AND generation=?2",
+                    params![
+                        input.seat.to_string(),
+                        i64::try_from(generation.get()).map_err(|_| StoreError::StaleFence)?,
+                        timestamp_text(Timestamp::now()),
+                    ],
+                )?;
+                if expired != 1 {
+                    return Err(StoreError::StaleFence);
+                }
+            }
+            let receipt = append_control_event(
+                &transaction,
+                command_id,
+                input.project,
+                input.seat,
+                input.request,
+                input.expected_generation,
+                next_revision,
+                Some(input.holder),
+                SeatControlOutcome::Released,
+                None,
+                input.actor,
+            )?;
+            let status = SeatControlStatus {
+                command_id,
+                receipt: receipt.clone(),
+                request: input.request,
+                outcome: SeatControlOutcome::Released,
+                control_revision: next_revision,
+                reason: None,
+            };
+            save_receipt(&transaction, &payload_hash, &status)?;
+            transaction.commit()?;
+            Ok(status)
+        })
+    }
+
     /// Returns the complete durable seat projection and event cursor from one `SQLite` snapshot.
     ///
     /// The snapshot is whole-or-error. Runtime-only control axes remain `Unknown` in this Store
@@ -168,6 +646,14 @@ impl Store {
             let revision = current_control_revision(&transaction, project, seat)?;
             if revision != expected_control_revision {
                 return Err(StoreError::RevisionConflict);
+            }
+            let unresolved_control: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2 AND outcome IN ('pending','blocked','acquired'))",
+                params![project.to_string(), seat.to_string()],
+                |row| row.get(0),
+            )?;
+            if unresolved_control {
+                return Err(StoreError::ControlBlocked);
             }
             let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
             let revision_sql = i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?;
@@ -462,9 +948,224 @@ impl Store {
             })
         })
     }
+
+    /// Reads one durable held-delivery record, including retired/submitted dispositions, for
+    /// Runtime replay validation. The lookup is bounded to a single project/seat/item tuple.
+    ///
+    /// # Errors
+    /// Returns an error if the project/seat is invalid, the record is missing or malformed, or
+    /// `SQLite` cannot complete the read.
+    pub fn held_delivery(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        delivery: HeldDeliveryId,
+    ) -> Result<HeldDeliveryRecord, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_seat(&transaction, project, seat)?;
+            let record_json: Option<String> = transaction
+                .query_row(
+                    "SELECT record_json FROM held_deliveries
+                     WHERE id=?1 AND project_id=?2 AND seat_id=?3",
+                    params![delivery.to_string(), project.to_string(), seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let record_json = record_json.ok_or(StoreError::HeldDeliveryNotFound)?;
+            let record: HeldDeliveryRecord = serde_json::from_str(&record_json)?;
+            if record.id != delivery || record.project != project || record.seat != seat {
+                return Err(StoreError::MalformedRecord);
+            }
+            transaction.commit()?;
+            Ok(record)
+        })
+    }
+
+    /// Returns one bounded transcript page from a coherent `SQLite` snapshot.
+    ///
+    /// The first page freezes the run's current high-water sequence and project event cursor.
+    /// Continuations preserve those values, so later commits do not shift the page boundary.
+    /// `max_bytes` bounds serialized artifact-reference metadata; artifact bytes are loaded and
+    /// verified separately by Runtime when rendering transcript content.
+    ///
+    /// # Errors
+    /// Returns an error for invalid membership/cursor, a sequence gap, an over-limit page, or
+    /// malformed persisted data.
+    #[allow(clippy::too_many_lines)]
+    pub fn transcript_page(
+        &self,
+        project: ProjectId,
+        run: hull_core::RunId,
+        after: Option<TranscriptCursor>,
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<TranscriptPage, StoreError> {
+        if limit == 0
+            || limit > MAX_TRANSCRIPT_PAGE_LIMIT
+            || max_bytes == 0
+            || max_bytes > MAX_TRANSCRIPT_PAGE_BYTES
+        {
+            return Err(StoreError::LimitExceeded);
+        }
+        if after.is_some_and(|cursor| {
+            cursor.project() != project
+                || cursor.run() != run
+                || cursor
+                    .after_sequence()
+                    .is_some_and(|sequence| sequence > cursor.high_water_sequence())
+        }) {
+            return Err(StoreError::InvalidTranscriptCursor);
+        }
+
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let run_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM runs WHERE id=?1",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(run_project) = run_project else {
+                return Err(StoreError::RunNotFound);
+            };
+            if parse_id::<ProjectId>(&run_project)? != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+
+            let current_cursor = current_event_cursor(&transaction, project)?;
+            let latest_sequence: Option<i64> = transaction.query_row(
+                "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            let (snapshot_cursor, high_water_sequence, after_sequence) = match after {
+                Some(cursor) => {
+                    let high_water = i64::try_from(cursor.high_water_sequence())
+                        .map_err(|_| StoreError::InvalidTranscriptCursor)?;
+                    if cursor.snapshot_cursor() > current_cursor
+                        || latest_sequence.is_none_or(|latest| latest < high_water)
+                    {
+                        return Err(StoreError::InvalidTranscriptCursor);
+                    }
+                    (
+                        cursor.snapshot_cursor(),
+                        Some(high_water),
+                        cursor
+                            .after_sequence()
+                            .map(|sequence| {
+                                i64::try_from(sequence)
+                                    .map_err(|_| StoreError::InvalidTranscriptCursor)
+                            })
+                            .transpose()?,
+                    )
+                }
+                None => (current_cursor, latest_sequence, None),
+            };
+            let Some(high_water) = high_water_sequence else {
+                transaction.commit()?;
+                return Ok(TranscriptPage {
+                    project,
+                    run,
+                    snapshot_cursor,
+                    high_water_sequence: None,
+                    records: Vec::new(),
+                    next_cursor: None,
+                });
+            };
+
+            let mut statement = transaction.prepare(
+                "SELECT sequence,artifact_json FROM transcripts
+                 WHERE run_id=?1 AND (?2 IS NULL OR sequence>?2) AND sequence<=?3
+                 ORDER BY sequence LIMIT ?4",
+            )?;
+            let rows = statement.query_map(
+                params![
+                    run.to_string(),
+                    after_sequence,
+                    high_water,
+                    i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?,
+                ],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )?;
+            let mut records = Vec::with_capacity(limit.min(16));
+            let mut serialized_bytes = 0usize;
+            let mut has_more = false;
+            let mut expected_sequence = after_sequence.map_or(Ok(0), |sequence| {
+                sequence.checked_add(1).ok_or(StoreError::TranscriptGap)
+            })?;
+            for row in rows {
+                let (sequence, artifact_json) = row?;
+                if records.len() == limit {
+                    has_more = true;
+                    break;
+                }
+                if sequence != expected_sequence {
+                    return Err(StoreError::TranscriptGap);
+                }
+                let next_size = serialized_bytes
+                    .checked_add(artifact_json.len())
+                    .ok_or(StoreError::LimitExceeded)?;
+                if next_size > max_bytes {
+                    if records.is_empty() {
+                        return Err(StoreError::LimitExceeded);
+                    }
+                    has_more = true;
+                    break;
+                }
+                serialized_bytes = next_size;
+                expected_sequence = sequence.checked_add(1).ok_or(StoreError::TranscriptGap)?;
+                records.push(TranscriptRecord {
+                    run,
+                    sequence: u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)?,
+                    artifact: serde_json::from_str(&artifact_json)?,
+                });
+            }
+            let last_sequence = records
+                .last()
+                .map(|record| {
+                    i64::try_from(record.sequence).map_err(|_| StoreError::MalformedRecord)
+                })
+                .transpose()?;
+            let already_at_high_water = after_sequence == Some(high_water);
+            if !has_more && last_sequence != Some(high_water) && !already_at_high_water {
+                return Err(StoreError::TranscriptGap);
+            }
+            let next_cursor = if has_more {
+                Some(TranscriptCursor::new(
+                    project,
+                    run,
+                    last_sequence
+                        .map(|sequence| {
+                            u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)
+                        })
+                        .transpose()?,
+                    u64::try_from(high_water).map_err(|_| StoreError::MalformedRecord)?,
+                    snapshot_cursor,
+                ))
+            } else {
+                None
+            };
+            drop(statement);
+            transaction.commit()?;
+            Ok(TranscriptPage {
+                project,
+                run,
+                snapshot_cursor,
+                high_water_sequence: Some(
+                    u64::try_from(high_water).map_err(|_| StoreError::MalformedRecord)?,
+                ),
+                records,
+                next_cursor,
+            })
+        })
+    }
 }
 
-fn validate_project_seat(
+pub(super) fn validate_project_seat(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
@@ -488,7 +1189,7 @@ fn validate_project_seat(
     Ok(())
 }
 
-fn validate_expected_generation(
+pub(super) fn validate_expected_generation(
     transaction: &Transaction<'_>,
     seat: SeatId,
     expected: Option<Generation>,
@@ -525,7 +1226,7 @@ fn current_occupant_generation(
     ))
 }
 
-fn current_control_revision(
+pub(super) fn current_control_revision(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
@@ -564,6 +1265,151 @@ fn empty_receipt(command_id: CommandId, cursor: EventCursor) -> CommitReceipt {
     }
 }
 
+fn ensure_delivery_paused(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    let policy: Option<String> = transaction
+        .query_row(
+            "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
+            params![project.to_string(), seat.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if policy.as_deref() == Some("paused") {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidTransition)
+    }
+}
+
+pub(super) fn ensure_automatic_admission(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let paused: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2 AND desired_policy='paused')",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    let acquired: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2 AND outcome='acquired')",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if paused || acquired {
+        return Err(StoreError::ControlBlocked);
+    }
+    let human_controlled: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
+        params![project.to_string(), seat.to_string(), now.as_utc().to_rfc3339()],
+        |row| row.get(0),
+    )?;
+    if human_controlled {
+        return Err(StoreError::HumanControlActive);
+    }
+    Ok(())
+}
+
+fn store_quiescence_blocker(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<Option<SeatControlReason>, StoreError> {
+    let active_run: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running')",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if active_run {
+        return Ok(Some(SeatControlReason::ExecutionInFlight));
+    }
+    let active_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id
+         WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.state='running')",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if active_attempt {
+        return Ok(Some(SeatControlReason::ExecutionInFlight));
+    }
+    let unsettled_effect: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id
+         WHERE r.project_id=?1 AND r.owner_seat=?2 AND e.state IN ('intent','dispatched','unknown'))",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if unsettled_effect {
+        return Ok(Some(SeatControlReason::UncancellableOperation));
+    }
+    let staged_write: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM staged_writes w JOIN runs r ON r.id=w.run_id
+         WHERE r.project_id=?1 AND r.owner_seat=?2 AND w.state='pending')",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    Ok(staged_write.then_some(SeatControlReason::UncancellableOperation))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_control_event(
+    transaction: &Transaction<'_>,
+    command_id: CommandId,
+    project: ProjectId,
+    seat: SeatId,
+    request: CommandId,
+    expected_generation: Option<Generation>,
+    control_revision: u64,
+    holder: Option<ControlHolderId>,
+    outcome: SeatControlOutcome,
+    reason: Option<SeatControlReason>,
+    actor: Actor,
+) -> Result<CommitReceipt, StoreError> {
+    let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+    let cursor = append_event(
+        transaction,
+        &scope,
+        AggregateId::SeatDeliveryControl(seat),
+        control_revision,
+        command_id,
+        actor,
+        DomainEvent::SeatControlChanged {
+            seat,
+            request,
+            expected_generation,
+            control_revision,
+            holder,
+            outcome,
+            reason,
+        },
+    )?;
+    Ok(empty_receipt(command_id, cursor))
+}
+
+fn control_outcome_text(outcome: SeatControlOutcome) -> &'static str {
+    match outcome {
+        SeatControlOutcome::Pending => "pending",
+        SeatControlOutcome::Blocked => "blocked",
+        SeatControlOutcome::Acquired => "acquired",
+        SeatControlOutcome::Released => "released",
+    }
+}
+
+fn control_reason_text(reason: SeatControlReason) -> &'static str {
+    match reason {
+        SeatControlReason::DeliveryInFlight => "delivery_in_flight",
+        SeatControlReason::ExecutionInFlight => "execution_in_flight",
+        SeatControlReason::UncancellableOperation => "uncancellable_operation",
+        SeatControlReason::StaleGeneration => "stale_generation",
+        SeatControlReason::StoreUnavailable => "store_unavailable",
+        SeatControlReason::UnsupportedOperation => "unsupported_operation",
+    }
+}
+
 fn policy_text(policy: DeliveryPolicy) -> &'static str {
     match policy {
         DeliveryPolicy::Automatic => "automatic",
@@ -586,7 +1432,7 @@ fn retirement_reason_text(reason: HeldDeliveryRetirementReason) -> &'static str 
     }
 }
 
-fn timestamp_text(timestamp: Timestamp) -> String {
+pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
     timestamp
         .as_utc()
         .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)

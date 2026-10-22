@@ -7,6 +7,7 @@ pub mod paths;
 pub mod scope;
 pub mod seat_view;
 pub mod usage;
+pub mod workflows;
 
 pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
 pub use events::{
@@ -14,10 +15,10 @@ pub use events::{
     FileWriteStatus, QueueItemCloseReason, RunState,
 };
 pub use ids::{
-    AttemptId, CommandId, EffectId, EventCursor, EventId, Generation, HeldDeliveryId,
-    InvalidGeneration, InvalidProviderCallId, MessageId, MissionId, PodId, ProjectId,
-    ProviderCallId, QueueItemId, RigId, RunId, SeatId, SliceId, TaskId, Timestamp, ToolCallId,
-    WakeId,
+    AttemptId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId, EventCursor,
+    EventId, Generation, HeldDeliveryId, InvalidGeneration, InvalidProviderCallId, MessageId,
+    MissionId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RigId, RoutineId,
+    RunId, SeatId, SliceId, TaskId, Timestamp, ToolCallId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -31,11 +32,23 @@ pub use scope::{Scope, ScopeError, TaskContext};
 pub use seat_view::{
     AttentionReason, DeliveryGuardState, DeliveryPolicy, ExecutionState, HeldDeliveryDisposition,
     HeldDeliveryReason, HeldDeliveryRecord, HeldDeliveryRetirementReason, HeldDeliverySource,
-    LastActivity, QuiescenceState, SeatAttention, SeatControlReason, SeatDeliveryControl,
-    SeatLifecycleState, SeatTaskSummary, SeatUsage, SeatView, SeatViewSnapshot, UsageCoverage,
+    LastActivity, QuiescenceState, SeatAttention, SeatControlOutcome, SeatControlReason,
+    SeatDeliveryControl, SeatLifecycleState, SeatTaskSummary, SeatUsage, SeatView,
+    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, UsageCoverage,
     ViewAvailability,
 };
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, TerminalReason, TokenUsage,
     UsageRecord, UsageRoute, UsageStatus,
+};
+pub use workflows::{
+    AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
+    DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, HoldReason,
+    IANA_TZDATA_REVISION, InvalidWorkflowRevision, MissedRunPolicy, NextDue, NominalRange,
+    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceError,
+    OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
+    OccurrenceTiming, PausedRange, PinnedAction, PinnedProposal, PinnedRoutineWork, Recurrence,
+    RoutineDefinition, RoutineError, RoutineRevision, SkipReason, ValidatedZone,
 };

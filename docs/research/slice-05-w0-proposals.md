@@ -1,6 +1,6 @@
 # Slice 05 W0 proposals (design-researcher, proposed text only)
 
-Dated 2026-10-22 UTC. These are proposed defaults for the four W0 gates that still block W1. They are not accepted decisions. main-lead owns the DECISIONS record, and the architect owns `docs/architecture/workflows.md`. Nothing here freezes a Rust symbol, a DTO, or a dependency version beyond what the cited sources support.
+Dated 2026-10-22 UTC. These are proposed defaults for the four W0 gates that still block W1. They are not accepted decisions. main-lead owns the DECISIONS record. The frozen value contract is in the W1 subsection of `missions/hull-v1/slices/05-doing-the-work/PLAN.md`. Nothing here freezes a Rust symbol, a DTO, or a dependency version beyond what the cited sources support.
 
 Already accepted and out of scope here: the Jiff pin and the earlier-fold, skipped-gap and resolution-error policy (DECISIONS, 2026-10-22). The native macOS scope statement (DECISIONS, 2026-10-22).
 
@@ -49,7 +49,7 @@ Decision still open for the owner: none beyond the picker UI, which is a W4 desi
 
 ## What this note does not cover
 
-- The exact DTOs and command names (architect, `docs/architecture/workflows.md`).
+- The exact DTOs and command names (architect, the W1 subsection of `missions/hull-v1/slices/05-doing-the-work/PLAN.md`).
 - The urgency enum values (W0, separate from these four gates).
 - Any scheduler implementation, performance number, or notification delivery.
 
