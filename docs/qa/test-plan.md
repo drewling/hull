@@ -87,3 +87,5 @@ Obvious defaults: when a choice has a clear modern open-source default (icons, f
 
 ## Reference repos are study-only
 jcode, OpenRig and Zed are for study. Hull code must not read their files or env (`~/.jcode`, `JCODE_HOME`, `~/.openrig`), call their binaries at runtime, or send their client identity (user agents, system prompts, headers). The "read the reference source first" rule above means read to learn, then build Hull's own version. A CI guard (`docs/scripts/check-no-reference-deps`, to be added in F3c) will fail if `crates/` contains those paths; fixture display names are allowlisted.
+
+Retracted evidence: `docs/qa/live-provider-proof.md` and the slice 03 report rows citing it used a Jcode-owned credential and borrowed client identity. They are unedited because judgments pin their hashes. Read them together with `docs/reports/live-proof-retraction.md`. A future item 1 judgment must cite the new Hull-credential live proof and that retraction file.
