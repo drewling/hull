@@ -13,6 +13,34 @@ Checked 2026-10-21 UTC for GOAL.md requirement 12. Scope here is push-to-talk sp
 
 The previously inspected local-only jcode revision `bbdca493d97f6473b71a248764d13bc9c9b803fb` is not the source baseline. At the pinned owner-fork baseline [`9aad73a2ce973c0c9e3be575b6e77cad317b5055`](https://github.com/tayoonabule/jcode/tree/9aad73a2ce973c0c9e3be575b6e77cad317b5055), the cited `crates/jcode-base/src/voice.rs` path does not exist. The closest reachable committed sources are [`crates/jcode-voice/src/streaming_capture.rs`](https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-voice/src/streaming_capture.rs), [`crates/jcode-voice/src/resample.rs`](https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-voice/src/resample.rs), [`crates/jcode-voice/src/nari.rs`](https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-voice/src/nari.rs), and [`crates/jcode-voice/src/command_capture.rs`](https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/crates/jcode-voice/src/command_capture.rs). Use these reachable modules as follow-up seams, and verify their behavior before adopting the local-checkout-specific safety claims above. The pinned root [LICENSE](https://github.com/tayoonabule/jcode/blob/9aad73a2ce973c0c9e3be575b6e77cad317b5055/LICENSE) is MIT.
 
+## Verification log, 2026-10-22 UTC
+
+Every primary URL above returned HTTP 200 on 2026-10-22, except the jcode path `crates/jcode-base/src/voice.rs`, which returned 404 at the pinned commit. The reachable `crates/jcode-voice/` modules listed above are the source for follow-up work.
+
+Crate metadata from crates.io, newest version, not yanked:
+
+| Crate | Version | Licence | Declared MSRV | Note |
+|---|---|---|---|---|
+| whisper-rs | 0.16.0 | Unlicense | not declared | Codeberg repo active. GitHub copy is archived, so cite Codeberg. |
+| candle-core | 0.11.0 | MIT OR Apache-2.0 | not declared | Feature flags include `metal`, `cuda`, `accelerate` and `mkl`. |
+| cpal | 0.18.2 | Apache-2.0 | 1.85 | README lists CoreAudio for macOS, iOS, tvOS and visionOS. |
+| sherpa-onnx | 1.13.8 | Apache-2.0 | not declared | Official Rust bindings for sherpa-onnx. |
+| sherpa-rs | 0.6.8 | MIT | not declared | Its crate README says "This crate is deprecated" and points to the official bindings. Do not adopt it. |
+
+Commit dates: candle `12bb5d1` 2026-10-14, sherpa-onnx `a63f821` 2026-10-21, cpal `68f6f75` 2026-10-20, jcode `9aad73a` 2026-10-20.
+
+Not measured: cold start, warm latency, memory, energy, word error rate, cancellation latency. No engine was built or run.
+
+## Engine shortlist (proposal, for lead decision)
+
+1. **sherpa-onnx official Rust API** (Apache-2.0). Streaming microphone ASR, Whisper, Zipformer, Parakeet and SenseVoice examples in one place. Native runtime, so not pure Rust. Its streaming microphone example fits push-to-talk most directly.
+2. **Candle Whisper** (Apache-2.0). Pure Rust inference. Example only, with no shipped macOS latency data. Fits if the strict Rust constraint is held.
+3. **whisper-rs** (Unlicense). Bindings to whisper.cpp with an optional Metal feature. Native C++ under Rust bindings. Fallback if 1 and 2 lose on the target machine.
+
+Excluded: sherpa-rs (deprecated), and the jcode `voice.rs` path (absent at the pinned commit).
+
+Next step, proposed: build each shortlisted engine behind the `Transcriber` trait on one Apple Silicon machine, using a fixed clip set, and record cold start, warm latency, memory, WER and cancellation. Gate on lead approval and load under 25, with the Cargo lock taken by `mkdir`.
+
 ## Recommendation
 
 **Inference from Candle's Rust model, sherpa's breadth and CPAL's capture separation:** define a `Transcriber` trait over bounded PCM chunks with capability discovery, cancellation and typed errors. Keep capture, resampling, VAD/chunking, inference/provider adapter and transcript insertion as separate Rust-owned stages. Prefer push-to-talk and explicit submit: capture should never start from capability checks, app startup or seat activity. Maintain a text-input fallback and make offline model install optional.
