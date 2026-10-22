@@ -14,7 +14,7 @@ Open foundation items: select the SQLite Rust crate/bundling, verify its linked 
 
 The owner requires recovery after quit/crash/sleep and resume from files rather than chat history. Operational handoffs, attempts and wake intents must not split across competing sources of truth. The inspected OpenRig [`queue-repository.ts` at owner-fork `e69be7b8bd72daefda1cc638d7d0c30fba8b07d3`](https://github.com/tayoonabule/openjig/blob/e69be7b8bd72daefda1cc638d7d0c30fba8b07d3/packages/daemon/src/domain/queue-repository.ts#L790-L799) records closure and wake intent in one SQLite transaction. [SQLite's transaction contract](https://sqlite.org/atomiccommit.html) and [WAL constraints](https://sqlite.org/wal.html), retrieved 2026-10-21, establish mechanisms and limitations, not a blanket lossless guarantee.
 
-## Proposed decision
+## Accepted decision
 
 Authored project/seat/spec files and compact checkpoints remain directly readable and revision-referenced. One local SQLite store is authoritative for operational state, owner generations, accepted commands, attempt/effect receipts and the durable event cursor. Transcript history is evidence and provider context, not the obligation database. [Detailed contract](../architecture/durability-and-events.md).
 

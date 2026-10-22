@@ -7,12 +7,12 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 
 | Plan item | State | Delivery PRs |
 |---|---|---|
-| U0 | open | none recorded |
+| U0 | done | #163, #167 |
 | U1a | open | none recorded |
 | U1b | open | none recorded |
 | U2a | done | #132, #138 |
 | U2b | open | none recorded |
-| U3 | done | #130 |
+| U3 | done | #130, #165 |
 | U4 | open | none recorded |
 | U5 | open | none recorded |
 | U6a | open | none recorded |
@@ -33,7 +33,7 @@ Planning can proceed during slice 03. Product implementation starts only after l
 
 The 2026-10-21 spike in [PR #15](https://github.com/tayoonabule/hull/pull/15), final head `49cacd4dc070f35b6ed5055f815649034f39ecbb`, merged as `0c7f2c5fd0a8d071d2f6bf82911f1e089b16a45c`, reports exact `gpui = "=0.2.2"`, native Apple Silicon release build, a 10,000-row fixed-height `uniform_list` with timer-refreshed visible rows every 100 ms, and a visually confirmed Cmd-K palette. Read the merged [spike report](../../../../docs/research/gpui-spike.md). This synthetic timer update is not a provider/runtime streaming integration. The 92 ms first-Render proxy is not process-to-visible startup, and the 85.97 s clean build is not startup latency. The report explicitly leaves variable-height content, IME, VoiceOver, focus return, lifecycle and detailed performance unproven.
 
-U0 rebuilds the selected stable family using Hull's pinned Rust 1.99.1 toolchain (the final spike report records Rust 1.97.1), records the stable pin in ADR0004, and freezes numerical budgets before the product measurements. Prefer stable 0.2.2 because the bounded spike found no required API gap. A later required-capability failure is evidence for the ADR's pinned-head exception, not permission to mix stable and head GPUI families. If that exception is needed, rerun native and license checks on the complete selected dependency family. Only if GPUI cannot meet the acceptance contract should the lead revisit the documented iced fallback. No toolkit pass is inferred from a screenshot alone.
+U0 uses the selected exact `gpui = "=0.2.2"` family and Hull's pinned Rust 1.99.1 toolchain (the final spike report records Rust 1.97.1), as frozen in ADR0004. ADR0007's unchanged numeric thresholds are frozen before new measurements under the lead's 2026-10-22 direction. Stable 0.2.2 was selected because the bounded spike found no required API gap, not because the native acceptance gate has passed. A later required-capability failure is evidence for the ADR's pinned-head exception, not permission to mix stable and head GPUI families. If that exception is needed, rerun native and license checks on the complete selected dependency family. Only if GPUI cannot meet the acceptance contract should the lead revisit the documented iced fallback. No toolkit pass is inferred from a screenshot alone.
 
 Core manifest owner integrates the actual lockfile, licenses and minimum Rust version before dependent CI evidence. Foundation implementer reported RMCP 3.6.0 requires Rust 1.88 while the scaffold root declares 1.85. The published [RMCP manifest](https://docs.rs/crate/rmcp/3.6.0/source/Cargo.toml), checked 2026-10-21, confirms 1.88. Main's 2026-10-21 DECISIONS entry now accepts raising the minimum to 1.88, with manifest integration owned by core.impl. Validate that correction and recompute the resolved GPUI graph's floor too. A successful build on Rust 1.99.1 does not prove a lower supported minimum.
 
@@ -147,7 +147,7 @@ The designer reviews within one working pass of the PR going green. If the desig
 
 ### Measurement protocol and budget decision
 
-SPEC requires numbers in an ADR before measurement. U0 asks lead/QA to accept the proposed [ADR0007 numeric budgets](../../../../docs/adr/0007-ui-performance-budgets.md), linked from ADR0004, before performance runs. That decision defines startup, frame-work, presented scroll/input and UI-memory targets, per-metric sampling and the pinned Rust 1.99.1 calibration process. These are provisional engineering budgets, not already measured results or owner-imposed resource caps. Record the accepted ADR commit in the report. Do not retune thresholds after seeing results to produce a pass.
+SPEC requires numbers in an ADR before measurement. The lead accepted ADR0007 provisionally on 2026-10-21 (`cf39a2f`); the 2026-10-22 U0 direction freezes its unchanged [numeric budgets](../../../../docs/adr/0007-ui-performance-budgets.md) before new performance runs. That accepted decision defines startup, frame-work, presented scroll/input and UI-memory targets, per-metric sampling and the pinned Rust 1.99.1 calibration process. The engineering provenance remains provisional, not already measured results or owner-imposed resource caps. Record the reviewed freeze commit in the report. Do not retune thresholds after seeing results to produce a pass.
 
 Measure release app on a named local Apple Silicon machine, with power mode, refresh rate, scale, OS/toolchain and app commit recorded. Use 20 fresh-process launches, preserve all observations and report median/range plus nearest-rank p95 only as a rough empirical tail estimate, not a stable population percentile or p99 claim. Time external launch request to the first presented useful shell with local input enabled. Label filesystem-cache conditions and distinguish process-cold launches from naturally available post-boot/cache-cold observations. Do not flush system caches or reboot the owner's machine. Avoid counting the dependency build or an internal Render callback as visibility. Follow ADR0007's separate frame/input sample counts and repeated-run method.
 

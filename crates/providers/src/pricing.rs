@@ -1,7 +1,7 @@
 use hull_core::{CacheWriteDetails, CostAmount, CurrencyCode, TokenUsage};
 
 /// Immutable revision used for every usage record produced by this binary.
-pub const PRICE_CATALOG_REVISION: &str = "hull-api-standard-global-2026-10-22-v1";
+pub const PRICE_CATALOG_REVISION: &str = "hull-api-standard-global-2026-10-22-v2";
 
 const RATE_SCALE: u128 = 10_000;
 const ROUNDING_HALF: u128 = RATE_SCALE / 2;
@@ -29,12 +29,14 @@ struct ModelRates {
 // Rates and semantics checked 2026-10-22 against the primary provider sources:
 // - Anthropic Sonnet 5.5: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
 // - Anthropic cache lifetime buckets: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
-// - OpenAI GPT-6 Astra: https://developers.openai.com/api/docs/models/gpt-6-astra
-// - OpenAI API rate card: https://developers.openai.com/api/docs/pricing
+// - OpenAI GPT-6.1 Sol standard global rates, including 30m/12h cache writes:
+//   https://developers.openai.com/api/docs/pricing (checked 2026-10-22)
+// - OpenAI GPT-6.1 Sol context threshold and Responses tool support:
+//   https://developers.openai.com/api/docs/models/gpt-6.1-sol (checked 2026-10-22)
 // - OpenAI usage/cache buckets: https://developers.openai.com/api/docs/guides/prompt-caching
 // OpenAI plan-session estimates are API-equivalent, not actual ChatGPT subscription charges.
-// This catalog covers standard global API rates only. GPT-6 Astra long-context rates are
-// intentionally unknown when accumulated input may exceed the 272K short-context threshold.
+// This catalog covers standard global API rates only. GPT-6 Astra and GPT-6.1 Sol long-context
+// rates are intentionally unknown when accumulated input may exceed the 272K short-context threshold.
 fn model_rates(provider: &str, model: &str) -> Option<ModelRates> {
     match (provider, model) {
         ("anthropic", "claude-sonnet-5-5") => Some(ModelRates {
@@ -57,6 +59,17 @@ fn model_rates(provider: &str, model: &str) -> Option<ModelRates> {
             cache_write_30m: 125_000, // $12.50 / MTok
             cache_write_12h: 250_000, // $25.00 / MTok
             output: 500_000,          // $50.00 / MTok
+            max_input_tokens: Some(272_000),
+        }),
+        ("openai", "gpt-6.1-sol") => Some(ModelRates {
+            input_semantics: InputSemantics::IncludesCachedBuckets,
+            input: 20_000,       // $2.00 / MTok, standard, short context
+            cached_input: 1_000, // $0.10 / MTok
+            cache_write_5m: 0,
+            cache_write_1h: 0,
+            cache_write_30m: 25_000, // $2.50 / MTok
+            cache_write_12h: 50_000, // $5.00 / MTok
+            output: 100_000,         // $10.00 / MTok
             max_input_tokens: Some(272_000),
         }),
         _ => None,
@@ -246,6 +259,27 @@ mod tests {
         .unwrap();
 
         assert_eq!(cost.micros, 151_500);
+    }
+
+    #[test]
+    fn openai_gpt_61_sol_standard_rates_include_disjoint_cache_buckets() {
+        let cost = calculate_usage_cost(
+            "openai",
+            "gpt-6.1-sol",
+            usage(
+                100_000,
+                10_000,
+                20_000,
+                30_000,
+                Some(CacheWriteDetails::OpenAi {
+                    cache_write_30m: Some(10_000),
+                    cache_write_12h: Some(20_000),
+                }),
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(cost.micros, 327_000);
     }
 
     #[test]

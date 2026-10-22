@@ -14,7 +14,7 @@ Architecture accepted after independent review of PR #6 and merge of workspace P
 
 Hull needs one coherent Rust app, optional missions/slices, durable seats and an advisor-facing decision flow. Copying whole applications or using UI-owned state as the domain would fragment ownership. [GOAL.md](../../GOAL.md) is the product source. [Zeron's engine/viewport separation](https://github.com/zeronsh/zeron/blob/911ec56e412786f706f58b7d0bda5729c9d5d488/ARCHITECTURE.md) and [Goose's explicit agent/session/provider managers](https://github.com/aaif-goose/goose/blob/7143dddf732be1b259f2fde83f225b44d10caf71/crates/goose/src/agents/agent.rs), inspected 2026-10-21, support separating execution and presentation without copying either topology.
 
-## Proposed decision
+## Accepted decision
 
 Adopt the six-crate graph in [architecture/README.md](../architecture/README.md). Keep the domain as plain typed values, store as transactional adapter, provider/MCP integrations behind normalized contracts, runtime as the only command/effect authority and GPUI as a viewport. Use an in-process boundary first. Async execution must not block the UI thread. Do not embed another harness framework beside Hull's.
 

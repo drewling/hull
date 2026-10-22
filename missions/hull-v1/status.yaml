@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "b5504f2cffc1d61d353ba37ecbf286dabf7c4d48"
+      "hash": "3105745ccbe5438fcd9245d6e9e18f939e79b6dc"
     }
   },
   "slices": [
@@ -142,7 +142,10 @@ generated_status: {
         159,
         160,
         161,
-        162
+        162,
+        164,
+        166,
+        171
       ],
       "plan": [
         {
@@ -176,7 +179,8 @@ generated_status: {
             32,
             35,
             42,
-            134
+            134,
+            164
           ],
           "state": "done"
         },
@@ -184,7 +188,8 @@ generated_status: {
           "id": "F3b",
           "prs": [
             160,
-            161
+            161,
+            171
           ],
           "state": "done"
         },
@@ -201,7 +206,8 @@ generated_status: {
             153,
             154,
             156,
-            158
+            158,
+            166
           ],
           "state": "done"
         },
@@ -332,13 +338,19 @@ generated_status: {
         131,
         132,
         136,
-        138
+        138,
+        163,
+        165,
+        167
       ],
       "plan": [
         {
           "id": "U0",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            163,
+            167
+          ],
+          "state": "done"
         },
         {
           "id": "U1a",
@@ -366,7 +378,8 @@ generated_status: {
         {
           "id": "U3",
           "prs": [
-            130
+            130,
+            165
           ],
           "state": "done"
         },
@@ -565,16 +578,96 @@ generated_status: {
     },
     {
       "accepted_proof_items": 0,
-      "merged_prs": [],
-      "plan": "no plan yet",
+      "merged_prs": [
+        169
+      ],
+      "plan": [
+        {
+          "id": "A0",
+          "prs": [
+            169
+          ],
+          "state": "done"
+        },
+        {
+          "id": "A1",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "A2",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "A3",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "A4",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "A5",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "A6",
+          "prs": [],
+          "state": "open"
+        }
+      ],
       "proof_items": 2,
       "slice": "07-autonomy",
       "state": "not-ready"
     },
     {
       "accepted_proof_items": 0,
-      "merged_prs": [],
-      "plan": "no plan yet",
+      "merged_prs": [
+        170
+      ],
+      "plan": [
+        {
+          "id": "V0",
+          "prs": [
+            170
+          ],
+          "state": "done"
+        },
+        {
+          "id": "V1",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "V2",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "V3",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "V4",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "V5",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "V6",
+          "prs": [],
+          "state": "open"
+        }
+      ],
       "proof_items": 2,
       "slice": "08-voice",
       "state": "not-ready"
@@ -587,7 +680,7 @@ generated_status: {
     90,
     125
   ],
-  "updated_at": "2026-10-22T11:55:14Z"
+  "updated_at": "2026-10-22T12:40:13Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
