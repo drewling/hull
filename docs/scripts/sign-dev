@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    printf '%s\n' "usage: docs/scripts/sign-dev <live-proof|app> <binary-or-app-path>" >&2
+    exit 2
+}
+
+[ "$#" -eq 2 ] || usage
+kind=$1
+target=$2
+[ -n "$target" ] || usage
+
+case "$kind" in
+    live-proof)
+        identifier=com.hull.desktop.live-proof
+        ;;
+    app)
+        identifier=com.hull.desktop
+        ;;
+    *)
+        usage
+        ;;
+esac
+
+[ -e "$target" ] || {
+    printf '%s\n' 'sign-dev: target does not exist' >&2
+    exit 2
+}
+command -v codesign >/dev/null 2>&1 || {
+    printf '%s\n' 'sign-dev: codesign is unavailable' >&2
+    exit 127
+}
+
+codesign --force --sign 'Apple Development' --identifier "$identifier" "$target"
+codesign --verify --strict "$target"
