@@ -95,14 +95,8 @@ async fn begin_sign_in_builds_pkce_authorization_for_localhost_callback() {
         .query_pairs()
         .into_owned()
         .collect();
-    assert_eq!(
-        attempt.authorization_url().host_str(),
-        Some("claude.com")
-    );
-    assert_eq!(
-        attempt.authorization_url().path(),
-        "/cai/oauth/authorize"
-    );
+    assert_eq!(attempt.authorization_url().host_str(), Some("claude.com"));
+    assert_eq!(attempt.authorization_url().path(), "/cai/oauth/authorize");
     let redirect = query.get("redirect_uri").expect("redirect URI");
     assert!(redirect.starts_with("http://localhost:"));
     assert!(redirect.ends_with(CALLBACK_PATH));
@@ -169,7 +163,11 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
         let (mut stream, _) = token_listener.accept().await.unwrap();
         let request = read_request(&mut stream).await;
         let request = String::from_utf8_lossy(&request);
-        assert!(request.to_ascii_lowercase().contains("content-type: application/json"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("content-type: application/json")
+        );
         assert!(request.to_ascii_lowercase().contains("user-agent: hull/"));
         assert!(!request.contains("anthropic-beta:"));
         assert!(!request.to_ascii_lowercase().contains("jcode"));
@@ -180,7 +178,10 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
         assert_eq!(body["grant_type"], "authorization_code");
         assert_eq!(body["code"], "code-test");
         assert_eq!(body["client_id"], CLIENT_ID);
-        assert_eq!(body["redirect_uri"], format!("http://localhost:{}/callback", redirect.port().unwrap()));
+        assert_eq!(
+            body["redirect_uri"],
+            format!("http://localhost:{}/callback", redirect.port().unwrap())
+        );
         assert_eq!(body["state"], state);
         assert_eq!(body["code_verifier"].as_str().map(str::len), Some(64));
         let body = r#"{"access_token":"access-live-test","refresh_token":"refresh-live-test","expires_in":3600,"token_type":"Bearer","scope":"org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"}"#;
