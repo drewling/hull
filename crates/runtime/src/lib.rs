@@ -2323,12 +2323,17 @@ impl Runtime {
                 && !effect_uncertain
                 && !committed_turn
                 && route_deadline.is_some_and(|deadline| tokio::time::Instant::now() < deadline)
-                && matches!(
-                    provider_error.as_ref(),
-                    Some(RuntimeError::Provider(
-                        ProviderError::RateLimited { .. } | ProviderError::Transient
-                    ))
-                );
+                && provider_error.as_ref().is_some_and(|error| {
+                    matches!(
+                        error,
+                        RuntimeError::Provider(provider_error)
+                            if matches!(
+                                provider_error.failure_kind(),
+                                hull_providers::FailureKind::RateLimited
+                                    | hull_providers::FailureKind::Transient
+                            )
+                    )
+                });
             let mut attempt_settled_for_fallback = false;
             if may_fallback {
                 let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
