@@ -143,12 +143,13 @@ fn partial_error_body_fixture() -> (String, mpsc::Sender<()>, thread::JoinHandle
     (format!("http://{address}"), shutdown_sender, handle)
 }
 
-fn stalled_stream_fixture(data: &str) -> (String, thread::JoinHandle<()>) {
+fn stalled_stream_fixture(data: &str) -> (String, mpsc::Sender<()>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalled stream fixture");
     let address = listener
         .local_addr()
         .expect("stalled stream fixture address");
     let data = data.to_owned();
+    let (finish, wait_for_finish) = mpsc::channel();
     let handle = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("accept stalled stream request");
         stream
@@ -162,9 +163,11 @@ fn stalled_stream_fixture(data: &str) -> (String, thread::JoinHandle<()>) {
         )
         .expect("write initial SSE chunk");
         stream.flush().expect("flush initial SSE chunk");
-        thread::sleep(Duration::from_millis(250));
+        wait_for_finish
+            .recv_timeout(Duration::from_secs(5))
+            .expect("wait for timeout assertion");
     });
-    (format!("http://{address}"), handle)
+    (format!("http://{address}"), finish, handle)
 }
 
 fn redirect_fixture(target: &str) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
@@ -418,7 +421,7 @@ async fn configured_anthropic_provider_id_is_used_for_route_validation() {
 #[tokio::test]
 async fn anthropic_idle_read_timeout_maps_to_transient_error() {
     let start = event(&json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}));
-    let (endpoint, server) = stalled_stream_fixture(&start);
+    let (endpoint, finish, server) = stalled_stream_fixture(&start);
     let adapter = AnthropicAdapter::with_timeouts(
         ProviderId::from("anthropic"),
         endpoint.clone(),
@@ -434,6 +437,7 @@ async fn anthropic_idle_read_timeout_maps_to_transient_error() {
         .await
         .expect("fixture response accepted");
     let events = stream.collect::<Vec<_>>().await;
+    finish.send(()).expect("release stalled fixture");
     server.join().expect("fixture server joined");
 
     assert!(matches!(events.as_slice(), [Err(ProviderError::Transient)]));

@@ -86,18 +86,21 @@ fn fixture(
     (endpoint, receive, thread)
 }
 
-fn stalled_stream_fixture(data: &str) -> (String, thread::JoinHandle<()>) {
+fn stalled_stream_fixture(data: &str) -> (String, mpsc::Sender<()>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalled fixture");
     let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
     let data = data.to_owned();
+    let (finish, wait_for_finish) = mpsc::channel();
     let server = thread::spawn(move || {
         let (mut socket, _) = listener.accept().expect("accept request");
         let _request = read_request(&mut socket);
         write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: keep-alive\r\n\r\n{:X}\r\n{data}\r\n", data.len()).expect("write SSE chunk");
         socket.flush().expect("flush SSE chunk");
-        thread::sleep(Duration::from_millis(250));
+        wait_for_finish
+            .recv_timeout(Duration::from_secs(5))
+            .expect("wait for timeout assertion");
     });
-    (endpoint, server)
+    (endpoint, finish, server)
 }
 
 fn read_request(socket: &mut TcpStream) -> Vec<u8> {
@@ -224,7 +227,9 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
 
 #[tokio::test]
 async fn idle_read_timeout_maps_to_transient_error() {
-    let (endpoint, server) = stalled_stream_fixture(&sse(&json!({"type":"response.created"})));
+    let (endpoint, finish, server) = stalled_stream_fixture(&sse(
+        &json!({"type":"response.output_text.delta","delta":"before stall"}),
+    ));
     let adapter = OpenAiAdapter::with_timeouts(
         ProviderId::from("openai"),
         endpoint.clone(),
@@ -232,17 +237,23 @@ async fn idle_read_timeout_maps_to_transient_error() {
         Duration::from_secs(2),
         Duration::from_millis(50),
     );
-    let stream = adapter
+    let mut stream = adapter
         .stream(
             request(endpoint, "openai", vec![text(Role::User, "hi")]),
             CancellationToken::new(),
         )
         .await
         .expect("fixture response accepted");
-    let events = stream.collect::<Vec<_>>().await;
+    let first_event = stream.next().await;
+    let timeout_event = stream.next().await;
+    finish.send(()).expect("release stalled fixture");
     server.join().expect("stalled fixture joins");
 
-    assert!(matches!(events.as_slice(), [Err(ProviderError::Transient)]));
+    assert!(matches!(
+        first_event,
+        Some(Ok(ProviderEvent::TextDelta(ref text))) if text == "before stall"
+    ));
+    assert!(matches!(timeout_event, Some(Err(ProviderError::Transient))));
 }
 
 #[tokio::test]
