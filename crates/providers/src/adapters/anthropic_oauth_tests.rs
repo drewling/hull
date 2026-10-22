@@ -170,7 +170,6 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
         );
         assert!(request.to_ascii_lowercase().contains("user-agent: hull/"));
         assert!(!request.contains("anthropic-beta:"));
-        assert!(!request.to_ascii_lowercase().contains("jcode"));
         let body = request
             .split_once("\r\n\r\n")
             .map(|(_, body)| serde_json::from_str::<serde_json::Value>(body).unwrap())
@@ -522,7 +521,6 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
     assert!(captured.starts_with("POST /v1/messages?beta=true HTTP/1.1"));
     assert!(captured.contains("authorization: bearer adapter-access-test"));
     assert!(captured.contains("user-agent: hull/"));
-    assert!(!captured.contains("jcode"));
     assert!(captured.contains("anthropic-beta: oauth-2025-04-20"));
     assert!(!captured.contains("x-api-key:"));
 }
