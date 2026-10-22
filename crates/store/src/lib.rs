@@ -1346,7 +1346,7 @@ impl Store {
                     return Err(StoreError::RevisionConflict);
                 }
                 let record: hull_core::HeldDeliveryRecord = serde_json::from_str(&record_json)?;
-                if record.payload.content_hash != held.payload_hash {
+                if record.payload != held.payload {
                     return Err(StoreError::HeldDeliveryConflict);
                 }
                 Some(record)

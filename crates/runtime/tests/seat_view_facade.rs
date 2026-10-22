@@ -444,16 +444,9 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
     let runtime = make_runtime(&directory, &database);
     create_project_and_seat(&runtime, project, seat).await;
 
-    runtime
-        .request_seat_control(
-            CommandId::new(),
-            project,
-            seat,
-            None,
-            0,
-            Actor::User,
-            holder,
-        )
+    let request_command = CommandId::new();
+    let request_receipt = runtime
+        .request_seat_control(request_command, project, seat, None, 0, Actor::User, holder)
         .await
         .unwrap();
     let pending = runtime.seat_view_snapshot(project, 10).await.unwrap();
@@ -543,6 +536,15 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
         ))
     ));
 
+    assert_eq!(
+        reopened
+            .request_seat_control(request_command, project, seat, None, 0, Actor::User, holder,)
+            .await
+            .unwrap(),
+        request_receipt,
+        "request replay is stable across a Runtime epoch change"
+    );
+
     let next_revision = acquired.status.control_revision;
     reopened
         .request_seat_control(
@@ -597,6 +599,106 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
         ))
     ));
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn expired_occupant_lease_can_be_revoked_and_control_reacquired_without_restart() {
+    let directory = TempDir::new().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let holder = ControlHolderId::new();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let runtime = Runtime::new(
+        store.clone(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    create_project_and_seat(&runtime, project, seat).await;
+    store
+        .acquire_owner(
+            seat,
+            "short-lived-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(1)),
+        )
+        .unwrap();
+
+    let request = CommandId::new();
+    runtime
+        .request_seat_control(
+            request,
+            project,
+            seat,
+            Some(Generation::new(1).unwrap()),
+            0,
+            Actor::User,
+            holder,
+        )
+        .await
+        .unwrap();
+    let acquired = runtime
+        .acquire_seat_control(
+            CommandId::new(),
+            request,
+            project,
+            seat,
+            Some(Generation::new(1).unwrap()),
+            1,
+            Actor::User,
+            holder,
+        )
+        .await
+        .unwrap();
+    assert_eq!(acquired.status.outcome, SeatControlOutcome::Acquired);
+    let stale_lease = acquired.lease.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+
+    assert!(matches!(
+        runtime
+            .handback_seat_control(CommandId::new(), &stale_lease, Actor::User)
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_store::StoreError::StaleFence
+        ))
+    ));
+    let renewed_request = CommandId::new();
+    runtime
+        .request_seat_control(
+            renewed_request,
+            project,
+            seat,
+            None,
+            acquired.status.control_revision,
+            Actor::User,
+            holder,
+        )
+        .await
+        .unwrap();
+    let renewed = runtime
+        .acquire_seat_control(
+            CommandId::new(),
+            renewed_request,
+            project,
+            seat,
+            None,
+            acquired.status.control_revision + 1,
+            Actor::User,
+            holder,
+        )
+        .await
+        .unwrap();
+    assert_eq!(renewed.status.outcome, SeatControlOutcome::Acquired);
+    assert!(renewed.lease.is_some());
+    assert!(matches!(
+        runtime
+            .handback_seat_control(CommandId::new(), &stale_lease, Actor::User)
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_store::StoreError::StaleFence
+        ))
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -961,6 +1063,7 @@ async fn runtime_held_submit_requires_handback_and_replays_without_redispatch() 
         1,
         "Generate and Submitted are recorded once in one durable admission"
     );
+    std::fs::remove_file(&artifact_path).unwrap();
     assert_eq!(
         runtime.submit_held_delivery(submit.clone()).await.unwrap(),
         receipt

@@ -1796,7 +1796,7 @@ impl Runtime {
         owner: SeatId,
         route_id: RouteId,
         route_source: SourceRevision,
-        messages: Vec<Message>,
+        mut messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         retry_interrupted: bool,
         route_plan: Option<Vec<(AttemptId, RouteId)>>,
@@ -1908,6 +1908,19 @@ impl Runtime {
                 }
             }
             return Ok(admission.receipt);
+        }
+
+        // Held-submit replay is resolved from the command receipt above. Only a first admission
+        // needs to reopen and verify the immutable artifact bytes.
+        if let Some(held) = held_submission.as_ref() {
+            let artifact_root = self.inner.artifact_root.clone();
+            let payload = held.payload.clone();
+            messages.push(
+                self.blocking_call(move || {
+                    crate::seat_view::load_held_delivery_message(artifact_root, payload)
+                })
+                .await?,
+            );
         }
 
         if let Some(routes) = &route_plan {

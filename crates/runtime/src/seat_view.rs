@@ -516,11 +516,6 @@ impl Runtime {
                     && record.revision == expected_delivery_revision.saturating_add(1) => {}
             _ => return Err(hull_store::StoreError::HeldDeliveryConflict.into()),
         }
-        let artifact_root = self.inner.artifact_root.clone();
-        let payload = record.payload.clone();
-        let message = self
-            .blocking_call(move || load_held_delivery_message(artifact_root, payload))
-            .await?;
         let held = HeldGenerateAdmission {
             project,
             seat,
@@ -528,7 +523,7 @@ impl Runtime {
             expected_delivery_revision,
             expected_generation,
             expected_control_revision,
-            payload_hash: record.payload.content_hash,
+            payload: record.payload,
             actor,
         };
         self.generate(
@@ -540,7 +535,7 @@ impl Runtime {
             seat,
             route,
             route_source,
-            vec![message],
+            Vec::new(),
             max_output_tokens,
             false,
             None,
@@ -628,7 +623,7 @@ fn decode_transcript_content_page(
     })
 }
 
-fn load_held_delivery_message(
+pub(super) fn load_held_delivery_message(
     artifact_root: PathBuf,
     artifact: ArtifactRef,
 ) -> Result<Message, RuntimeError> {

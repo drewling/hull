@@ -53,7 +53,8 @@ pub struct HeldGenerateAdmission {
     pub expected_delivery_revision: u64,
     pub expected_generation: Option<Generation>,
     pub expected_control_revision: u64,
-    pub payload_hash: ContentHash,
+    /// Exact immutable artifact reference covered by the Generate command hash.
+    pub payload: ArtifactRef,
     pub actor: Actor,
 }
 
@@ -159,7 +160,19 @@ impl Store {
         command_id: CommandId,
         input: RequestSeatControlInput,
     ) -> Result<super::CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("request_seat_control", &input)?;
+        // Runtime epoch is process-local invalidation context, not part of the caller's durable
+        // command payload. Keeping it out of the hash preserves receipt replay after restart.
+        let payload_hash = payload_hash(
+            "request_seat_control",
+            &(
+                input.project,
+                input.seat,
+                input.expected_generation,
+                input.expected_control_revision,
+                input.actor,
+                input.holder,
+            ),
+        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
@@ -176,17 +189,31 @@ impl Store {
             if revision != input.expected_control_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let existing: Option<(String, String)> = transaction
+            let existing: Option<(String, String, Option<i64>)> = transaction
                 .query_row(
-                    "SELECT runtime_epoch,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT runtime_epoch,outcome,expected_generation FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            if existing.as_ref().is_some_and(|(epoch, outcome)| {
-                epoch == &input.runtime_epoch.to_string() && outcome == "acquired"
-            }) {
-                return Err(StoreError::ControlBlocked);
+            let current_generation = current_occupant_generation(
+                &transaction,
+                input.seat,
+                Timestamp::now(),
+            )?;
+            if let Some((epoch, outcome, stored_generation)) = existing {
+                let stored_generation = stored_generation
+                    .map(|value| {
+                        Generation::new(u64::try_from(value).map_err(|_| StoreError::MalformedRecord)?)
+                            .map_err(|_| StoreError::MalformedRecord)
+                    })
+                    .transpose()?;
+                if epoch == input.runtime_epoch.to_string()
+                    && outcome == "acquired"
+                    && stored_generation == current_generation
+                {
+                    return Err(StoreError::ControlBlocked);
+                }
             }
 
             let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
