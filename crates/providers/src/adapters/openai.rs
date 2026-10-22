@@ -1,4 +1,4 @@
-use super::{CredentialSource, EnvCredentialSource};
+use super::{CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, SseDecoder,
@@ -23,8 +23,14 @@ pub struct OpenAiAdapter {
     client: Client,
     provider_id: ProviderId,
     base_url: String,
-    credentials: Arc<dyn CredentialSource>,
+    credentials: OpenAiCredentials,
     store: bool,
+}
+
+#[derive(Clone)]
+pub(super) enum OpenAiCredentials {
+    ApiKey(Arc<dyn CredentialSource>),
+    Siwc(Arc<OpenAiSiwcSessionManager>),
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -44,7 +50,20 @@ impl OpenAiAdapter {
         Self::with_timeouts(
             provider_id,
             base_url,
-            credentials,
+            OpenAiCredentials::ApiKey(credentials),
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_IDLE_TIMEOUT,
+        )
+    }
+
+    /// Creates an adapter that uses Hull's validated `ChatGPT` plan session.
+    /// The adapter is pinned to `OpenAI`'s public Responses API and disables response storage.
+    #[must_use]
+    pub fn with_siwc(provider_id: ProviderId, sessions: Arc<OpenAiSiwcSessionManager>) -> Self {
+        Self::with_timeouts(
+            provider_id,
+            "https://api.openai.com/v1",
+            OpenAiCredentials::Siwc(sessions),
             DEFAULT_CONNECT_TIMEOUT,
             DEFAULT_IDLE_TIMEOUT,
         )
@@ -53,7 +72,7 @@ impl OpenAiAdapter {
     pub(super) fn with_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
-        credentials: Arc<dyn CredentialSource>,
+        credentials: OpenAiCredentials,
         connect_timeout: Duration,
         idle_timeout: Duration,
     ) -> Self {
@@ -114,7 +133,7 @@ impl Provider for OpenAiAdapter {
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let store = self.store;
-        let credentials = Arc::clone(&self.credentials);
+        let credentials = self.credentials.clone();
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -131,11 +150,23 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let secret = credentials
-                .resolve(credential_ref)
-                .map_err(|_| ProviderError::Authentication)?;
-            let mut body = request_body(&request)?;
-            body["store"] = json!(store);
+            let (secret, siwc) = match credentials {
+                OpenAiCredentials::ApiKey(source) => (
+                    source
+                        .resolve(credential_ref)
+                        .map_err(|_| ProviderError::Authentication)?,
+                    false,
+                ),
+                OpenAiCredentials::Siwc(sessions) => (
+                    sessions
+                        .valid_access_token(credential_ref)
+                        .await
+                        .map_err(|_| ProviderError::Authentication)?,
+                    true,
+                ),
+            };
+            let mut body = request_body(&request, siwc)?;
+            body["store"] = json!(if siwc { false } else { store });
             let response = {
                 let send = client
                     .post(url)
@@ -166,16 +197,34 @@ impl Provider for OpenAiAdapter {
     }
 }
 
-fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
+fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
     openai_tool_names(request.tools())?;
-    let input = request_input(request)?;
+    let input = request_input(request, siwc)?;
     let mut body = json!({
         "model": request.route().model,
         "input": input,
         "stream": true,
     });
-    if let Some(max_output_tokens) = request.max_output_tokens() {
+    if !siwc && let Some(max_output_tokens) = request.max_output_tokens() {
         body["max_output_tokens"] = json!(max_output_tokens);
+    }
+    if siwc {
+        let instructions = request
+            .messages()
+            .iter()
+            .filter(|message| message.role() == Role::System)
+            .flat_map(hull_core::Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        body["instructions"] = json!(if instructions.is_empty() {
+            "You are a helpful assistant.".to_owned()
+        } else {
+            instructions
+        });
     }
     if !request.tools().is_empty() {
         body["tools"] = Value::Array(
@@ -196,22 +245,27 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     Ok(body)
 }
 
-fn request_input(request: &ProviderRequest) -> Result<Vec<Value>, ProviderError> {
+fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, ProviderError> {
     let mut input = Vec::new();
     let mut call_ids = BTreeMap::new();
     let mut provider_ids = BTreeSet::new();
     for message in request.messages() {
         for block in message.content() {
             match block {
-                ContentBlock::Text { text } => input.push(json!({
-                    "role": match message.role() {
-                        Role::System => "system",
-                        Role::User => "user",
-                        Role::Assistant => "assistant",
-                        Role::Tool => return Err(ProviderError::InvalidRequest),
-                    },
-                    "content": text,
-                })),
+                ContentBlock::Text { text } => {
+                    if siwc && message.role() == Role::System {
+                        continue;
+                    }
+                    input.push(json!({
+                        "role": match message.role() {
+                            Role::System => "system",
+                            Role::User => "user",
+                            Role::Assistant => "assistant",
+                            Role::Tool => return Err(ProviderError::InvalidRequest),
+                        },
+                        "content": text,
+                    }));
+                }
                 ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {

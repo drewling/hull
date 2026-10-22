@@ -1,3 +1,4 @@
+use super::OpenAiCredentials;
 use crate::{
     Capability, DisclosureApprovals, Provider, ProviderError, ProviderEvent, ProviderId,
     ProviderRequest, Route, RouteCapabilities, RouteId,
@@ -143,6 +144,31 @@ fn captured_body(request: &str) -> Value {
     serde_json::from_str(body).expect("JSON request body")
 }
 
+#[test]
+fn siwc_responses_request_uses_instructions_without_system_input_or_output_cap() {
+    let provider_request = ProviderRequest::new(
+        RunId::new(),
+        AttemptId::new(),
+        route("https://api.openai.com/v1".to_owned(), "openai"),
+        vec![
+            text(Role::System, "Hull-specific instruction"),
+            text(Role::User, "hello"),
+        ],
+        Vec::new(),
+        Some(128),
+    );
+
+    let body = super::request_body(&provider_request, true).expect("valid SIWC request");
+
+    assert_eq!(body["instructions"], "Hull-specific instruction");
+    assert_eq!(body["stream"], true);
+    assert!(body.get("max_output_tokens").is_none());
+    let input = body["input"].as_array().expect("Responses input");
+    assert_eq!(input.len(), 1);
+    assert_eq!(input[0]["role"], "user");
+    assert_eq!(input[0]["content"], "hello");
+}
+
 #[tokio::test]
 async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
     let body = format!(
@@ -187,7 +213,7 @@ async fn idle_read_timeout_maps_to_transient_error() {
     let adapter = OpenAiAdapter::with_timeouts(
         ProviderId::from("openai"),
         endpoint.clone(),
-        Arc::new(FixtureCredentials),
+        OpenAiCredentials::ApiKey(Arc::new(FixtureCredentials)),
         Duration::from_secs(2),
         Duration::from_millis(50),
     );
@@ -339,7 +365,7 @@ fn tool_result_reuses_the_native_provider_call_id() {
         ],
     );
 
-    let body = super::request_body(&provider_request).expect("valid call/result pair");
+    let body = super::request_body(&provider_request, false).expect("valid call/result pair");
     assert_eq!(body["input"][0]["call_id"], "call_native_123");
     assert_eq!(body["input"][1]["call_id"], "call_native_123");
 }
