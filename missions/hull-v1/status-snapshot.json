@@ -1,5 +1,5 @@
 {
-  "main_hash": "a0c08e561fce0050b44d71567e733702314cd0b4",
+  "main_hash": "1061ef666b73db3bb56384db072553eba2aaa42e",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -1809,6 +1809,76 @@
       "slices": [
         "05-doing-the-work"
       ]
+    },
+    {
+      "merge_commit": "965366669638a357243191befc4f4ce5b3bb090a",
+      "merged_at": "2026-10-22T15:42:24Z",
+      "number": 181,
+      "plan_items": [
+        {
+          "item": "U1a",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "a288e3cde80b0a3e072cb5173675a6d439513e0e",
+      "merged_at": "2026-10-22T15:27:42Z",
+      "number": 182,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "f412f1a1cc26fff2b6d2fe9c0ea867168168b0e0",
+      "merged_at": "2026-10-22T16:04:30Z",
+      "number": 183,
+      "plan_items": [
+        {
+          "item": "F3c",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "1061ef666b73db3bb56384db072553eba2aaa42e",
+      "merged_at": "2026-10-22T16:49:43Z",
+      "number": 184,
+      "plan_items": [
+        {
+          "item": "F3b",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "74cea59251e6ecb9b9ed410aeb655a66e9f50e45",
+      "merged_at": "2026-10-22T16:45:55Z",
+      "number": 185,
+      "plan_items": [
+        {
+          "item": "U1b",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
     }
   ],
   "mission": "hull:hull-v1",
@@ -2028,6 +2098,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T15:18:40Z",
+  "updated_at": "2026-10-22T16:49:55Z",
   "version": 1
 }

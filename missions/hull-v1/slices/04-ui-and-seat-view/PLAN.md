@@ -8,8 +8,8 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | Plan item | State | Delivery PRs |
 |---|---|---|
 | U0 | done | #163, #167 |
-| U1a | open | none recorded |
-| U1b | open | none recorded |
+| U1a | done | #181 |
+| U1b | done | #185 |
 | U2a | done | #132, #138 |
 | U2b | open | none recorded |
 | U3 | done | #130, #165 |
