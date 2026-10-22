@@ -1848,6 +1848,7 @@ fn detail_header(seat: &SeatFixture, name_limit: usize, theme: &Theme) -> impl I
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_faint)
+                .flex_shrink_0()
                 .child("cost unavailable"),
         )
         .child(disabled_detail_action("Control", theme))
@@ -1926,6 +1927,8 @@ fn detail_tab_button(
         .on_click(move |_, _, cx| {
             let _ = shell.update(cx, |shell, cx| {
                 shell.ui.detail_tab = tab;
+                shell.ui.roster.wide_focus_target = Some(WideFocusTarget::Detail);
+                shell.ui.roster.keyboard_navigation_active = false;
                 cx.notify();
             });
         })
