@@ -278,14 +278,19 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        if key.eq_ignore_ascii_case("enter")
-            && swallow_held_palette_enter(
+        if key.eq_ignore_ascii_case("enter") {
+            let palette_open = self.palette.is_open();
+            let swallow_repeat = swallow_held_palette_enter(
                 event.is_held,
-                self.palette.is_open(),
+                palette_open,
                 &mut self.ui.palette_enter_latched,
-            )
-        {
-            return;
+            );
+            if palette_open || swallow_repeat {
+                window.prevent_default();
+            }
+            if swallow_repeat {
+                return;
+            }
         }
         if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
             if self.palette.is_open() {
@@ -310,6 +315,15 @@ impl AppShell {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
+    }
+
+    fn handle_key_up(&mut self, event: &gpui::KeyUpEvent, window: &mut Window) {
+        if consume_palette_enter_key_up(
+            event.keystroke.key.eq_ignore_ascii_case("enter"),
+            &mut self.ui.palette_enter_latched,
+        ) {
+            window.prevent_default();
+        }
     }
 
     fn handle_palette_key_down(
@@ -632,27 +646,48 @@ impl Render for AppShell {
             ));
         }
         if self.palette.is_open() {
-            root = root.child(command_palette_overlay(
+            root = root.child(app_shell_palette_overlay(
                 &self.palette,
                 self.palette_notice.as_deref(),
-                (
-                    window.bounds().size.width / px(1.0),
-                    window.bounds().size.height / px(1.0),
-                ),
+                window,
                 &theme,
-                matches!(
-                    fixture_appearance(window.appearance()),
-                    WindowAppearance::Dark | WindowAppearance::VibrantDark
-                ),
                 cx.entity().downgrade(),
                 &self.palette_scroll_handle,
             ));
         }
         root.track_focus(&self.focus_handle)
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
+                this.handle_key_up(event, window);
+            }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))
     }
+}
+
+fn app_shell_palette_overlay(
+    palette: &PaletteState,
+    notice: Option<&str>,
+    window: &Window,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+    scroll_handle: &ScrollHandle,
+) -> impl IntoElement {
+    command_palette_overlay(
+        palette,
+        notice,
+        (
+            window.bounds().size.width / px(1.0),
+            window.bounds().size.height / px(1.0),
+        ),
+        theme,
+        matches!(
+            fixture_appearance(window.appearance()),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+        shell,
+        scroll_handle,
+    )
 }
 
 fn sidebar_overlay(
@@ -1104,6 +1139,15 @@ fn swallow_held_palette_enter(is_held: bool, palette_open: bool, latched: &mut b
         *latched
     } else {
         *latched = palette_open;
+        false
+    }
+}
+
+fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -> bool {
+    if is_enter && *latched {
+        *latched = false;
+        true
+    } else {
         false
     }
 }
@@ -1846,11 +1890,11 @@ impl Theme {
 mod tests {
     use super::{
         PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget, appearance_override,
-        keyboard_row_is_focused, palette_row_child_index, seat_accessibility_label,
-        seat_name_has_id_suffix, selected_seat_unavailability, sidebar_entries,
-        status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
-        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-        wide_focus_target_is_visible,
+        consume_palette_enter_key_up, keyboard_row_is_focused, palette_row_child_index,
+        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
+        sidebar_entries, status_glyph_font_size, step_wide_focus_target,
+        swallow_held_palette_enter, toggle_sidebar_state, truncate_palette_query,
+        truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -2008,6 +2052,21 @@ mod tests {
         assert!(swallow_held_palette_enter(true, false, &mut latched));
         assert!(!swallow_held_palette_enter(false, false, &mut latched));
         assert!(!latched);
+    }
+
+    #[test]
+    fn palette_enter_keyup_is_consumed_after_palette_closes() {
+        let mut latched = false;
+        assert!(!consume_palette_enter_key_up(true, &mut latched));
+
+        assert!(!swallow_held_palette_enter(false, true, &mut latched));
+        assert!(latched);
+        assert!(!consume_palette_enter_key_up(false, &mut latched));
+        assert!(latched);
+
+        assert!(consume_palette_enter_key_up(true, &mut latched));
+        assert!(!latched);
+        assert!(!consume_palette_enter_key_up(true, &mut latched));
     }
 
     #[test]
