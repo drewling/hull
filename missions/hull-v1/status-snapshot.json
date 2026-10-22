@@ -1,5 +1,5 @@
 {
-  "main_hash": "1061ef666b73db3bb56384db072553eba2aaa42e",
+  "main_hash": "bf6efe9f5fd16b0490aa05b8887541153662054e",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -1879,6 +1879,57 @@
       "slices": [
         "04-ui-and-seat-view"
       ]
+    },
+    {
+      "merge_commit": "c687aefeb9835c935c42867c80e93f9cf4a178b4",
+      "merged_at": "2026-10-22T16:55:37Z",
+      "number": 186,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "3022913a38b1eee8810e1441a494e3adc2d38d4d",
+      "merged_at": "2026-10-22T17:12:09Z",
+      "number": 187,
+      "plan_items": [
+        {
+          "item": "F3c",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "bf6efe9f5fd16b0490aa05b8887541153662054e",
+      "merged_at": "2026-10-22T17:32:54Z",
+      "number": 188,
+      "plan_items": [],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "cf92974d9926406db88ebe00e6a00e49a00149d4",
+      "merged_at": "2026-10-22T17:30:14Z",
+      "number": 189,
+      "plan_items": [
+        {
+          "item": "F3b",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
     }
   ],
   "mission": "hull:hull-v1",
@@ -1888,9 +1939,9 @@
     "pr": 135
   },
   "proof_inputs": {
-    "docs/qa/live-provider-proof.md": "9cbcc8e27ec82111270a32f168f780722e9724fbd451e724b381c6b445c2534b",
     "docs/reports/slice-01.md": "ad485f751bc6d9c664b2569f27824970d48a1e0cc119976091c0048d05b92841",
     "docs/reports/slice-02.md": "671c51523f411c736e20ea3981cc6ed719cb266450b6c828943f78c572819343",
+    "docs/reports/slice-03-item1-evidence.md": "efeeb770789a7af0855b57f412755c42bc20887912060efbe2b9be15078ee397",
     "docs/reports/slice-03.md": "9da8e9b5f591f17513e1e1ce3fe32c2a3f638f396e9d03f0e5571f2e506b88c7",
     "missions/hull-v1/mission.yaml": "ac815cfaa9a10bfb8ebfee3691fab04d1e5c185b92a9bf1510326ed9cba6d5c4",
     "missions/hull-v1/slices/01-research-and-spec/SPEC.md": "a5a9d678096b8c6848f3f8eff9677b315b65a9b25a29a1bfddf8e599a614366b",
@@ -1916,6 +1967,8 @@
     "missions/hull-v1/slices/03-foundation/proof/judgments/00000002.md": "b82461da9d21261cfb2f78ca315f51df3224dc37588d68b5d9d21062f9bb94ed",
     "missions/hull-v1/slices/03-foundation/proof/judgments/00000003.md": "1a42e0fa2d7559d652c4eba57a798d17cebab2a2cbece5908837fe92757c0549",
     "missions/hull-v1/slices/03-foundation/proof/judgments/00000004.md": "f436ddf6073b6a4e3a7ba43d5ef0e9a10bcecaa761a56835d35ca17287a11a89",
+    "missions/hull-v1/slices/03-foundation/proof/judgments/00000005.md": "1fb30e44b77f92457222e0cd225abc90e3b7dbe9969520cdf204750940b5cda2",
+    "missions/hull-v1/slices/03-foundation/proof/judgments/00000006.md": "6d62d8e8960625b20e26527f8c3dc74587925c0df943e45876d33958e50ec09e",
     "missions/hull-v1/slices/03-foundation/slice.yaml": "bf152bdc20c24c83a05ae2db2e03b5c87f2bcce9e4f57a2ff896dd39832b67e2",
     "missions/hull-v1/slices/04-ui-and-seat-view/SPEC.md": "d881d95ada4c13c3f2234ff10796a8c33634c85af9b75320e5ba513ba8c01f92",
     "missions/hull-v1/slices/04-ui-and-seat-view/slice.yaml": "ac9dd03d420c6885756491275b5ffd6e1abea8ff26a1491165794e43b054f081",
@@ -1980,11 +2033,10 @@
       "items": [
         {
           "evidence": [
-            "docs/reports/slice-03.md",
-            "docs/qa/live-provider-proof.md"
+            "docs/reports/slice-03-item1-evidence.md"
           ],
           "id": "item-40e82c6894ea86a97e91",
-          "state": "rejected",
+          "state": "accepted",
           "text": "Headless end-to-end test: create project, seat, run a task with a tool call through a real provider, force a provider failure and see fallback, see cost recorded."
         },
         {
@@ -2000,11 +2052,11 @@
             "docs/reports/slice-03.md"
           ],
           "id": "item-cf9268f90e98b3fa455c",
-          "state": "withdrawn",
+          "state": "accepted",
           "text": "Independent review approved, PRs merged to main, DECISIONS.md updated."
         }
       ],
-      "state": "not-ready"
+      "state": "ready"
     },
     "04-ui-and-seat-view": {
       "items": [
@@ -2098,6 +2150,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T16:49:55Z",
+  "updated_at": "2026-10-22T17:41:25Z",
   "version": 1
 }

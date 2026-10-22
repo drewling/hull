@@ -7,6 +7,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 
 | Plan item | State | Delivery PRs |
 |---|---|---|
+| R10 | open | none recorded |
 | U0 | done | #163, #167 |
 | U1a | done | #181 |
 | U1b | done | #185 |
