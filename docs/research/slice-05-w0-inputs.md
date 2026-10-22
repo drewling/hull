@@ -76,4 +76,12 @@ PR 175 requires the selected resolver to supply transition evidence, because chr
 - `jiff` 0.2.38 (Unlicense OR MIT, rust_version 1.70, not yanked, checked on crates.io). Its `AmbiguousOffset` documentation names fold and gap cases. It defines a gap as a civil time that is skipped, and a fold as a repeated civil time, and it reports the offset before and after each transition. Source: https://docs.rs/jiff/0.2.38/jiff/tz/enum.AmbiguousOffset.html
 - `tz-rs` 0.7.3 (MIT OR Apache-2.0, rust_version 1.85, not yanked, checked on crates.io). Its `DateTime::find` returns `unique()` as `None` for a time skipped by a forward transition, and the crate documentation includes that case. Source: https://docs.rs/tz-rs/0.7.3/tz/
 
-Open for W0: choose one candidate, verify its gap and fold behaviour on a real named zone (for example America/New_York on the March and November transitions), and record the pin and MSRV before W1. A W0 test is required by PR 175's acceptance text. This note does not run it.
+Observed in a scratch crate (not in the repo), 2026-10-22, system tzdb at /usr/share/zoneinfo/America/New_York, jiff =0.2.38 and tz-rs =0.7.3 pinned:
+
+- Gap, 2026-03-08 02:30 local: jiff reports `Gap { before: -05:00, after: -04:00 }`. tz-rs gives `unique = None` with earliest -18000 s and latest -14400 s.
+- Fold, 2026-11-01 01:30 local: jiff reports `Fold { before: -04:00, after: -05:00 }`, so the earlier instant is EDT. tz-rs gives `unique = None` with earliest -14400 s and latest -18000 s.
+- Normal, 2026-06-01 12:00 local: jiff reports `Unambiguous { offset: -04:00 }`. tz-rs gives `unique = Some(-14400)`.
+
+What this shows: jiff labels gap and fold explicitly. tz-rs returns `None` for both gap and fold from `unique`, so a caller must use the earliest and latest offsets to tell them apart.
+
+Still open for W0: choosing one candidate, and confirming the remaining cases (invalid zone, DST transitions in other zones) before the dependency is frozen at W1. A W0 test is required by PR 175's acceptance text. This section is research input only and does not select an adapter.
