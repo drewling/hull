@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "1061ef666b73db3bb56384db072553eba2aaa42e"
+      "hash": "bf6efe9f5fd16b0490aa05b8887541153662054e"
     }
   },
   "slices": [
@@ -153,7 +153,10 @@ generated_status: {
         179,
         182,
         183,
-        184
+        184,
+        186,
+        187,
+        189
       ],
       "plan": [
         {
@@ -199,7 +202,8 @@ generated_status: {
             161,
             171,
             174,
-            184
+            184,
+            189
           ],
           "state": "done"
         },
@@ -220,7 +224,8 @@ generated_status: {
             166,
             176,
             179,
-            183
+            183,
+            187
           ],
           "state": "done"
         },
@@ -303,7 +308,8 @@ generated_status: {
             162,
             172,
             178,
-            182
+            182,
+            186
           ],
           "state": "done"
         },
@@ -360,9 +366,15 @@ generated_status: {
         167,
         173,
         181,
-        185
+        185,
+        188
       ],
       "plan": [
+        {
+          "id": "R10",
+          "prs": [],
+          "state": "open"
+        },
         {
           "id": "U0",
           "prs": [
@@ -713,7 +725,7 @@ generated_status: {
     90,
     125
   ],
-  "updated_at": "2026-10-22T16:49:55Z"
+  "updated_at": "2026-10-22T17:33:08Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
