@@ -1,4 +1,4 @@
-use super::{CredentialSource, EnvCredentialSource};
+use super::{CredentialSource, EnvCredentialSource, JcodeOpenAiOAuthCredentialSource};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, SseDecoder,
@@ -8,7 +8,7 @@ use futures_util::{
     future::{Either, select},
     pin_mut,
 };
-use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
+use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome, ToolSchema};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
 use std::{
@@ -24,6 +24,7 @@ pub struct OpenAiAdapter {
     provider_id: ProviderId,
     base_url: String,
     credentials: Arc<dyn CredentialSource>,
+    oauth_source: Option<Arc<JcodeOpenAiOAuthCredentialSource>>,
     store: bool,
 }
 
@@ -67,6 +68,7 @@ impl OpenAiAdapter {
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
+            oauth_source: None,
             store: false,
         }
     }
@@ -81,6 +83,20 @@ impl OpenAiAdapter {
         )
     }
 
+    /// Creates a read-only `ChatGPT` OAuth adapter using Jcode's active `OpenAI` account.
+    #[must_use]
+    pub fn from_jcode_oauth(provider_id: ProviderId) -> Self {
+        Self::with_jcode_oauth(provider_id, "https://chatgpt.com/backend-api/codex")
+    }
+
+    /// Creates a read-only Jcode OAuth adapter for a configurable Codex endpoint.
+    #[must_use]
+    pub fn with_jcode_oauth(provider_id: ProviderId, base_url: impl Into<String>) -> Self {
+        let mut adapter = Self::from_env(provider_id, base_url);
+        adapter.oauth_source = Some(Arc::new(JcodeOpenAiOAuthCredentialSource::new()));
+        adapter
+    }
+
     /// Enables or disables response storage. Storage is disabled by default.
     #[must_use]
     pub fn with_storage(mut self, store: bool) -> Self {
@@ -89,7 +105,7 @@ impl OpenAiAdapter {
     }
 
     fn responses_url(&self) -> String {
-        if self.base_url.ends_with("/v1") {
+        if self.base_url.ends_with("/v1") || self.base_url.ends_with("/codex") {
             format!("{}/responses", self.base_url)
         } else {
             format!("{}/v1/responses", self.base_url)
@@ -115,6 +131,7 @@ impl Provider for OpenAiAdapter {
         let base_url = self.base_url.clone();
         let store = self.store;
         let credentials = Arc::clone(&self.credentials);
+        let oauth_source = self.oauth_source.clone();
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -125,23 +142,44 @@ impl Provider for OpenAiAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
+            let tool_names = openai_tool_names(request.tools())?;
             let credential_ref = request
                 .route()
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let secret = credentials
-                .resolve(credential_ref)
-                .map_err(|_| ProviderError::Authentication)?;
-            let mut body = request_body(&request)?;
+            let oauth = oauth_source
+                .as_ref()
+                .map(|source| {
+                    source
+                        .resolve_active()
+                        .map_err(|_| ProviderError::Authentication)
+                })
+                .transpose()?;
+            let secret = match oauth.as_ref() {
+                Some(credentials) => &credentials.access_token,
+                None => &credentials
+                    .resolve(credential_ref)
+                    .map_err(|_| ProviderError::Authentication)?,
+            };
+            let mut body = request_body(&request, oauth.is_some())?;
             body["store"] = json!(store);
             let response = {
-                let send = client
+                let mut send = client
                     .post(url)
                     .bearer_auth(secret.expose())
                     .header("content-type", "application/json")
-                    .json(&body)
-                    .send();
+                    .json(&body);
+                if let Some(account_id) = oauth
+                    .as_ref()
+                    .and_then(|credentials| credentials.account_id.as_deref())
+                {
+                    send = send.header("chatgpt-account-id", account_id);
+                }
+                if oauth.is_some() {
+                    send = send.header("originator", "codex_cli_rs");
+                }
+                let send = send.send();
                 pin_mut!(send);
                 let cancellation_wait = cancellation.clone();
                 let cancelled = cancellation_wait.cancelled();
@@ -153,8 +191,8 @@ impl Provider for OpenAiAdapter {
                     }
                 }
             };
-            let response = checked_response(response)?;
-            let state = OpenAiStreamState::new(response, cancellation);
+            let response = checked_response(response).await?;
+            let state = OpenAiStreamState::new(response, cancellation, tool_names);
             let stream =
                 futures_util::stream::unfold(
                     state,
@@ -165,13 +203,75 @@ impl Provider for OpenAiAdapter {
     }
 }
 
-fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
+fn request_body(request: &ProviderRequest, codex_mode: bool) -> Result<Value, ProviderError> {
+    openai_tool_names(request.tools())?;
+    let (input, instructions) = request_input(request, codex_mode)?;
+    let mut body = json!({
+        "model": request.route().model,
+        "input": input,
+        "stream": true,
+    });
+    if codex_mode {
+        body["instructions"] = json!(if instructions.is_empty() {
+            "You are Codex, OpenAI's coding agent.".to_owned()
+        } else {
+            instructions.join("\n\n")
+        });
+        body["store"] = json!(false);
+        body["tool_choice"] = json!("auto");
+        body["parallel_tool_calls"] = json!(false);
+        body["include"] = json!(["reasoning.encrypted_content"]);
+    } else if let Some(max_output_tokens) = request.max_output_tokens() {
+        body["max_output_tokens"] = json!(max_output_tokens);
+    }
+    if !request.tools().is_empty() {
+        body["tools"] = Value::Array(
+            request
+                .tools()
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "type": "function",
+                        "name": openai_tool_name(&tool.name),
+                        "parameters": tool.schema,
+                        "strict": false,
+                    })
+                })
+                .collect(),
+        );
+    }
+    Ok(body)
+}
+
+fn request_input(
+    request: &ProviderRequest,
+    codex_mode: bool,
+) -> Result<(Vec<Value>, Vec<String>), ProviderError> {
     let mut input = Vec::new();
+    let mut instructions = Vec::new();
     let mut call_ids = BTreeMap::new();
     let mut provider_ids = BTreeSet::new();
     for message in request.messages() {
         for block in message.content() {
             match block {
+                ContentBlock::Text { text } if codex_mode && message.role() == Role::System => {
+                    instructions.push(text.clone());
+                }
+                ContentBlock::Text { text } if codex_mode && message.role() == Role::User => {
+                    input.push(json!({
+                        "type": "message",
+                        "role": "user",
+                        "content": [{"type": "input_text", "text": text}],
+                    }));
+                }
+                ContentBlock::Text { text } if codex_mode && message.role() == Role::Assistant => {
+                    input.push(json!({
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": text}],
+                    }));
+                }
+                ContentBlock::Text { .. } if codex_mode && message.role() == Role::System => {}
                 ContentBlock::Text { text } => input.push(json!({
                     "role": match message.role() {
                         Role::System => "system",
@@ -198,7 +298,7 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
                     input.push(json!({
                         "type": "function_call",
                         "call_id": call_id,
-                        "name": call.name(),
+                        "name": openai_tool_name(call.name()),
                         "arguments": call.arguments().to_string(),
                     }));
                 }
@@ -220,30 +320,38 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
         }
     }
 
-    let mut body = json!({
-        "model": request.route().model,
-        "input": input,
-        "stream": true,
-    });
-    if let Some(max_output_tokens) = request.max_output_tokens() {
-        body["max_output_tokens"] = json!(max_output_tokens);
+    Ok((input, instructions))
+}
+
+fn openai_tool_name(name: &str) -> String {
+    if !name.starts_with("hull_")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return name.to_owned();
     }
-    if !request.tools().is_empty() {
-        body["tools"] = Value::Array(
-            request
-                .tools()
-                .iter()
-                .map(|tool| {
-                    json!({
-                        "type": "function",
-                        "name": tool.name,
-                        "parameters": tool.schema,
-                    })
-                })
-                .collect(),
-        );
+    let mut encoded = String::with_capacity(5 + name.len() * 2);
+    encoded.push_str("hull_");
+    for byte in name.bytes() {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
-    Ok(body)
+    encoded
+}
+
+fn openai_tool_names(tools: &[ToolSchema]) -> Result<BTreeMap<String, String>, ProviderError> {
+    let mut names = BTreeMap::new();
+    for tool in tools {
+        if names
+            .insert(openai_tool_name(&tool.name), tool.name.clone())
+            .is_some()
+        {
+            return Err(ProviderError::InvalidRequest);
+        }
+    }
+    Ok(names)
 }
 
 fn tool_result_text(outcome: &ToolOutcome) -> String {
@@ -262,7 +370,7 @@ fn tool_result_text(outcome: &ToolOutcome) -> String {
     }
 }
 
-fn checked_response(response: Response) -> Result<Response, ProviderError> {
+async fn checked_response(response: Response) -> Result<Response, ProviderError> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -275,6 +383,7 @@ fn checked_response(response: Response) -> Result<Response, ProviderError> {
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
+    let _body = response.text().await.unwrap_or_default();
     Err(match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
@@ -309,6 +418,7 @@ struct OpenAiStreamState {
     decoder: SseDecoder,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
+    tool_names: BTreeMap<String, String>,
     seen_call_ids: BTreeSet<ProviderCallId>,
     usage: TokenUsage,
     done: bool,
@@ -316,7 +426,11 @@ struct OpenAiStreamState {
 }
 
 impl OpenAiStreamState {
-    fn new(response: Response, cancellation: CancellationToken) -> Self {
+    fn new(
+        response: Response,
+        cancellation: CancellationToken,
+        tool_names: BTreeMap<String, String>,
+    ) -> Self {
         Self {
             body: response
                 .bytes_stream()
@@ -326,6 +440,7 @@ impl OpenAiStreamState {
             decoder: SseDecoder::default(),
             pending: VecDeque::new(),
             tools: BTreeMap::new(),
+            tool_names,
             seen_call_ids: BTreeSet::new(),
             usage: TokenUsage::default(),
             done: false,
@@ -459,11 +574,15 @@ impl OpenAiStreamState {
             .and_then(Value::as_str)
             .ok_or(ProviderError::Protocol)?;
         let call_id = ProviderCallId::new(call_id).map_err(|_| ProviderError::Protocol)?;
-        let name = item
+        let wire_name = item
             .get("name")
             .and_then(Value::as_str)
+            .ok_or(ProviderError::Protocol)?;
+        let name = self
+            .tool_names
+            .get(wire_name)
             .ok_or(ProviderError::Protocol)?
-            .to_owned();
+            .clone();
         if self.tools.contains_key(&index) || !self.seen_call_ids.insert(call_id.clone()) {
             return Err(ProviderError::Protocol);
         }
@@ -525,7 +644,8 @@ impl OpenAiStreamState {
             return Err(ProviderError::Protocol);
         };
         if item.get("call_id").and_then(Value::as_str) != Some(tool.call_id.as_str())
-            || item.get("name").and_then(Value::as_str) != Some(tool.name.as_str())
+            || item.get("name").and_then(Value::as_str)
+                != Some(openai_tool_name(&tool.name).as_str())
         {
             return Err(ProviderError::Protocol);
         }
