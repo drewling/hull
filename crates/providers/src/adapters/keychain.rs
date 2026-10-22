@@ -35,9 +35,8 @@ impl KeychainCredentialStore {
     pub fn new() -> Result<Self, CredentialStoreError> {
         #[cfg(target_os = "macos")]
         {
-            let store: Arc<CredentialStore> =
-                apple_native_keyring_store::keychain::Store::new()
-                    .map_err(|_| CredentialStoreError)?;
+            let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
+                .map_err(|_| CredentialStoreError)?;
             Ok(Self { store })
         }
 
@@ -55,7 +54,7 @@ impl KeychainCredentialStore {
     pub fn save_api_key(
         &self,
         reference: &CredentialRef,
-        api_key: Secret,
+        api_key: &Secret,
     ) -> Result<(), CredentialStoreError> {
         if reference.as_str().is_empty() || api_key.expose().trim().is_empty() {
             return Err(CredentialStoreError);
@@ -73,10 +72,7 @@ impl KeychainCredentialStore {
     ///
     /// # Errors
     /// Returns a redacted error if the Keychain operation fails.
-    pub fn remove_api_key(
-        &self,
-        reference: &CredentialRef,
-    ) -> Result<(), CredentialStoreError> {
+    pub fn remove_api_key(&self, reference: &CredentialRef) -> Result<(), CredentialStoreError> {
         if reference.as_str().is_empty() {
             return Err(CredentialStoreError);
         }
