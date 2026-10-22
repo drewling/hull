@@ -919,15 +919,14 @@ fn aggregate_usage(
     let rows = statement.query_map(params![project.to_string(), seat.to_string()], |row| {
         row.get::<_, String>(0)
     })?;
-    let mut records = Vec::new();
-    for row in rows {
-        records.push(serde_json::from_str::<UsageRecord>(&row?)?);
-    }
     let mut usage = UsageAccumulator::new();
-    for record in &records {
-        usage.add_record(record)?;
+    let mut has_records = false;
+    for row in rows {
+        let record = serde_json::from_str::<UsageRecord>(&row?)?;
+        usage.add_record(&record)?;
+        has_records = true;
     }
-    usage.finish(attempt_count, !records.is_empty())
+    usage.finish(attempt_count, has_records)
 }
 
 fn less_certain_usage_status(current: UsageStatus, next: UsageStatus) -> UsageStatus {
