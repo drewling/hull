@@ -4,8 +4,9 @@ Checked 2026-10-22 UTC. Research input for the architect's W0 document (`docs/ar
 
 ## 1. Local-time mapping (DST gap and fold)
 
-- chrono's `LocalResult` has three variants: a single result, an ambiguous pair for a fold (earliest and latest), and `None` for a gap. Source: chrono `offset::MappedLocalTime` docs, https://docs.rs/chrono/latest/chrono/offset/type.MappedLocalTime.html (fetched 2026-10-22).
+- chrono's `LocalResult` has three variants: a single result, an ambiguous pair for a fold (earliest and latest), and `None` for a gap. Source: chrono `offset::MappedLocalTime` docs, https://docs.rs/chrono/latest/chrono/offset/type.MappedLocalTime.html (fetched 2026-10-22, full page).
 - `None` also covers resolution failures such as missing timezone data or an OS API error. So `None` alone cannot tell a DST gap from an error. Same source.
+- On wasm with `Local`, chrono returns only `Single`: a fold resolves to the earliest time and a gap resolves to a time as if no transition happened. A wasm target therefore cannot detect a gap or fold through this type. Same source (fetched 2026-10-22, full page).
 - chrono's issue tracker, issue 1448, confirms the same problem: the `None` variant hides whether the cause was a gap or a failure. https://github.com/chronotope/chrono/issues/1448
 - Language runtimes disagree on which occurrence wins in a fold. A GitHub issue on apache/arrow-rs (issue 11037) lists ICU as preferring the later wall time, while Java `ZonedDateTime.of` and Python `zoneinfo` with `fold=0` prefer the earlier one. https://github.com/apache/arrow-rs/issues/11037
 
@@ -24,7 +25,7 @@ Open for W0: the exact crates.io version, the TZDB version it embeds, its MSRV, 
 
 - The routines research names tokio-cron-scheduler as an option, with timezone-aware constructors. It does not select a grammar. See `docs/research/routines-scheduling.md`.
 - The primary grammar reference is RFC 5545 section 3.3.10 (RECUR). Its rule parts are unordered, `FREQ` is required and may appear only once, and `UNTIL` and `COUNT` must not appear together. Source: https://datatracker.ietf.org/doc/html/rfc5545
-- RFC 5545 also settles the DST case that W0 needs. A recurrence whose local start time does not exist, or occurs twice, in the named zone is interpreted as an explicit local date-time, as section 3.3.5 defines. Source: https://tools.ietf.org/html/rfc5545
+- RFC 5545 section 3.3.10 says that a computed recurrence instance whose local time does not exist, or occurs more than once, in the named zone is read the same way as an explicit DATE-TIME under section 3.3.5. Section 3.3.5 then gives the two concrete rules: a repeated time takes its first occurrence, and a missing time uses the UTC offset from before the gap. Source: https://datatracker.ietf.org/doc/html/rfc5545 (checked against the plain-text RFC at https://www.rfc-editor.org/rfc/rfc5545.txt, 2026-10-22).
 - The plan forbids an ad hoc cron parser. RFC 5545 is a candidate grammar, not a mandate: Hull can accept a strict subset (for example daily or weekly with an explicit wall time, and one-off instants) and reject the rest with a visible error. That subset is still a proposal for W0 to freeze.
 - Cron grammars are out of scope for this note because the plan asks for the smallest supported form, not a cron dialect. W0 still needs to name the parser crate, its version, and its MSRV before selection.
 
