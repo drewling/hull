@@ -108,12 +108,7 @@ pub fn fixture_palette_results(
     let mut results = control_actions(selected_seat, &no_seat, &fixture_only, disconnected);
     results.extend(project_actions(snapshot));
     results.extend(navigation_actions(snapshot, selected_seat_exists));
-    results.extend(
-        snapshot
-            .seats
-            .iter()
-            .map(|seat| palette_seat_result(seat, disconnected)),
-    );
+    results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
 }
 
@@ -327,7 +322,7 @@ fn navigation_actions(
     ]
 }
 
-fn palette_seat_result(seat: &SeatFixture, disconnected: bool) -> PaletteResult {
+fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
     let detail = match seat.pod {
         Some(pod) => format!("{} · {pod} · {}", seat.status.label(), seat.age),
         None => format!("{} · {}", seat.status.label(), seat.age),
@@ -343,15 +338,7 @@ fn palette_seat_result(seat: &SeatFixture, disconnected: bool) -> PaletteResult 
             seat.pod.unwrap_or(""),
         ],
         None,
-        if matches!(seat.status, crate::fixtures::SeatStatus::Stale) {
-            Availability::Unavailable(if disconnected {
-                "Runtime disconnected".to_owned()
-            } else {
-                "Seat is offline".to_owned()
-            })
-        } else {
-            Availability::Available
-        },
+        Availability::Available,
     )
 }
 
@@ -1003,13 +990,34 @@ mod tests {
 
         let snapshot = fixture_snapshot(FixtureScreen::Disconnected);
         let disconnected = fixture_palette_results(&snapshot, Some(&snapshot.seats[0].id));
+        let seat_results = disconnected
+            .iter()
+            .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
+            .collect::<Vec<_>>();
+        assert_eq!(seat_results.len(), snapshot.seats.len());
         assert!(
-            disconnected
+            seat_results
                 .iter()
-                .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
-                .all(|seat| seat.availability
-                    == Availability::Unavailable("Runtime disconnected".to_owned()))
+                .all(|seat| seat.availability == Availability::Available)
         );
+        let stale_seat = (*seat_results[0]).clone();
+        let mut palette = PaletteState::new(vec![stale_seat.clone()]);
+        palette.open();
+        assert_eq!(
+            palette.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Execute(stale_seat.id.clone()))
+        );
+
+        let mut single_stale = fixture_snapshot(FixtureScreen::Populated);
+        single_stale.seats.truncate(1);
+        single_stale.seats[0].status = crate::fixtures::SeatStatus::Stale;
+        let single_stale = fixture_palette_results(&single_stale, None);
+        let single_stale_seat = single_stale
+            .iter()
+            .find(|item| matches!(&item.id, PaletteResultId::Seat(_)))
+            .expect("single stale seat remains in the palette");
+        assert_eq!(single_stale_seat.availability, Availability::Available);
+
         let take_control = disconnected
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
