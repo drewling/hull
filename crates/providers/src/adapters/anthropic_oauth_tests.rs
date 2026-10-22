@@ -466,7 +466,7 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
         stream
             .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
             .unwrap();
-        String::from_utf8(request).unwrap().to_ascii_lowercase()
+        String::from_utf8(request).unwrap()
     });
     let store = Arc::new(MemoryStore::default());
     let reference = CredentialRef::from("anthropic-account-provider-request");
@@ -506,13 +506,22 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
         hull_core::RunId::new(),
         hull_core::AttemptId::new(),
         route,
-        vec![hull_core::Message::new(
-            hull_core::MessageId::new(),
-            hull_core::Role::User,
-            vec![hull_core::ContentBlock::Text {
-                text: "hello".to_owned(),
-            }],
-        )],
+        vec![
+            hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::System,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Hull system instructions".to_owned(),
+                }],
+            ),
+            hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "hello".to_owned(),
+                }],
+            ),
+        ],
         Vec::new(),
         Some(64),
     );
@@ -524,11 +533,19 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
     .await
     .expect("provider accepts OAuth session");
     let captured = server.join().unwrap();
-    assert!(captured.starts_with("post /v1/messages?beta=true http/1.1"));
-    assert!(captured.contains("authorization: bearer adapter-access-test"));
-    assert!(captured.contains("user-agent: hull/"));
-    assert!(captured.contains("anthropic-beta: oauth-2025-04-20"));
-    assert!(!captured.contains("x-api-key:"));
+    let lower = captured.to_ascii_lowercase();
+    assert!(lower.starts_with("post /v1/messages?beta=true http/1.1"));
+    assert!(lower.contains("authorization: bearer adapter-access-test"));
+    assert!(lower.contains("user-agent: hull/"));
+    assert!(lower.contains("anthropic-beta: claude-code-20250219,oauth-2025-04-20"));
+    assert!(!lower.contains("x-api-key:"));
+    let body = captured.split_once("\r\n\r\n").unwrap().1;
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(
+        body["system"][0]["text"],
+        "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+    );
+    assert_eq!(body["system"][1]["text"], "Hull system instructions");
 }
 
 fn read_blocking_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
