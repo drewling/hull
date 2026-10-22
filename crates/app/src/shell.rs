@@ -1873,13 +1873,12 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
-        appearance_override, consume_palette_enter_key_up,
-        keyboard_row_is_focused, palette_row_child_index, seat_accessibility_label,
-        seat_name_has_id_suffix, selected_seat_unavailability, sidebar_entries,
-        status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
-        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-        wide_focus_target_is_visible,
+        PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget, appearance_override,
+        consume_palette_enter_key_up, keyboard_row_is_focused, palette_row_child_index,
+        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
+        sidebar_entries, status_glyph_font_size, step_wide_focus_target,
+        swallow_held_palette_enter, toggle_sidebar_state, truncate_palette_query,
+        truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
