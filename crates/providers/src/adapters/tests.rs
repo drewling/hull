@@ -122,6 +122,31 @@ fn fixture(
     (format!("http://{address}"), receiver, handle)
 }
 
+fn partial_error_body_fixture() -> (String, mpsc::Sender<()>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind partial error fixture");
+    let address = listener
+        .local_addr()
+        .expect("partial error fixture address");
+    let (shutdown_sender, shutdown_receiver) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept provider request");
+        let _ = read_http_request(&mut stream);
+        let body = vec![b'x'; 64 * 1024];
+        write!(
+            stream,
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+            body.len() * 2
+        )
+        .expect("write incomplete error response headers");
+        stream
+            .write_all(&body)
+            .expect("write initial error response body");
+        stream.flush().expect("flush initial error response body");
+        let _ = shutdown_receiver.recv();
+    });
+    (format!("http://{address}"), shutdown_sender, handle)
+}
+
 struct TemporaryAuthFile(PathBuf);
 
 impl TemporaryAuthFile {
@@ -854,6 +879,29 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         assert!(!rendered.contains("test-key"));
         assert!(!rendered.contains("sensitive provider response"));
     }
+}
+
+#[tokio::test]
+async fn large_error_body_is_not_read_to_completion() {
+    let (endpoint, shutdown, server) = partial_error_body_fixture();
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        adapter.stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        ),
+    )
+    .await;
+    let _ = shutdown.send(());
+    server.join().expect("partial error fixture joined");
+    let result = result.expect("error mapping must not wait for the complete provider body");
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
 }
 
 #[tokio::test]
