@@ -1,5 +1,15 @@
 # Progress — Phase 1: Foundation
 
+<!-- mission-status:start -->
+## Generated mission status
+
+Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
+Updated: 2026-10-22T03:50:31Z. Observed main: `357ed1d8c05e1dc8342832d4f5dd13be408dcb14`.
+State: **not-ready**. Proof: **1/3 accepted**.
+Merged PRs: #14, #16, #19, #20, #21, #22, #23, #24, #25, #27, #28, #29, #30, #31, #32, #33, #34, #35, #36, #37, #38, #39, #40, #42, #43, #45, #46, #53, #54, #55, #56, #57, #58, #59, #60, #61, #62, #63, #64, #66, #68, #71, #73, #75, #76, #77, #79, #86, #89, #92, #93, #95, #96, #98, #99, #100, #101, #105, #106, #109, #110, #112, #114, #115, #116, #117, #118, #119, #120, #122, #124, #126, #128, #134, #135, #137, #139, #140, #141, #143.
+Plan: 13/14 items done (merged delivery, not slice acceptance).
+<!-- mission-status:end -->
+
 > Current state and retained outcomes for this slice. In-process steps belong
 > in the working agent's todo tool. For current acceptance under the selected
 > proof policy, run `rig proof show <slice>`; this log is not a second checklist.

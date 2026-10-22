@@ -1,5 +1,28 @@
 # Slice 03 implementation plan
 
+<!-- mission-status:start -->
+## Generated plan delivery status
+
+Done means all listed delivery PRs merged. It is not proof-contract acceptance. Unmapped items remain open.
+
+| Plan item | State | Delivery PRs |
+|---|---|---|
+| F1 | done | #21, #57 |
+| F2a | done | #31 |
+| F2b | done | #53, #63 |
+| F3a | done | #23, #30, #32, #35, #42, #134 |
+| F3b | open | none recorded |
+| F3c | done | #117, #128 |
+| F4 | done | #27, #40, #43 |
+| F5a1 | done | #66 |
+| F5a2 | done | #79, #86 |
+| F5a3 | done | #89 |
+| F5b | done | #93, #96, #105 |
+| F5c | done | #116, #119, #122 |
+| F6 | done | #109, #112, #114, #115 |
+| F7 | done | #120, #135, #137, #139, #140, #141, #143 |
+<!-- mission-status:end -->
+
 Design owner: design.architect. Implementation routing owner: main.lead. Date: 2026-10-21. [SPEC](SPEC.md) is acceptance authority. [Foundation interfaces](../../../../docs/architecture/foundation-interfaces.md) defines proposed shared contracts. Root workspace PR #12 is merged with the six approved crate directories. This plan does not declare foundation complete or authorize the next phase.
 
 ## Integration rules
@@ -24,9 +47,33 @@ Design owner: design.architect. Implementation routing owner: main.lead. Date: 2
 | F5a2 / 3 | core.impl-2: same runtime files, sequential after F5a1 | Sole tool broker, minimal project-file/process tools and durable effect protocol. Depends F5a1/F2b. | Complete tool proposals only, persisted intent-before-effect, fence/cancel-gated dispatch, result-before-next-generation, reopened-store reconstruction of original provider call/result correlation with adapter caches discarded, no replay of settled tools, late receipt/uncertain outcome tests. |
 | F5a3 / 3 | core.impl-2: same runtime files, sequential after F5a2 | Wire production MCP adapter to mandatory runtime broker and headless tool roundtrip. Depends F5a2/F4. Example calls production facade, no separate loop. | Both MCP transport paths through the facade, unauthorized call produces zero server invocations, scoped callback checks, real tool result feeds the next generation, disconnect uncertainty and cancellation. |
 | F5b / 4 | core.impl-2: same runtime files | Startup reconciliation, configurable seat/rig idle, explicit wake/backoff, coordinator shutdown and sleep/resume fence checks. Depends F2b/F5a3. | Injected-clock idle state table plus actual subprocess restart, pending/unknown effects not idle, human lease gate, simultaneous wake one occupant, explicit Quit terminates owned work. |
+| F3c / follow-up | core.impl-2: `crates/providers/**`, live provider example | Jcode OAuth credential sources and authenticated Anthropic/Codex provider path. Delivery PRs #117 and #128. Credentials remain local and redacted. | Existing-auth live public Runtime tool roundtrip; distinct tool names remain distinct on the wire, endpoint binding retained, no credential material in evidence. |
+| F5c / follow-up | core.impl: `crates/core/**`, `crates/store/**`, `crates/runtime/src/**`; QA: runtime integration tests | Interrupted-turn recovery after abrupt termination, durable transcript retention, explicit new-attempt retry without blind redispatch. Delivery PRs #116, #119 and #122. | Real SQLite migration/reopen and killed-child public Runtime acceptance; unsettled effects remain recovery-required, retry has its own receipt and fresh owner fence, previous transcripts and usage remain retained. |
 | F6 / 4 | core.qa: `crates/runtime/tests/**`, `docs/qa/foundation-acceptance.md`, `docs/qa/footprint-baseline.md` | Public-facade integration tests and manual/credentialed proof script. Draft matrix during wave 1, API-dependent code after F1 contract acknowledgment. Depends F5a3/F5b and complete coverage matrix for final verdict. | All proof rows below observed on merged candidate. Fault fixtures remain separately labeled from live evidence. No copied loop or synthetic harness as final acceptance. |
+| F7 / maintenance | design.architect: `docs/scripts/mission-status*`, CI/template and mission status projections | Reproducible proof and plan status from rig readiness and merged PR metadata, with committed offline snapshot and idempotent generated blocks. | Fresh-clone offline drift check; actual refresh ticks only accepted items, preserves narrative, rejects missing post-rule plan IDs, and stays byte-idempotent. |
 
 F5a1/F5a2/F5a3 replace the former F5a row, are three sequential reviewable PRs with unchanged ownership, and do not defer any final proof. Runtime owner confirmed this split on 2026-10-21. F3b and that runtime sequence share an owner, so the lead orders them rather than pretending they run concurrently. F2a/F3a/F4 are the main parallel wave. F2b can overlap F5a1 after its recovery method contract is fixed, but merges before F5a2's durable tools. Need a changed shared type? Ask core.impl for its small core PR instead of editing the same file from two seats.
+
+## Delivery PR mapping
+
+This authored mapping records delivery, not satisfaction of every acceptance check. `mission-status` derives done/open below from merged PRs. F3b remains open: the remaining baseline provider inventory is not delivered by the two implemented provider families. Historical scope and manual OS gaps remain in the acceptance report. New scope must add its plan row in the same PR.
+
+| Plan item | Delivery PRs |
+|---|---|
+| F1 | #21, #57 |
+| F2a | #31 |
+| F2b | #53, #63 |
+| F3a | #23, #30, #32, #35, #42 |
+| F3b | none recorded |
+| F3c | #117, #128 |
+| F4 | #27, #40, #43 |
+| F5a1 | #66 |
+| F5a2 | #79, #86 |
+| F5a3 | #89 |
+| F5b | #93, #96, #105 |
+| F5c | #116, #119, #122 |
+| F6 | #109, #112, #114, #115 |
+| F7 | none recorded |
 
 ## Acceptance matrix, including failure paths
 

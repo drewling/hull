@@ -25,7 +25,7 @@ Test view state and keyboard/action behavior at the smallest testable UI boundar
 
 ### Pre-merge screenshot gate
 
-For any PR that changes visible app output, the screenshots come before the merge, not after. Run [`docs/scripts/ui-capture`](../scripts/ui-capture/README.md) against the PR head. It captures the native window at any time, with no idle wait, no focus change and no movement of the owner's windows. The only requirement is an unlocked screen. Put the light and dark captures in the PR body next to the pinned reference. The designer grades the captures against the slice brief checklist and leaves a GitHub review. Partial rows block merge unless the lead accepts the limit. Full rules: the slice-04 PLAN, "UI merge gate". Fixed-fixture component snapshots stay the regression check. The capture gate is the quality check, and it can fail a PR whose tests all pass.
+For any PR that changes visible app output, the screenshots come before the merge, not after. Run [`docs/scripts/ui-capture`](../scripts/ui-capture/README.md) against the PR head. It captures the native window at any time, with no idle wait, no focus change and no movement of the owner's windows. The only requirement is an unlocked screen. Put the light and dark before (origin/main) and after (PR head) captures inline in the PR body next to the pinned reference, on the realistic default fixture. The designer builds the PR head, grades the running app against the slice brief checklist and leaves a GitHub review. Rows are Pass, Fail or Not graded. There is no Partial. A Fail row blocks merge unless the lead logs an accepted limit. Full rules: the slice-04 PLAN, "UI merge gate". Fixed-fixture component snapshots stay the regression check. The capture gate is the quality check, and it can fail a PR whose tests all pass.
 
 ## Per-PR local gate
 
@@ -36,6 +36,10 @@ CI runs the full workspace on every PR. Seats do not repeat that locally for eve
 - `cargo +1.88 clippy -p <crate> --all-targets -- -D warnings` for each touched crate, which keeps the MSRV honest
 
 The full workspace run (`--workspace` fmt, Clippy, tests and doctests) is the lead's pre-merge check and CI's job. A seat runs it only for a change that touches shared manifests, the lockfile or a crate most of the workspace depends on. The build-load rules below still apply.
+
+## Mission and plan status workflow
+
+The merger runs `docs/scripts/mission-status` on fresh main after each merge and commits its generated changes as `chore: sync mission status`. Do not hand-tick SPEC proof boxes. Every new PR includes `Plan item: <slice>/<id>`; new scope adds the item to that slice's PLAN.md in the same PR. [Mission status workflow](../scripts/mission-status.md) explains the committed snapshot, activation boundary, historical mappings and exact commands. Mission status is a plain merger-run script, not a CI gate. Optional local `--check` compares with the committed snapshot only. CI remains fmt, clippy, tests and doctests.
 
 ## Slice-to-check map
 
@@ -71,3 +75,17 @@ Several seats building at once pushed host load above 200 and starved CI and the
 ## Integration bugs: read the reference first (2026-10-22)
 
 When a seat hits an integration bug (auth 401, protocol or stream parse errors, a request shape the provider rejects), read the working reference source before probing or retrying. jcode (`/Users/light/Documents/GitHub/jcode`) has the provider and auth code that already works, and OpenRig (`/Users/light/Documents/GitHub/openrig`) has the team and queue code. Mirror the shape that works, then probe only the difference. Example: the live-provider proof lost about 30 minutes to a 401 that jcode's own OpenAI and Anthropic OAuth paths already explained.
+
+
+## Proof evidence must be immutable
+When judging a slice item with `rig proof judge`, cite only files under `proof/` or `docs/reports/` and merged PR refs. Never cite living docs such as `PROGRESS.md` or `status.yaml`: the judgment pins the file hash, so a later edit marks the proof "evidence missing or changed" and the slice drops back to not ready (this happened to slices 01 and 02 after #98).
+
+
+## Obvious defaults
+Obvious defaults: when a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records it in `DECISIONS.md` and `docs/PROVENANCE.md`, and proceeds. Do not wait for the owner. Escalate only for paid or irreversible choices, or ones that change product direction.
+
+
+## Reference repos are study-only
+jcode, OpenRig and Zed are for study. Hull code must not read their files or env (`~/.jcode`, `JCODE_HOME`, `~/.openrig`), call their binaries at runtime, or send their client identity (user agents, system prompts, headers). The "read the reference source first" rule above means read to learn, then build Hull's own version. This is a rule for authors and reviewers, not a CI check.
+
+Retracted evidence: `docs/qa/live-provider-proof.md` and the slice 03 report rows citing it used a Jcode-owned credential and borrowed client identity. They are unedited because judgments pin their hashes. Read them together with `docs/reports/live-proof-retraction.md`. A future item 1 judgment must cite the new Hull-credential live proof and that retraction file.

@@ -25,8 +25,8 @@ Know exactly what to take from each source and from the best current open-source
 
 ## Proof contract
 
-- [ ] All files in 1 to 4 exist, every recommendation cites at least two sources, and licences are recorded.
-- [ ] Independent reviewer confirms nothing important from GOAL.md is missing.
+- [x] All files in 1 to 4 exist, every recommendation cites at least two sources, and licences are recorded.
+- [x] Independent reviewer confirms nothing important from GOAL.md is missing.
 
 ---
 
