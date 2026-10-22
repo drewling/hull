@@ -4,7 +4,7 @@
 ## Generated mission status
 
 Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
-Updated: 2026-10-22T10:15:01Z. Observed main: `45d48423c4320eda8ad06ab3503b2e95e6a371c5`.
+Updated: 2026-10-22T11:55:14Z. Observed main: `b5504f2cffc1d61d353ba37ecbf286dabf7c4d48`.
 State: **not-ready**. Proof: **0/2 accepted**.
 Merged PRs: none.
 Plan: no plan yet.
