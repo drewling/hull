@@ -280,6 +280,7 @@ fn event(data: &Value) -> String {
 async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":2,"cache_creation_input_tokens":1}}}),
+        json!({"type":"ping"}),
         json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_native_12","name":"lookup","input":{}}}),
         json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}),
         json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"hi\"}"}}),
@@ -396,7 +397,7 @@ async fn jcode_oauth_uses_bearer_contract_and_never_sends_api_key_header() {
     assert!(lower.starts_with("post /v1/messages?beta=true http/1.1"));
     assert!(lower.contains("authorization: bearer fake-oauth-token"));
     assert!(!lower.contains("x-api-key:"));
-    assert!(lower.contains("user-agent: claude-cli/1.0.0"));
+    assert!(lower.contains("user-agent: claude-cli/2.1.280 (external, sdk-cli)"));
     assert!(lower.contains("anthropic-beta: oauth-2025-04-20,claude-code-20250219"));
     assert!(lower.contains("accept: application/json"));
     let body = captured.split_once("\r\n\r\n").expect("HTTP body").1;
@@ -858,7 +859,20 @@ async fn tool_calls_with_no_or_empty_arguments_complete_as_empty_objects() {
             request(
                 endpoint,
                 vec![text_message(Role::User, "run tools")],
-                Vec::new(),
+                vec![
+                    ToolSchema {
+                        name: "no_args".to_owned(),
+                        version: 1,
+                        schema: json!({"type":"object"}),
+                        schema_hash: ContentHash::sha256(b"no_args"),
+                    },
+                    ToolSchema {
+                        name: "empty_delta".to_owned(),
+                        version: 1,
+                        schema: json!({"type":"object"}),
+                        schema_hash: ContentHash::sha256(b"empty_delta"),
+                    },
+                ],
             ),
             CancellationToken::new(),
         )

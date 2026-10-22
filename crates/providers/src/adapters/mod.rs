@@ -9,6 +9,7 @@ mod tests;
 
 pub use anthropic::AnthropicAdapter;
 pub use credentials::{
-    AuthError, CredentialSource, EnvCredentialSource, JcodeAnthropicOAuthCredentialSource, Secret,
+    AuthError, CredentialSource, EnvCredentialSource, JcodeAnthropicOAuthCredentialSource,
+    JcodeOpenAiOAuthCredentialSource, Secret,
 };
 pub use openai::OpenAiAdapter;

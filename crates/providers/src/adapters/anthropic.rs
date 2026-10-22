@@ -136,6 +136,8 @@ impl Provider for AnthropicAdapter {
         let configured_base_url = self.base_url.clone();
         let credentials = Arc::clone(&self.credentials);
         let auth_mode = self.auth_mode;
+        let request_id = request.run().to_string();
+        let session_id = request.run().to_string();
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -170,9 +172,21 @@ impl Provider for AnthropicAdapter {
                     AnthropicAuthMode::ApiKey => send.header("x-api-key", secret.expose()),
                     AnthropicAuthMode::JcodeOAuth => send
                         .bearer_auth(secret.expose())
-                        .header("user-agent", "claude-cli/1.0.0")
+                        .header("user-agent", "claude-cli/2.1.280 (external, sdk-cli)")
                         .header("anthropic-beta", "oauth-2025-04-20,claude-code-20250219")
-                        .header("accept", "application/json"),
+                        .header("accept", "application/json")
+                        .header("x-client-request-id", request_id)
+                        .header("x-app", "cli")
+                        .header("X-Claude-Code-Session-Id", session_id)
+                        .header("X-Stainless-Arch", std::env::consts::ARCH)
+                        .header("X-Stainless-Lang", "js")
+                        .header("X-Stainless-OS", std::env::consts::OS)
+                        .header("X-Stainless-Package-Version", "0.81.0")
+                        .header("X-Stainless-Retry-Count", "0")
+                        .header("X-Stainless-Runtime", "node")
+                        .header("X-Stainless-Runtime-Version", "v24.3.0")
+                        .header("X-Stainless-Timeout", "600")
+                        .header("anthropic-dangerous-direct-browser-access", "true"),
                 };
                 let send = send.json(&body).send();
                 pin_mut!(send);
@@ -186,8 +200,13 @@ impl Provider for AnthropicAdapter {
                     }
                 }
             };
-            let response = checked_response(response)?;
-            let state = AnthropicStreamState::new(response, cancellation);
+            let response = checked_response(response).await?;
+            let tool_names = request
+                .tools()
+                .iter()
+                .map(|tool| (anthropic_tool_name(&tool.name), tool.name.clone()))
+                .collect();
+            let state = AnthropicStreamState::new(response, cancellation, tool_names);
             let stream =
                 futures_util::stream::unfold(
                     state,
@@ -294,7 +313,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                 .iter()
                 .map(|tool| {
                     json!({
-                        "name":tool.name,
+                        "name":anthropic_tool_name(&tool.name),
                         "input_schema":tool.schema,
                     })
                 })
@@ -302,6 +321,23 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         );
     }
     Ok(body)
+}
+
+fn anthropic_tool_name(name: &str) -> String {
+    if name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return name.to_owned();
+    }
+    let mut encoded = String::with_capacity(5 + name.len() * 2);
+    encoded.push_str("hull_");
+    for byte in name.bytes() {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
 }
 
 fn tool_result_text(outcome: &ToolOutcome) -> String {
@@ -320,7 +356,7 @@ fn tool_result_text(outcome: &ToolOutcome) -> String {
     }
 }
 
-fn checked_response(response: Response) -> Result<Response, ProviderError> {
+async fn checked_response(response: Response) -> Result<Response, ProviderError> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -333,6 +369,7 @@ fn checked_response(response: Response) -> Result<Response, ProviderError> {
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
+    let _body = response.text().await.unwrap_or_default();
     Err(match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
@@ -367,6 +404,7 @@ struct AnthropicStreamState {
     decoder: SseDecoder,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
+    tool_names: HashMap<String, String>,
     usage: TokenUsage,
     done: bool,
     completed: bool,
@@ -374,7 +412,11 @@ struct AnthropicStreamState {
 }
 
 impl AnthropicStreamState {
-    fn new(response: Response, cancellation: CancellationToken) -> Self {
+    fn new(
+        response: Response,
+        cancellation: CancellationToken,
+        tool_names: HashMap<String, String>,
+    ) -> Self {
         Self {
             body: response
                 .bytes_stream()
@@ -384,6 +426,7 @@ impl AnthropicStreamState {
             decoder: SseDecoder::default(),
             pending: VecDeque::new(),
             tools: BTreeMap::new(),
+            tool_names,
             usage: TokenUsage::default(),
             done: false,
             completed: false,
@@ -545,23 +588,27 @@ impl AnthropicStreamState {
                 .get("id")
                 .and_then(Value::as_str)
                 .ok_or(ProviderError::Protocol)?;
-            let name = block
+            let wire_name = block
                 .get("name")
                 .and_then(Value::as_str)
+                .ok_or(ProviderError::Protocol)?;
+            let name = self
+                .tool_names
+                .get(wire_name)
                 .ok_or(ProviderError::Protocol)?;
             let id = ProviderCallId::new(id).map_err(|_| ProviderError::Protocol)?;
             self.tools.insert(
                 index,
                 ActiveTool {
                     id: id.clone(),
-                    name: name.to_owned(),
+                    name: name.clone(),
                     arguments: String::new(),
                 },
             );
             self.pending.push_back(Ok(ProviderEvent::ToolCallStarted {
                 index,
                 provider_call_id: id,
-                name: name.to_owned(),
+                name: name.clone(),
             }));
         }
         Ok(())

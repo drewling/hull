@@ -5,8 +5,8 @@ use crate::{
 };
 use futures_util::StreamExt;
 use hull_core::{
-    AttemptId, ContentBlock, EffectId, Message, MessageId, ProviderCallId, Role, RunId, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult,
+    AttemptId, ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role,
+    RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, ToolSchema,
 };
 use serde_json::{Value, json};
 use std::{
@@ -339,7 +339,7 @@ fn tool_result_reuses_the_native_provider_call_id() {
         ],
     );
 
-    let body = super::request_body(&provider_request).expect("valid call/result pair");
+    let body = super::request_body(&provider_request, false).expect("valid call/result pair");
     assert_eq!(body["input"][0]["call_id"], "call_native_123");
     assert_eq!(body["input"][1]["call_id"], "call_native_123");
 }
@@ -391,7 +391,19 @@ async fn empty_tool_arguments_complete_as_empty_object() {
     );
     let stream = adapter
         .stream(
-            request(endpoint, "openai", vec![text(Role::User, "call")]),
+            ProviderRequest::new(
+                RunId::new(),
+                AttemptId::new(),
+                route(endpoint, "openai"),
+                vec![text(Role::User, "call")],
+                vec![ToolSchema {
+                    name: "lookup".to_owned(),
+                    version: 1,
+                    schema: json!({"type":"object"}),
+                    schema_hash: ContentHash::sha256(b"lookup"),
+                }],
+                Some(128),
+            ),
             CancellationToken::new(),
         )
         .await
@@ -648,4 +660,28 @@ async fn incomplete_response_emits_typed_incomplete_event() {
     assert!(
         matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Ok(ProviderEvent::Incomplete)] if usage.input == 5 && usage.output == 3)
     );
+}
+
+#[test]
+fn codex_mode_uses_top_level_instructions_and_disables_storage_and_output_cap() {
+    let endpoint = "https://chatgpt.com/backend-api/codex".to_owned();
+    let request = request(
+        endpoint,
+        "openai",
+        vec![
+            text(Role::System, "Follow the tool instructions."),
+            text(Role::User, "Write the proof file."),
+        ],
+    );
+
+    let body = super::request_body(&request, true).expect("Codex request body serializes");
+
+    assert_eq!(body["instructions"], "Follow the tool instructions.");
+    assert_eq!(body["store"], false);
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["tool_choice"], "auto");
+    assert_eq!(body["parallel_tool_calls"], false);
+    assert_eq!(body["input"][0]["type"], "message");
+    assert_eq!(body["input"][0]["role"], "user");
+    assert!(body.get("max_output_tokens").is_none());
 }
