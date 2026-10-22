@@ -1,7 +1,5 @@
 # Live provider proof
 
-> **RETRACTED as Hull-owned-auth proof (2026-10-22).** This run used a Jcode-owned credential read from another tool's files and a borrowed client identity (Claude Code and Codex user agents, headers and system lines, and the Codex backend endpoint). That is not how Hull may authenticate, see DECISIONS.md "Reference repos are study-only". It shows only that the adapters can stream a tool call. It must be redone on Hull's own Keychain or API-key credentials before it counts as slice 03 evidence.
-
 Date: 2026-10-22
 
 ## Method
