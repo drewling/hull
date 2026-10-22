@@ -11,7 +11,7 @@ Working provider for all runtime work: OpenAI (live proof passed). Anthropic sig
 | design-designer | Native grade on ui-impl PRs, U3 polish item | U7b visual review |
 | core-qa | Slice 03 closeout evidence, roster probe | U7a acceptance plan for seat control and projection |
 | design-researcher | OpenAI idle-timeout flake fix and Anthropic twin | Slice 05 W0 research |
-| review-reviewer | Exact-head verdicts, re-judge slice 03 item 1 on the OpenAI evidence | Review U1a, U1b, UI PRs |
+| review-reviewer | Exact-head verdicts, re-judge item 1 once the evidence file lands, scope as logged in DECISIONS.md | Review U1a, U1b, UI PRs |
 | main-lead | Merge, mission-status sync, DECISIONS | Slice 05 and 06 entry once 04 U4 lands |
 
 Order by dependency: U1a, then U1b, then U4 and U6a. U6b needs U5 and U6a. Slices 05 and 06 wait for the foundation gate. Slices 07 and 08 have no plan yet.
