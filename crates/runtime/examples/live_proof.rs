@@ -1,68 +1,85 @@
+//! Opt-in live `OpenAI` sign-in and Runtime tool-call proof.
+//! Requires macOS and the user's browser consent. The authorization URL and credentials are never printed.
+//! Run with: `cargo run --locked -p hull-runtime --example live_proof -- --provider openai`
+
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, DisclosureApprovals,
+    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
     DisclosureCategory, ProviderId, Route, RouteCapabilities, RouteId,
-    adapters::{AnthropicAdapter, OpenAiAdapter},
+    adapters::{OpenAiAdapter, OpenAiSiwcSessionManager},
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
 use hull_store::Store;
-use std::{fs, sync::Arc, time::Instant};
+use std::{
+    fs,
+    process::{Command, ExitCode, Stdio},
+    sync::Arc,
+};
+
+const PROVIDER: &str = "openai";
+const MODEL: &str = "gpt-6-astra";
 
 #[tokio::main]
+async fn main() -> ExitCode {
+    if let Ok(tool_result_ok) = run().await {
+        println!(
+            "provider={PROVIDER} model={MODEL} status={} tool_result_ok={tool_result_ok}",
+            if tool_result_ok { "success" } else { "failed" }
+        );
+        if tool_result_ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        }
+    } else {
+        println!("provider={PROVIDER} model={MODEL} status=failed tool_result_ok=false");
+        ExitCode::FAILURE
+    }
+}
+
 #[allow(clippy::too_many_lines)]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let provider = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "anthropic".into());
-    let (provider_id, adapter, model, input_rate, output_rate): (
-        ProviderId,
-        Arc<dyn hull_providers::Provider>,
-        &'static str,
-        u64,
-        u64,
-    ) = match provider.as_str() {
-        "anthropic" => {
-            let id = ProviderId::from("anthropic");
-            (
-                id.clone(),
-                Arc::new(AnthropicAdapter::from_env(id, "https://api.anthropic.com")),
-                "claude-sonnet-4-5",
-                3_000_000,
-                15_000_000,
-            )
-        }
-        "openai" => {
-            let id = ProviderId::from("openai");
-            (
-                id.clone(),
-                Arc::new(OpenAiAdapter::from_env(id, "https://api.openai.com/v1")),
-                "gpt-6-astra",
-                10_000_000,
-                50_000_000,
-            )
-        }
-        _ => return Err("provider must be anthropic or openai".into()),
-    };
-    let root = tempfile::tempdir()?;
+async fn run() -> Result<bool, ()> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some("--provider")
+        || args.next().as_deref() != Some(PROVIDER)
+        || args.next().is_some()
+    {
+        return Err(());
+    }
+
+    let sessions = Arc::new(OpenAiSiwcSessionManager::new().map_err(|_| ())?);
+    let attempt = sessions.begin_sign_in(None).await.map_err(|_| ())?;
+    println!("provider={PROVIDER} status=waiting_for_browser_consent");
+    let opened = Command::new("open")
+        .arg(attempt.authorization_url().as_str())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| ())?;
+    if !opened.success() {
+        return Err(());
+    }
+    let credential = sessions.complete_sign_in(attempt).await.map_err(|_| ())?;
+
+    let root = tempfile::tempdir().map_err(|_| ())?;
     let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root)?;
+    fs::create_dir_all(&project_root).map_err(|_| ())?;
     let project = ProjectId::new();
     let owner = SeatId::new();
     let task = TaskId::new();
-    let route_id = RouteId::from("live-proof-route");
+    let route_id = RouteId::from("live-auth-proof-route");
+    let provider_id = ProviderId::from(PROVIDER);
+    let adapter = Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions));
     let route = Route::new(
         route_id.clone(),
         provider_id.clone(),
-        match provider.as_str() {
-            "anthropic" => "https://api.anthropic.com",
-            "openai" => "https://api.openai.com/v1",
-            _ => unreachable!(),
-        },
-        model,
-        Some(CredentialRef::from("live-proof-credential")),
+        "https://api.openai.com/v1",
+        MODEL,
+        Some(credential),
         RouteCapabilities {
             required: CapabilityRequirements::from_iter([
                 Capability::Streaming,
@@ -75,91 +92,90 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         DisclosureApprovals::from_iter([DisclosureCategory::Project]),
     );
-    let artifacts = root.path().join("artifacts");
     let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite"))?,
-        &artifacts,
+        Store::open(root.path().join("store.sqlite")).map_err(|_| ())?,
+        root.path().join("artifacts"),
         vec![route],
         vec![ProviderRegistration {
-            id: provider_id.clone(),
-            name: provider.clone(),
+            id: provider_id,
+            name: PROVIDER.to_owned(),
             adapter,
         }],
         vec![ToolRegistration::project_file_write(
             project,
             project_root.clone(),
         )],
-    )?;
+    )
+    .map_err(|_| ())?;
+
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
             project,
-            name: "live-proof".into(),
+            name: "live-auth-proof".to_owned(),
         })
-        .await?;
+        .await
+        .map_err(|_| ())?;
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "live-proof-seat".to_owned(),
+            role: "assistant".to_owned(),
+        })
+        .await
+        .map_err(|_| ())?;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project,
             task,
-            title: "write one proof file".into(),
+            title: "write one live proof file".to_owned(),
             queue_item: QueueItemId::new(),
             owner,
         })
-        .await?;
-    let command_id = CommandId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let start = Instant::now();
-    let result = runtime.submit(RuntimeCommand::Generate {
-        command_id, run, attempt, task, scope: Scope::new(project, None, None)?, owner,
-        route: route_id,
-        route_source: SourceRevision::new(ProjectRelativePath::new("routes/live-proof.toml")?, ContentHash::sha256(b"live-proof")),
-        messages: vec![
-            Message::new(MessageId::new(), Role::System, vec![ContentBlock::Text {
-                text: "You are a coding assistant. Use the requested tool exactly once.".into(),
-            }]),
-            Message::new(MessageId::new(), Role::User, vec![ContentBlock::Text {
-                text: "Use project.write_file exactly once to create proof.txt with the content `runtime tool call ok`. Then confirm briefly.".into(),
-            }]),
-        ],
-        max_output_tokens: None,
-    }).await;
-    let latency_ms = start.elapsed().as_millis();
-    let output = project_root.join("proof.txt");
-    let tool_ok = fs::read_to_string(output).is_ok_and(|s| s == "runtime tool call ok");
-    let mut input = 0_u64;
-    let mut output_tokens = 0_u64;
-    if result.is_ok()
-        && let Ok(events) = runtime
-            .events_after(project, hull_core::EventCursor::ZERO)
-            .await
-    {
-        for envelope in events.events {
-            if let hull_core::DomainEvent::UsageRecorded { usage, .. } = envelope.event
-                && usage.run == run
-                && let Some(tokens) = usage.tokens
-            {
-                input = tokens.input;
-                output_tokens = tokens.output;
-            }
-        }
-    }
-    let cost_micros = (u128::from(input) * u128::from(input_rate)
-        + u128::from(output_tokens) * u128::from(output_rate))
-        / 1_000_000;
-    match result {
-        Ok(_) => println!(
-            "provider={provider} model={model} latency_ms={latency_ms} input_tokens={input} output_tokens={output_tokens} tool_result_ok={tool_ok} estimated_cost_usd={}.{:06}",
-            cost_micros / 1_000_000,
-            cost_micros % 1_000_000
-        ),
-        Err(error) => {
-            println!(
-                "provider={provider} model={model} latency_ms={latency_ms} error={error:?} message={error}"
-            );
-        }
-    }
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(())
+        .await
+        .map_err(|_| ())?;
+
+    let generated = runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).map_err(|_| ())?,
+            owner,
+            route: route_id,
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes/live-auth-proof.toml").map_err(|_| ())?,
+                ContentHash::sha256(b"live-auth-proof"),
+            ),
+            messages: vec![
+                Message::new(
+                    MessageId::new(),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: "Use the requested project.write_file tool exactly once.".into(),
+                    }],
+                ),
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Call project.write_file once to create proof.txt with the exact content `Hull live sign-in tool call succeeded`. Then finish.".into(),
+                    }],
+                ),
+            ],
+            max_output_tokens: Some(128),
+        })
+        .await;
+    let tool_result_ok = generated.is_ok()
+        && fs::read_to_string(project_root.join("proof.txt"))
+            .is_ok_and(|text| text == "Hull live sign-in tool call succeeded");
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .map_err(|_| ())?;
+    Ok(tool_result_ok)
 }
