@@ -1151,3 +1151,48 @@ async fn complete_sign_in_does_not_store_a_session_without_direct_use_scope() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details() {
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
+    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let entry = store.entry(HOST_ID_ACCOUNT).expect("build host-id entry");
+    entry
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .expect("mock credential")
+        .set_error(keyring_core::error::Error::NoStorageAccess(Box::new(
+            std::io::Error::other("private platform detail"),
+        )));
+    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
+
+    let error = match sessions.begin_sign_in(None).await {
+        Ok(_) => panic!("Keychain denial must block sign-in"),
+        Err(error) => error,
+    };
+    assert!(error.is_keychain_denied());
+    assert_eq!(error.to_string(), "OpenAI sign-in failed");
+    assert!(!format!("{error:?}").contains("private platform detail"));
+}
+
+#[tokio::test]
+async fn begin_sign_in_does_not_classify_generic_keyring_failure_as_denial() {
+    let store = memory_store();
+    let entry = store.entry(HOST_ID_ACCOUNT).expect("build host-id entry");
+    entry
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .expect("mock credential")
+        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
+            std::io::Error::other("private platform detail"),
+        )));
+    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
+
+    let error = match sessions.begin_sign_in(None).await {
+        Ok(_) => panic!("generic Keychain failure must block sign-in"),
+        Err(error) => error,
+    };
+    assert!(!error.is_keychain_denied());
+    assert_eq!(error.to_string(), "OpenAI sign-in failed");
+    assert!(!format!("{error:?}").contains("private platform detail"));
+}
