@@ -622,6 +622,7 @@ impl Runtime {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn generate_or_retry_interrupted(
         &self,
         command_id: CommandId,
@@ -654,8 +655,8 @@ impl Runtime {
             let prior_route = snapshot
                 .attempts
                 .iter()
-                .filter(|record| record.run == run)
-                .last()
+                .rev()
+                .find(|record| record.run == run)
                 .map(|record| &record.route);
             if context.task != task
                 || context.scope != scope
@@ -725,8 +726,7 @@ impl Runtime {
                 .store_call(move |store| {
                     store.start_attempt(command_id, run, attempt, route, fence)
                 })
-                .await
-                .map_err(RuntimeError::from);
+                .await;
         }
         if run_record.state != RunState::Interrupted {
             return Err(RuntimeError::StartupReconciliationRequired);
@@ -734,8 +734,8 @@ impl Runtime {
         let prior_attempt = snapshot
             .attempts
             .iter()
-            .filter(|record| record.run == run)
-            .last();
+            .rev()
+            .find(|record| record.run == run);
         let route = prior_attempt
             .map(|record| record.route.clone())
             .ok_or(RuntimeError::StartupReconciliationRequired)?;
@@ -807,6 +807,7 @@ impl Runtime {
         self.reconcile_project_startup(project, max_records).await
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn reconcile_project_startup(
         &self,
         project: ProjectId,
@@ -1446,28 +1447,27 @@ impl Runtime {
         .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
         let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
         let hash_for_replay = external_payload_hash.clone();
-        if !retry_interrupted {
-            if let Some(admission) = self
+        if !retry_interrupted
+            && let Some(admission) = self
                 .store_call(move |store| store.replay_generate(command_id, &hash_for_replay))
                 .await?
-            {
-                if let Some(cursor) = admission.receipt.last_cursor {
-                    match self
-                        .run_terminal_state(scope.project(), run, cursor)
-                        .await?
-                    {
-                        Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-                        Some(RunState::Cancelled) => {
-                            return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                        }
-                        Some(RunState::Interrupted | RunState::Uncertain) => {
-                            return Err(RuntimeError::PreviousRunUncertain);
-                        }
-                        Some(RunState::Running | RunState::Completed) | None => {}
+        {
+            if let Some(cursor) = admission.receipt.last_cursor {
+                match self
+                    .run_terminal_state(scope.project(), run, cursor)
+                    .await?
+                {
+                    Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
+                    Some(RunState::Cancelled) => {
+                        return Err(RuntimeError::Provider(ProviderError::Cancelled));
                     }
+                    Some(RunState::Interrupted | RunState::Uncertain) => {
+                        return Err(RuntimeError::PreviousRunUncertain);
+                    }
+                    Some(RunState::Running | RunState::Completed) | None => {}
                 }
-                return Ok(admission.receipt);
             }
+            return Ok(admission.receipt);
         }
 
         self.reconcile_project_startup(scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
@@ -1545,21 +1545,16 @@ impl Runtime {
             let prior_attempt = snapshot
                 .attempts
                 .iter()
-                .filter(|record| record.run == run)
-                .last()
+                .rev()
+                .find(|record| record.run == run)
                 .ok_or(RuntimeError::StartupReconciliationRequired)?;
             if prior_attempt.route != route_snapshot {
                 return Err(RuntimeError::StartupReconciliationRequired);
             }
-            let owner_lease = if let Some(lease) = snapshot.owners.iter().find(|lease| {
-                lease.fence.seat == owner && lease.expires_at.as_utc() > chrono::Utc::now()
-            }) {
-                lease.clone()
-            } else {
-                let holder = admission_holder.clone();
-                self.store_call(move |store| store.acquire_owner(owner, &holder, expiry))
-                    .await?
-            };
+            let holder = admission_holder.clone();
+            let owner_lease = self
+                .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
+                .await?;
             let admission = hull_store::GenerateAdmission {
                 receipt: CommitReceipt {
                     command_id,
@@ -4305,6 +4300,18 @@ mod tests {
         assert_eq!(first, replay);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
+        let recovered_run = snapshot
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap();
+        assert_eq!(recovered_run.context.owner, lease.fence);
+        let retried_attempt = snapshot
+            .attempts
+            .iter()
+            .find(|record| record.run == run && record.attempt == new_attempt)
+            .unwrap();
+        assert_ne!(retried_attempt.owner, lease.fence);
         assert!(snapshot.attempts.iter().any(|record| {
             record.run == run
                 && record.attempt == new_attempt
@@ -4314,7 +4321,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_marks_abandoned_running_turn_interrupted_without_effects() {
+    async fn architect_recovery_allows_new_generation_without_stale_recovery_lease() {
         let root = tempfile::tempdir().unwrap();
         let runtime = test_runtime(root.path());
         let project = ProjectId::new();
