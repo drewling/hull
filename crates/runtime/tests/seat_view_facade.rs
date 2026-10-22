@@ -260,13 +260,13 @@ async fn runtime_held_delivery_facade_preserves_page_and_real_retirement_actor()
         })
         .await
         .unwrap();
-    assert!(
+    assert_eq!(
         runtime
             .held_delivery_page(project, seat, None, 1)
             .await
             .unwrap()
-            .records
-            .is_empty()
+            .records,
+        Vec::new()
     );
     let events = runtime
         .events_after(project, EventCursor::ZERO)
@@ -288,13 +288,13 @@ async fn runtime_held_delivery_facade_preserves_page_and_real_retirement_actor()
     drop(runtime);
 
     let reopened = make_runtime(&directory, &database);
-    assert!(
+    assert_eq!(
         reopened
             .held_delivery_page(project, seat, None, 1)
             .await
             .unwrap()
-            .records
-            .is_empty()
+            .records,
+        Vec::new()
     );
     assert_eq!(
         reopened
