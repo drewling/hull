@@ -71,6 +71,12 @@ enum DetailTab {
     Terminal,
 }
 
+#[derive(Clone, Copy)]
+struct DetailLayout {
+    name_limit: usize,
+    rail_mode: bool,
+}
+
 fn toggle_sidebar_state(roster: &mut RosterUiState) -> PaletteFocusTarget {
     roster.sidebar_overlay = !roster.sidebar_overlay;
     roster.keyboard_navigation_active = true;
@@ -669,12 +675,15 @@ impl Render for AppShell {
             ));
         }
 
-        let name_limit = if window.bounds().size.width < px(1_100.) {
-            18
-        } else {
-            32
+        let detail_layout = DetailLayout {
+            name_limit: if window.bounds().size.width < px(1_100.) {
+                18
+            } else {
+                32
+            },
+            rail_mode: narrow,
         };
-        let content = self.render_main_content(&theme, detail_focused, name_limit, cx);
+        let content = self.render_main_content(&theme, detail_focused, detail_layout, cx);
         let mut root = root.child(content);
         if self.ui.roster.sidebar_overlay {
             root = root.child(sidebar_overlay(
@@ -715,7 +724,7 @@ impl AppShell {
         &mut self,
         theme: &Theme,
         detail_focused: bool,
-        name_limit: usize,
+        layout: DetailLayout,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         if let Some(index) = self.selected_index {
@@ -725,7 +734,7 @@ impl AppShell {
                 theme,
                 detail_focused,
                 self.ui.detail_tab,
-                name_limit,
+                layout,
                 cx.entity().downgrade(),
             )
             .into_any_element()
@@ -1810,7 +1819,7 @@ fn selected_seat_detail(
     theme: &Theme,
     focused: bool,
     active_tab: DetailTab,
-    name_limit: usize,
+    layout: DetailLayout,
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
     let Some(seat) = snapshot.seats.get(index) else {
@@ -1822,7 +1831,7 @@ fn selected_seat_detail(
         .flex()
         .flex_col()
         .bg(theme.bg)
-        .child(detail_header(seat, name_limit, theme))
+        .child(detail_header(seat, layout, theme))
         .child(detail_tabs(active_tab, theme, shell))
         .child(detail_content(active_tab, theme))
         .child(detail_control_bar(theme));
@@ -1832,13 +1841,14 @@ fn selected_seat_detail(
     detail
 }
 
-fn detail_header(seat: &SeatFixture, name_limit: usize, theme: &Theme) -> impl IntoElement {
+fn detail_header(seat: &SeatFixture, layout: DetailLayout, theme: &Theme) -> impl IntoElement {
     let pod = seat.pod.unwrap_or("Ungrouped");
-    let name = truncate_seat_name(&seat.name, name_limit);
+    let name = truncate_seat_name(&seat.name, layout.name_limit);
     div()
         .h(px(48.))
         .w_full()
-        .px(px(16.))
+        .pl(px(if layout.rail_mode { 32. } else { 16. }))
+        .pr(px(16.))
         .flex()
         .items_center()
         .gap(px(12.))
