@@ -160,8 +160,11 @@ mod tests {
     use std::{
         fs,
         path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    static NEXT_TEST_AUTH_FILE_ID: AtomicU64 = AtomicU64::new(0);
 
     struct TestAuthFile(PathBuf);
 
@@ -171,8 +174,11 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .expect("clock after epoch")
                 .as_nanos();
-            let directory = std::env::temp_dir()
-                .join(format!("hull-jcode-auth-{}-{unique}", std::process::id()));
+            let counter = NEXT_TEST_AUTH_FILE_ID.fetch_add(1, Ordering::Relaxed);
+            let directory = std::env::temp_dir().join(format!(
+                "hull-jcode-auth-{}-{unique}-{counter}",
+                std::process::id()
+            ));
             fs::create_dir_all(&directory).expect("create auth fixture directory");
             let path = directory.join("auth.json");
             fs::write(&path, contents).expect("write auth fixture");
