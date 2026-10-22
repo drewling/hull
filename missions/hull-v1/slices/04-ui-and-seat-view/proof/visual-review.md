@@ -4,6 +4,18 @@ Graded by design.designer against [the U2a brief](../../../../../docs/design/sli
 
 Grading scale from 2026-10-22: Pass, Fail or Not graded ([UI merge gate](../PLAN.md#ui-merge-gate-added-2026-10-22)). "Partial" rows in the older sections below predate that rule. Read each one as a Fail on the part marked "Not met" or "Still open", and treat it as an open finding until a later section closes it.
 
+## U3 open items for ui.impl, 2026-10-22
+
+These are the U3 findings that are still open after #130. Each one closes only with a native re-grade (2 valid runs) recorded in a section below. Owner: ui.impl. Status here is updated by the designer when a fix PR is graded.
+
+| ID | Item | Brief rule | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| U3-1 | Wide palette seat pick: the ring stays on the old row. It should move to the picked seat's row or to the detail | Palette 2, focus return: going to a seat focuses that target | [pick-wide.png](pr130/pick-wide.png) | Open |
+| U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Open |
+| U3-3 | C8 Increase Contrast cannot be graded without changing the owner's system setting. Add a `HULL_INCREASE_CONTRAST=1` override like `HULL_APPEARANCE` | Workbench 3.1, C8 | Not graded in [U3 follow-up](#u3-follow-up-102-104-113-121-on-main-native-grade-2026-10-22) | Open |
+| U3-4 | C17 palette seat row: status glyph in the icon slot, context "{pod} · {status label}" and a right-aligned tabular age slot. Today the age sits inside the context string | Palette 3, workbench 7 | `palette.rs` `palette_seat_result` builds "{status} · {pod} · {age}" (read from code, Not graded) | Open, glyph slot in the Lucide PR |
+| U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Open |
+
 ## PR #130 (palette Return keyup guard) at c375e5c, native grade, 2026-10-22
 
 **Build:** `hull-app` debug at c375e5c. **Method:** [`docs/scripts/ui-capture`](../../../../../docs/scripts/ui-capture/README.md) with real posted keys, light 1280 x 800 and rail 760 x 480, each scenario starting with a 3 s settle. Each scenario was run twice (run 1 at 02:26Z, run 2 at 02:41Z). A run counts only if its frames change where the keys say they should. Runs with all frames identical (keys dropped at load about 76) or 0 frames (owner in a full-screen Space, capture exit 5) were discarded, not graded. The discarded runs: 9 at no settle, 3 identical and 3 empty at 3 s settle, and 24 empty while the owner was in full-screen Aside.
