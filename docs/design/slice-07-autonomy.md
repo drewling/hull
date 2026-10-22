@@ -38,7 +38,7 @@ The popover is `raised`, radius 10, 320 px wide, anchored to the footer row. Con
 
 - **Title**: "Go away" in `type_body_strong`.
 - **What changes**, one line in `type_body`. The copy depends on M4's "Let the lead answer for me" control:
-  - On: "While you're away, within tested topics, the lead may answer for you and logs each one for you to review."
+  - On: "While you're away, within tested topics, the lead may answer for you and log it for review." This reuses M4's control wording exactly.
   - Off: "Let the lead answer for me is off, so questions wait for you. Work that doesn't need you keeps going." Plus a text button "Open controls" that opens the M4 Controls segment.
 - **Always asks you**, a `type_label` header and the never-list (section 4) with a `lock` icon per row. Read-only here.
 - **Awake-only notice**, `type_meta` `text_muted`: "Hull works only while this Mac is awake and Hull is open." (ADR 0002. Away is not a background service.)
