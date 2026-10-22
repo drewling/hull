@@ -9,7 +9,7 @@ impl Runtime {
     /// Reads the complete durable project seat view without waking seats.
     ///
     /// Runtime-only control axes remain unknown unless Runtime can observe them directly. The
-    /// snapshot and its event cursor come from the same SQLite read transaction.
+    /// snapshot and its event cursor come from the same `SQLite` read transaction.
     ///
     /// # Errors
     /// Returns a Store error when the project is unavailable or its complete roster exceeds the
