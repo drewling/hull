@@ -1,0 +1,49 @@
+# Slice 05 W0 research inputs
+
+Checked 2026-10-22 UTC. Research input for the architect's W0 document (`docs/architecture/workflows.md`) and main.lead's DECISIONS entries. It does not freeze any DTO, command, or policy. Nothing here was built or benchmarked.
+
+## 1. Local-time mapping (DST gap and fold)
+
+- chrono's `LocalResult` has three variants: a single result, an ambiguous pair for a fold (earliest and latest), and `None` for a gap. Source: chrono `offset::MappedLocalTime` docs, https://docs.rs/chrono/latest/chrono/offset/type.MappedLocalTime.html (fetched 2026-10-22).
+- `None` also covers resolution failures such as missing timezone data or an OS API error. So `None` alone cannot tell a DST gap from an error. Same source.
+- chrono's issue tracker, issue 1448, confirms the same problem: the `None` variant hides whether the cause was a gap or a failure. https://github.com/chronotope/chrono/issues/1448
+- Language runtimes disagree on which occurrence wins in a fold. A GitHub issue on apache/arrow-rs (issue 11037) lists ICU as preferring the later wall time, while Java `ZonedDateTime.of` and Python `zoneinfo` with `fold=0` prefer the earlier one. https://github.com/apache/arrow-rs/issues/11037
+
+Implication for W0: W0 must name the fold rule explicitly. It must also map `None` to two states: a gap (skip with visible history) and a resolution error (visible error, never a silent skip).
+
+## 2. Timezone database and parser version
+
+- chrono-tz builds its zone table from the IANA database with a build script. Source: https://github.com/chronotope/chrono-tz
+- chrono-tz exposes the database version it was built with (`IANA_TZDB_VERSION`). Source: https://docs.rs/chrono-tz
+- The chrono-tz GitHub release page lists TZDB 2024b for chrono-tz v0.10.0. https://github.com/chronotope/chrono-tz/releases
+- The latest crate version reported by a third-party aggregator is 0.10.4. That is secondary evidence only. W0 must check crates.io directly before pinning.
+
+Open for W0: the exact crates.io version, the TZDB version it embeds, its MSRV, and the licence line. Storing the TZDB version with each occurrence is still required, because picking a crate does not by itself protect past occurrences from later tzdata changes.
+
+## 3. Recurrence grammar
+
+- The routines research names tokio-cron-scheduler as an option, with timezone-aware constructors. It does not select a grammar. See `docs/research/routines-scheduling.md`.
+- The plan forbids an ad hoc cron parser. The smallest W0 grammar is likely a one-off instant plus a daily or weekly wall time in an IANA zone. Any other form should be rejected with a visible error. This is a proposal, not a checked decision.
+- No primary-docs check of a cron grammar was done for this note. W0 must close that gap before freezing the grammar.
+
+## 4. Conflicts and limits
+
+- The routines research cites Goose's scheduler persistence as JSON. That is a non-transactional file write, so it cannot serve as Hull's durability contract. SQLite stays the authority, as the plan requires.
+- chrono's wasm `Local` path returns a single result for ambiguous and gap times. Native macOS builds are unaffected. Any wasm test harness would see different results.
+
+## 5. Decisions W0 must record before W1
+
+- Fold rule: earlier or later occurrence for a recurring wall time, shown in the preview.
+- Gap rule: skip with visible history, as the plan proposes.
+- Resolution-error rule: visible error, never a skipped run.
+- Coalescing and overlap for missed occurrences. The plan proposes one latest catch-up with a recorded skip count.
+- Paused-interval handling and when resume re-enables eligibility.
+- Parser and TZDB version pin, with MSRV and licence checked.
+- The minimal supported recurrence grammar.
+
+Owners: design.architect drafts, main.lead records in DECISIONS. This note supplies inputs only.
+
+## 6. Not covered
+
+- Notification policy and urgency enum beyond the plan's own text.
+- Mobbin reinspection for W4, which the plan requires before styling.
