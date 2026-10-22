@@ -2,6 +2,23 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Slice 05 W0 selects Jiff for named-zone resolution (architect, delegated by main.lead)
+
+Select `jiff = "=0.2.38"` for the recurrence resolver, not tz-rs. Use `default-features = false` with `std` and `tzdb-bundle-always`, and an explicit `jiff::tz::TimeZoneDatabase::bundled()` handle. This is a dependency selection for W1 integration, not a Cargo manifest change or a delivered scheduler. main.lead delegated this obvious-default choice at 13:58 UTC. Plan item: `05-doing-the-work/W0`.
+
+Reason: Jiff exposes `AmbiguousOffset::Unambiguous`, `Gap` and `Fold` directly. PR #177 at `9accd60e398f1b10f261d79357a6d815d073c919` observed both candidates on New York transitions, but tz-rs `unique() == None` alone mixes gap and fold and requires another offset classification step. Prefer the explicit enum over a second Hull inference rule. This is a narrow selection for timezone resolution, not selection of a recurrence grammar/parser or replacement of Hull's existing durable timestamp types.
+
+Map the explicit gap to the accepted visible skipped-occurrence policy. For a fold, choose the earlier instant once. Do not use Jiff's default/compatible gap-shifting disambiguation. Invalid zone/civil input, unavailable data and timestamp conversion failure remain visible resolution errors, never UTC fallback or a skipped gap. Reject the `Etc/Unknown` sentinel as a routine's named zone even if the library can resolve it. Resolve preview and execution through the same adapter and database.
+
+Use the bundled database explicitly for reproducible rule/data revisions rather than the global/system lookup or `TZDIR`. This intentionally trades bundled data size and reviewed updates for stable interpretation. Store the exact data revision and resolved occurrence instant with history; a reviewed data update affects future calculation only and does not rewrite past occurrences. W1 must carry the exact selected transitive database pin in Cargo.lock and retain license notices. No independent system timezone discovery is introduced.
+
+Verified by design.researcher on Rust 1.88.0 under the shared Cargo mutex, using the exact features above: `jiff` 0.2.38, `jiff-core` 0.1.1, `jiff-tzdb` 0.1.9, and a scratch lock entry for `jiff-static` 0.2.38. The bundled data is IANA `2026e`; freeze `jiff-tzdb = "=0.1.9"` alongside the Jiff pin so the selected data revision is explicit. Jiff and jiff-tzdb declare Rust 1.70 and `Unlicense OR MIT`; the observed 1.88 run verifies this selected feature/dependency combination rather than inferring compatibility from a manifest alone.
+
+The [unaltered researcher evidence](docs/research/w0-jiff-pin-evidence.md), SHA256 `200799bf0399dc786379f73eca0970a593f84b6eb354b16e4742329e6d5a224f`, records New York and Berlin one-hour gaps/folds, Lord Howe's half-hour gap/fold, ordinary/UTC mapping, invalid zone rejection, missing-database failure, and invalid civil input rejection. It also records that Jiff accepts `Etc/Unknown` as zero offset: rejecting that sentinel is Hull's adapter requirement, not a library capability demonstrated by the run. The check called the real selected library API in a scratch crate; it did not implement the Hull adapter, persist occurrence history or prove scheduler/restart behavior. No additional permanent test harness or CI check is introduced by this docs PR.
+
+Primary sources checked 2026-10-22: [exact Jiff manifest](https://docs.rs/crate/jiff/0.2.38/source/Cargo.toml), [AmbiguousOffset API](https://docs.rs/jiff/0.2.38/jiff/tz/enum.AmbiguousOffset.html), and [explicit bundled database API](https://docs.rs/jiff/0.2.38/jiff/tz/struct.TimeZoneDatabase.html). The library documents system database preference for normal Unix use; Hull deliberately selects bundled-only lookup for this revision-pinned scheduler contract. Remaining W0 coalescing, missed/paused intervals, recurrence parser/grammar and workflow DTO gates remain open. REVISIT the selected pin/data revision through review when timezone rules or supported platforms change.
+
+
 ## 2026-10-22 Slice 05 W0 time, urgency and notification policies (main.lead accepted)
 
 main.lead accepted these four policies at 13:31 UTC, delegating the gap/error split to design.architect. Plan item: `05-doing-the-work/W0`. Research input is PR #168 at `e1b84c2ca246026f3739938ab7d79d886708429d`; the policies below are accepted product choices, not claims that the research implements them or that W0 is complete.
