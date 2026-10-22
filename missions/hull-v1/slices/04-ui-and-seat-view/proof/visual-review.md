@@ -11,10 +11,11 @@ These are the U3 findings that are still open after #130. Each one closes only w
 | ID | Item | Brief rule | Evidence | Status |
 | --- | --- | --- | --- | --- |
 | U3-1 | Wide palette seat pick: the ring stays on the old row. It should move to the picked seat's row or to the detail | Palette 2, focus return: going to a seat focuses that target | [pick-wide.png](pr130/pick-wide.png) | Closed by R10 at 9259ba0 ([grade](#r10-static-seat-detail-at-9259ba0-branch-head-3fe17c9-native-grade-2026-10-22)). Still fixed at cb5d33b ([R10-1 grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)) |
-| U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Palette part fixed by #209 at 2899365, but the open seat loses the disconnected banner ([grade](#c29-disconnected-palette-pr-209-at-2899365-native-grade-2026-10-22)). Open as U3-2b |
+| U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Fixed by #209 at 2899365 ([grade](#c29-disconnected-palette-pr-209-at-2899365-native-grade-2026-10-22)) once #209 merges |
 | U3-3 | C8 Increase Contrast cannot be graded without changing the owner's system setting. Add a `HULL_INCREASE_CONTRAST=1` override like `HULL_APPEARANCE` | Workbench 3.1, C8 | Not graded in [U3 follow-up](#u3-follow-up-102-104-113-121-on-main-native-grade-2026-10-22) | Open |
 | U3-4 | C17 palette seat row: status glyph in the icon slot, context "{pod} · {status label}" and a right-aligned tabular age slot. Today the age sits inside the context string | Palette 3, workbench 7 | `palette.rs` `palette_seat_result` builds "{status} · {pod} · {age}" (read from code, Not graded) | Open, glyph slot in the Lucide PR |
 | U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Open |
+| U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Open |
 | R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
 
 ## R10-1 rail keyboard path, PR #192 at cb5d33b, native grade, 2026-10-22
@@ -46,7 +47,7 @@ Not graded here: VoiceOver announcements on the focus move, Lucide icons, G4 lab
 
 **Build:** `hull-app` debug at 2899365 (`crates/app` tree `45ca8ed0`), built by design.designer under the shared lock (SHA-256 `7624f3f6…`). **Before:** d4a764a, whose `crates/app` tree `fdeed3f0` is the #209 base. **Method:** `ui-capture` with `HULL_FIXTURE_STATE=disconnected`: Cmd-K, type `impl`, Return. Light and dark, 1280 x 800 and 760 x 480, runs t1 and t2 (19:33Z to 19:38Z), every frame the same hash across runs.
 
-**Verdict: Fail on one row.** The palette part of U3-2 is fixed. Opening the stale seat drops the disconnected banner.
+**Verdict: Pass.** U3-2 is fixed. A banner defect found during this grade is already on main and is tracked as U3-6, not charged to #209.
 
 Before (top) and after (bottom), light 1280 x 800:
 
@@ -59,7 +60,7 @@ After, dark 760 x 480 (palette, then opened):
 | Row | Result | Evidence |
 | --- | --- | --- |
 | Palette 6.5: stale seats stay pickable while disconnected | Pass | Before: the `impl` row carries "Runtime disconnected" and the footer says "Unavailable: Runtime disconnected". Return does nothing (pal-impl and opened frames are the same hash). After: the row reads "Stale · core · 12s" with no reason, the footer says "↵ Open", and Return opens `impl` with the sidebar row selected. All four configs, both runs |
-| Workbench 6, runtime disconnected: the 28 px banner stays at the top of the main region | **Fail** | After Return the banner "Lost connection to the Hull runtime · showing last known state · Reconnecting…" is gone in every config and run. `shell.rs` renders `disconnected_banner` only inside the `FixtureScreen::Disconnected` empty state, so any open seat hides it. The user is reading last-known state with no signal that it is stale. Fix: render the banner above the main region whenever the runtime is disconnected, seat open or not |
+| Banner stays when a seat is open (workbench 6) | Not graded for #209 | The banner disappears after Return in every config, but main d4a764a does the same when a stale seat is opened from the sidebar (Down, Down, Return, 2 runs, light 1280). Main and 2899365 give the same frame hashes on that path ([main sidebar open](c29/main-sidebar-open-light-1280x800.png)). `disconnected_banner` is drawn only in the `FixtureScreen::Disconnected` empty state, which #209 does not touch. Pre-existing, logged as U3-6. Thanks to design.researcher for the catch |
 | Control actions disabled with reason while disconnected | Not graded | Not reached by this scenario. The PR keeps `control_actions(.., disconnected)` unchanged (read from code) |
 
 The opened detail shows main's placeholder ("Seat details are coming in the next UI increment") because R10 is not in #209's base. That is not graded here.
