@@ -51,6 +51,7 @@ opaque_id!(
     EventId,
     ToolCallId,
     MessageId,
+    HeldDeliveryId,
     WakeId,
 );
 

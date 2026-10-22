@@ -1,4 +1,5 @@
 use fs4::{FileExt, TryLockError};
+pub use hull_core::SeatLifecycleState;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
     ContentHash, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
@@ -16,6 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use thiserror::Error;
+
+mod seat_view;
+pub use seat_view::{HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -44,6 +48,14 @@ pub enum StoreError {
     SeatAlreadyExists,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
     InvalidSeatRole,
+    #[error("seat does not belong to the requested project")]
+    SeatNotFound,
+    #[error("held delivery ID is already assigned to another command")]
+    HeldDeliveryConflict,
+    #[error("held delivery does not exist")]
+    HeldDeliveryNotFound,
+    #[error("held-delivery cursor is not valid for this project and seat")]
+    InvalidHeldDeliveryCursor,
     #[error("task does not exist")]
     TaskNotFound,
     #[error("queue item does not exist")]
@@ -218,14 +230,6 @@ pub struct LifecyclePreconditions {
     pub expected_snapshot_cursor: EventCursor,
     pub expected_control_revision: u64,
     pub now: Timestamp,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SeatLifecycleState {
-    Awake,
-    IdlePending,
-    Dormant,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -4259,7 +4263,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 10 {
+    if version > 11 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -4497,6 +4501,42 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              );
              CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
              PRAGMA user_version=10;",
+        )?;
+        transaction.commit()?;
+        version = 10;
+    }
+    if version == 10 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE seat_delivery_controls(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL REFERENCES seats(id),
+                 desired_policy TEXT CHECK(desired_policy IS NULL OR desired_policy IN ('automatic','paused')),
+                 control_revision INTEGER NOT NULL DEFAULT 0 CHECK(control_revision >= 0),
+                 PRIMARY KEY(project_id,seat_id)
+             );
+             CREATE TABLE held_deliveries(
+                 sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                 id TEXT NOT NULL UNIQUE,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL REFERENCES seats(id),
+                 original_generation INTEGER CHECK(original_generation IS NULL OR original_generation > 0),
+                 source_command_id TEXT NOT NULL,
+                 created_at TEXT NOT NULL,
+                 control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 disposition TEXT NOT NULL CHECK(disposition IN ('held','retired','submitted')),
+                 retired_reason TEXT CHECK(retired_reason IS NULL OR retired_reason IN ('user_discarded','superseded')),
+                 retired_actor TEXT,
+                 disposition_command_id TEXT,
+                 disposition_at TEXT,
+                 record_json TEXT NOT NULL,
+                 CHECK((disposition='held' AND disposition_command_id IS NULL AND disposition_at IS NULL)
+                    OR (disposition!='held' AND disposition_command_id IS NOT NULL AND disposition_at IS NOT NULL))
+             );
+             CREATE INDEX held_deliveries_by_project_seat_sequence
+                 ON held_deliveries(project_id,seat_id,sequence);
+             PRAGMA user_version=11;",
         )?;
         transaction.commit()?;
     }
