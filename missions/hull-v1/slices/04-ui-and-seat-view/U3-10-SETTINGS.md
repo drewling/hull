@@ -34,7 +34,7 @@ Runtime delivery policy, takeover, away mode, provider credentials and project/m
 
 ## Naming handoff and implementation acceptance
 
-Designer owns final command names, aliases, grouping and current/effective-state copy. Include distinct names for all three appearance choices, a contrast action with honest system-enforced state, and a consistent namespace for later registered preferences. Do not freeze new shortcuts here.
+Designer owns final command names, aliases, grouping and current/effective-state copy. Include distinct names for all three appearance choices, a contrast action with honest system-enforced state, and a consistent namespace for later registered preferences. Do not freeze new shortcuts here. The names are recorded in [palette brief 7.1a](../../../../docs/design/slice-04-palette.md#71a-settings-commands-u3-10).
 
 Implementation acceptance is the real app path: invoke each supported preference from the palette, observe every open window, restart and verify the saved request, then change system appearance/contrast and verify precedence. Exercise invalid data and write failure without claiming persistence. Check that every registered setting is discoverable and existing navigation/control commands keep their authority. These are product checks for the implementation PR, not new CI or process guards in this docs task.
 
