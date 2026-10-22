@@ -120,12 +120,18 @@ pub enum ProviderError {
     #[error("provider returned an invalid response")]
     Protocol,
     #[error(
-        "provider response protocol error at event={event_type}, block={block_type:?}, delta={delta_type:?}"
+        "provider response protocol error at http_status={http_status:?}, error_type={error_type:?}, event={event_type}, block={block_type:?}, delta={delta_type:?}, events={event_types:?}, open_tool_blocks={open_tool_blocks}, stop_reason={stop_reason:?}, stop_seen={stop_seen}"
     )]
     ProtocolDiagnostic {
+        http_status: Option<u16>,
+        error_type: Option<&'static str>,
         event_type: &'static str,
         block_type: Option<&'static str>,
         delta_type: Option<&'static str>,
+        event_types: Box<[&'static str]>,
+        open_tool_blocks: usize,
+        stop_reason: Option<&'static str>,
+        stop_seen: bool,
     },
     #[error("provider returned HTTP {status} ({error_type})")]
     HttpResponse {
