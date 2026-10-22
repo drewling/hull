@@ -1,5 +1,6 @@
 use crate::{
-    ArtifactRef, AttemptId, CommandId, EffectId, EventCursor, EventId, ProjectRelativePath,
+    ArtifactRef, AttemptId, CommandId, DeliveryPolicy, EffectId, EventCursor, EventId,
+    HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectRelativePath,
     QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
 };
 use serde::{Deserialize, Serialize};
@@ -27,10 +28,12 @@ pub enum AggregateId {
     Seat(crate::SeatId),
     Pod(crate::PodId),
     Task(crate::TaskId),
+    SeatDeliveryControl(SeatId),
     QueueItem(crate::QueueItemId),
     Run(RunId),
     Attempt(AttemptId),
     Effect(EffectId),
+    HeldDelivery(HeldDeliveryId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -52,6 +55,19 @@ pub enum DomainEvent {
         name: String,
         #[serde(default)]
         role: String,
+    },
+    SeatDeliveryPolicyChanged {
+        seat: SeatId,
+        policy: DeliveryPolicy,
+        control_revision: u64,
+    },
+    HeldDeliveryRecorded {
+        record: HeldDeliveryRecord,
+    },
+    HeldDeliveryRetired {
+        delivery: HeldDeliveryId,
+        record_revision: u64,
+        reason: HeldDeliveryRetirementReason,
     },
     TaskCreated {
         task: crate::TaskId,
