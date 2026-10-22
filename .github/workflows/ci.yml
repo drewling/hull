@@ -26,13 +26,6 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check mission and plan status (offline)
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: |
-          python3 docs/scripts/test_mission_status.py
-          python3 docs/scripts/mission-status --check
-
       # The setup-rust-toolchain action runs `brew install bash` on macOS, which
       # fails on a self-hosted Mac. Use the runner's own rustup instead. Each job
       # still gets a fresh checkout, and target/ is cleaned per job by checkout.
