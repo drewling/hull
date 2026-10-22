@@ -13,6 +13,7 @@ async fn consume_error_body_prefix(response: &mut reqwest::Response) {
 }
 
 mod anthropic;
+mod anthropic_oauth;
 mod credentials;
 mod keychain;
 mod openai;
@@ -22,6 +23,10 @@ mod openai_siwc;
 mod tests;
 
 pub use anthropic::AnthropicAdapter;
+pub use anthropic_oauth::{
+    AnthropicOAuthError, AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt,
+    KeychainAnthropicOAuthStore,
+};
 pub use credentials::{AuthError, CredentialSource, EnvCredentialSource, Secret};
 pub use keychain::{CredentialStoreError, KeychainCredentialStore};
 pub use openai::OpenAiAdapter;

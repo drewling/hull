@@ -1,4 +1,7 @@
-use super::{CredentialSource, EnvCredentialSource};
+use super::{
+    AnthropicOAuthSessionManager, CredentialSource, EnvCredentialSource,
+    anthropic_oauth::API_BASE_URL,
+};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, SseDecoder,
@@ -23,7 +26,13 @@ pub struct AnthropicAdapter {
     client: Client,
     provider_id: ProviderId,
     base_url: String,
-    credentials: Arc<dyn CredentialSource>,
+    credentials: AnthropicCredentials,
+}
+
+#[derive(Clone)]
+enum AnthropicCredentials {
+    ApiKey(Arc<dyn CredentialSource>),
+    Subscription(Arc<AnthropicOAuthSessionManager>),
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -56,6 +65,22 @@ impl AnthropicAdapter {
         connect_timeout: Duration,
         idle_timeout: Duration,
     ) -> Self {
+        Self::with_oauth_timeouts(
+            provider_id,
+            base_url,
+            AnthropicCredentials::ApiKey(credentials),
+            connect_timeout,
+            idle_timeout,
+        )
+    }
+
+    fn with_oauth_timeouts(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: AnthropicCredentials,
+        connect_timeout: Duration,
+        idle_timeout: Duration,
+    ) -> Self {
         Self {
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -67,6 +92,36 @@ impl AnthropicAdapter {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
         }
+    }
+
+    /// Creates an adapter using Hull's validated Anthropic subscription session.
+    #[must_use]
+    pub fn with_subscription_oauth(
+        provider_id: ProviderId,
+        sessions: Arc<AnthropicOAuthSessionManager>,
+    ) -> Self {
+        Self::with_oauth_timeouts(
+            provider_id,
+            API_BASE_URL,
+            AnthropicCredentials::Subscription(sessions),
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_IDLE_TIMEOUT,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_subscription_oauth_base_url(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        sessions: Arc<AnthropicOAuthSessionManager>,
+    ) -> Self {
+        Self::with_oauth_timeouts(
+            provider_id,
+            base_url,
+            AnthropicCredentials::Subscription(sessions),
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_IDLE_TIMEOUT,
+        )
     }
 
     /// Creates a development adapter that reads `ANTHROPIC_API_KEY` when a request is made.
@@ -104,7 +159,7 @@ impl Provider for AnthropicAdapter {
         let client = self.client.clone();
         let provider_id = self.provider_id.clone();
         let configured_base_url = self.base_url.clone();
-        let credentials = Arc::clone(&self.credentials);
+        let credentials = self.credentials.clone();
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -123,16 +178,33 @@ impl Provider for AnthropicAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let secret = credentials
-                .resolve(credential_ref)
-                .map_err(|_| ProviderError::Authentication)?;
+            let (secret, oauth) = match credentials {
+                AnthropicCredentials::ApiKey(source) => (
+                    source
+                        .resolve(credential_ref)
+                        .map_err(|_| ProviderError::Authentication)?,
+                    false,
+                ),
+                AnthropicCredentials::Subscription(sessions) => (
+                    sessions
+                        .valid_access_token(credential_ref)
+                        .await
+                        .map_err(|_| ProviderError::Authentication)?,
+                    true,
+                ),
+            };
             let body = request_body(&request)?;
             let response = {
                 let mut send = client
                     .post(url)
                     .header("anthropic-version", "2023-06-01")
                     .header("content-type", "application/json");
-                send = send.header("x-api-key", secret.expose());
+                send = if oauth {
+                    send.header("authorization", format!("Bearer {}", secret.expose()))
+                        .header("anthropic-beta", "oauth-2025-04-20")
+                } else {
+                    send.header("x-api-key", secret.expose())
+                };
                 let send = send.json(&body).send();
                 pin_mut!(send);
                 let cancellation_wait = cancellation.clone();
