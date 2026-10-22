@@ -1,6 +1,6 @@
 # Slice 08 V0 input validation and proposal
 
-Status: proposal for core-qa and the owners. It selects no engine, downloads no model or audio, runs no live or provider test, and claims no benchmark result. Checked 2026-10-22 against `docs/qa/voice-benchmark.md` on main at `37bdcb4`, ADR 0006, and the PR 200 inputs in `docs/research/voice-benchmark-inputs.md` and `docs/research/voice.md` (`slice-08/voice-shortlist`, `9c055ea`).
+Status: proposal for core-qa and the owners. It selects no engine, downloads no model or audio, runs no live or provider test, and claims no benchmark result. Checked 2026-10-22 against `docs/qa/voice-benchmark.md` on main at `37bdcb4`, ADR 0006, and the voice research inputs on main in `docs/research/voice-benchmark-inputs.md` and `docs/research/voice.md` (merged from PR 200, commit `db85517`).
 
 Plan item: `08-voice/V0`.
 
