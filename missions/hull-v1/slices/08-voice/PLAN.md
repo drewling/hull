@@ -7,11 +7,11 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 
 | Plan item | State | Delivery PRs |
 |---|---|---|
-| V0 | done | #170 |
+| V0 | done | #170, #195 |
 | V1 | open | none recorded |
 | V2 | open | none recorded |
 | V3 | open | none recorded |
-| V4 | open | none recorded |
+| V4 | done | #204, #215 |
 | V5 | open | none recorded |
 | V6 | open | none recorded |
 <!-- mission-status:end -->
