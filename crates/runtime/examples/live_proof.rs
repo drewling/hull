@@ -37,25 +37,83 @@ struct Failure {
 
 #[derive(Clone, Copy)]
 enum FailureReason {
+    SetupFailed,
+    OAuthFailed,
+    BrowserOpenFailed,
+    Authentication,
+    RateLimited,
+    Transient,
+    InvalidRequest,
+    UnsupportedCapability,
+    Cancelled,
+    Protocol,
+    ProviderUnknown,
+    RuntimeFailed,
     KeychainDenied,
     ToolFormat,
     HttpResponse {
         status: u16,
         error_type: &'static str,
     },
-    Other,
 }
 
 impl FailureReason {
     fn as_string(self) -> String {
         match self {
+            Self::SetupFailed => "setup_failed".to_owned(),
+            Self::OAuthFailed => "oauth_failed".to_owned(),
+            Self::BrowserOpenFailed => "browser_open_failed".to_owned(),
+            Self::Authentication => "authentication".to_owned(),
+            Self::RateLimited => "rate_limited".to_owned(),
+            Self::Transient => "transient".to_owned(),
+            Self::InvalidRequest => "invalid_request".to_owned(),
+            Self::UnsupportedCapability => "unsupported_capability".to_owned(),
+            Self::Cancelled => "cancelled".to_owned(),
+            Self::Protocol => "protocol".to_owned(),
+            Self::ProviderUnknown => "provider_unknown".to_owned(),
+            Self::RuntimeFailed => "runtime_failed".to_owned(),
             Self::KeychainDenied => "keychain_denied".to_owned(),
             Self::ToolFormat => "tool_format".to_owned(),
             Self::HttpResponse { status, error_type } => {
                 format!("http_{status}_{error_type}")
             }
-            Self::Other => "other".to_owned(),
         }
+    }
+}
+
+fn provider_failure_reason(error: &ProviderError) -> FailureReason {
+    match error {
+        ProviderError::Authentication => FailureReason::Authentication,
+        ProviderError::RateLimited { .. } => FailureReason::RateLimited,
+        ProviderError::Transient => FailureReason::Transient,
+        ProviderError::InvalidRequest => FailureReason::InvalidRequest,
+        ProviderError::UnsupportedCapability => FailureReason::UnsupportedCapability,
+        ProviderError::Cancelled => FailureReason::Cancelled,
+        ProviderError::Protocol => FailureReason::Protocol,
+        ProviderError::HttpResponse {
+            status, error_type, ..
+        } => FailureReason::HttpResponse {
+            status: *status,
+            error_type: safe_http_error_type(error_type),
+        },
+        _ => FailureReason::ProviderUnknown,
+    }
+}
+
+fn safe_http_error_type(error_type: &str) -> &'static str {
+    match error_type {
+        "invalid_request_error" => "invalid_request_error",
+        "authentication_error" => "authentication_error",
+        "billing_error" => "billing_error",
+        "permission_error" => "permission_error",
+        "not_found_error" => "not_found_error",
+        "conflict_error" => "conflict_error",
+        "request_too_large" => "request_too_large",
+        "rate_limit_error" => "rate_limit_error",
+        "api_error" => "api_error",
+        "timeout_error" => "timeout_error",
+        "overloaded_error" => "overloaded_error",
+        _ => "unknown",
     }
 }
 
@@ -63,7 +121,7 @@ impl FailureReason {
 async fn main() -> ExitCode {
     let Some((provider, model)) = parse_arguments() else {
         println!(
-            "provider=unknown model=unknown status=failed stage=arguments reason=other tool_result_ok=false"
+            "provider=unknown model=unknown status=failed stage=arguments reason=invalid_arguments tool_result_ok=false"
         );
         return ExitCode::FAILURE;
     };
@@ -153,19 +211,19 @@ async fn sign_in(
             })?);
             let attempt = sessions.begin_sign_in(None).await.map_err(|_| Failure {
                 stage: "sign_in",
-                reason: FailureReason::Other,
+                reason: FailureReason::OAuthFailed,
             })?;
             println!("provider={provider} status=waiting_for_Tayo_browser_consent");
             open_browser(attempt.authorization_url().as_str()).map_err(|()| Failure {
                 stage: "sign_in",
-                reason: FailureReason::Other,
+                reason: FailureReason::BrowserOpenFailed,
             })?;
             let credential = sessions
                 .complete_sign_in(attempt)
                 .await
                 .map_err(|_| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::Other,
+                    reason: FailureReason::OAuthFailed,
                 })?;
             let adapter: Arc<dyn Provider> =
                 Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions));
@@ -182,19 +240,19 @@ async fn sign_in(
                 .await
                 .map_err(|_| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::Other,
+                    reason: FailureReason::OAuthFailed,
                 })?;
             println!("provider={provider} status=waiting_for_Tayo_browser_consent");
             open_browser(attempt.authorization_url().as_str()).map_err(|()| Failure {
                 stage: "sign_in",
-                reason: FailureReason::Other,
+                reason: FailureReason::BrowserOpenFailed,
             })?;
             sessions
                 .complete_sign_in(attempt)
                 .await
                 .map_err(|_| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::Other,
+                    reason: FailureReason::OAuthFailed,
                 })?;
             let adapter: Arc<dyn Provider> = Arc::new(AnthropicAdapter::with_subscription_oauth(
                 provider_id.clone(),
@@ -204,7 +262,7 @@ async fn sign_in(
         }
         _ => Err(Failure {
             stage: "sign_in",
-            reason: FailureReason::Other,
+            reason: FailureReason::OAuthFailed,
         }),
     }
 }
@@ -214,7 +272,7 @@ async fn run(provider: &'static str, model: &str) -> Result<(), Failure> {
     let (provider_id, credential, adapter) = sign_in(provider).await?;
     let setup_failure = || Failure {
         stage: "setup",
-        reason: FailureReason::Other,
+        reason: FailureReason::SetupFailed,
     };
     let root = tempfile::tempdir().map_err(|_| setup_failure())?;
     let project_root = root.path().join("project");
@@ -332,7 +390,7 @@ async fn run(provider: &'static str, model: &str) -> Result<(), Failure> {
         .await
         .map_err(|_| Failure {
             stage: "shutdown",
-            reason: FailureReason::Other,
+            reason: FailureReason::RuntimeFailed,
         })?;
     if tool_result_ok {
         Ok(())
@@ -341,30 +399,24 @@ async fn run(provider: &'static str, model: &str) -> Result<(), Failure> {
             stage: "tool_result",
             reason: FailureReason::ToolFormat,
         })
-    } else if let Err(hull_runtime::RuntimeError::Provider(ProviderError::HttpResponse {
-        status,
-        error_type,
-        ..
-    })) = &generated
-    {
+    } else if let Err(hull_runtime::RuntimeError::Provider(error)) = &generated {
         Err(Failure {
             stage: "generate",
-            reason: FailureReason::HttpResponse {
-                status: *status,
-                error_type,
-            },
+            reason: provider_failure_reason(error),
         })
     } else {
         Err(Failure {
             stage: "generate",
-            reason: FailureReason::Other,
+            reason: FailureReason::RuntimeFailed,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::valid_model_id;
+    use super::{
+        FailureReason, ProviderError, provider_failure_reason, safe_http_error_type, valid_model_id,
+    };
 
     #[test]
     fn model_override_accepts_ids_and_rejects_output_injection() {
@@ -375,5 +427,45 @@ mod tests {
         assert!(!valid_model_id("two words"));
         assert!(!valid_model_id("model\nstatus=success"));
         assert!(!valid_model_id(&"m".repeat(129)));
+    }
+
+    #[test]
+    fn every_provider_failure_has_a_specific_redacted_reason() {
+        let cases = [
+            (ProviderError::Authentication, "authentication"),
+            (
+                ProviderError::RateLimited { retry_after: None },
+                "rate_limited",
+            ),
+            (ProviderError::Transient, "transient"),
+            (ProviderError::InvalidRequest, "invalid_request"),
+            (
+                ProviderError::UnsupportedCapability,
+                "unsupported_capability",
+            ),
+            (ProviderError::Cancelled, "cancelled"),
+            (ProviderError::Protocol, "protocol"),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(provider_failure_reason(&error).as_string(), expected);
+        }
+        let http_error = ProviderError::HttpResponse {
+            status: 402,
+            error_type: "billing_error",
+            source: Box::new(ProviderError::Protocol),
+        };
+        assert_eq!(
+            provider_failure_reason(&http_error).as_string(),
+            "http_402_billing_error"
+        );
+        assert_eq!(safe_http_error_type("private body text"), "unknown");
+        assert_eq!(
+            FailureReason::HttpResponse {
+                status: 400,
+                error_type: safe_http_error_type("private body text"),
+            }
+            .as_string(),
+            "http_400_unknown"
+        );
     }
 }

@@ -427,7 +427,7 @@ async fn anthropic_idle_read_timeout_maps_to_transient_error() {
         endpoint.clone(),
         Arc::new(FixtureCredentials),
         Duration::from_secs(2),
-        Duration::from_millis(50),
+        Duration::from_millis(250),
     );
     let stream = adapter
         .stream(
@@ -736,6 +736,13 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
             ProviderError::Authentication,
         ),
         (
+            "402 Payment Required",
+            402,
+            "billing_error",
+            None,
+            ProviderError::Protocol,
+        ),
+        (
             "429 Too Many Requests",
             429,
             "rate_limit_error",
@@ -755,6 +762,20 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
             "503 Service Unavailable",
             503,
             "api_error",
+            None,
+            ProviderError::Transient,
+        ),
+        (
+            "409 Conflict",
+            409,
+            "conflict_error",
+            None,
+            ProviderError::Transient,
+        ),
+        (
+            "504 Gateway Timeout",
+            504,
+            "timeout_error",
             None,
             ProviderError::Transient,
         ),
