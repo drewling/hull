@@ -72,7 +72,7 @@ fn f6_child_process_entrypoint() {
                 thread::sleep(Duration::from_secs(60));
             }
         }
-        "open-second-coordinator" => match Store::open(database) {
+        "open-second-coordinator" => match Store::open_with_lock_wait(database, Duration::ZERO) {
             Err(StoreError::CoordinatorAlreadyRunning) => {
                 println!("F6_SECOND_COORDINATOR_REJECTED");
             }
