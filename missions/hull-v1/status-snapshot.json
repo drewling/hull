@@ -1,5 +1,5 @@
 {
-  "main_hash": "3105745ccbe5438fcd9245d6e9e18f939e79b6dc",
+  "main_hash": "8403457087ee9ee792e1b328b95a150964247ddf",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -1629,6 +1629,20 @@
       ]
     },
     {
+      "merge_commit": "3b76affd467d7af674452872186e2bf4d87af924",
+      "merged_at": "2026-10-22T13:49:45Z",
+      "number": 168,
+      "plan_items": [
+        {
+          "item": "W0",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
+    },
+    {
       "merge_commit": "09ee74be8f8f45c94cb9d17d594c371ff5d4a161",
       "merged_at": "2026-10-22T12:36:15Z",
       "number": 169,
@@ -1663,6 +1677,76 @@
       "plan_items": [
         {
           "item": "F3b",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "00406b4d6a45fc3b66ad379294342d63d03e4a93",
+      "merged_at": "2026-10-22T12:44:43Z",
+      "number": 172,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "568ecb6fd1af6be4cf20848fc8de4b53a3a5e6fe",
+      "merged_at": "2026-10-22T12:49:24Z",
+      "number": 173,
+      "plan_items": [
+        {
+          "item": "U7b",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "573694b231cbcadf4ea57fba5262152d43fd3b3e",
+      "merged_at": "2026-10-22T13:41:49Z",
+      "number": 174,
+      "plan_items": [
+        {
+          "item": "F3b",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "9d4d939031ff07de28c17621a65226b74097fef9",
+      "merged_at": "2026-10-22T13:45:40Z",
+      "number": 175,
+      "plan_items": [
+        {
+          "item": "W0",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
+    },
+    {
+      "merge_commit": "8403457087ee9ee792e1b328b95a150964247ddf",
+      "merged_at": "2026-10-22T13:57:42Z",
+      "number": 176,
+      "plan_items": [
+        {
+          "item": "F3c",
           "slice": "03-foundation"
         }
       ],
@@ -1888,6 +1972,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T12:40:13Z",
+  "updated_at": "2026-10-22T13:57:59Z",
   "version": 1
 }

@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "3105745ccbe5438fcd9245d6e9e18f939e79b6dc"
+      "hash": "8403457087ee9ee792e1b328b95a150964247ddf"
     }
   },
   "slices": [
@@ -145,7 +145,10 @@ generated_status: {
         162,
         164,
         166,
-        171
+        171,
+        172,
+        174,
+        176
       ],
       "plan": [
         {
@@ -189,7 +192,8 @@ generated_status: {
           "prs": [
             160,
             161,
-            171
+            171,
+            174
           ],
           "state": "done"
         },
@@ -207,7 +211,8 @@ generated_status: {
             154,
             156,
             158,
-            166
+            166,
+            176
           ],
           "state": "done"
         },
@@ -287,7 +292,8 @@ generated_status: {
             155,
             157,
             159,
-            162
+            162,
+            172
           ],
           "state": "done"
         },
@@ -341,7 +347,8 @@ generated_status: {
         138,
         163,
         165,
-        167
+        167,
+        173
       ],
       "plan": [
         {
@@ -411,7 +418,8 @@ generated_status: {
         {
           "id": "U7b",
           "prs": [
-            136
+            136,
+            173
           ],
           "state": "done"
         }
@@ -424,13 +432,18 @@ generated_status: {
       "accepted_proof_items": 0,
       "merged_prs": [
         41,
-        44
+        44,
+        168,
+        175
       ],
       "plan": [
         {
           "id": "W0",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            168,
+            175
+          ],
+          "state": "done"
         },
         {
           "id": "W1",
@@ -680,7 +693,7 @@ generated_status: {
     90,
     125
   ],
-  "updated_at": "2026-10-22T12:40:13Z"
+  "updated_at": "2026-10-22T13:57:59Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
