@@ -13,16 +13,16 @@ pub use tools::{
 };
 
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock,
-    ContentHash, EffectId, EventCursor, McpCall, Message, MessageId, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
+    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails, CommandId,
+    ContentBlock, ContentHash, EffectId, EventCursor, McpCall, Message, MessageId, OwnerFence,
+    ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
     SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
     ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
-    Capability, DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteId,
+    Capability, DisclosureCategory, PRICE_CATALOG_REVISION, Provider, ProviderError, ProviderEvent,
+    ProviderId, ProviderRequest, ProviderStream, Route, RouteId, calculate_usage_cost,
 };
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
@@ -2190,6 +2190,8 @@ impl Runtime {
             let mut tool_round = 0;
             let mut final_text = String::new();
             let mut tokens = None;
+            let mut usage_aggregation_overflowed = false;
+            let mut every_provider_turn_reported_usage = true;
             let mut provider_error = None;
             let mut committed_turn = false;
             let generation_result: Result<(), RuntimeError> = async {
@@ -2212,11 +2214,17 @@ impl Runtime {
                         Err((error, partial)) => {
                             let partial = *partial;
                             final_text = partial.text;
+                            every_provider_turn_reported_usage &= partial.tokens.is_some();
+                            usage_aggregation_overflowed |=
+                                usage_counts_overflow(tokens.as_ref(), partial.tokens.as_ref());
                             tokens = merge_usage(tokens, partial.tokens);
                             provider_error = Some(error);
                             break;
                         }
                     };
+                    every_provider_turn_reported_usage &= turn.tokens.is_some();
+                    usage_aggregation_overflowed |=
+                        usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
                     tokens = merge_usage(tokens, turn.tokens);
                     if turn.tool_calls.is_empty() {
                         final_text = turn.text;
@@ -2323,6 +2331,10 @@ impl Runtime {
                 );
             let mut attempt_settled_for_fallback = false;
             if may_fallback {
+                let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
+                    .then_some(tokens)
+                    .flatten()
+                    .and_then(|usage| calculate_usage_cost(&provider.name, &route.model, usage));
                 let usage = UsageRecord {
                     report_key: format!("provider-attempt-{route_index}"),
                     run,
@@ -2332,10 +2344,10 @@ impl Runtime {
                     route: UsageRoute {
                         provider: provider.name.clone(),
                         model: route.model.clone(),
-                        price_catalog_revision: None,
+                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
                     },
                     tokens,
-                    cost: None,
+                    cost,
                     status: if tokens.is_some() {
                         UsageStatus::ProviderReported
                     } else {
@@ -2458,6 +2470,10 @@ impl Runtime {
                 TerminalReason::Failed
             };
             if !attempt_settled_for_fallback {
+                let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
+                    .then_some(tokens)
+                    .flatten()
+                    .and_then(|usage| calculate_usage_cost(&provider_name, &model_name, usage));
                 let usage = UsageRecord {
                     report_key: "provider-final".to_owned(),
                     run,
@@ -2467,10 +2483,10 @@ impl Runtime {
                     route: UsageRoute {
                         provider: provider_name,
                         model: model_name,
-                        price_catalog_revision: None,
+                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
                     },
                     tokens,
-                    cost: None,
+                    cost,
                     status: if tokens.is_some() {
                         UsageStatus::ProviderReported
                     } else {
@@ -3898,16 +3914,67 @@ fn read_project_text(root: &Path, relative: &ProjectRelativePath) -> Result<Stri
 
 fn merge_usage(current: Option<TokenUsage>, next: Option<TokenUsage>) -> Option<TokenUsage> {
     match (current, next) {
-        (Some(current), Some(next)) => Some(TokenUsage {
-            input: current.input.saturating_add(next.input),
-            output: current.output.saturating_add(next.output),
-            cache_read: current.cache_read.saturating_add(next.cache_read),
-            cache_write: current.cache_write.saturating_add(next.cache_write),
-        }),
+        (Some(current), Some(next)) => {
+            let cache_write_details = match (current.cache_write_details, next.cache_write_details)
+            {
+                (
+                    Some(CacheWriteDetails::Anthropic {
+                        cache_write_5m: current_short_bucket,
+                        cache_write_1h: current_long_bucket,
+                    }),
+                    Some(CacheWriteDetails::Anthropic {
+                        cache_write_5m: next_short_bucket,
+                        cache_write_1h: next_long_bucket,
+                    }),
+                ) => Some(CacheWriteDetails::Anthropic {
+                    cache_write_5m: merge_optional_count(current_short_bucket, next_short_bucket),
+                    cache_write_1h: merge_optional_count(current_long_bucket, next_long_bucket),
+                }),
+                (
+                    Some(CacheWriteDetails::OpenAi {
+                        cache_write_30m: current_short_bucket,
+                        cache_write_12h: current_long_bucket,
+                    }),
+                    Some(CacheWriteDetails::OpenAi {
+                        cache_write_30m: next_short_bucket,
+                        cache_write_12h: next_long_bucket,
+                    }),
+                ) => Some(CacheWriteDetails::OpenAi {
+                    cache_write_30m: merge_optional_count(current_short_bucket, next_short_bucket),
+                    cache_write_12h: merge_optional_count(current_long_bucket, next_long_bucket),
+                }),
+                (Some(details), None) if next.cache_write == 0 => Some(details),
+                (None, Some(details)) if current.cache_write == 0 => Some(details),
+                _ => None,
+            };
+            Some(TokenUsage {
+                input: current.input.saturating_add(next.input),
+                output: current.output.saturating_add(next.output),
+                cache_read: current.cache_read.saturating_add(next.cache_read),
+                cache_write: current.cache_write.saturating_add(next.cache_write),
+                cache_write_details,
+            })
+        }
         (Some(current), None) => Some(current),
         (None, Some(next)) => Some(next),
         (None, None) => None,
     }
+}
+
+fn usage_counts_overflow(current: Option<&TokenUsage>, next: Option<&TokenUsage>) -> bool {
+    match (current, next) {
+        (Some(current), Some(next)) => {
+            current.input.checked_add(next.input).is_none()
+                || current.output.checked_add(next.output).is_none()
+                || current.cache_read.checked_add(next.cache_read).is_none()
+                || current.cache_write.checked_add(next.cache_write).is_none()
+        }
+        _ => false,
+    }
+}
+
+fn merge_optional_count(current: Option<u64>, next: Option<u64>) -> Option<u64> {
+    current?.checked_add(next?)
 }
 
 fn latest_activity(persisted: Option<Timestamp>, observed: Option<Timestamp>) -> Option<Timestamp> {
@@ -4342,6 +4409,7 @@ mod tests {
                         output: 2,
                         cache_read: 0,
                         cache_write: 0,
+                        cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream)
@@ -4389,6 +4457,7 @@ mod tests {
                             output: 1,
                             cache_read: 0,
                             cache_write: 0,
+                            cache_write_details: None,
                         })),
                         Ok(ProviderEvent::Completed),
                     ];
@@ -4483,6 +4552,7 @@ mod tests {
                         output: 2,
                         cache_read: 0,
                         cache_write: 0,
+                        cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream)
@@ -4594,6 +4664,7 @@ mod tests {
                         output: 3,
                         cache_read: 0,
                         cache_write: 0,
+                        cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Incomplete),
                 ])) as ProviderStream)

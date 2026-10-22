@@ -192,6 +192,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
             output: 5,
             cache_read: 0,
             cache_write: 0,
+            cache_write_details: None,
         }),
         cost: None,
         status: hull_core::UsageStatus::Estimated,
@@ -218,6 +219,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         output: 6,
         cache_read: 1,
         cache_write: 0,
+        cache_write_details: None,
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
     let reported_receipt = store
@@ -286,6 +288,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         output: 4,
         cache_read: 0,
         cache_write: 0,
+        cache_write_details: None,
     });
     unknown.status = hull_core::UsageStatus::Estimated;
     assert!(

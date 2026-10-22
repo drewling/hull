@@ -1,6 +1,7 @@
 //! Provider adapters and provider-owned routing policy.
 
 mod fallback;
+mod pricing;
 mod provider;
 mod sse;
 
@@ -11,6 +12,7 @@ pub use fallback::{
     DisclosureApprovals, DisclosureCategory, FailureKind, FallbackPolicy, ProviderId, RetryBudget,
     RetryDecision, Route, RouteCapabilities, RouteId, parse_retry_after,
 };
+pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest, ProviderStream,
 };

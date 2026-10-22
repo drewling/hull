@@ -7,6 +7,23 @@ pub struct TokenUsage {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// Provider-reported cache-write lifetime buckets when the response includes them.
+    /// Missing detail remains distinct from a reported zero for historical compatibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_details: Option<CacheWriteDetails>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "provider", rename_all = "snake_case")]
+pub enum CacheWriteDetails {
+    Anthropic {
+        cache_write_5m: Option<u64>,
+        cache_write_1h: Option<u64>,
+    },
+    OpenAi {
+        cache_write_30m: Option<u64>,
+        cache_write_12h: Option<u64>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

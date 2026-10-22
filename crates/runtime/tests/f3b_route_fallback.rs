@@ -1,8 +1,8 @@
 use futures_util::stream;
 use hull_core::{
-    AttemptId, AttemptState, CommandId, ContentBlock, ContentHash, EventCursor, Message, MessageId,
-    ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SeatId,
-    SourceRevision, TaskId, TokenUsage,
+    AttemptId, AttemptState, CacheWriteDetails, CommandId, ContentBlock, ContentHash, EventCursor,
+    Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope,
+    SeatId, SourceRevision, TaskId, TokenUsage,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
@@ -36,6 +36,96 @@ struct ToolThenTransientProvider {
 struct WaitingProvider {
     calls: AtomicUsize,
     started: Arc<Notify>,
+}
+
+struct MultiTurnUsageProvider {
+    calls: AtomicUsize,
+    second_turn: SecondUsageTurn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SecondUsageTurn {
+    Reported,
+    Missing,
+    FailedWithoutUsage,
+}
+
+impl Provider for MultiTurnUsageProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let mut events = if call == 0 {
+                let provider_call_id = hull_core::ProviderCallId::new("write-for-cost").unwrap();
+                let arguments = serde_json::json!({
+                    "path": "usage/cost.txt",
+                    "content": "priced tool turn",
+                    "expected_hash": null
+                });
+                vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "project.write_file".to_owned(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 0,
+                        fragment: serde_json::to_string(&arguments).unwrap(),
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "project.write_file".to_owned(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Usage(TokenUsage {
+                        input: 1_000_000,
+                        output: 0,
+                        cache_read: 100_000,
+                        cache_write: 20_000,
+                        cache_write_details: Some(CacheWriteDetails::Anthropic {
+                            cache_write_5m: Some(20_000),
+                            cache_write_1h: Some(0),
+                        }),
+                    })),
+                ]
+            } else if self.second_turn == SecondUsageTurn::FailedWithoutUsage {
+                vec![
+                    Ok(ProviderEvent::TextDelta("partial answer".to_owned())),
+                    Err(ProviderError::Transient),
+                ]
+            } else {
+                let mut second_turn =
+                    vec![Ok(ProviderEvent::TextDelta("priced answer".to_owned()))];
+                if self.second_turn == SecondUsageTurn::Reported {
+                    second_turn.push(Ok(ProviderEvent::Usage(TokenUsage {
+                        input: 500_000,
+                        output: 200_000,
+                        cache_read: 50_000,
+                        cache_write: 10_000,
+                        cache_write_details: Some(CacheWriteDetails::Anthropic {
+                            cache_write_5m: Some(0),
+                            cache_write_1h: Some(10_000),
+                        }),
+                    })));
+                }
+                second_turn
+            };
+            if call == 0 || self.second_turn != SecondUsageTurn::FailedWithoutUsage {
+                events.push(Ok(ProviderEvent::Completed));
+            }
+            Ok(Box::pin(stream::iter(events)) as ProviderStream)
+        })
+    }
 }
 
 impl Provider for WaitingProvider {
@@ -139,6 +229,7 @@ impl Provider for FallbackProvider {
                         output: 0,
                         cache_read: 0,
                         cache_write: 0,
+                        cache_write_details: None,
                     })),
                     Err(if rate_limited {
                         ProviderError::RateLimited { retry_after: None }
@@ -154,6 +245,7 @@ impl Provider for FallbackProvider {
                         output: 3,
                         cache_read: 0,
                         cache_write: 0,
+                        cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream)
@@ -325,10 +417,10 @@ fn assert_usage_recorded(
         .collect::<Vec<_>>();
     assert_eq!(usage.len(), 2);
     assert_eq!(usage[0].attempt, attempts[0]);
-    assert_eq!(usage[0].route.model, "primary-model");
+    assert_eq!(usage[0].route.model, "claude-sonnet-5-5");
     assert_eq!(usage[0].tokens.as_ref().unwrap().input, 4);
     assert_eq!(usage[1].attempt, attempts[1]);
-    assert_eq!(usage[1].route.model, "secondary-model");
+    assert_eq!(usage[1].route.model, "gpt-6-astra");
     assert_eq!(usage[1].tokens.as_ref().unwrap().input, 8);
 }
 
@@ -361,6 +453,30 @@ fn assert_reopened_attempts(
     assert_eq!(records[1].attempt, attempts[1]);
     assert_eq!(records[1].state, AttemptState::Completed);
     assert_eq!(records[1].route.route, "secondary-route");
+    let events = reopened_store
+        .events_after(project, EventCursor::ZERO, 10_000)
+        .unwrap();
+    let usage = events
+        .events
+        .iter()
+        .filter_map(|envelope| match &envelope.event {
+            hull_core::DomainEvent::UsageRecorded { usage, .. } if usage.run == run => Some(usage),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(usage.len(), 2);
+    assert_eq!(usage[0].route.provider, "anthropic");
+    assert_eq!(
+        usage[0].route.price_catalog_revision.as_deref(),
+        Some(hull_providers::PRICE_CATALOG_REVISION)
+    );
+    assert_eq!(usage[0].cost.as_ref().unwrap().micros, 8);
+    assert_eq!(usage[1].route.provider, "openai");
+    assert_eq!(
+        usage[1].route.price_catalog_revision.as_deref(),
+        Some(hull_providers::PRICE_CATALOG_REVISION)
+    );
+    assert_eq!(usage[1].cost.as_ref().unwrap().micros, 230);
 }
 
 async fn create_project_and_task(
@@ -420,18 +536,18 @@ async fn public_runtime_falls_back_after_transient_failure_and_replays_from_sqli
         store,
         root.path().join("artifacts"),
         vec![
-            route("primary-route", "primary-provider", "primary-model"),
-            route("secondary-route", "secondary-provider", "secondary-model"),
+            route("primary-route", "anthropic", "claude-sonnet-5-5"),
+            route("secondary-route", "openai", "gpt-6-astra"),
         ],
         vec![
             ProviderRegistration {
-                id: ProviderId::from("primary-provider"),
-                name: "primary".to_owned(),
+                id: ProviderId::from("anthropic"),
+                name: "anthropic".to_owned(),
                 adapter: primary.clone(),
             },
             ProviderRegistration {
-                id: ProviderId::from("secondary-provider"),
-                name: "secondary".to_owned(),
+                id: ProviderId::from("openai"),
+                name: "openai".to_owned(),
                 adapter: secondary.clone(),
             },
         ],
@@ -793,4 +909,160 @@ async fn public_runtime_cancellation_prevents_the_next_fallback_route() {
     assert_eq!(second.calls.load(Ordering::SeqCst), 1);
     assert_eq!(third.calls.load(Ordering::SeqCst), 0);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "This public Runtime and reopened-SQLite journey proves multi-turn usage completeness and cost persistence."
+)]
+async fn assert_multiturn_usage_cost(second_turn: SecondUsageTurn) {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("store.sqlite");
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let project = ProjectId::new();
+    let task = TaskId::new();
+    let owner = SeatId::new();
+    let run = RunId::new();
+    let first_attempt = AttemptId::new();
+    let second_attempt = AttemptId::new();
+    let primary = Arc::new(MultiTurnUsageProvider {
+        calls: AtomicUsize::new(0),
+        second_turn,
+    });
+    let unused_secondary = Arc::new(FallbackProvider {
+        calls: AtomicUsize::new(0),
+        failure: false,
+        rate_limited: false,
+    });
+    let store = Store::open(&database).unwrap();
+    let observer = store.clone();
+    let runtime = Runtime::new_with_tools(
+        store,
+        root.path().join("artifacts"),
+        vec![
+            tool_route("primary-route", "anthropic", "claude-sonnet-5-5"),
+            tool_route("secondary-route", "openai", "gpt-6-astra"),
+        ],
+        vec![
+            ProviderRegistration {
+                id: ProviderId::from("anthropic"),
+                name: "anthropic".to_owned(),
+                adapter: primary.clone(),
+            },
+            ProviderRegistration {
+                id: ProviderId::from("openai"),
+                name: "openai".to_owned(),
+                adapter: unused_secondary.clone(),
+            },
+        ],
+        vec![hull_runtime::ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    )
+    .unwrap();
+    create_project_and_task(
+        &runtime,
+        project,
+        task,
+        owner,
+        "Usage cost project",
+        "Accumulate usage across tool turns",
+    )
+    .await;
+
+    let generation = runtime
+        .submit(generate_routes_command(GenerationIds {
+            command_id: CommandId::new(),
+            project,
+            task,
+            owner,
+            run,
+            attempts: [first_attempt, second_attempt],
+            message_id: MessageId::new(),
+        }))
+        .await;
+    if second_turn == SecondUsageTurn::FailedWithoutUsage {
+        assert!(matches!(
+            generation,
+            Err(RuntimeError::Provider(ProviderError::Transient))
+        ));
+    } else {
+        generation.unwrap();
+    }
+    assert_eq!(primary.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(unused_secondary.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        fs::read_to_string(project_root.join("usage/cost.txt")).unwrap(),
+        "priced tool turn"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    drop(observer);
+
+    let reopened = Store::open(&database).unwrap();
+    let events = reopened
+        .events_after(project, EventCursor::ZERO, 10_000)
+        .unwrap();
+    let usage = events
+        .events
+        .iter()
+        .filter_map(|envelope| match &envelope.event {
+            hull_core::DomainEvent::UsageRecorded { usage, .. } if usage.run == run => Some(usage),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(usage.len(), 1);
+    let record = usage[0];
+    assert_eq!(record.attempt, first_attempt);
+    assert_eq!(record.route.provider, "anthropic");
+    assert_eq!(record.route.model, "claude-sonnet-5-5");
+    assert_eq!(
+        record.route.price_catalog_revision.as_deref(),
+        Some(hull_providers::PRICE_CATALOG_REVISION)
+    );
+    let tokens = record.tokens.as_ref().unwrap();
+    let expected_tokens = if second_turn == SecondUsageTurn::Reported {
+        (1_500_000, 200_000, 150_000, 30_000)
+    } else {
+        (1_000_000, 0, 100_000, 20_000)
+    };
+    assert_eq!(tokens.input, expected_tokens.0);
+    assert_eq!(tokens.output, expected_tokens.1);
+    assert_eq!(tokens.cache_read, expected_tokens.2);
+    assert_eq!(tokens.cache_write, expected_tokens.3);
+    let details = tokens.cache_write_details.as_ref().unwrap();
+    let expected_write_details = if second_turn == SecondUsageTurn::Reported {
+        (Some(20_000), Some(10_000))
+    } else {
+        (Some(20_000), Some(0))
+    };
+    assert!(matches!(
+        details,
+        CacheWriteDetails::Anthropic {
+            cache_write_5m,
+            cache_write_1h
+        } if (*cache_write_5m, *cache_write_1h) == expected_write_details
+    ));
+    if second_turn == SecondUsageTurn::Reported {
+        assert_eq!(record.cost.as_ref().unwrap().micros, 5_105_000);
+    } else {
+        assert!(record.cost.is_none());
+    }
+}
+
+#[tokio::test]
+async fn public_runtime_accumulates_multiturn_usage_and_persists_catalog_cost() {
+    assert_multiturn_usage_cost(SecondUsageTurn::Reported).await;
+}
+
+#[tokio::test]
+async fn public_runtime_suppresses_cost_when_later_completed_turn_omits_usage() {
+    assert_multiturn_usage_cost(SecondUsageTurn::Missing).await;
+}
+
+#[tokio::test]
+async fn public_runtime_suppresses_cost_when_later_failed_turn_omits_usage() {
+    assert_multiturn_usage_cost(SecondUsageTurn::FailedWithoutUsage).await;
 }

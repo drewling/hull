@@ -82,6 +82,7 @@ impl Provider for FileToolProvider {
                         output: 3,
                         cache_read: 0,
                         cache_write: 0,
+                        cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
                 ];

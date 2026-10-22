@@ -174,9 +174,18 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
     let body = format!(
         "{}{}",
         sse(&json!({"type":"response.output_text.delta","delta":"hello"})),
-        sse(
-            &json!({"type":"response.completed","response":{"usage":{"input_tokens":7,"output_tokens":3}}})
-        )
+        sse(&json!({
+            "type":"response.completed",
+            "response":{"usage":{
+                "input_tokens":7,
+                "output_tokens":3,
+                "input_tokens_details":{
+                    "cached_tokens":2,
+                    "cache_write_tokens":1,
+                    "cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":0}
+                }
+            }}
+        }))
     );
     let (endpoint, received, server) = fixture("200 OK", "", &body);
     let adapter = OpenAiAdapter::new(
@@ -194,9 +203,15 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
     let events = stream.collect::<Vec<_>>().await;
     server.join().expect("fixture joins");
     assert!(matches!(events[0], Ok(ProviderEvent::TextDelta(ref text)) if text == "hello"));
-    assert!(
-        matches!(events[1], Ok(ProviderEvent::Usage(usage)) if usage.input == 7 && usage.output == 3)
-    );
+    assert!(matches!(events[1], Ok(ProviderEvent::Usage(ref usage))
+    if usage.input == 7
+        && usage.output == 3
+        && usage.cache_read == 2
+        && usage.cache_write == 1
+        && usage.cache_write_details.as_ref().is_some_and(|details|
+            matches!(details, hull_core::CacheWriteDetails::OpenAi {
+                cache_write_30m: Some(1), cache_write_12h: Some(0)
+            }))));
     assert!(matches!(events[2], Ok(ProviderEvent::Completed)));
     let request = received.recv().expect("request captured");
     assert!(

@@ -359,6 +359,7 @@ fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
             output: 3,
             cache_read: 2,
             cache_write: 0,
+            cache_write_details: None,
         }),
         cost: Some(CostAmount {
             micros: 125_001,
@@ -372,4 +373,19 @@ fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
 
     assert_eq!(decoded, usage);
     assert_eq!(decoded.cost.unwrap().micros, 125_001);
+
+    let legacy_tokens: TokenUsage = serde_json::from_value(serde_json::json!({
+        "input": 10,
+        "output": 3,
+        "cache_read": 2,
+        "cache_write": 0
+    }))
+    .unwrap();
+    assert_eq!(legacy_tokens.cache_write_details, None);
+    assert!(
+        serde_json::to_value(legacy_tokens)
+            .unwrap()
+            .get("cache_write_details")
+            .is_none()
+    );
 }

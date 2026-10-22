@@ -549,6 +549,12 @@ impl AnthropicStreamState {
                 {
                     self.usage.cache_write = cache_write;
                 }
+                if let Some(details) = event
+                    .pointer("/usage")
+                    .and_then(anthropic_cache_write_details)
+                {
+                    self.usage.cache_write_details = Some(details);
+                }
             }
             "message_stop" => {
                 if !self.tools.is_empty() || self.completed {
@@ -593,6 +599,7 @@ impl AnthropicStreamState {
             .get("cache_creation_input_tokens")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+        self.usage.cache_write_details = anthropic_cache_write_details(usage);
         Ok(())
     }
 
@@ -676,6 +683,18 @@ impl AnthropicStreamState {
         }
         Ok(())
     }
+}
+
+fn anthropic_cache_write_details(usage: &Value) -> Option<hull_core::CacheWriteDetails> {
+    let cache_creation = usage.get("cache_creation")?;
+    Some(hull_core::CacheWriteDetails::Anthropic {
+        cache_write_5m: cache_creation
+            .get("ephemeral_5m_input_tokens")
+            .and_then(Value::as_u64),
+        cache_write_1h: cache_creation
+            .get("ephemeral_1h_input_tokens")
+            .and_then(Value::as_u64),
+    })
 }
 
 fn event_index(event: &Value) -> Result<u32, ProviderError> {
