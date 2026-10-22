@@ -27,6 +27,6 @@ pub use paths::{
 };
 pub use scope::{Scope, ScopeError, TaskContext};
 pub use usage::{
-    CostAmount, CurrencyCode, InvalidCurrencyCode, TerminalReason, TokenUsage, UsageRecord,
-    UsageRoute, UsageStatus,
+    CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, TerminalReason, TokenUsage,
+    UsageRecord, UsageRoute, UsageStatus,
 };
