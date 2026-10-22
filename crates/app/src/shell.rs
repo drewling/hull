@@ -2646,8 +2646,8 @@ mod tests {
 
     #[test]
     fn disconnected_banner_leaves_traffic_light_clearance_only_in_rail_mode() {
-        assert_eq!(disconnected_banner_leading_inset(false), 12.0);
-        assert_eq!(disconnected_banner_leading_inset(true), 80.0);
+        assert!((disconnected_banner_leading_inset(false) - 12.0).abs() < f32::EPSILON);
+        assert!((disconnected_banner_leading_inset(true) - 80.0).abs() < f32::EPSILON);
     }
 
     #[test]
