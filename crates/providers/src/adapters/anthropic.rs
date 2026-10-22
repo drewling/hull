@@ -1,6 +1,6 @@
 use super::{
     AnthropicOAuthSessionManager, CredentialSource, EnvCredentialSource,
-    anthropic_oauth::API_BASE_URL,
+    anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
 };
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -84,6 +84,7 @@ impl AnthropicAdapter {
         Self {
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
+                .user_agent(HULL_USER_AGENT)
                 .connect_timeout(connect_timeout)
                 .read_timeout(idle_timeout)
                 .build()
@@ -134,12 +135,17 @@ impl AnthropicAdapter {
         )
     }
 
-    fn messages_url(base_url: &str) -> String {
+    fn messages_url(base_url: &str, oauth: bool) -> String {
         let base_url = base_url.trim_end_matches('/');
-        if base_url.ends_with("/v1") {
+        let url = if base_url.ends_with("/v1") {
             format!("{base_url}/messages")
         } else {
             format!("{base_url}/v1/messages")
+        };
+        if oauth {
+            format!("{url}?beta=true")
+        } else {
+            url
         }
     }
 }
@@ -172,7 +178,6 @@ impl Provider for AnthropicAdapter {
                 return Err(ProviderError::InvalidRequest);
             }
             let tool_names = anthropic_tool_names(request.tools())?;
-            let url = Self::messages_url(route.endpoint());
             let credential_ref = request
                 .route()
                 .credential
@@ -193,6 +198,7 @@ impl Provider for AnthropicAdapter {
                     true,
                 ),
             };
+            let url = Self::messages_url(route.endpoint(), oauth);
             let body = request_body(&request)?;
             let response = {
                 let mut send = client
@@ -418,11 +424,14 @@ fn anthropic_error_type(body: &[u8]) -> &'static str {
     match error_type {
         "invalid_request_error" => "invalid_request_error",
         "authentication_error" => "authentication_error",
+        "billing_error" => "billing_error",
         "permission_error" => "permission_error",
         "not_found_error" => "not_found_error",
+        "conflict_error" => "conflict_error",
         "request_too_large" => "request_too_large",
         "rate_limit_error" => "rate_limit_error",
         "api_error" => "api_error",
+        "timeout_error" => "timeout_error",
         "overloaded_error" => "overloaded_error",
         _ => "unknown",
     }

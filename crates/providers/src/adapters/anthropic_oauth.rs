@@ -20,13 +20,14 @@ use tokio::{
 };
 use url::Url;
 
-const CLIENT_ID: &str = "41077d10-94b8-4194-be48-d251e9eb21b4";
-const AUTHORIZATION_URL: &str = "https://platform.claude.com/oauth/authorize";
-const TOKEN_URL: &str = "https://api.anthropic.com/v1/oauth/token";
+const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+const AUTHORIZATION_URL: &str = "https://claude.com/cai/oauth/authorize";
+const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 pub(super) const API_BASE_URL: &str = "https://api.anthropic.com";
-const OAUTH_SCOPE: &str = "user:profile user:inference user:developer";
+const OAUTH_SCOPE: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
-const KEYCHAIN_SERVICE: &str = "com.hull.desktop.anthropic-subscription-oauth";
+pub(super) const HULL_USER_AGENT: &str = concat!("Hull/", env!("CARGO_PKG_VERSION"));
+const KEYCHAIN_SERVICE: &str = "com.hull.desktop.anthropic-claude-subscription-oauth-v1";
 const CALLBACK_PATH: &str = "/callback";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -197,6 +198,7 @@ impl AnthropicOAuthSessionManager {
         let store = Arc::new(KeychainAnthropicOAuthStore::new()?);
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .user_agent(HULL_USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
             .timeout(TOKEN_TIMEOUT)
             .build()
@@ -240,6 +242,7 @@ impl AnthropicOAuthSessionManager {
         let mut authorization_url = self.endpoints.authorization.clone();
         authorization_url
             .query_pairs_mut()
+            .append_pair("code", "true")
             .append_pair("client_id", CLIENT_ID)
             .append_pair("redirect_uri", &redirect_uri)
             .append_pair("response_type", "code")
@@ -379,18 +382,15 @@ impl AnthropicOAuthSessionManager {
         let response = self
             .client
             .post(self.endpoints.token.clone())
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                "application/x-www-form-urlencoded",
-            )
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("code", code),
-                ("client_id", CLIENT_ID),
-                ("redirect_uri", redirect_uri),
-                ("code_verifier", verifier),
-                ("state", state),
-            ])
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .json(&serde_json::json!({
+                "grant_type": "authorization_code",
+                "code": code,
+                "client_id": CLIENT_ID,
+                "redirect_uri": redirect_uri,
+                "code_verifier": verifier,
+                "state": state,
+            }))
             .send()
             .await
             .map_err(|_| AnthropicOAuthError)?;
