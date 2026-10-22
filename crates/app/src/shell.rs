@@ -201,11 +201,11 @@ impl AppShell {
         let snapshot = runtime.snapshot();
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
-        let increase_contrast = system_increase_contrast_enabled();
+        let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = cx.spawn(async move |this, cx| {
             loop {
                 Timer::after(Duration::from_secs(1)).await;
-                let next = system_increase_contrast_enabled();
+                let next = fixture_increase_contrast(system_increase_contrast_enabled());
                 if this
                     .read_with(cx, |shell, _| shell.ui.increase_contrast)
                     .ok()
@@ -656,6 +656,24 @@ fn system_increase_contrast_enabled() -> bool {
     false
 }
 
+fn fixture_increase_contrast(system_setting: bool) -> bool {
+    if !cfg!(debug_assertions) {
+        return system_setting;
+    }
+    increase_contrast_override(
+        std::env::var("HULL_INCREASE_CONTRAST").ok().as_deref(),
+        system_setting,
+    )
+}
+
+fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
+    match value {
+        Some("1") => true,
+        Some("0") => false,
+        _ => fallback,
+    }
+}
+
 #[derive(Clone)]
 enum SidebarEntry {
     Group {
@@ -790,7 +808,7 @@ impl AppShell {
         layout: DetailLayout,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if let Some(index) = self.selected_index {
+        let content = if let Some(index) = self.selected_index {
             selected_seat_detail(
                 &self.snapshot,
                 index,
@@ -803,8 +821,26 @@ impl AppShell {
             .into_any_element()
         } else {
             main_region(&self.snapshot, theme, detail_focused, cx).into_any_element()
+        };
+
+        if disconnected_banner_visible(&self.snapshot) {
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .bg(theme.bg)
+                .child(disconnected_banner(theme))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
         }
     }
+}
+
+fn disconnected_banner_visible(snapshot: &FixtureSnapshot) -> bool {
+    matches!(snapshot.screen, FixtureScreen::Disconnected)
 }
 
 fn app_shell_palette_overlay(
@@ -1859,16 +1895,11 @@ fn main_region(
             "Seats appear here after they join this project.",
             theme,
         ),
-        FixtureScreen::Disconnected => div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(disconnected_banner(theme))
-            .child(empty_state(
-                "Select a seat",
-                "Choose a seat from the sidebar.",
-                theme,
-            )),
+        FixtureScreen::Disconnected => div().size_full().flex().flex_col().child(empty_state(
+            "Select a seat",
+            "Choose a seat from the sidebar.",
+            theme,
+        )),
         FixtureScreen::Populated => empty_state(
             "Select a seat",
             "Choose a seat from the sidebar to view its activity.",
@@ -2237,7 +2268,8 @@ mod tests {
     use super::{
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
-        detail_focus_is_visible, detail_tab_shortcut, focus_narrow_detail, focus_roster_seat,
+        detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
+        focus_narrow_detail, focus_roster_seat, increase_contrast_override,
         keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
         roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
         selected_seat_unavailability, sidebar_entries, status_glyph_font_size,
@@ -2597,6 +2629,16 @@ mod tests {
     }
 
     #[test]
+    fn disconnected_banner_visibility_follows_runtime_state() {
+        assert!(disconnected_banner_visible(&fixture_snapshot(
+            FixtureScreen::Disconnected
+        )));
+        assert!(!disconnected_banner_visible(&fixture_snapshot(
+            FixtureScreen::Populated
+        )));
+    }
+
+    #[test]
     fn palette_selected_row_scroll_index_counts_section_headers() {
         let snapshot = fixture_snapshot(FixtureScreen::Populated);
         let mut palette = PaletteState::new(fixture_palette_results(&snapshot, None));
@@ -2634,6 +2676,14 @@ mod tests {
             appearance_override(Some("automatic"), gpui::WindowAppearance::Dark),
             gpui::WindowAppearance::Dark
         );
+    }
+
+    #[test]
+    fn app_local_increase_contrast_override_is_explicit_and_falls_back() {
+        assert!(increase_contrast_override(Some("1"), false));
+        assert!(!increase_contrast_override(Some("0"), true));
+        assert!(increase_contrast_override(Some("invalid"), true));
+        assert!(!increase_contrast_override(None, false));
     }
 
     #[test]
