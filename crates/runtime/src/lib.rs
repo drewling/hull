@@ -59,6 +59,187 @@ const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const MAX_TOOL_ROUNDS: usize = 16;
 const MAX_ROUTE_ATTEMPTS: usize = 4;
+
+#[cfg(test)]
+mod fallback_shutdown_regression {
+    use super::*;
+
+    struct GatedFailure {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    impl hull_providers::Provider for GatedFailure {
+        fn capabilities(&self, _: &Route) -> hull_providers::CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _: ProviderRequest,
+            _: CancellationToken,
+        ) -> hull_providers::ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async move {
+                self.started.notify_one();
+                self.release.notified().await;
+                Err(ProviderError::Transient)
+            })
+        }
+    }
+
+    struct PendingProvider;
+
+    impl hull_providers::Provider for PendingProvider {
+        fn capabilities(&self, _: &Route) -> hull_providers::CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _: ProviderRequest,
+            _: CancellationToken,
+        ) -> hull_providers::ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async { Ok(Box::pin(futures_util::stream::pending()) as ProviderStream) })
+        }
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This reproduces the ordered provider, SQLite, and shutdown scheduling boundary end to end."
+    )]
+    async fn shutdown_cancel_active_reloads_attempt_after_fallback_lock_wait() {
+        let root = tempfile::tempdir().unwrap();
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let routes = ["first", "second"]
+            .into_iter()
+            .map(|name| {
+                Route::new(
+                    RouteId::from(name),
+                    ProviderId::from(name),
+                    "https://example.invalid",
+                    "fixture",
+                    None,
+                    hull_providers::RouteCapabilities {
+                        required: [Capability::Streaming].into_iter().collect(),
+                        available: [Capability::Streaming].into_iter().collect(),
+                    },
+                    [DisclosureCategory::Project].into_iter().collect(),
+                )
+            })
+            .collect();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            routes,
+            vec![
+                ProviderRegistration {
+                    id: ProviderId::from("first"),
+                    name: "first".into(),
+                    adapter: Arc::new(GatedFailure {
+                        started: started.clone(),
+                        release: release.clone(),
+                    }),
+                },
+                ProviderRegistration {
+                    id: ProviderId::from("second"),
+                    name: "second".into(),
+                    adapter: Arc::new(PendingProvider),
+                },
+            ],
+        )
+        .unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "shutdown-fallback-race".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task,
+                title: "shutdown fallback race".into(),
+                queue_item: QueueItemId::new(),
+                owner,
+            })
+            .await
+            .unwrap();
+
+        let generation = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move {
+                runtime
+                    .submit(RuntimeCommand::GenerateRoutes {
+                        command_id: CommandId::new(),
+                        run,
+                        task,
+                        scope: Scope::new(project, None, None).unwrap(),
+                        owner,
+                        routes: vec![
+                            (AttemptId::new(), RouteId::from("first")),
+                            (AttemptId::new(), RouteId::from("second")),
+                        ],
+                        route_source: SourceRevision::new(
+                            ProjectRelativePath::new("routes/test.toml").unwrap(),
+                            ContentHash::sha256(b"shutdown fallback race"),
+                        ),
+                        messages: Vec::new(),
+                        max_output_tokens: Some(1),
+                    })
+                    .await
+            })
+        };
+        started.notified().await;
+        let finalization = runtime
+            .inner
+            .active
+            .lock()
+            .unwrap()
+            .get(&run)
+            .unwrap()
+            .finalization
+            .clone();
+        let held = finalization.lock().await;
+        release.notify_one();
+        // On this single-thread Tokio runtime, let generation enqueue first on the fair mutex.
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let shutdown = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move { runtime.shutdown(ShutdownMode::CancelActive).await })
+        };
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        drop(held);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), shutdown)
+            .await
+            .unwrap()
+            .unwrap();
+        if result.is_err() {
+            generation.abort();
+        }
+        assert!(
+            result.is_ok(),
+            "shutdown used a stale pre-fallback attempt: {result:?}"
+        );
+        assert!(matches!(
+            generation.await.unwrap(),
+            Err(RuntimeError::Provider(ProviderError::Cancelled))
+        ));
+    }
+}
+
 const ROUTE_SET_DEADLINE_SECONDS: u64 = 120;
 const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
@@ -1448,7 +1629,19 @@ impl Runtime {
                     {
                         continue;
                     }
-                    let _finalization = active.finalization.lock().await;
+                    let finalization = active.finalization.clone();
+                    let _finalization = finalization.lock().await;
+                    let active = self
+                        .inner
+                        .active
+                        .lock()
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                        .get(&run)
+                        .cloned()
+                        .filter(|active| Arc::ptr_eq(&active.finalization, &finalization));
+                    let Some(active) = active else {
+                        continue;
+                    };
                     if active.cancellation_committed.load(Ordering::Acquire)
                         || active.terminal_persisted.load(Ordering::Acquire)
                     {
