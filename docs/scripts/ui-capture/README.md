@@ -19,3 +19,5 @@ Limits:
 - Hover states need a real pointer and are not covered.
 
 `keys.swift`, `wid.swift` and `park.swift` are compiled into `target/ui-capture/` on first use.
+
+Boards for a PR grade: `docs/scripts/ui-capture/board.sh <out.png> 20% ring,palette,picked <run1-dir> <run2-dir>` puts each run on its own row with the frames labeled.

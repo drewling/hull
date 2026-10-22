@@ -75,7 +75,7 @@ Status values: Ready (main can reach the state today. Rows that name a fixture s
 
 ## Boards
 
-One board per screen family, built with `boards.sh` (montage, Helvetica, 2 runs stacked). Each board: before (prior accepted SHA) left, U7b SHA right, the reference cited by URL beside it (Mobbin images are not redistributed). Boards go in `proof/u7b/`.
+One board per screen family, built with [`docs/scripts/ui-capture/board.sh`](../../../../../docs/scripts/ui-capture/board.sh) (one row per run, frames labeled). Each board: before (prior accepted SHA) left, U7b SHA right, the reference cited by URL beside it (Mobbin images are not redistributed). Boards go in `proof/u7b/`.
 
 ## Open before U7b can start
 
