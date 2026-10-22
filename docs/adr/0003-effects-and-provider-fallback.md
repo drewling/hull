@@ -14,7 +14,7 @@ Open foundation items: prove effect uncertainty/reconciliation, bounded provider
 
 Provider fallback and restart must keep work moving without repeating tool effects. [Codex's approval boundary](https://github.com/openai/codex/blob/c7234c1174b27d9c55199fba0d546dc27d1b0415/codex-rs/core/src/tools/approvals.rs) explicitly carries identity, permissions and execution environment. [Rig's streaming contract](https://github.com/0xPlaygrounds/rig/blob/65aec1ffd8d3545596cdbce15962a2724dbeac74/crates/rig-agent/src/agent/streaming.rs) distinguishes provisional fragments and committed calls/results. Both were inspected by the harness researcher on 2026-10-21. The local jcode routing/cancellation seams are documented in that research, not blindly imported here.
 
-## Proposed decision
+## Accepted decision
 
 A task/run owns stable attempt and effect identities. Persist each attempt route before request dispatch. Persist each complete tool call, input hash, owner generation and authorization reference before execution. Commit its correlated result afterward. An interrupted external call with no trusted result is unknown, not failed-safe-to-retry. Reconcile receipts/idempotency keys or require an explicit resolution. Do not promise external exactly-once execution.
 

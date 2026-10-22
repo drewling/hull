@@ -173,3 +173,9 @@ CI was the bottleneck: one runner queue, every worktree compiling from scratch. 
 - Draft and WIP pushes do not need CI (`[skip ci]` is fine).
 - One PR per F-item. No stacks of 4 to 6 small PRs per feature.
 - Merge still uses `--match-head-commit`, and a moved head voids earlier approvals.
+
+## 2026-10-22 U0 budget and GPUI pin freeze (main.lead direction)
+
+Freeze ADR0007's existing numeric targets before new U0/product measurements, without changing any table value, workload, sampling rule or the distinction between presented output and first-Render proxies. This supersedes the 2026-10-21 deferral of binding thresholds until calibration. Thresholds are accepted engineering choices, not measured achievements. Missing native measurement signals remain unavailable/open, never inferred passes. Any later threshold revision is a separate reviewed ADR retaining original misses.
+
+ADR0004 selects the existing exact `gpui = "=0.2.2"` family on Rust 1.99.1 with the committed lockfile. This does not upgrade dependencies or establish newest-release status, native accessibility, variable-height performance or license acceptance. A required capability gap needs a reviewed exact-family exception before adoption. ADR0001-0006 decision headings now reflect their existing accepted dispositions; no old implementation acceptance is manufactured. U0 native rebuild/instrumentation and U7 integrated acceptance remain separate deliveries.

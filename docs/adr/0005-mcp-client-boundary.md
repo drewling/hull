@@ -16,7 +16,7 @@ On 2026-10-21, the [official Rust SDK README](https://github.com/modelcontextpro
 
 The SDK README explicitly says the old two-endpoint HTTP+SSE transport is a non-goal and is not shipped. Legacy protocol negotiation over supported transports must not be advertised as legacy SSE support. The protocol specification outranks a broad SDK feature list, especially for optional tasks or MCP Apps extensions. [Specification](https://modelcontextprotocol.io/specification/2026-07-28).
 
-## Proposed decision
+## Accepted decision
 
 Use official RMCP behind `hull-mcp`, with stdio child processes and Streamable HTTP first. Candidate stable version is 3.6.0, subject to matching release docs, feature/MSRV and build checks. Do not copy jcode's bespoke JSON-RPC stack or depend on SDK `main`. Do not implement a legacy SSE transport until an actual supported-server requirement justifies and tests it.
 
