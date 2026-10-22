@@ -10,11 +10,41 @@ These are the U3 findings that are still open after #130. Each one closes only w
 
 | ID | Item | Brief rule | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| U3-1 | Wide palette seat pick: the ring stays on the old row. It should move to the picked seat's row or to the detail | Palette 2, focus return: going to a seat focuses that target | [pick-wide.png](pr130/pick-wide.png) | Open |
+| U3-1 | Wide palette seat pick: the ring stays on the old row. It should move to the picked seat's row or to the detail | Palette 2, focus return: going to a seat focuses that target | [pick-wide.png](pr130/pick-wide.png) | Closed by R10 at 9259ba0 ([grade](#r10-static-seat-detail-at-9259ba0-branch-head-3fe17c9-native-grade-2026-10-22)) once R10 merges |
 | U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Open |
 | U3-3 | C8 Increase Contrast cannot be graded without changing the owner's system setting. Add a `HULL_INCREASE_CONTRAST=1` override like `HULL_APPEARANCE` | Workbench 3.1, C8 | Not graded in [U3 follow-up](#u3-follow-up-102-104-113-121-on-main-native-grade-2026-10-22) | Open |
 | U3-4 | C17 palette seat row: status glyph in the icon slot, context "{pod} · {status label}" and a right-aligned tabular age slot. Today the age sits inside the context string | Palette 3, workbench 7 | `palette.rs` `palette_seat_result` builds "{status} · {pod} · {age}" (read from code, Not graded) | Open, glyph slot in the Lucide PR |
 | U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Open |
+| R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Open, blocks R10 |
+
+## R10 static seat detail at 9259ba0 (branch head 3fe17c9), native grade, 2026-10-22
+
+**Build:** `hull-app` debug at 9259ba0, built by ui.impl under the shared lock (SHA-256 `988f3ad5…`). Branch head 3fe17c9 is a rebase with a byte-identical `crates/app` tree, so this grade covers it. **Before:** main d4a764a. `crates/app` on main has not changed since then, so the before set is still current. **Method:** [`docs/scripts/ui-capture`](../../../../../docs/scripts/ui-capture/README.md) with real posted keys, light and dark, 1280 x 800 and 760 x 480. Run t1 (16:55Z) and run t3 (17:18Z) are valid and hash-identical on every frame in every config. Run t2 dropped keys during a load spike (all frames identical) and was discarded. **Scope agreed with ui.impl:** workbench 5.1, 5.3 tabs and Cmd-1/2, 5.4 Observing bar, and U3-1. Icons (Lucide), G4 labels and the 12-seat fixture are graded in their own PRs.
+
+**Verdict: Fail on one row.** Wide mode passes every row, and U3-1 is fixed. In rail mode (below 960 px) the new tabs cannot be reached by keyboard, which fails C4 and C6. The rail title overlap from the 4f8e2ab preview is fixed.
+
+Boards: before (top row), then run t1 and run t3.
+
+![Detail light 1280](r10/detail-light-1280x800.png)
+![Detail dark 1280](r10/detail-dark-1280x800.png)
+![Pick wide light](r10/pick-light-1280x800.png)
+![Pick wide dark](r10/pick-dark-1280x800.png)
+![Rail detail](r10/rail-detail.png)
+
+| Row | Result | Evidence |
+| --- | --- | --- |
+| 5.1 header, 48 px | Pass | 48 pt plus a 1 px divider at 1280 x 800, light and dark. Name in title type, then "· core · model unavailable" muted. On the right: the Waiting pill (glyph and label on `surface`), "cost unavailable" (never "$0.00") and Control ([header-control-crops.png](r10/header-control-crops.png)) |
+| 5.3 tabs, 32 px, tokens | Pass | 32 pt strip on `surface` (`#f4f4f5` light, `#161618` dark). Active tab fill is `selected` (`#e2e2e6` light, `#2a2a30` dark) with `text` (`#18181b`, `#ececef`), inactive tab in `text_muted` |
+| 5.3 Cmd-1/2 with detail focus, 1280 x 800 | Pass | Tab moves the ring to the detail. Cmd-2 shows Terminal with "No terminal output", Cmd-1 returns to Transcript, hash-identical to the focus frame. Same in both runs and both themes |
+| 5.3 Cmd-1/2 and tab reach, 760 x 480 (C4, C6) | **Fail** | open, Tab, Cmd-2 and Cmd-1 frames are hash-identical in both runs and both themes: Cmd-2 does nothing. `shell.rs` gates detail focus and the tab shortcut on width of at least 960 px, so in rail mode no keyboard path reaches the tabs. C4's rail path says Return "moves focus to the detail", and C6 says every control is reachable at 760 x 480. The gate predates R10, but R10 adds the tabs that it locks out. Fix: in rail mode, Return on a glyph (and Tab from the rail) sets the detail as the focus target, and Cmd-1/2 work there |
+| 5.4 Observing control bar, 40 px | Pass | 40 pt on `surface` with a top divider. Left "Observing · read-only", right Take control and Pause delivery, same in light and dark |
+| 5.4 Take control as primary, ⌘⇧T | Not graded | Both buttons are disabled in this static increment and render the same. The bold primary treatment and the shortcut are graded when control is wired |
+| Rail title clear of the traffic lights (760 x 480) | Pass | Zoom button ends at x 68.5 pt and the title starts at x 96.5 pt, light and dark. At 4f8e2ab it started at x 65 pt, under the button ([rail-title-clearance.png](r10/rail-title-clearance.png), 4f8e2ab top, 9259ba0 bottom) |
+| No placeholder copy (merge gate 5) | Pass | "Seat details are coming in the next UI increment" is gone. The detail now shows "No transcript entries" and "No terminal output" with a fixture explanation |
+| U3-1 wide palette pick focus | Pass | Ring on row 3, Cmd-K, "seat-005", Return: seat-005 opens and the ring moves to its row. Down moves the ring to seat-006. Before, the ring stayed on row 3 |
+| Nothing else moves | Pass | Launch, palette and roster frames are hash-identical to main in all 4 configs |
+
+**Taste pass:** at 1280 x 800 the header, tabs and control bar look finished next to the Zeron reference, quiet and on-token. The rail mode looks finished but does not behave finished from the keyboard.
 
 ## PR #130 (palette Return keyup guard) at c375e5c, native grade, 2026-10-22
 
