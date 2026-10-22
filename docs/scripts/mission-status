@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 
+from mission_status_receipts import ReceiptError, read_receipt, validate_current
+
 MISSION = Path("missions/hull-v1")
 SNAPSHOT = MISSION / "status-snapshot.json"
 CONFIG = MISSION / "status-config.json"
@@ -162,53 +164,36 @@ def proof_inputs(root, slices):
     return result
 
 
-def judgment_states(root, name):
-    """Mirror rig's journal ordering: latest sequence per item, including withdraw.
-
-    This reads only the journal's top-level identity/verdict scalars, not general
-    YAML or evidence authorization. Unsupported/ambiguous records fail closed.
-    Rig still validates receipt hashes, policy, revisions and evidence online.
-    """
-    home = root / MISSION / "slices" / name / "proof" / "judgments"
+def judgment_states(root, name, items=None):
+    """Latest sequence per item, with exact retained receipt integrity checks."""
+    base = MISSION / "slices" / name
+    home = root / base / "proof" / "judgments"
     latest = {}
-    seen = set()
+    seen_operations = set()
     paths = sorted(p for p in home.iterdir() if not p.name.startswith(".")) if home.exists() else []
-    fields = ("sequence", "itemId", "id", "previous", "verdict")
-    for sequence, path in enumerate(paths, 1):
-        if path.name != f"{sequence:08d}.md" or not path.is_file() or path.is_symlink():
-            raise StatusError(f"{name}: invalid judgment sequence at {path.name}")
-        match = re.match(r"\A---\n([\s\S]*?)\n---(?:\n|$)", path.read_text())
-        if not match:
-            raise StatusError(f"{name}/{path.name}: incomplete judgment frontmatter")
-        record = {}
-        for field in fields:
-            values = re.findall(r"^" + field + r": ([^\n]+)$", match[1], flags=re.M)
-            if len(values) != 1:
-                raise StatusError(f"{name}/{path.name}: missing or duplicate {field}")
-            value = values[0].strip()
-            if value.startswith('"'):
-                value = json.loads(value)
-            elif value.startswith("'") and value.endswith("'"):
-                value = value[1:-1].replace("''", "'")
-            elif not re.fullmatch(r"[A-Za-z0-9_-]+", value):
-                raise StatusError(f"{name}/{path.name}: unsupported {field} scalar")
-            if not isinstance(value, str) or not value:
-                raise StatusError(f"{name}/{path.name}: invalid {field} scalar")
-            record[field] = value
-        prior = latest.get(record["itemId"])
-        previous = (prior or {}).get("id", "null")
-        if (record["sequence"] != str(sequence) or record["previous"] != previous
-                or record["id"] in seen or record["verdict"] not in ("accept", "reject", "withdraw")):
-            raise StatusError(f"{name}/{path.name}: invalid judgment sequence, verdict or correction lineage")
-        seen.add(record["id"])
-        latest[record["itemId"]] = record
+    try:
+        for sequence, path in enumerate(paths, 1):
+            if path.name != f"{sequence:08d}.md" or not path.is_file() or path.is_symlink():
+                raise ReceiptError("invalid judgment sequence at " + path.name)
+            record = read_receipt(path, base.as_posix())
+            previous = (latest.get(record["itemId"]) or {}).get("id")
+            if (record["sequence"] != sequence or record["previous"] != previous
+                    or record["operationId"] in seen_operations):
+                raise ReceiptError("invalid judgment sequence, operation or correction lineage")
+            seen_operations.add(record["operationId"])
+            latest[record["itemId"]] = record
+        for item in items or []:
+            if item["id"] in latest:
+                validate_current(root, base, item, latest[item["id"]])
+    except (ReceiptError, ValueError, OSError) as error:
+        raise StatusError(f"{name}: {error}") from error
     return {item: {"accept": "accepted", "reject": "rejected", "withdraw": "withdrawn"}[row["verdict"]]
             for item, row in latest.items()}
 
 
 def validate_judgment_states(root, slices):
     for name, proof in slices.items():
-        states = judgment_states(root, name)
+        states = judgment_states(root, name, proof["items"])
         for item in proof["items"]:
             expected = states.get(item["id"], "pending")
             if item["state"] != expected:
