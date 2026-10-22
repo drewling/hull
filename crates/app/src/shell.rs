@@ -646,18 +646,11 @@ impl Render for AppShell {
             ));
         }
         if self.palette.is_open() {
-            root = root.child(command_palette_overlay(
+            root = root.child(app_shell_palette_overlay(
                 &self.palette,
                 self.palette_notice.as_deref(),
-                (
-                    window.bounds().size.width / px(1.0),
-                    window.bounds().size.height / px(1.0),
-                ),
+                window,
                 &theme,
-                matches!(
-                    fixture_appearance(window.appearance()),
-                    WindowAppearance::Dark | WindowAppearance::VibrantDark
-                ),
                 cx.entity().downgrade(),
                 &self.palette_scroll_handle,
             ));
@@ -670,6 +663,31 @@ impl Render for AppShell {
                 this.handle_key_down(event, window, cx);
             }))
     }
+}
+
+fn app_shell_palette_overlay(
+    palette: &PaletteState,
+    notice: Option<&str>,
+    window: &Window,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+    scroll_handle: &ScrollHandle,
+) -> impl IntoElement {
+    command_palette_overlay(
+        palette,
+        notice,
+        (
+            window.bounds().size.width / px(1.0),
+            window.bounds().size.height / px(1.0),
+        ),
+        theme,
+        matches!(
+            fixture_appearance(window.appearance()),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+        shell,
+        scroll_handle,
+    )
 }
 
 fn sidebar_overlay(
