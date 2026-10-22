@@ -8,6 +8,7 @@ OUT=$1 SC=$2 FRAMES=$3
 shift 3
 FONT=/System/Library/Fonts/Helvetica.ttc
 TMP=$(mktemp -d)
+trap 'rm -r "$TMP"' EXIT
 rows=()
 n=0
 for dir in "$@"; do
