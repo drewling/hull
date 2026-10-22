@@ -12,16 +12,17 @@ U7a does not prove native focus, IME, VoiceOver, screenshots, GPUI rendering, ac
 
 ## Current public contract and blocked seams
 
-At plan-basis `42b0278`, the public Runtime exposes:
+At plan-basis `3d8886c`, the public Runtime exposes:
 
 - `seat_view_snapshot(project, limit)`, returning a `SeatViewSnapshot` with project, event cursor, observed-at timestamp, completeness availability, and seats from one SQLite snapshot.
 - `events_after(project, cursor)`, returning a bounded `EventPage` with `events` and `next_cursor`. This is durable replay, not a live subscription API. Do not infer a history-gap/lag signal or assume numeric cursor holes indicate missing events.
+- `subscribe_provisional()`, returning a bounded broadcast receiver for provisional generation output. This may omit lagged provisional text and does not replace durable `events_after` or provide a live subscription to committed domain events.
 - `held_delivery_page(project, seat, after, limit)`, `set_seat_delivery_policy(command_id, project, seat, expected_generation, expected_control_revision, policy)`, `record_held_delivery(command_id, input)`, and `retire_held_delivery(input)`.
 - `human_control_lease(project, seat, now)` and `set_human_control_lease(command_id, project, seat, expected_revision, lease)`.
 
 The `SeatViewSnapshot` DTO reports lifecycle, generation, task/run, route label, last activity, usage, and delivery-control dimensions. Delivery policy, control revision, and held count carry availability states. Effective guard, execution, and quiescence can be `Unknown` or `Unsupported` when Runtime lacks direct observation. Tests must preserve those states, not promote desired policy or a stored lease into proof of effective protection.
 
-The current mainline source search found no public Runtime transcript-page, terminal metadata/output, terminal-input gateway, live event-subscription, or child-PTY control API. U6a is still open in the Slice 04 plan. Matrix rows depending on these seams are **blocked until the Runtime owner publishes the API and an exact candidate SHA**. Do not add private substitutes or claim those rows passed.
+The current mainline source search found no public Runtime transcript-page, terminal metadata/output, terminal-input gateway, project-scoped live subscription for committed domain events, or child-PTY control API. `subscribe_provisional()` is limited to bounded provisional generation output, which may omit lagged text. U6a is still open in the Slice 04 plan. Matrix rows depending on the missing seams are **blocked until the Runtime owner publishes the API and an exact candidate SHA**. Do not add private substitutes or claim those rows passed.
 
 ## Provider and fixture policy
 
