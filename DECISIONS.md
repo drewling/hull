@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 UI audit decisions (owner, via advisor)
+Accepted from `docs/reports/ui-quality-audit.md`. R10: the next UI PR after #130 builds a static seat header, tab strip and control bar on the fixture before other polish, and removes the "coming in the next UI increment" copy. G4: show the status label only for Waiting, Failed, Stale and You, brief changed first, then built. G3: one SVG line-icon set, in the same push. The default fixture becomes a realistic roster (mostly Idle and Running, real-looking names), with the 100-seat stress fixture kept as a non-default state. Merge gate from now on: no UI merge without an inline before/after capture and the designer's native grade in the PR, and no Partial rows. REVISIT after the next UI PR is graded.
+
 ## 2026-10-22 Read the reference source before probing integration bugs
 Owner rule: on an integration bug a seat reads jcode or OpenRig's working code first and mirrors it, instead of guessing or retrying. Recorded in `docs/qa/test-plan.md` because AGENTS.md is generated and gitignored. Also opened a UI quality audit (`docs/reports/ui-quality-audit.md`, designer) after the owner judged the built UI poor, to separate process causes from unbuilt work. REVISIT after the audit lands.
 

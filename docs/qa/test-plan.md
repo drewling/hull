@@ -71,3 +71,7 @@ Several seats building at once pushed host load above 200 and starved CI and the
 ## Integration bugs: read the reference first (2026-10-22)
 
 When a seat hits an integration bug (auth 401, protocol or stream parse errors, a request shape the provider rejects), read the working reference source before probing or retrying. jcode (`/Users/light/Documents/GitHub/jcode`) has the provider and auth code that already works, and OpenRig (`/Users/light/Documents/GitHub/openrig`) has the team and queue code. Mirror the shape that works, then probe only the difference. Example: the live-provider proof lost about 30 minutes to a 401 that jcode's own OpenAI and Anthropic OAuth paths already explained.
+
+
+## Proof evidence must be immutable
+When judging a slice item with `rig proof judge`, cite only files under `proof/` or `docs/reports/` and merged PR refs. Never cite living docs such as `PROGRESS.md` or `status.yaml`: the judgment pins the file hash, so a later edit marks the proof "evidence missing or changed" and the slice drops back to not ready (this happened to slices 01 and 02 after #98).
