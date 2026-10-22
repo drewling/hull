@@ -11,12 +11,17 @@ Every source Hull ports or studies, with its licence. Update when code is ported
 | Omnigel bundle (Crews, Instant-SME) | No licence granted | Concepts only. No code ported. |
 | Lucide icons (`lucide-icons/lucide`, tag `1.61.0`) | ISC | Planned for slice 04 (workbench brief 3.4). Vendor the listed SVGs into `crates/app/assets/icons/` with `LICENSE.lucide`. Hull changes only `stroke-width`. |
 | keyring-core 1.0.1 + apple-native-keyring-store 1.0.2 | MIT OR Apache-2.0 | Hull-owned provider API-key storage. `keyring-core` Entry API plus the Apple `keychain` feature, target-specific to macOS. Latest versions and licences checked 2026-10-22. Rust 1.85 minimum for both. [keyring-core](https://crates.io/crates/keyring-core), [Apple store](https://crates.io/crates/apple-native-keyring-store), [Apple keychain API](https://docs.rs/apple-native-keyring-store/1.0.2/apple_native_keyring_store/keychain/). |
+| sha2 0.11.1 | MIT OR Apache-2.0 | PKCE S256 challenge for Hull's OpenAI Sign in with ChatGPT flow. Version and licence checked 2026-10-22. [Crate](https://crates.io/crates/sha2), [release metadata](https://docs.rs/crate/sha2/0.11.1). |
 
 Ported files are listed below as they land (source path, SHA, Hull path).
 
 | Source (SHA) | Hull path | Use |
 |---|---|---|
 | No provider authentication implementation is ported from Jcode. | N/A | Provider credentials and request identity are Hull-owned. PR2 provides API-key fallback storage in Hull's Keychain. Future OpenAI and Anthropic sign-in are separate Hull implementations per the current owner decision. No other tool's credential files, environment, client identity, headers, prompts, or user agent are used. |
+
+## OpenAI Sign in with ChatGPT (2026-10-22)
+
+Hull's OpenAI plan sign-in follows the first-party [Registration and sign-in guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), checked 2026-10-22. It specifies `dynamic_agent_client` only for initial registration, persisting and reusing the issued `oaiapp` client ID, a stable per-host `ext_agent_host_id`, an HTTP `127.0.0.1` callback at `/auth/callback`, PKCE S256, the `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct` scopes, and resource `https://api.openai.com/v1`. The [Accounts and sessions guide](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions), checked 2026-10-22, informs per-account session persistence and refresh behavior. Hull stores its own issued client ID and validated token set in its dedicated Keychain service. No Codex client ID, backend, identity header, or prompt is reused.
 
 ## Anthropic subscription sign-in source check (2026-10-22)
 
