@@ -14,7 +14,7 @@ Accepted interpretation: Rust-owned orchestration with isolated native dependenc
 
 GOAL.md says fully Rust app/harness, macOS first, and asks to begin voice research with popular Rust implementations. The existing [decision log](../../DECISIONS.md) interprets this as Rust-owned product/orchestration with thin native inference FFI behind a replaceable trait and a pure-Rust or cloud fallback path. This does not turn third-party bindings into a pure-Rust engine.
 
-[The Candle Whisper example](https://github.com/huggingface/candle/tree/12bb5d1f6350f4ea9827d9086f213feec1f0af6a/candle-examples/examples/whisper), commit 2026-10-14, and [official sherpa-onnx Rust examples](https://github.com/k2-fsa/sherpa-onnx/tree/a63f82130d91d99a23a43f346104706881b31ff/rust-api-examples), commit 2026-10-21, are complementary Rust/native candidates identified by the voice researcher. Canonical whisper-rs moved to Codeberg and sherpa-rs is deprecated. Native examples are not latency or shipping-quality evidence.
+[The Candle Whisper example](https://github.com/huggingface/candle/tree/12bb5d1f6350f4ea9827d9086f213feec1f0af6a/candle-examples/examples/whisper), commit 2026-10-14, and [official sherpa-onnx Rust examples](https://github.com/k2-fsa/sherpa-onnx/tree/a63f82130d91d99a23a43f346104706881b31ff1/rust-api-examples), commit 2026-10-21, are complementary Rust/native candidates identified by the voice researcher. Canonical whisper-rs moved to Codeberg and sherpa-rs is deprecated. Native examples are not latency or shipping-quality evidence.
 
 ### MCP transport dependency record, checked 2026-10-21
 
@@ -34,7 +34,7 @@ feature set or refreshing the lockfile.
 The same locked graph includes `cc 1.9.0`, a build-time C compiler driver used
 by native dependency build paths including AWS-LC and bundled SQLite, and
 `sha2 0.11.1`, the shared Rust hashing dependency used by `hull-core` for
-content hashes. `cc` is build tooling, not a runtime dependency; `sha2` is a
+content hashes. `cc` is build tooling, not a runtime dependency. `sha2` is a
 pure Rust workspace dependency. Recheck their versions and consumers when
 refreshing the lockfile or changing the native dependency graph.
 
