@@ -1,10 +1,10 @@
 use futures_util::stream;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, ControlHolderId,
-    DeliveryGuardState, DeliveryPolicy, EventCursor, HeldDeliveryDisposition, HeldDeliveryId,
-    HeldDeliveryReason, HeldDeliveryRetirementReason, HeldDeliverySource, Message, MessageId,
-    ProjectId, ProjectRelativePath, QueueItemId, QuiescenceState, Role, RunContext, RunId, Scope,
-    SeatControlOutcome, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability,
+    DeliveryGuardState, DeliveryPolicy, EventCursor, Generation, HeldDeliveryDisposition,
+    HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason, HeldDeliverySource, Message,
+    MessageId, ProjectId, ProjectRelativePath, QueueItemId, QuiescenceState, Role, RunContext,
+    RunId, Scope, SeatControlOutcome, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
@@ -89,6 +89,10 @@ fn test_route() -> Route {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This exercises coherent transcript paging, reopen, and no-wake behavior through the public Runtime and SQLite Store."
+)]
 async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -1232,7 +1236,7 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
             next_request,
             project,
             seat,
-            Some(Generation::new(1).unwrap()),
+            None,
             blocked.status.control_revision,
             Actor::User,
             holder,
@@ -1262,7 +1266,7 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
             request_id,
             project,
             seat,
-            Some(Generation::new(1).unwrap()),
+            None,
             blocked.status.control_revision + 1,
             Actor::User,
             holder,

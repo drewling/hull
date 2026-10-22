@@ -25,6 +25,9 @@ pub use seat_view::{
     HeldDeliveryPage, HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
     RetireHeldDeliveryInput, SeatControlStatus, UpdateSeatControlOutcomeInput,
 };
+use seat_view::{
+    current_control_revision, timestamp_text, validate_expected_generation, validate_project_seat,
+};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1236,6 +1239,10 @@ impl Store {
     /// Runtime must verify the held artifact bytes and hash before calling this method. Store
     /// compares that verified hash with the immutable reference and performs the held-row CAS,
     /// guard validation, Generate admission, events, and receipt in one immediate transaction.
+    ///
+    /// # Errors
+    /// Returns an error if the command conflicts with a prior receipt, held delivery or control
+    /// preconditions are stale, or the database cannot atomically persist the admission.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_held_generate(
         &self,
@@ -1249,7 +1256,7 @@ impl Store {
         owner: SeatId,
         holder: &str,
         expires_at: Timestamp,
-        held: seat_view::HeldGenerateAdmission,
+        held: &seat_view::HeldGenerateAdmission,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -1279,7 +1286,7 @@ impl Store {
         owner: SeatId,
         holder: &str,
         expires_at: Timestamp,
-        held: Option<seat_view::HeldGenerateAdmission>,
+        held: Option<&seat_view::HeldGenerateAdmission>,
     ) -> Result<GenerateAdmission, StoreError> {
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         self.with_connection(|connection| {
@@ -1309,7 +1316,7 @@ impl Store {
                 });
             }
 
-            let held_record = if let Some(held) = held.as_ref() {
+            let held_record = if let Some(held) = held {
                 if held.project != scope.project() || held.seat != owner {
                     return Err(StoreError::SeatNotFound);
                 }

@@ -1,18 +1,19 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
     DeliveryPolicy, EventCursor, ExecutionState, Generation, HeldDeliveryDisposition,
-    HeldDeliveryId, Message, ProjectId, QuiescenceState, RouteId, RunId, Scope, SeatControlOutcome,
-    SeatId, SeatViewSnapshot, SourceRevision, TaskId, TranscriptCursor, TranscriptPage,
+    HeldDeliveryId, Message, ProjectId, QuiescenceState, RunId, Scope, SeatControlOutcome, SeatId,
+    SeatViewSnapshot, SourceRevision, TaskId, TranscriptCursor, TranscriptPage, ViewAvailability,
 };
+use hull_providers::RouteId;
 use hull_store::{
-    AcquireSeatControlInput, AcquireSeatControlResult, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
+    AcquireSeatControlInput, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
+    HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
     RetireHeldDeliveryInput, SeatControlStatus,
 };
 
 use crate::{CommandReceipt, Runtime, RuntimeError};
 use serde::{Deserialize, Serialize};
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{fs::File, io::Read};
 
 const MAX_HELD_DELIVERY_ARTIFACT_BYTES: usize = 1_048_576;
 
@@ -38,7 +39,7 @@ pub struct TranscriptContentPage {
 /// Explicit selection of a held message for a new Generate command. Call only after an
 /// acknowledged handback; Store rechecks the current generation, control revision and guard in
 /// the same transaction that admits Generate and changes the held record to Submitted.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SubmitHeldDeliveryInput {
     pub command_id: CommandId,
     pub delivery: HeldDeliveryId,
@@ -105,6 +106,11 @@ pub struct SeatControlAcquisition {
 impl Runtime {
     /// Commits the durable paused guard and a pending takeover request. This does not acquire
     /// human control; callers must explicitly call `acquire_seat_control` after drain.
+    ///
+    /// # Errors
+    /// Returns an error if the operation cannot start or Store rejects the seat, generation, or
+    /// control revision.
+    #[allow(clippy::too_many_arguments)]
     pub async fn request_seat_control(
         &self,
         command_id: CommandId,
@@ -142,6 +148,11 @@ impl Runtime {
 
     /// Performs the explicit takeover acknowledgement. Store rechecks durable quiescence in the
     /// same immediate transaction that records Acquired and the lease digest.
+    ///
+    /// # Errors
+    /// Returns an error if the operation cannot start, the local runtime has not drained, or Store
+    /// rejects the request, generation, control revision, or durable quiescence.
+    #[allow(clippy::too_many_arguments)]
     pub async fn acquire_seat_control(
         &self,
         command_id: CommandId,
@@ -253,6 +264,10 @@ impl Runtime {
 
     /// Explicitly hands control back. The durable guard is released before this returns, so any
     /// later automatic admission is serialized after the acknowledged handback.
+    ///
+    /// # Errors
+    /// Returns an error if the lease belongs to another Runtime epoch or Store rejects the lease
+    /// or control revision.
     pub async fn handback_seat_control(
         &self,
         command_id: CommandId,
@@ -321,6 +336,10 @@ impl Runtime {
     /// Both reference metadata and decoded artifact bytes fit within `max_bytes`; the method
     /// returns an explicit error rather than a partial page if any artifact is missing, corrupt,
     /// outside the artifact root, or exceeds the remaining byte budget.
+    ///
+    /// # Errors
+    /// Returns an error if Store rejects the page, the operation is cancelled, or an artifact is
+    /// missing, corrupt, outside the artifact root, or exceeds the byte budget.
     pub async fn transcript_content_page(
         &self,
         project: ProjectId,
@@ -334,7 +353,7 @@ impl Runtime {
             .store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
             .await?;
         let artifact_root = self.inner.artifact_root.clone();
-        self.blocking_call(move || decode_transcript_content_page(page, artifact_root, max_bytes))
+        self.blocking_call(move || decode_transcript_content_page(page, &artifact_root, max_bytes))
             .await
     }
 
@@ -484,6 +503,10 @@ impl Runtime {
     /// Explicitly admits a selected held artifact as a new Generate after acknowledged handback.
     /// This never flushes held items automatically. Artifact bytes are verified before admission;
     /// the Store atomically revalidates the guard/revision/generation and records both admissions.
+    ///
+    /// # Errors
+    /// Returns an error if the held record or artifact is unavailable/invalid, handback or control
+    /// preconditions changed, or Store rejects the Generate admission.
     pub async fn submit_held_delivery(
         &self,
         input: SubmitHeldDeliveryInput,
@@ -544,6 +567,7 @@ impl Runtime {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn observe_control(
         &self,
         project: ProjectId,
@@ -568,7 +592,7 @@ impl Runtime {
 
 fn decode_transcript_content_page(
     page: TranscriptPage,
-    artifact_root: PathBuf,
+    artifact_root: &std::path::Path,
     max_bytes: usize,
 ) -> Result<TranscriptContentPage, RuntimeError> {
     let root = artifact_root
@@ -624,8 +648,8 @@ fn decode_transcript_content_page(
 }
 
 pub(super) fn load_held_delivery_message(
-    artifact_root: PathBuf,
-    artifact: ArtifactRef,
+    artifact_root: &std::path::Path,
+    artifact: &ArtifactRef,
 ) -> Result<Message, RuntimeError> {
     let root = artifact_root
         .canonicalize()

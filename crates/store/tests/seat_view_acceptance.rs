@@ -3,8 +3,8 @@ use hull_core::{
     CostAmount, CurrencyCode, DeliveryGuardState, DeliveryPolicy, EventCursor, Generation,
     HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason,
     HeldDeliverySource, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
-    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, TranscriptCursor,
-    UsageRecord, UsageRoute, UsageStatus, ViewAvailability,
+    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord,
+    UsageRoute, UsageStatus, ViewAvailability,
 };
 use hull_store::{
     GeneratePayloadHashV1, HeldDeliveryInput, RetireHeldDeliveryInput, Store, StoreError,
@@ -375,7 +375,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         )
         .unwrap();
 
-    let artifact = |sequence| ArtifactRef {
+    let artifact = |sequence: u64| ArtifactRef {
         path: ProjectRelativePath::new(format!("transcript/{sequence}.json")).unwrap(),
         content_hash: ContentHash::sha256(sequence.to_string().as_bytes()),
         media_type: Some("application/json".into()),
@@ -732,6 +732,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
                 "PRAGMA foreign_keys=OFF;
              DROP TABLE held_deliveries;
              DROP TABLE seat_delivery_controls;
+             DROP TABLE seat_control_sessions;
              PRAGMA user_version=10;",
             )
             .unwrap();

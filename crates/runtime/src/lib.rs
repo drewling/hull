@@ -21,11 +21,11 @@ pub use tools::{
 };
 
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails,
-    CommandId, ContentBlock, ContentHash, ControlHolderId, EffectId, EventCursor, McpCall, Message,
-    MessageId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId,
-    RunState, Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage,
-    ToolCall, ToolCallId, ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails, CommandId,
+    ContentBlock, ContentHash, EffectId, EventCursor, McpCall, Message, MessageId, OwnerFence,
+    ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
+    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
@@ -538,6 +538,16 @@ impl Drop for ActiveRunGuard {
     }
 }
 
+type SeatControlKey = (ProjectId, SeatId);
+type ActiveControlState = (Option<hull_core::Generation>, u64);
+type SeatControlObservation = (
+    u64,
+    hull_core::DeliveryGuardState,
+    hull_core::ExecutionState,
+    hull_core::QuiescenceState,
+    Option<hull_core::SeatControlReason>,
+);
+
 struct RuntimeInner {
     store: Mutex<Option<Store>>,
     artifact_root: PathBuf,
@@ -548,20 +558,9 @@ struct RuntimeInner {
     store_permits: Arc<Semaphore>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     runtime_epoch: CommandId,
-    active_control: Mutex<HashMap<(ProjectId, SeatId), (Option<hull_core::Generation>, u64)>>,
+    active_control: Mutex<HashMap<SeatControlKey, ActiveControlState>>,
     issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
-    seat_control_observations: Mutex<
-        HashMap<
-            (ProjectId, SeatId),
-            (
-                u64,
-                hull_core::DeliveryGuardState,
-                hull_core::ExecutionState,
-                hull_core::QuiescenceState,
-                Option<hull_core::SeatControlReason>,
-            ),
-        >,
-    >,
+    seat_control_observations: Mutex<HashMap<SeatControlKey, SeatControlObservation>>,
     reservations: Mutex<HashSet<RunId>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     shutting_down: AtomicBool,
@@ -1917,7 +1916,7 @@ impl Runtime {
             let payload = held.payload.clone();
             messages.push(
                 self.blocking_call(move || {
-                    crate::seat_view::load_held_delivery_message(artifact_root, payload)
+                    crate::seat_view::load_held_delivery_message(&artifact_root, &payload)
                 })
                 .await?,
             );
@@ -2124,7 +2123,7 @@ impl Runtime {
                             owner,
                             &holder_for_admission,
                             expiry,
-                            held,
+                            &held,
                         ),
                         None => store.admit_generate(
                             command_id,

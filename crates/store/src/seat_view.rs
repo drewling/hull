@@ -21,6 +21,16 @@ const MAX_HELD_DELIVERY_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
+type SeatControlSessionRow = (
+    String,
+    Option<i64>,
+    i64,
+    String,
+    String,
+    String,
+    Option<String>,
+);
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HeldDeliveryInput {
     pub id: HeldDeliveryId,
@@ -155,6 +165,10 @@ impl Store {
     /// The operation is replay-first and atomically changes the desired policy to `Paused` while
     /// recording a pending request. It does not grant an input lease or imply that active work has
     /// drained.
+    ///
+    /// # Errors
+    /// Returns an error if the command conflicts with a prior receipt, the seat/generation or
+    /// control revision is stale, or the database cannot persist the policy and event atomically.
     pub fn request_seat_control(
         &self,
         command_id: CommandId,
@@ -263,6 +277,11 @@ impl Store {
     /// Acquires an opaque Runtime control lease only after the durable Store is quiescent.
     ///
     /// A blocked attempt is itself recorded and leaves the paused guard in place.
+    ///
+    /// # Errors
+    /// Returns an error if the request, generation, control revision, or lease transition is
+    /// stale, or if the database cannot persist the outcome and receipt atomically.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn acquire_seat_control(
         &self,
         command_id: CommandId,
@@ -338,7 +357,7 @@ impl Store {
             } else {
                 Some(SeatControlReason::ExecutionInFlight)
             };
-            let (outcome, lease_hash_text) = if let Some(reason) = reason {
+            let (outcome, lease_hash_text) = if reason.is_some() {
                 (SeatControlOutcome::Blocked, None)
             } else {
                 (SeatControlOutcome::Acquired, Some(input.lease_hash.as_str().to_owned()))
@@ -403,6 +422,11 @@ impl Store {
     }
 
     /// Commits explicit handback, revoking the lease and reopening automatic admission atomically.
+    ///
+    /// # Errors
+    /// Returns an error if the command conflicts with a prior receipt, the seat/generation,
+    /// request, lease, or control revision is stale, or the database cannot commit the handback.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn release_seat_control(
         &self,
         command_id: CommandId,
@@ -421,7 +445,7 @@ impl Store {
                 input.expected_generation,
                 Timestamp::now(),
             )?;
-            let row: Option<(String, Option<i64>, i64, String, String, String, Option<String>)> = transaction
+            let row: Option<SeatControlSessionRow> = transaction
                 .query_row(
                     "SELECT request_id,expected_generation,control_revision,holder,runtime_epoch,outcome,lease_hash FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
@@ -927,6 +951,10 @@ impl Store {
 
     /// Reads one durable held-delivery record, including retired/submitted dispositions, for
     /// Runtime replay validation. The lookup is bounded to a single project/seat/item tuple.
+    ///
+    /// # Errors
+    /// Returns an error if the project/seat is invalid, the record is missing or malformed, or
+    /// `SQLite` cannot complete the read.
     pub fn held_delivery(
         &self,
         project: ProjectId,
@@ -955,7 +983,7 @@ impl Store {
         })
     }
 
-    /// Returns one bounded transcript page from a coherent SQLite snapshot.
+    /// Returns one bounded transcript page from a coherent `SQLite` snapshot.
     ///
     /// The first page freezes the run's current high-water sequence and project event cursor.
     /// Continuations preserve those values, so later commits do not shift the page boundary.
@@ -965,6 +993,7 @@ impl Store {
     /// # Errors
     /// Returns an error for invalid membership/cursor, a sequence gap, an over-limit page, or
     /// malformed persisted data.
+    #[allow(clippy::too_many_lines)]
     pub fn transcript_page(
         &self,
         project: ProjectId,
