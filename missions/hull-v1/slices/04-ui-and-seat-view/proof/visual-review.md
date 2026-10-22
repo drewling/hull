@@ -11,12 +11,77 @@ These are the U3 findings that are still open after #130. Each one closes only w
 | ID | Item | Brief rule | Evidence | Status |
 | --- | --- | --- | --- | --- |
 | U3-1 | Wide palette seat pick: the ring stays on the old row. It should move to the picked seat's row or to the detail | Palette 2, focus return: going to a seat focuses that target | [pick-wide.png](pr130/pick-wide.png) | Closed by R10 at 9259ba0 ([grade](#r10-static-seat-detail-at-9259ba0-branch-head-3fe17c9-native-grade-2026-10-22)). Still fixed at cb5d33b ([R10-1 grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)) |
-| U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Fixed by #209 at 2899365 ([grade](#c29-disconnected-palette-pr-209-at-2899365-native-grade-2026-10-22)) once #209 merges |
-| U3-3 | C8 Increase Contrast cannot be graded without changing the owner's system setting. Add a `HULL_INCREASE_CONTRAST=1` override like `HULL_APPEARANCE` | Workbench 3.1, C8 | Not graded in [U3 follow-up](#u3-follow-up-102-104-113-121-on-main-native-grade-2026-10-22) | Open |
+| U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Closed by #209 at 2899365 ([grade](#c29-disconnected-palette-pr-209-at-2899365-native-grade-2026-10-22)), merged |
+| U3-3 | C8 Increase Contrast cannot be graded without changing the owner's system setting. Add a `HULL_INCREASE_CONTRAST=1` override like `HULL_APPEARANCE` | Workbench 3.1, C8 | Not graded in [U3 follow-up](#u3-follow-up-102-104-113-121-on-main-native-grade-2026-10-22) | Closed by #211 (merged 02d8077). C8 Pass at 759c9b6 and re-graded Pass at merge head d0787c7 ([grade](#c8-increase-contrast-pr-211-native-grade-2026-10-22)) |
 | U3-4 | C17 palette seat row: status glyph in the icon slot, context "{pod} · {status label}" and a right-aligned tabular age slot. Today the age sits inside the context string | Palette 3, workbench 7 | `palette.rs` `palette_seat_result` builds "{status} · {pod} · {age}" (read from code, Not graded) | Open, glyph slot in the Lucide PR |
 | U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Open |
-| U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Open |
+| U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Closed by #221 (merged 77b1bc6). Pass at b779eda, re-graded Pass at merge head ee50109 ([grade](#u3-6-disconnected-banner-pr-221-at-b779eda-native-grade-2026-10-22)) |
+| U3-7 | At 760 x 480 the disconnected banner text starts under the third traffic light. Already on main 686c4f8. Fix: in rail mode, start the banner after the traffic-light inset (about 72 px) | Workbench 6, C6 | [u36-rail-overlap-dark-760x480.png](u36/u36-rail-overlap-dark-760x480.png) | Open |
 | R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
+
+## U3-6 disconnected banner, PR #221 at b779eda, native grade, 2026-10-22
+
+**Build:** `hull-app` debug at b779eda (`crates/app` tree `6ce0a00`, SHA-256 `408f6b67…`). **Before:** main 686c4f8 (tree `4d48664`, the #221 base). **Method:** `HULL_FIXTURE_STATE=disconnected`, scenarios `c29` (Cmd-K, `impl`, Return) and `c29-sidebar` (Down, Down, Return). Light and dark, 1280 x 800 and 760 x 480, runs t1 and t2 hash-identical. Two runs that did not match their pair were discarded and recaptured.
+
+**Verdict: Pass.** Posted on #221.
+
+**Re-grade: Pass at merge head ee50109** (tree `ec0e310`, SHA-256 `55952939…`) against main 02d8077 (tree `73f8676`). All 16 frame sets (2 runs x 4 configs x 2 paths) are hash-identical to the b779eda frames, and main still has no banner on an open seat.
+
+Sidebar open, light 1280 x 800, before (top) and after (bottom):
+
+![U3-6 sidebar](u36/u36-c29-sidebar-light-1280x800.png)
+
+Palette open, dark 760 x 480, before (top) and after (bottom):
+
+![U3-6 rail](u36/u36-c29-dark-760x480.png)
+
+| Row | Result | Evidence |
+| --- | --- | --- |
+| Workbench 6: banner above main whenever disconnected | Pass | Shown above the selected seat detail for both open paths, both themes, both sizes and both runs. Missing in all of those frames on main |
+| Empty disconnected state unchanged | Pass | Launch and palette frames are byte-identical to main |
+| Detail below the banner | Pass | Same content shifted down by the banner height, nothing clipped at 760 x 480 |
+| Banner under the traffic lights at 760 x 480 | Not graded for #221 | Pre-existing on main, logged as U3-7 |
+
+## G4 attention-only roster labels, PR #212 at 3c9acab, native grade, 2026-10-22
+
+**Build:** `hull-app` debug at 3c9acab (`crates/app` tree `75d4bcc`, SHA-256 `9af314c4…`). **Before:** main 686c4f8 (tree `4d48664`, the #212 base). **Scenario:** roster, Down, Return. Light and dark, 1280 x 800 and 760 x 480, runs t1 and t2 hash-identical. One before run came back at the wrong window size and was recaptured.
+
+**Verdict: Pass.** Posted on #212, merged as 391f802.
+
+Before (left) and after (right), light and dark 1280 x 800:
+
+![G4 light](g4/g4-roster-light.png)
+
+![G4 dark](g4/g4-roster-dark.png)
+
+| Row | Result | Evidence |
+| --- | --- | --- |
+| Status word only for Waiting, Failed, Stale, You | Pass | All 12 visible rows, both themes |
+| Running and Idle readable from the glyph alone (C10) | Pass | Filled dot and hollow ring, pixel-identical glyphs before and after |
+| Other row content unchanged | Pass | "2 held", age column and truncation unchanged |
+| Rail 760 x 480 | Pass | Byte-identical before and after |
+| Tooltip, accessibility label, palette row | Not graded | Not reached. Code only |
+
+## C8 Increase Contrast, PR #211, native grade, 2026-10-22
+
+**Build:** `hull-app` debug at 759c9b6 (`crates/app` tree `0384b1f`, SHA-256 `79d7c63b…`). **Before:** `HULL_INCREASE_CONTRAST=0` on the same build, byte-identical to main d4a764a (the #211 base) in all four configs. **Scenario:** roster, Down Down, Return, Cmd-K. Light and dark, 1280 x 800 and 760 x 480, runs t1 and t2 hash-identical. One run came back at the wrong window size and was recaptured.
+
+**Verdict: Pass at 759c9b6.** Posted on #211, merged as 02d8077 after the re-grade below. ui-impl merged main into the branch first, which changed the `crates/app` tree.
+
+**Re-grade: Pass at d0787c7** (tree `73f8676`, SHA-256 `dfad3235…`) against main 391f802 (tree `75d4bcc`). Off is byte-identical to main in all four configs, and on is hash-identical across t1 and t2. Roster on/off diffs match the 759c9b6 run pixel for pixel. The palette diff is larger only because main now has more bordered controls in the seat detail, and those switch correctly ([dark](c8b/c8-palette-dark-1280x800.png), [light](c8b/c8-palette-light-1280x800.png)).
+
+Off (top) and on (bottom), palette, light and dark 1280 x 800:
+
+![C8 light](c8/c8-palette-light-1280x800.png)
+
+![C8 dark](c8/c8-palette-dark-1280x800.png)
+
+| Row | Result | Evidence |
+| --- | --- | --- |
+| `border` becomes `border_strong` | Pass | Palette outline, dividers, keycap, sidebar edge, both themes and sizes. Pixel diff is borders and faint text only |
+| `text_faint` becomes `text_muted` | Pass | Age column measured: light min 95 to 82, dark max 154 to 161 |
+| Status stays understandable | Pass | Status glyphs and labels pixel-identical. Focus ring unchanged |
+| Debug-only override, release follows the system setting | Not graded | Code only |
 
 ## R10-1 rail keyboard path, PR #192 at cb5d33b, native grade, 2026-10-22
 
