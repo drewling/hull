@@ -37,6 +37,10 @@ CI runs the full workspace on every PR. Seats do not repeat that locally for eve
 
 The full workspace run (`--workspace` fmt, Clippy, tests and doctests) is the lead's pre-merge check and CI's job. A seat runs it only for a change that touches shared manifests, the lockfile or a crate most of the workspace depends on. The build-load rules below still apply.
 
+## Mission and plan status gate
+
+The merger runs `docs/scripts/mission-status` on fresh main after each merge and commits its generated changes as `chore: sync mission status`. Do not hand-tick SPEC proof boxes. Every new PR includes `Plan item: <slice>/<id>`; new scope adds the item to that slice's PLAN.md in the same PR. [Mission status workflow](../scripts/mission-status.md) explains the committed snapshot, activation boundary, historical mappings and exact commands. CI runs `python3 docs/scripts/test_mission_status.py` and `python3 docs/scripts/mission-status --check` offline, without rig or GitHub access. This checks consistency with captured evidence, not discovery of uncaptured remote merges.
+
 ## Slice-to-check map
 
 | Slice | Contract evidence | Automated checks |

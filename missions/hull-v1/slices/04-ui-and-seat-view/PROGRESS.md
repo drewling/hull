@@ -1,5 +1,15 @@
 # Progress — Phase 2: UI and seat view
 
+<!-- mission-status:start -->
+## Generated mission status
+
+Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
+Updated: 2026-10-22T02:39:59Z. Observed main: `6e4dc1d58dbc92dee02681be709d0aa04e08ebbc`.
+State: **not-ready**. Proof: **0/3 accepted**.
+Merged PRs: #18, #26, #48, #49, #65, #67, #69, #70, #71, #72, #78, #80, #81, #82, #83, #84, #85, #87, #91, #94, #97, #102, #104, #108, #113, #121, #127, #129, #131.
+Plan: 0/12 items done (merged delivery, not slice acceptance).
+<!-- mission-status:end -->
+
 > Current state and retained outcomes for this slice. In-process steps belong
 > in the working agent's todo tool. For current acceptance under the selected
 > proof policy, run `rig proof show <slice>`; this log is not a second checklist.
