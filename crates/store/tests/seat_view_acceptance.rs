@@ -6,7 +6,7 @@ use hull_core::{
     Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord,
     UsageRoute, UsageStatus, ViewAvailability,
 };
-use hull_store::{HeldDeliveryInput, Store, StoreError};
+use hull_store::{HeldDeliveryInput, RetireHeldDeliveryInput, Store, StoreError};
 use tempfile::TempDir;
 
 fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
@@ -411,14 +411,15 @@ fn held_delivery_retirement_is_audited_without_auto_flush() {
         .remove(0);
     let retire_command = CommandId::new();
     let retire_receipt = reopened
-        .retire_held_delivery(
-            retire_command,
+        .retire_held_delivery(RetireHeldDeliveryInput {
+            command_id: retire_command,
             project,
             seat,
-            input.id,
-            record.revision,
-            HeldDeliveryRetirementReason::UserDiscarded,
-        )
+            delivery: input.id,
+            expected_revision: record.revision,
+            actor: Actor::User,
+            reason: HeldDeliveryRetirementReason::UserDiscarded,
+        })
         .unwrap();
     assert_eq!(
         reopened.seat_view_snapshot(project, 10).unwrap().seats[0]
@@ -436,14 +437,15 @@ fn held_delivery_retirement_is_audited_without_auto_flush() {
     );
     assert_eq!(
         reopened
-            .retire_held_delivery(
-                retire_command,
+            .retire_held_delivery(RetireHeldDeliveryInput {
+                command_id: retire_command,
                 project,
                 seat,
-                input.id,
-                record.revision,
-                HeldDeliveryRetirementReason::UserDiscarded,
-            )
+                delivery: input.id,
+                expected_revision: record.revision,
+                actor: Actor::User,
+                reason: HeldDeliveryRetirementReason::UserDiscarded,
+            },)
             .unwrap(),
         retire_receipt
     );
