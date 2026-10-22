@@ -115,17 +115,7 @@ enum FailureReason {
     UnsupportedCapability,
     Cancelled,
     Protocol,
-    ProtocolDiagnostic {
-        http_status: Option<u16>,
-        error_type: Option<&'static str>,
-        event_type: &'static str,
-        block_type: Option<&'static str>,
-        delta_type: Option<&'static str>,
-        event_types: Vec<&'static str>,
-        open_tool_blocks: usize,
-        stop_reason: Option<&'static str>,
-        stop_seen: bool,
-    },
+    ProtocolDiagnostic(Box<ProtocolDiagnosticDetails>),
     ProviderUnknown,
     RuntimeFailed,
     KeychainDenied,
@@ -136,8 +126,21 @@ enum FailureReason {
     },
 }
 
+#[derive(Clone)]
+struct ProtocolDiagnosticDetails {
+    http_status: Option<u16>,
+    error_type: Option<&'static str>,
+    event_type: &'static str,
+    block_type: Option<&'static str>,
+    delta_type: Option<&'static str>,
+    event_types: Box<[&'static str]>,
+    open_tool_blocks: usize,
+    stop_reason: Option<&'static str>,
+    stop_seen: bool,
+}
+
 impl FailureReason {
-    fn as_string(self) -> String {
+    fn render(self) -> String {
         match self {
             Self::SetupFailed => "setup_failed".to_owned(),
             Self::OAuthFailed => "oauth_failed".to_owned(),
@@ -149,17 +152,18 @@ impl FailureReason {
             Self::UnsupportedCapability => "unsupported_capability".to_owned(),
             Self::Cancelled => "cancelled".to_owned(),
             Self::Protocol => "protocol".to_owned(),
-            Self::ProtocolDiagnostic {
-                http_status,
-                error_type,
-                event_type,
-                block_type,
-                delta_type,
-                event_types,
-                open_tool_blocks,
-                stop_reason,
-                stop_seen,
-            } => {
+            Self::ProtocolDiagnostic(details) => {
+                let ProtocolDiagnosticDetails {
+                    http_status,
+                    error_type,
+                    event_type,
+                    block_type,
+                    delta_type,
+                    event_types,
+                    open_tool_blocks,
+                    stop_reason,
+                    stop_seen,
+                } = *details;
                 let event_types = event_types
                     .iter()
                     .take(12)
@@ -213,17 +217,17 @@ fn provider_failure_reason(error: &ProviderError) -> FailureReason {
             open_tool_blocks,
             stop_reason,
             stop_seen,
-        } => FailureReason::ProtocolDiagnostic {
+        } => FailureReason::ProtocolDiagnostic(Box::new(ProtocolDiagnosticDetails {
             http_status: *http_status,
             error_type: *error_type,
             event_type,
             block_type: *block_type,
             delta_type: *delta_type,
-            event_types: event_types.clone(),
+            event_types: event_types.to_vec().into_boxed_slice(),
             open_tool_blocks: *open_tool_blocks,
             stop_reason: *stop_reason,
             stop_seen: *stop_seen,
-        },
+        })),
         ProviderError::HttpResponse {
             status, error_type, ..
         } => FailureReason::HttpResponse {
@@ -393,7 +397,7 @@ async fn main() -> ExitCode {
                 options.provider,
                 options.model,
                 failure.stage,
-                failure.reason.as_string()
+                failure.reason.render()
             );
             ExitCode::FAILURE
         }
@@ -936,7 +940,7 @@ mod tests {
             (ProviderError::Protocol, "protocol"),
         ];
         for (error, expected) in cases {
-            assert_eq!(provider_failure_reason(&error).as_string(), expected);
+            assert_eq!(provider_failure_reason(&error).render(), expected);
         }
         let http_error = ProviderError::HttpResponse {
             status: 402,
@@ -944,7 +948,7 @@ mod tests {
             source: Box::new(ProviderError::Protocol),
         };
         assert_eq!(
-            provider_failure_reason(&http_error).as_string(),
+            provider_failure_reason(&http_error).render(),
             "http_402_billing_error"
         );
         assert_eq!(safe_http_error_type("private body text"), "unknown");
@@ -953,7 +957,7 @@ mod tests {
                 status: 400,
                 error_type: safe_http_error_type("private body text"),
             }
-            .as_string(),
+            .render(),
             "http_400_unknown"
         );
     }
@@ -966,13 +970,14 @@ mod tests {
             event_type: "content_block_delta",
             block_type: Some("thinking"),
             delta_type: Some("signature_delta"),
-            event_types: vec!["message_start", "content_block_delta", "message_stop"],
+            event_types: vec!["message_start", "content_block_delta", "message_stop"]
+                .into_boxed_slice(),
             open_tool_blocks: 2,
             stop_reason: Some("tool_use"),
             stop_seen: true,
         };
         assert_eq!(
-            provider_failure_reason(&known).as_string(),
+            provider_failure_reason(&known).render(),
             "protocol http_status=200 error_type=none event_type=content_block_delta block_type=thinking delta_type=signature_delta event_types=message_start,content_block_delta,message_stop open_tool_blocks=2 stop_reason=tool_use stop_seen=true"
         );
 
@@ -996,12 +1001,13 @@ mod tests {
                 "message_start",
                 "message_start",
                 "error",
-            ],
+            ]
+            .into_boxed_slice(),
             open_tool_blocks: 0,
             stop_reason: Some("private stop reason"),
             stop_seen: false,
         };
-        let rendered = provider_failure_reason(&many_events).as_string();
+        let rendered = provider_failure_reason(&many_events).render();
         assert_eq!(
             rendered,
             "protocol http_status=none error_type=unknown event_type=other block_type=other delta_type=other event_types=message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start open_tool_blocks=0 stop_reason=other stop_seen=false"
