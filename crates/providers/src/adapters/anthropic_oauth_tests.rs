@@ -155,6 +155,7 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
     let state = query.get("state").unwrap().clone();
     let redirect = Url::parse(query.get("redirect_uri").unwrap()).unwrap();
     let port = redirect.port().unwrap();
+    let expected_state = state.clone();
     let manager_task = tokio::spawn({
         let sessions = sessions.clone();
         async move { sessions.complete_sign_in(attempt).await }
@@ -181,7 +182,7 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
             body["redirect_uri"],
             format!("http://localhost:{}/callback", redirect.port().unwrap())
         );
-        assert_eq!(body["state"], state);
+        assert_eq!(body["state"], expected_state);
         assert_eq!(body["code_verifier"].as_str().map(str::len), Some(64));
         let body = r#"{"access_token":"access-live-test","refresh_token":"refresh-live-test","expires_in":3600,"token_type":"Bearer","scope":"org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"}"#;
         write_response(&mut stream, body).await;
@@ -587,10 +588,21 @@ async fn write_response(stream: &mut TcpStream, body: &str) {
 }
 
 #[test]
-fn keychain_store_uses_hull_service_and_secret_debug_is_redacted() {
+fn keychain_store_isolates_subscription_tokens_and_secret_debug_is_redacted() {
     let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
-    let store = KeychainAnthropicOAuthStore::with_store(backend);
     let reference = CredentialRef::from("account-keychain-boundary-test");
+    let console_entry = backend
+        .build(
+            "com.hull.desktop.anthropic-subscription-oauth",
+            reference.as_str(),
+            None,
+        )
+        .unwrap();
+    let console_tokens = r#"{"access_token":"old-console-access","refresh_token":"old-console-refresh","expires_at":4102444800,"scopes":["user:inference"]}"#;
+    console_entry.set_password(console_tokens).unwrap();
+
+    let store = KeychainAnthropicOAuthStore::with_store(Arc::clone(&backend));
+    assert!(store.load(&reference).unwrap().is_none());
     let tokens = StoredTokens {
         access_token: "hidden-access-value".to_owned(),
         refresh_token: "hidden-refresh-value".to_owned(),
@@ -603,6 +615,8 @@ fn keychain_store_uses_hull_service_and_secret_debug_is_redacted() {
     assert!(value.contains("hidden-access-value"));
     assert!(!format!("{tokens:?}").contains("hidden-access-value"));
     assert!(!format!("{store:?}").contains("hidden-access-value"));
+    assert_eq!(console_entry.get_password().unwrap(), console_tokens);
     store.remove(&reference).unwrap();
     store.remove(&reference).unwrap();
+    assert_eq!(console_entry.get_password().unwrap(), console_tokens);
 }
