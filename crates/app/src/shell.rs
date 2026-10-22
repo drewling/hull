@@ -278,14 +278,19 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        if key.eq_ignore_ascii_case("enter")
-            && swallow_held_palette_enter(
+        if key.eq_ignore_ascii_case("enter") {
+            let palette_open = self.palette.is_open();
+            let swallow_repeat = swallow_held_palette_enter(
                 event.is_held,
-                self.palette.is_open(),
+                palette_open,
                 &mut self.ui.palette_enter_latched,
-            )
-        {
-            return;
+            );
+            if palette_open || swallow_repeat {
+                window.prevent_default();
+            }
+            if swallow_repeat {
+                return;
+            }
         }
         if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
             if self.palette.is_open() {
@@ -310,6 +315,15 @@ impl AppShell {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
+    }
+
+    fn handle_key_up(&mut self, event: &gpui::KeyUpEvent, window: &mut Window) {
+        if consume_palette_enter_key_up(
+            event.keystroke.key.eq_ignore_ascii_case("enter"),
+            &mut self.ui.palette_enter_latched,
+        ) {
+            window.prevent_default();
+        }
     }
 
     fn handle_palette_key_down(
@@ -648,7 +662,12 @@ impl Render for AppShell {
                 &self.palette_scroll_handle,
             ));
         }
+        // Palette Enter closes the overlay and may restore focus to a roster row.
+        // Prevent GPUI's focused-row keyboard click before it reaches that row.
         root.track_focus(&self.focus_handle)
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
+                this.handle_key_up(event, window);
+            }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))
@@ -1104,6 +1123,15 @@ fn swallow_held_palette_enter(is_held: bool, palette_open: bool, latched: &mut b
         *latched
     } else {
         *latched = palette_open;
+        false
+    }
+}
+
+fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -> bool {
+    if is_enter && *latched {
+        *latched = false;
+        true
+    } else {
         false
     }
 }
@@ -1845,7 +1873,8 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget, appearance_override,
+        PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
+        appearance_override, consume_palette_enter_key_up,
         keyboard_row_is_focused, palette_row_child_index, seat_accessibility_label,
         seat_name_has_id_suffix, selected_seat_unavailability, sidebar_entries,
         status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
@@ -2008,6 +2037,21 @@ mod tests {
         assert!(swallow_held_palette_enter(true, false, &mut latched));
         assert!(!swallow_held_palette_enter(false, false, &mut latched));
         assert!(!latched);
+    }
+
+    #[test]
+    fn palette_enter_keyup_is_consumed_after_palette_closes() {
+        let mut latched = false;
+        assert!(!consume_palette_enter_key_up(true, &mut latched));
+
+        assert!(!swallow_held_palette_enter(false, true, &mut latched));
+        assert!(latched);
+        assert!(!consume_palette_enter_key_up(false, &mut latched));
+        assert!(latched);
+
+        assert!(consume_palette_enter_key_up(true, &mut latched));
+        assert!(!latched);
+        assert!(!consume_palette_enter_key_up(true, &mut latched));
     }
 
     #[test]
