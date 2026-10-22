@@ -1,5 +1,5 @@
 {
-  "main_hash": "6e4dc1d58dbc92dee02681be709d0aa04e08ebbc",
+  "main_hash": "6206c7ea31148c4ed17cf5848ce7094ff22abd83",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -1109,13 +1109,27 @@
         "02-architecture",
         "04-ui-and-seat-view"
       ]
+    },
+    {
+      "merge_commit": "6206c7ea31148c4ed17cf5848ce7094ff22abd83",
+      "merged_at": "2026-10-22T02:42:43Z",
+      "number": 134,
+      "plan_items": [
+        {
+          "item": "F3a",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
     }
   ],
   "mission": "hull:hull-v1",
   "plan_rule": {
     "merge_commit": null,
     "merged_at": null,
-    "pr": null
+    "pr": 135
   },
   "proof_inputs": {
     "docs/reports/slice-01.md": "ad485f751bc6d9c664b2569f27824970d48a1e0cc119976091c0048d05b92841",
@@ -1315,6 +1329,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T02:39:59Z",
+  "updated_at": "2026-10-22T02:43:37Z",
   "version": 1
 }

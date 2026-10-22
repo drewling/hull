@@ -172,6 +172,23 @@ class MissionStatusTests(unittest.TestCase):
                                 env={"PATH": ""}, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_rule_history_cannot_disappear_after_activation(self):
+        old = self.capture()
+        self.prs = [p for p in self.prs if p["number"] != 100]
+        with self.assertRaisesRegex(status.StatusError, "rule merge"):
+            self.capture(old)
+
+    def test_post_rule_reference_into_missing_plan_fails(self):
+        self.prs.append(self.pr(101, "2026-10-22T01:00:01Z", "Plan item: 07/A1"))
+        with self.assertRaisesRegex(status.StatusError, "07-autonomy/A1"):
+            status.project(self.root, self.capture(), self.config)
+
+    def test_changed_contract_text_requires_new_capture(self):
+        self.render()
+        path = status.MISSION / "slices/03-foundation/SPEC.md"
+        self.write(path, (self.root / path).read_text().replace("Retain state.", "Retain all state."))
+        self.assertEqual(self.check(), 1)
+
     def test_incomplete_history_and_evidence_escape_fail_closed(self):
         self.prs *= 500
         with self.assertRaisesRegex(status.StatusError, "1000"):

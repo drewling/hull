@@ -10,7 +10,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | F1 | done | #21, #57 |
 | F2a | done | #31 |
 | F2b | done | #53, #63 |
-| F3a | done | #23, #30, #32, #35, #42 |
+| F3a | done | #23, #30, #32, #35, #42, #134 |
 | F3b | open | none recorded |
 | F3c | done | #117, #128 |
 | F4 | done | #27, #40, #43 |
