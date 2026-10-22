@@ -29,7 +29,7 @@ pub struct HeldDeliveryInput {
     pub expected_control_revision: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RetireHeldDeliveryInput {
     pub command_id: CommandId,
     pub project: ProjectId,
