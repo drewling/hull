@@ -1064,6 +1064,17 @@ async fn runtime_held_submit_requires_handback_and_replays_without_redispatch() 
         "Generate and Submitted are recorded once in one durable admission"
     );
     std::fs::remove_file(&artifact_path).unwrap();
+    assert!(matches!(
+        runtime
+            .submit_held_delivery(SubmitHeldDeliveryInput {
+                max_output_tokens: Some(33),
+                ..submit.clone()
+            })
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_store::StoreError::CommandPayloadConflict
+        ))
+    ));
     assert_eq!(
         runtime.submit_held_delivery(submit.clone()).await.unwrap(),
         receipt
