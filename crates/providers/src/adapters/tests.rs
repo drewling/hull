@@ -443,10 +443,17 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
     assert!(matches!(
         error,
         ProviderError::ProtocolDiagnostic {
+            http_status: Some(200),
+            error_type: None,
             event_type: "content_block_delta",
             block_type: None,
             delta_type: Some("input_json_delta"),
+            ref event_types,
+            open_tool_blocks: 0,
+            stop_reason: None,
+            stop_seen: false,
         }
+            if event_types.as_ref() == ["message_start", "content_block_delta"]
     ));
     assert!(!error.to_string().contains(secret_payload));
 }
@@ -481,6 +488,219 @@ async fn max_tokens_stop_reason_emits_incomplete_after_usage() {
         events.as_slice(),
         [Ok(ProviderEvent::Usage(_)), Ok(ProviderEvent::Incomplete)]
     ));
+}
+
+#[tokio::test]
+async fn message_stop_completes_open_tool_with_empty_arguments() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":2}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_empty","name":"lookup","input":{}}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    let events = events
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("message_stop completes an empty-input tool block");
+
+    assert!(matches!(events.as_slice(), [
+        ProviderEvent::ToolCallStarted { provider_call_id, name, .. },
+        ProviderEvent::ToolCallComplete { provider_call_id: complete_id, name: complete_name, arguments, .. },
+        ProviderEvent::Usage(usage),
+        ProviderEvent::Completed,
+    ] if provider_call_id.as_str() == "toolu_empty"
+        && complete_id == provider_call_id
+        && name == "lookup"
+        && complete_name == "lookup"
+        && arguments == &json!({})
+        && usage.input == 2
+        && usage.output == 1));
+}
+
+#[tokio::test]
+async fn message_stop_completes_open_tool_with_accumulated_arguments() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":2}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_args","name":"lookup","input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"wake\"}"}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    let events = events
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("message_stop completes valid accumulated tool input");
+
+    assert!(events.iter().any(|item| matches!(item,
+        ProviderEvent::ToolCallComplete {
+            provider_call_id,
+            arguments,
+            ..
+        } if provider_call_id.as_str() == "toolu_args"
+            && *arguments == json!({"query":"wake"})
+    )));
+    assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
+}
+
+#[tokio::test]
+async fn duplicate_message_stop_is_ignored_without_duplicate_terminal_events() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let stream = adapter
+        .stream(
+            request(
+                endpoint,
+                vec![text_message(Role::User, "hello")],
+                Vec::new(),
+            ),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    let events = events
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("duplicate message_stop is ignored");
+
+    assert!(matches!(
+        events.as_slice(),
+        [ProviderEvent::Usage(_), ProviderEvent::Completed]
+    ));
+}
+
+#[tokio::test]
+async fn malformed_open_tool_input_at_message_stop_reports_bounded_context() {
+    let untrusted_stop_reason = "private-provider-stop-reason";
+    let mut stream_events = vec![
+        json!({"type":"message_start","message":{"usage":{"input_tokens":2}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_partial","name":"lookup","input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}),
+        json!({"type":"message_delta","delta":{"stop_reason":untrusted_stop_reason},"usage":{"output_tokens":1}}),
+    ];
+    stream_events.extend((0..8).map(|_| json!({"type":"ping"})));
+    stream_events.push(json!({"type":"message_stop"}));
+    let stream_body = stream_events
+        .into_iter()
+        .map(|data| event(&data))
+        .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    let error = events
+        .into_iter()
+        .find_map(Result::err)
+        .expect("invalid partial input must remain a protocol failure");
+
+    assert!(matches!(
+        &error,
+        ProviderError::ProtocolDiagnostic {
+            event_type: "message_stop",
+            event_types,
+            open_tool_blocks: 1,
+            stop_reason: Some("other"),
+            stop_seen: true,
+            ..
+        } if event_types.as_ref() == [
+            "message_start",
+            "content_block_start",
+            "content_block_delta",
+            "message_delta",
+            "ping",
+            "ping",
+            "ping",
+            "ping",
+            "ping",
+            "ping",
+            "ping",
+            "ping",
+        ]
+    ));
+    assert!(!error.to_string().contains(untrusted_stop_reason));
 }
 
 #[tokio::test]
