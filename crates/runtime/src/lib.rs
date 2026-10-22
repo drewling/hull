@@ -2191,6 +2191,7 @@ impl Runtime {
             let mut final_text = String::new();
             let mut tokens = None;
             let mut usage_aggregation_overflowed = false;
+            let mut every_provider_turn_reported_usage = true;
             let mut provider_error = None;
             let mut committed_turn = false;
             let generation_result: Result<(), RuntimeError> = async {
@@ -2213,6 +2214,7 @@ impl Runtime {
                         Err((error, partial)) => {
                             let partial = *partial;
                             final_text = partial.text;
+                            every_provider_turn_reported_usage &= partial.tokens.is_some();
                             usage_aggregation_overflowed |=
                                 usage_counts_overflow(tokens.as_ref(), partial.tokens.as_ref());
                             tokens = merge_usage(tokens, partial.tokens);
@@ -2220,6 +2222,7 @@ impl Runtime {
                             break;
                         }
                     };
+                    every_provider_turn_reported_usage &= turn.tokens.is_some();
                     usage_aggregation_overflowed |=
                         usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
                     tokens = merge_usage(tokens, turn.tokens);
@@ -2328,7 +2331,7 @@ impl Runtime {
                 );
             let mut attempt_settled_for_fallback = false;
             if may_fallback {
-                let cost = (!usage_aggregation_overflowed)
+                let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
                     .then_some(tokens)
                     .flatten()
                     .and_then(|usage| calculate_usage_cost(&provider.name, &route.model, usage));
@@ -2467,7 +2470,7 @@ impl Runtime {
                 TerminalReason::Failed
             };
             if !attempt_settled_for_fallback {
-                let cost = (!usage_aggregation_overflowed)
+                let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
                     .then_some(tokens)
                     .flatten()
                     .and_then(|usage| calculate_usage_cost(&provider_name, &model_name, usage));

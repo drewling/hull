@@ -529,24 +529,20 @@ impl OpenAiStreamState {
                         .get("output_tokens")
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.usage.cache_read = usage
-                        .pointer("/input_tokens_details/cached_tokens")
+                    let input_details = usage.get("input_tokens_details");
+                    self.usage.cache_read = input_details
+                        .and_then(|details| details.get("cached_tokens"))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.usage.cache_write = usage
-                        .get("cache_write_tokens")
+                    self.usage.cache_write = input_details
+                        .and_then(|details| details.get("cache_write_tokens"))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.usage.cache_write_details =
-                        usage.get("cache_write_tokens_details").map(|details| {
-                            hull_core::CacheWriteDetails::OpenAi {
-                                cache_write_30m: details
-                                    .get("ttl_30m_tokens")
-                                    .and_then(Value::as_u64),
-                                cache_write_12h: details
-                                    .get("ttl_12h_tokens")
-                                    .and_then(Value::as_u64),
-                            }
+                    self.usage.cache_write_details = input_details
+                        .and_then(|details| details.get("cache_write_tokens_details"))
+                        .map(|details| hull_core::CacheWriteDetails::OpenAi {
+                            cache_write_30m: details.get("ttl_30m_tokens").and_then(Value::as_u64),
+                            cache_write_12h: details.get("ttl_12h_tokens").and_then(Value::as_u64),
                         });
                 }
                 self.completed = true;

@@ -179,9 +179,11 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
             "response":{"usage":{
                 "input_tokens":7,
                 "output_tokens":3,
-                "input_tokens_details":{"cached_tokens":2},
-                "cache_write_tokens":1,
-                "cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":0}
+                "input_tokens_details":{
+                    "cached_tokens":2,
+                    "cache_write_tokens":1,
+                    "cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":0}
+                }
             }}
         }))
     );

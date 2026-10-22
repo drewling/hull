@@ -226,6 +226,29 @@ mod tests {
     }
 
     #[test]
+    fn openai_documented_usage_example_prices_nested_cache_write_buckets() {
+        // OpenAI's Responses usage shape places cache writes in input_tokens_details.
+        // Example: 12k input, 4k cached, and 7k writes split across 30m and 12h.
+        let cost = calculate_usage_cost(
+            "openai",
+            "gpt-6-astra",
+            usage(
+                12_000,
+                0,
+                4_000,
+                7_000,
+                Some(CacheWriteDetails::OpenAi {
+                    cache_write_30m: Some(3_000),
+                    cache_write_12h: Some(4_000),
+                }),
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(cost.micros, 151_500);
+    }
+
+    #[test]
     fn unknown_models_and_ambiguous_cache_usage_have_no_cost() {
         assert!(calculate_usage_cost("other", "unknown", usage(1, 1, 0, 0, None)).is_none());
         assert!(
