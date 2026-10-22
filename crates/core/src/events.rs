@@ -50,6 +50,8 @@ pub enum DomainEvent {
     SeatCreated {
         seat: crate::SeatId,
         name: String,
+        #[serde(default)]
+        role: String,
     },
     TaskCreated {
         task: crate::TaskId,

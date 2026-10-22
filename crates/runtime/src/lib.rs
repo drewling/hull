@@ -26,8 +26,8 @@ use hull_providers::{
 };
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
-    OwnerLease, SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, Store, StoreError,
-    WakeClaim, WakeFailure, WakeIntent, WakeState, WakeStopReason,
+    OwnerLease, ProjectRoster, SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, Store,
+    StoreError, WakeClaim, WakeFailure, WakeIntent, WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use std::{
@@ -130,16 +130,19 @@ pub enum RuntimeError {
     SubscriberLagged,
 }
 
-/// Commands implemented by the initial provider-only Runtime facade.
-///
-/// Seat creation is intentionally absent: hull-store currently has no create-seat transaction.
-/// A caller supplies a `SeatId` as the owner of a task; this does not assert that a seat roster row
-/// exists. Registered host and project-scoped MCP tools are brokered by Runtime.
+/// Commands implemented by the Runtime facade.
 pub enum RuntimeCommand {
     CreateProject {
         command_id: CommandId,
         project: ProjectId,
         name: String,
+    },
+    CreateSeat {
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        name: String,
+        role: String,
     },
     CreateTask {
         command_id: CommandId,
@@ -563,6 +566,18 @@ impl Runtime {
                 self.store_call(move |store| store.create_project(command_id, project, &name))
                     .await
             }
+            RuntimeCommand::CreateSeat {
+                command_id,
+                project,
+                seat,
+                name,
+                role,
+            } => {
+                self.store_call(move |store| {
+                    store.create_seat(command_id, project, seat, &name, &role)
+                })
+                .await
+            }
             RuntimeCommand::CreateTask {
                 command_id,
                 project,
@@ -622,6 +637,22 @@ impl Runtime {
             }
             RuntimeCommand::Cancel { command_id, run } => self.cancel(command_id, run).await,
         }
+    }
+
+    /// Reads a bounded, coherent project roster through the blocking Store boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store error if the project is absent or the requested limit is invalid, and a
+    /// Runtime error if shutdown or Store worker admission prevents the read.
+    pub async fn project_roster(
+        &self,
+        project: ProjectId,
+        limit: usize,
+    ) -> Result<ProjectRoster, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.project_roster(project, limit))
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
