@@ -8,8 +8,10 @@
 //! models-and-inference example, which recommends selecting from the signed-in account's catalog
 //! (checked 2026-10-22): <https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference>.
 //! Add `--evidence-dir <empty-directory>` to retain the `SQLite` database and project artifacts.
-//! `OpenAI` can reuse a saved Hull SIWC registration selected by
-//! `HULL_OPENAI_SIWC_CREDENTIAL_REF`; the selector and credentials are never printed. Add
+//! `OpenAI` can reuse a saved Hull SIWC registration only when its known reference is supplied by
+//! `HULL_OPENAI_SIWC_CREDENTIAL_REF`; the selector and credentials are never printed. Sign-in
+//! currently mints a per-session reference, so discovering and reusing that generated reference is
+//! future work. Add
 //! `--fallback-proof` with `--provider openai --model gpt-6.1-sol` to inject a transient first-route
 //! failure before the real `OpenAI` adapter completes the second route. This mode requires
 //! `--evidence-dir`.
@@ -18,7 +20,7 @@ use futures_util::stream;
 use hull_core::{
     AttemptId, AttemptState, CommandId, ContentBlock, ContentHash, EventCursor, Message, MessageId,
     ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SeatId,
-    SourceRevision, TaskId, TokenUsage,
+    SourceRevision, TaskId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, DisclosureApprovals,
@@ -58,6 +60,7 @@ struct ProofSummary {
     run: RunId,
     tool_result_ok: bool,
     attempt_count: usize,
+    injected_attempt: Option<AttemptId>,
     attempts: Vec<(AttemptId, AttemptState, String)>,
     usages: Vec<hull_core::UsageRecord>,
     tool_calls: Vec<(hull_core::ToolCallId, &'static str)>,
@@ -85,16 +88,8 @@ impl Provider for InjectedTransientThenLive {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             Box::pin(async {
-                let events = vec![
-                    Ok(ProviderEvent::Usage(TokenUsage {
-                        input: 10_000,
-                        output: 0,
-                        cache_read: 0,
-                        cache_write: 0,
-                        cache_write_details: None,
-                    })),
-                    Err(ProviderError::Transient),
-                ];
+                let events: Vec<Result<ProviderEvent, ProviderError>> =
+                    vec![Err(ProviderError::Transient)];
                 Ok(Box::pin(stream::iter(events)) as ProviderStream)
             })
         } else {
@@ -213,7 +208,14 @@ async fn main() -> ExitCode {
             );
             println!("run_id={}", summary.run);
             for (attempt, state, route) in &summary.attempts {
-                println!("attempt_row attempt={attempt} state={state:?} route={route}");
+                let source = if summary.injected_attempt == Some(*attempt) {
+                    "injected"
+                } else {
+                    "live"
+                };
+                println!(
+                    "attempt_row source={source} attempt={attempt} state={state:?} route={route}"
+                );
             }
             for usage in &summary.usages {
                 let (input, output, cache_read, cache_write) = usage.tokens.map_or(
@@ -238,8 +240,13 @@ async fn main() -> ExitCode {
                     .map_or(("none".to_owned(), "none".to_owned()), |cost| {
                         (cost.micros.to_string(), cost.currency.as_str().to_owned())
                     });
+                let source = if summary.injected_attempt == Some(usage.attempt) {
+                    "injected"
+                } else {
+                    "live"
+                };
                 println!(
-                    "usage_row attempt={} provider={} model={} status={:?} input_tokens={} output_tokens={} cache_read_tokens={} cache_write_tokens={} cost_micros={} currency={} price_catalog_revision={}",
+                    "usage_row source={source} attempt={} provider={} model={} status={:?} input_tokens={} output_tokens={} cache_read_tokens={} cache_write_tokens={} cost_micros={} currency={} price_catalog_revision={}",
                     usage.attempt,
                     usage.route.provider,
                     usage.route.model,
@@ -675,7 +682,19 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             && attempts[0].2 == primary_route_id.as_str()
             && attempts[1].2 == secondary_route_id.as_str()
             && usages.len() == 2
-            && usages.iter().all(|usage| usage.cost.is_some())
+            && usages.iter().any(|usage| {
+                usage.attempt == first_attempt
+                    && usage.status == hull_core::UsageStatus::Unknown
+                    && usage.tokens.is_none()
+                    && usage.cost.is_none()
+            })
+            && usages.iter().any(|usage| {
+                usage.attempt == second_attempt
+                    && usage.status == hull_core::UsageStatus::ProviderReported
+                    && usage.tokens.is_some()
+                    && usage.cost.is_some()
+                    && usage.route.price_catalog_revision.is_some()
+            })
     } else {
         attempts.len() == 1 && usages.len() == 1
     };
@@ -709,6 +728,7 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
         run,
         tool_result_ok,
         attempt_count: attempts.len(),
+        injected_attempt: options.fallback_proof.then_some(first_attempt),
         attempts,
         usages,
         tool_calls,
