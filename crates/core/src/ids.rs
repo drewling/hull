@@ -54,6 +54,10 @@ opaque_id!(
     HeldDeliveryId,
     WakeId,
     ControlHolderId,
+    DecisionId,
+    DecisionOptionId,
+    RoutineId,
+    OccurrenceId,
 );
 
 /// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.
