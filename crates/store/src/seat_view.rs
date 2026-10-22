@@ -1105,21 +1105,21 @@ impl Store {
             if !has_more && last_sequence != Some(high_water) && !already_at_high_water {
                 return Err(StoreError::TranscriptGap);
             }
-            let next_cursor = has_more
-                .then(|| {
-                    TranscriptCursor::new(
-                        project,
-                        run,
-                        last_sequence
-                            .map(|sequence| {
-                                u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)
-                            })
-                            .transpose()?,
-                        u64::try_from(high_water).map_err(|_| StoreError::MalformedRecord)?,
-                        snapshot_cursor,
-                    )
-                })
-                .transpose()?;
+            let next_cursor = if has_more {
+                Some(TranscriptCursor::new(
+                    project,
+                    run,
+                    last_sequence
+                        .map(|sequence| {
+                            u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)
+                        })
+                        .transpose()?,
+                    u64::try_from(high_water).map_err(|_| StoreError::MalformedRecord)?,
+                    snapshot_cursor,
+                ))
+            } else {
+                None
+            };
             drop(statement);
             transaction.commit()?;
             Ok(TranscriptPage {
@@ -1136,7 +1136,7 @@ impl Store {
     }
 }
 
-fn validate_project_seat(
+pub(super) fn validate_project_seat(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
@@ -1160,7 +1160,7 @@ fn validate_project_seat(
     Ok(())
 }
 
-fn validate_expected_generation(
+pub(super) fn validate_expected_generation(
     transaction: &Transaction<'_>,
     seat: SeatId,
     expected: Option<Generation>,
@@ -1197,7 +1197,7 @@ fn current_occupant_generation(
     ))
 }
 
-fn current_control_revision(
+pub(super) fn current_control_revision(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
@@ -1403,7 +1403,7 @@ fn retirement_reason_text(reason: HeldDeliveryRetirementReason) -> &'static str 
     }
 }
 
-fn timestamp_text(timestamp: Timestamp) -> String {
+pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
     timestamp
         .as_utc()
         .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)

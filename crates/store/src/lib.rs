@@ -3,7 +3,7 @@ pub use hull_core::SeatLifecycleState;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
     FileWriteConflictReason, FileWriteStatus, Generation, OwnerFence, ProjectId,
     ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
     SeatId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
