@@ -2599,10 +2599,20 @@ impl Runtime {
         fence: OwnerFence,
         holder: String,
     ) -> Result<(), RuntimeError> {
-        let snapshot = self
-            .store_call(move |store| store.recovery_snapshot(project))
-            .await?;
-        if snapshot.runs.iter().any(|record| record.context.run == run) {
+        let cleanup_result = async {
+            let snapshot = self
+                .store_call(move |store| store.recovery_snapshot(project))
+                .await?;
+            let Some(run_record) = snapshot
+                .runs
+                .iter()
+                .find(|record| record.context.run == run)
+            else {
+                return Ok(());
+            };
+            if run_record.state == RunState::Interrupted {
+                return Ok(());
+            }
             if snapshot.attempts.iter().any(|record| {
                 record.run == run
                     && record.attempt == attempt
@@ -2619,13 +2629,20 @@ impl Runtime {
                 })
                 .await?;
             }
-            self.store_call(move |store| {
-                store.transition_run(CommandId::new(), run, RunState::Failed, fence)
-            })
-            .await?;
+            if run_record.state == RunState::Running {
+                self.store_call(move |store| {
+                    store.transition_run(CommandId::new(), run, RunState::Failed, fence)
+                })
+                .await?;
+            }
+            Ok::<(), RuntimeError>(())
         }
-        self.store_call(move |store| store.release_owner(fence, &holder))
-            .await?;
+        .await;
+        let release_result = self
+            .store_call(move |store| store.release_owner(fence, &holder))
+            .await;
+        cleanup_result?;
+        release_result?;
         Ok(())
     }
 
@@ -4613,6 +4630,66 @@ mod tests {
                 .await,
             Err(RuntimeError::PreviousRunUncertain)
         ));
+
+        let human_control_expiry = Timestamp::from_utc(
+            chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
+        );
+        let control_holder = "f5c-retry-human-control".to_owned();
+        let control_owner = runtime
+            .acquire_owner(seat, control_holder.clone(), human_control_expiry)
+            .await
+            .unwrap();
+        runtime
+            .set_human_control_lease(
+                CommandId::new(),
+                project,
+                seat,
+                0,
+                Some(HumanControlLease {
+                    project,
+                    seat,
+                    generation: control_owner.fence.generation,
+                    control_revision: 1,
+                    expires_at: human_control_expiry,
+                }),
+            )
+            .await
+            .unwrap();
+        runtime
+            .release_owner(control_owner.fence, control_holder)
+            .await
+            .unwrap();
+        let blocked_retry = runtime
+            .submit(generate_command(
+                CommandId::new(),
+                run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                original_message_id,
+                "retry after interruption",
+                Some(16),
+            ))
+            .await;
+        assert!(matches!(
+            blocked_retry,
+            Err(RuntimeError::Store(StoreError::HumanControlActive))
+        ));
+        let after_blocked_retry = runtime.startup_snapshot(project, 100).await.unwrap();
+        assert_eq!(
+            after_blocked_retry
+                .runs
+                .iter()
+                .find(|record| record.context.run == run)
+                .unwrap()
+                .state,
+            RunState::Interrupted
+        );
+        runtime
+            .set_human_control_lease(CommandId::new(), project, seat, 1, None)
+            .await
+            .unwrap();
 
         let retry_command_id = CommandId::new();
         let retry_attempt = AttemptId::new();
