@@ -2,6 +2,14 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Slice 05 W2a explicit User acceptance (main.lead accepted)
+
+For v1 of work acceptance, only an explicit `Actor::User` action may accept work. main.lead accepted this policy at 23:47 UTC. An owning seat, a valid owner fence, completed run or obligation, attached evidence, and authored prose do not grant acceptance authority. Reject seat or system acceptance rather than treating task ownership as permission to self-accept.
+
+Acceptance is a separate durable review observation. It must remain possible after an obligation completes and its owner lease is released, without reviving or closing an obligation. Store validates the expected work revision and task-bound evidence and atomically records acceptance, event and receipt. Exact command replay returns its original receipt. These are W2a implementation requirements, not a passing implementation claim. Plan item: `05-doing-the-work/W2a`.
+
+REVISIT: delegated reviewer acceptance requires a separately accepted authority contract with persisted delegation, scope and revocation checks. Do not infer it from an owner fence or add delegated acceptance in W2a v1.
+
 ## 2026-10-22 Slice 06 M0 decisions D1 to D8 (main.lead accepted, from docs/architecture/user-model.md)
 
 D1 to D6 are accepted as written in the M0 register: 16 KiB and 64 belief active-model caps, versioned byte-based whole-request counting with refusal of augmentation on routes without a verified budget, refinement budgets (128 episodes, 64 KiB excerpts, one in flight per scope), import formats (`.txt`, `.md`, versioned JSONL, 2 MiB per file, 10 MiB per batch, 1000 candidates), retention (active plus one previous revision, raw imports removed after adopt or cancel unless kept), and explicit source and route disclosure before any cloud use of imported text.
