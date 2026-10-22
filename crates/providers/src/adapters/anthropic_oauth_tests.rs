@@ -1,17 +1,23 @@
 use super::*;
 use keyring_core::{api::CredentialStore, mock};
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
 
 #[derive(Default)]
-struct MemoryStore(Mutex<HashMap<String, StoredTokens>>);
+struct MemoryStore {
+    tokens: Mutex<HashMap<String, StoredTokens>>,
+    fail_saves: AtomicBool,
+}
 
 impl OAuthStore for MemoryStore {
     fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, AnthropicOAuthError> {
-        Ok(self.0.lock().unwrap().get(reference.as_str()).cloned())
+        Ok(self.tokens.lock().unwrap().get(reference.as_str()).cloned())
     }
 
     fn save(
@@ -19,7 +25,10 @@ impl OAuthStore for MemoryStore {
         reference: &CredentialRef,
         tokens: &StoredTokens,
     ) -> Result<(), AnthropicOAuthError> {
-        self.0
+        if self.fail_saves.load(Ordering::SeqCst) {
+            return Err(AnthropicOAuthError);
+        }
+        self.tokens
             .lock()
             .unwrap()
             .insert(reference.as_str().to_owned(), tokens.clone());
@@ -27,7 +36,7 @@ impl OAuthStore for MemoryStore {
     }
 
     fn remove(&self, reference: &CredentialRef) -> Result<(), AnthropicOAuthError> {
-        self.0.lock().unwrap().remove(reference.as_str());
+        self.tokens.lock().unwrap().remove(reference.as_str());
         Ok(())
     }
 }
@@ -45,6 +54,32 @@ fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager 
             token,
         },
     )
+}
+
+fn state_from(attempt: &AnthropicOAuthSignInAttempt) -> String {
+    attempt
+        .authorization_url()
+        .query_pairs()
+        .find_map(|(key, value)| (key == "state").then(|| value.into_owned()))
+        .unwrap()
+}
+
+async fn complete_with_callback(
+    sessions: AnthropicOAuthSessionManager,
+    attempt: AnthropicOAuthSignInAttempt,
+    query: &str,
+) -> Result<(), AnthropicOAuthError> {
+    let redirect_uri = Url::parse(&attempt.redirect_uri).unwrap();
+    let port = redirect_uri.port().unwrap();
+    let task = tokio::spawn(async move { sessions.complete_sign_in(attempt).await });
+    let mut callback = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let request = format!(
+        "GET /callback?{query} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    callback.write_all(request.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    callback.read_to_end(&mut response).await.unwrap();
+    task.await.unwrap()
 }
 
 #[tokio::test]
@@ -152,6 +187,58 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
 }
 
 #[tokio::test]
+async fn complete_sign_in_rejects_wrong_state_and_denied_consent() {
+    for invalid_query in [
+        "code=unused&state=wrong-state",
+        "error=access_denied&state={state}",
+    ] {
+        let store = Arc::new(MemoryStore::default());
+        let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
+        let reference = CredentialRef::from("anthropic-account-invalid-callback");
+        let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
+        let state = state_from(&attempt);
+        let query = invalid_query.replace("{state}", &state);
+        assert!(
+            complete_with_callback(sessions.clone(), attempt, &query)
+                .await
+                .is_err()
+        );
+        assert!(store.load(&reference).unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn complete_sign_in_rejects_a_response_without_inference_scope() {
+    let token_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let token_url = Url::parse(&format!(
+        "http://{}/oauth/token",
+        token_listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let sessions = manager(Arc::clone(&store), token_url);
+    let reference = CredentialRef::from("anthropic-account-missing-scope");
+    let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
+    let state = state_from(&attempt);
+    let token_task = tokio::spawn(async move {
+        let (mut stream, _) = token_listener.accept().await.unwrap();
+        let _ = read_request(&mut stream).await;
+        write_response(
+            &mut stream,
+            r#"{"access_token":"scope-test-access","refresh_token":"scope-test-refresh","expires_in":3600,"token_type":"Bearer","scope":"user:profile"}"#,
+        )
+        .await;
+    });
+    assert!(
+        complete_with_callback(sessions, attempt, &format!("code=scope-test&state={state}"),)
+            .await
+            .is_err()
+    );
+    token_task.await.unwrap();
+    assert!(store.load(&reference).unwrap().is_none());
+}
+
+#[tokio::test]
 async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
     let token_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let token_address = token_listener.local_addr().unwrap();
@@ -186,6 +273,108 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
     let saved = store.load(&reference).unwrap().unwrap();
     assert_eq!(saved.access_token, "refreshed-access-test");
     assert_eq!(saved.refresh_token, "retained-refresh-test");
+}
+
+#[tokio::test]
+async fn refresh_persistence_failure_keeps_the_previous_token_set() {
+    let token_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let token_url = Url::parse(&format!(
+        "http://{}/oauth/token",
+        token_listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let reference = CredentialRef::from("anthropic-account-refresh-save-failure");
+    store
+        .save(
+            &reference,
+            &StoredTokens {
+                access_token: "previous-access-test".to_owned(),
+                refresh_token: "previous-refresh-test".to_owned(),
+                expires_at: 1,
+                scopes: vec!["user:inference".to_owned()],
+            },
+        )
+        .unwrap();
+    store.fail_saves.store(true, Ordering::SeqCst);
+    let sessions = manager(Arc::clone(&store), token_url);
+    let token_task = tokio::spawn(async move {
+        let (mut stream, _) = token_listener.accept().await.unwrap();
+        let _ = read_request(&mut stream).await;
+        write_response(
+            &mut stream,
+            r#"{"access_token":"rotated-access-test","refresh_token":"rotated-refresh-test","expires_in":3600,"token_type":"Bearer"}"#,
+        )
+        .await;
+    });
+    assert!(sessions.valid_access_token(&reference).await.is_err());
+    token_task.await.unwrap();
+    let saved = store.load(&reference).unwrap().unwrap();
+    assert_eq!(saved.access_token, "previous-access-test");
+    assert_eq!(saved.refresh_token, "previous-refresh-test");
+}
+
+#[tokio::test]
+async fn refresh_rotation_survives_cancellation_of_the_waiting_provider_call() {
+    let token_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let token_url = Url::parse(&format!(
+        "http://{}/oauth/token",
+        token_listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let reference = CredentialRef::from("anthropic-account-cancelled-refresh");
+    store
+        .save(
+            &reference,
+            &StoredTokens {
+                access_token: "before-refresh-test".to_owned(),
+                refresh_token: "before-refresh-token-test".to_owned(),
+                expires_at: 1,
+                scopes: vec!["user:inference".to_owned()],
+            },
+        )
+        .unwrap();
+    let sessions = manager(Arc::clone(&store), token_url);
+    let (received_tx, received_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let token_task = tokio::spawn(async move {
+        let (mut stream, _) = token_listener.accept().await.unwrap();
+        let _ = read_request(&mut stream).await;
+        received_tx.send(()).unwrap();
+        release_rx.await.unwrap();
+        write_response(
+            &mut stream,
+            r#"{"access_token":"after-refresh-test","refresh_token":"after-refresh-token-test","expires_in":3600,"token_type":"Bearer"}"#,
+        )
+        .await;
+    });
+    let caller = tokio::spawn({
+        let sessions = sessions.clone();
+        let reference = reference.clone();
+        async move { sessions.valid_access_token(&reference).await }
+    });
+    received_rx.await.unwrap();
+    caller.abort();
+    assert!(matches!(caller.await, Err(error) if error.is_cancelled()));
+    release_tx.send(()).unwrap();
+    token_task.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if store
+                .load(&reference)
+                .unwrap()
+                .is_some_and(|tokens| tokens.access_token == "after-refresh-test")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("background refresh persists rotated credentials");
+    let saved = store.load(&reference).unwrap().unwrap();
+    assert_eq!(saved.refresh_token, "after-refresh-token-test");
 }
 
 #[tokio::test]

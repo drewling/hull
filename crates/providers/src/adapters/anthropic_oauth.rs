@@ -314,34 +314,48 @@ impl AnthropicOAuthSessionManager {
     ) -> Result<Secret, AnthropicOAuthError> {
         let lock = profile_lock(reference);
         let guard = Arc::clone(&lock).lock_owned().await;
-        let mut tokens = self.load(reference).await?.ok_or(AnthropicOAuthError)?;
+        let tokens = self.load(reference).await?.ok_or(AnthropicOAuthError)?;
         validate_tokens(&tokens)?;
         if !tokens.scopes.iter().any(|scope| scope == "user:inference") {
             return Err(AnthropicOAuthError);
         }
         if tokens.expires_at <= unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            let rotated = self.refresh(&tokens.refresh_token).await?;
-            if !rotated.token_type.eq_ignore_ascii_case("bearer") || rotated.expires_in == 0 {
-                return Err(AnthropicOAuthError);
-            }
-            let scopes = rotated
-                .scope
-                .map_or(tokens.scopes.clone(), |scope| parse_scopes(&scope));
-            let refreshed = StoredTokens {
-                access_token: rotated.access_token,
-                refresh_token: rotated.refresh_token.unwrap_or(tokens.refresh_token),
-                expires_at: unix_now()
-                    .checked_add(rotated.expires_in)
-                    .ok_or(AnthropicOAuthError)?,
-                scopes,
-            };
-            validate_tokens(&refreshed)?;
-            self.save_locked(reference, refreshed.clone(), guard)
-                .await?;
-            tokens = refreshed;
-            return Ok(Secret::new(tokens.access_token));
+            let manager = self.clone();
+            let reference = reference.clone();
+            return tokio::spawn(async move {
+                manager.refresh_access_token(reference, tokens, guard).await
+            })
+            .await
+            .map_err(|_| AnthropicOAuthError)?;
         }
         Ok(Secret::new(tokens.access_token))
+    }
+
+    async fn refresh_access_token(
+        &self,
+        reference: CredentialRef,
+        tokens: StoredTokens,
+        guard: OwnedMutexGuard<u64>,
+    ) -> Result<Secret, AnthropicOAuthError> {
+        let rotated = self.refresh(&tokens.refresh_token).await?;
+        if !rotated.token_type.eq_ignore_ascii_case("bearer") || rotated.expires_in == 0 {
+            return Err(AnthropicOAuthError);
+        }
+        let scopes = rotated
+            .scope
+            .map_or(tokens.scopes.clone(), |scope| parse_scopes(&scope));
+        let refreshed = StoredTokens {
+            access_token: rotated.access_token,
+            refresh_token: rotated.refresh_token.unwrap_or(tokens.refresh_token),
+            expires_at: unix_now()
+                .checked_add(rotated.expires_in)
+                .ok_or(AnthropicOAuthError)?,
+            scopes,
+        };
+        validate_tokens(&refreshed)?;
+        let access_token = refreshed.access_token.clone();
+        self.save_locked(&reference, refreshed, guard).await?;
+        Ok(Secret::new(access_token))
     }
 
     /// Removes Hull's locally stored Anthropic subscription tokens.
