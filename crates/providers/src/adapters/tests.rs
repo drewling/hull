@@ -396,7 +396,7 @@ async fn jcode_oauth_uses_bearer_contract_and_never_sends_api_key_header() {
     assert!(lower.starts_with("post /v1/messages?beta=true http/1.1"));
     assert!(lower.contains("authorization: bearer fake-oauth-token"));
     assert!(!lower.contains("x-api-key:"));
-    assert!(lower.contains("user-agent: claude-cli/1.0.0"));
+    assert!(lower.contains("user-agent: claude-cli/2.1.280 (external, sdk-cli)"));
     assert!(lower.contains("anthropic-beta: oauth-2025-04-20,claude-code-20250219"));
     assert!(lower.contains("accept: application/json"));
     let body = captured.split_once("\r\n\r\n").expect("HTTP body").1;
@@ -554,6 +554,100 @@ async fn tool_call_without_native_provider_id_is_rejected_before_network_request
     let result = adapter
         .stream(
             request(endpoint, vec![message], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await;
+
+    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+}
+
+#[tokio::test]
+async fn anthropic_tool_wire_names_round_trip_without_aliasing() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu-dot","name":"hull_612e62","input":{}}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ].into_iter().map(|data| event(&data)).collect::<String>();
+    let (endpoint, captured, server) = fixture("200 OK", stream_body, None);
+    let schema = |name: &str| ToolSchema {
+        name: name.to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(name.as_bytes()),
+    };
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let result = adapter
+        .stream(
+            request(
+                endpoint,
+                vec![text_message(Role::User, "validate names")],
+                vec![schema("a.b"), schema("hull_612e62")],
+            ),
+            CancellationToken::new(),
+        )
+        .await;
+    let events = result
+        .expect("distinct names should stream")
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("tool events decode");
+    server.join().expect("fixture server joined");
+    let request = captured.recv().expect("request captured");
+    let request_body = request.split_once("\r\n\r\n").expect("HTTP body").1;
+    let request_json: Value = serde_json::from_str(request_body).expect("request JSON");
+    assert_eq!(request_json["tools"][0]["name"], "hull_612e62");
+    assert_eq!(
+        request_json["tools"][1]["name"],
+        "hull_68756c6c5f363132653632"
+    );
+    assert!(events.iter().any(|item| matches!(item,
+        ProviderEvent::ToolCallStarted { provider_call_id, name, .. }
+            if provider_call_id.as_str() == "toolu-dot" && name == "a.b"
+    )));
+    assert!(events.iter().any(|item| matches!(item,
+        ProviderEvent::ToolCallComplete { provider_call_id, name, .. }
+            if provider_call_id.as_str() == "toolu-dot" && name == "a.b"
+    )));
+}
+
+#[tokio::test]
+async fn duplicate_anthropic_tool_wire_names_are_rejected_before_network_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind no-request fixture");
+    listener
+        .set_nonblocking(true)
+        .expect("set no-request fixture nonblocking");
+    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
+    let schema = || ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let result = adapter
+        .stream(
+            request(
+                endpoint,
+                vec![text_message(Role::User, "validate names")],
+                vec![schema(), schema()],
+            ),
             CancellationToken::new(),
         )
         .await;
@@ -858,7 +952,20 @@ async fn tool_calls_with_no_or_empty_arguments_complete_as_empty_objects() {
             request(
                 endpoint,
                 vec![text_message(Role::User, "run tools")],
-                Vec::new(),
+                vec![
+                    ToolSchema {
+                        name: "no_args".to_owned(),
+                        version: 1,
+                        schema: json!({"type":"object"}),
+                        schema_hash: ContentHash::sha256(b"no_args"),
+                    },
+                    ToolSchema {
+                        name: "empty_delta".to_owned(),
+                        version: 1,
+                        schema: json!({"type":"object"}),
+                        schema_hash: ContentHash::sha256(b"empty_delta"),
+                    },
+                ],
             ),
             CancellationToken::new(),
         )

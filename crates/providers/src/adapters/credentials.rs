@@ -153,9 +153,94 @@ impl fmt::Debug for JcodeAnthropicOAuthCredentialSource {
     }
 }
 
+/// Read-only access to the active `OpenAI` OAuth account stored by Jcode.
+/// The source never refreshes or writes credentials.
+pub struct JcodeOpenAiOAuthCredentialSource {
+    auth_file: PathBuf,
+}
+
+pub struct OpenAiOAuthCredentials {
+    pub(crate) access_token: Secret,
+    pub(crate) account_id: Option<String>,
+}
+
+impl JcodeOpenAiOAuthCredentialSource {
+    #[must_use]
+    pub fn new() -> Self {
+        let directory = env::var_os("JCODE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".jcode")))
+            .unwrap_or_else(|| PathBuf::from(".jcode"));
+        Self {
+            auth_file: directory.join("openai-auth.json"),
+        }
+    }
+
+    pub(crate) fn resolve_active(&self) -> Result<OpenAiOAuthCredentials, AuthError> {
+        let contents = std::fs::read(&self.auth_file).map_err(|_| AuthError)?;
+        let auth: serde_json::Value = serde_json::from_slice(&contents).map_err(|_| AuthError)?;
+        let accounts = auth
+            .get("openai_accounts")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(AuthError)?;
+        let active = auth
+            .get("active_openai_account")
+            .and_then(serde_json::Value::as_str);
+        let account = active
+            .and_then(|label| {
+                accounts.iter().find(|account| {
+                    account.get("label").and_then(serde_json::Value::as_str) == Some(label)
+                })
+            })
+            .or_else(|| accounts.first())
+            .ok_or(AuthError)?;
+        let access = account
+            .get("access_token")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or(AuthError)?;
+        let now_millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| AuthError)?
+            .as_millis();
+        if account
+            .get("expires_at")
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|expiry| {
+                u128::try_from(expiry).map_or(true, |expiry| expiry <= now_millis)
+            })
+        {
+            return Err(AuthError);
+        }
+        let account_id = account
+            .get("account_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned);
+        Ok(OpenAiOAuthCredentials {
+            access_token: Secret::new(access),
+            account_id,
+        })
+    }
+}
+
+impl Default for JcodeOpenAiOAuthCredentialSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for JcodeOpenAiOAuthCredentialSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("JcodeOpenAiOAuthCredentialSource([REDACTED])")
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CredentialSource, JcodeAnthropicOAuthCredentialSource};
+    use super::{
+        CredentialSource, JcodeAnthropicOAuthCredentialSource, JcodeOpenAiOAuthCredentialSource,
+    };
     use crate::CredentialRef;
     use std::{
         fs,
@@ -248,5 +333,40 @@ mod tests {
             fs::read_to_string(auth_file.path()).expect("auth remains readable"),
             auth_contents
         );
+    }
+
+    #[test]
+    fn jcode_openai_source_reads_active_account_read_only_and_rejects_expiry() {
+        let auth_contents = r#"{
+            "openai_accounts": [
+                {"label":"first","access_token":"fake-first-token","expires_at":4102444800000,"account_id":"first-account"},
+                {"label":"active","access_token":"fake-active-token","expires_at":4102444800000,"account_id":"active-account"}
+            ],
+            "active_openai_account":"active"
+        }"#;
+        let auth_file = TestAuthFile::new(auth_contents);
+        let source = JcodeOpenAiOAuthCredentialSource {
+            auth_file: auth_file.path().to_path_buf(),
+        };
+        let credentials = source
+            .resolve_active()
+            .expect("active OpenAI OAuth account resolves");
+
+        assert_eq!(credentials.access_token.expose(), "fake-active-token");
+        assert_eq!(credentials.account_id.as_deref(), Some("active-account"));
+        assert!(!format!("{source:?}").contains("fake-active-token"));
+        assert_eq!(
+            fs::read_to_string(auth_file.path()).expect("auth remains readable"),
+            auth_contents
+        );
+
+        let expired = TestAuthFile::new(
+            r#"{"openai_accounts":[{"label":"expired","access_token":"fake-expired-token","expires_at":1}],"active_openai_account":"expired"}"#,
+        );
+        let expired_source = JcodeOpenAiOAuthCredentialSource {
+            auth_file: expired.path().to_path_buf(),
+        };
+        assert!(expired_source.resolve_active().is_err());
+        assert!(!format!("{expired_source:?}").contains("fake-expired-token"));
     }
 }

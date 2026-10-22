@@ -5,8 +5,8 @@ use crate::{
 };
 use futures_util::StreamExt;
 use hull_core::{
-    AttemptId, ContentBlock, EffectId, Message, MessageId, ProviderCallId, Role, RunId, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult,
+    AttemptId, ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role,
+    RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, ToolSchema,
 };
 use serde_json::{Value, json};
 use std::{
@@ -339,7 +339,7 @@ fn tool_result_reuses_the_native_provider_call_id() {
         ],
     );
 
-    let body = super::request_body(&provider_request).expect("valid call/result pair");
+    let body = super::request_body(&provider_request, false).expect("valid call/result pair");
     assert_eq!(body["input"][0]["call_id"], "call_native_123");
     assert_eq!(body["input"][1]["call_id"], "call_native_123");
 }
@@ -377,6 +377,85 @@ async fn duplicate_native_tool_ids_are_rejected_before_network() {
 }
 
 #[tokio::test]
+async fn openai_tool_wire_names_round_trip_without_aliasing() {
+    let body = [
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call-dot","name":"hull_612e62"}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call-dot","name":"hull_612e62","arguments":"{}"}}),
+        json!({"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}),
+    ].into_iter().map(|event| sse(&event)).collect::<String>();
+    let (endpoint, received, server) = fixture("200 OK", "", &body);
+    let schema = |name: &str| ToolSchema {
+        name: name.to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(name.as_bytes()),
+    };
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let request = ProviderRequest::new(
+        RunId::new(),
+        AttemptId::new(),
+        route(endpoint, "openai"),
+        vec![text(Role::User, "validate names")],
+        vec![schema("a.b"), schema("hull_612e62")],
+        Some(128),
+    );
+
+    let events = adapter
+        .stream(request, CancellationToken::new())
+        .await
+        .expect("distinct names should stream")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+    let request = received.recv().expect("request captured");
+    let sent_tools = &captured_body(&request)["tools"];
+    assert_eq!(sent_tools[0]["name"], "hull_612e62");
+    assert_eq!(sent_tools[1]["name"], "hull_68756c6c5f363132653632");
+    assert!(events.iter().any(|event| matches!(event,
+        Ok(ProviderEvent::ToolCallComplete { name, provider_call_id, .. })
+            if name == "a.b" && provider_call_id.as_str() == "call-dot"
+    )));
+}
+
+#[tokio::test]
+async fn duplicate_openai_tool_wire_names_are_rejected_before_network() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+    listener
+        .set_nonblocking(true)
+        .expect("set listener nonblocking");
+    let endpoint = format!("http://{}", listener.local_addr().expect("address"));
+    let schema = || ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let request = ProviderRequest::new(
+        RunId::new(),
+        AttemptId::new(),
+        route(endpoint, "openai"),
+        vec![text(Role::User, "validate names")],
+        vec![schema(), schema()],
+        Some(128),
+    );
+
+    assert!(matches!(
+        adapter.stream(request, CancellationToken::new()).await,
+        Err(ProviderError::InvalidRequest)
+    ));
+    no_request(&listener);
+}
+
+#[tokio::test]
 async fn empty_tool_arguments_complete_as_empty_object() {
     let body = [
         json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call-1","name":"lookup"}}),
@@ -391,7 +470,19 @@ async fn empty_tool_arguments_complete_as_empty_object() {
     );
     let stream = adapter
         .stream(
-            request(endpoint, "openai", vec![text(Role::User, "call")]),
+            ProviderRequest::new(
+                RunId::new(),
+                AttemptId::new(),
+                route(endpoint, "openai"),
+                vec![text(Role::User, "call")],
+                vec![ToolSchema {
+                    name: "lookup".to_owned(),
+                    version: 1,
+                    schema: json!({"type":"object"}),
+                    schema_hash: ContentHash::sha256(b"lookup"),
+                }],
+                Some(128),
+            ),
             CancellationToken::new(),
         )
         .await
@@ -647,5 +738,74 @@ async fn incomplete_response_emits_typed_incomplete_event() {
 
     assert!(
         matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Ok(ProviderEvent::Incomplete)] if usage.input == 5 && usage.output == 3)
+    );
+}
+
+#[test]
+fn codex_mode_uses_top_level_instructions_and_disables_storage_and_output_cap() {
+    let endpoint = "https://chatgpt.com/backend-api/codex".to_owned();
+    let request = request(
+        endpoint,
+        "openai",
+        vec![
+            text(Role::System, "Follow the tool instructions."),
+            text(Role::User, "Write the proof file."),
+        ],
+    );
+
+    let body = super::request_body(&request, true).expect("Codex request body serializes");
+
+    assert_eq!(body["instructions"], "Follow the tool instructions.");
+    assert_eq!(body["store"], false);
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["tool_choice"], "auto");
+    assert_eq!(body["parallel_tool_calls"], false);
+    assert_eq!(body["input"][0]["type"], "message");
+    assert_eq!(body["input"][0]["role"], "user");
+    assert!(body.get("max_output_tokens").is_none());
+}
+
+#[tokio::test]
+async fn architect_distinct_tool_names_must_not_alias_on_wire() {
+    let body = sse(
+        &json!({"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}),
+    );
+    let (endpoint, received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tools = ["a.b", "hull_612e62"]
+        .into_iter()
+        .map(|name| ToolSchema {
+            name: name.to_owned(),
+            version: 1,
+            schema: json!({"type":"object"}),
+            schema_hash: ContentHash::sha256(name.as_bytes()),
+        })
+        .collect();
+    let result = adapter
+        .stream(
+            ProviderRequest::new(
+                RunId::new(),
+                AttemptId::new(),
+                route(endpoint, "openai"),
+                vec![text(Role::User, "use a tool")],
+                tools,
+                Some(128),
+            ),
+            CancellationToken::new(),
+        )
+        .await;
+    let stream =
+        result.expect("valid distinct tools must open or be explicitly rejected before transport");
+    let _events = stream.collect::<Vec<_>>().await;
+    let raw = received.recv_timeout(Duration::from_secs(2)).unwrap();
+    server.join().unwrap();
+    let request_body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_ne!(
+        request_body["tools"][0]["name"], request_body["tools"][1]["name"],
+        "distinct registered tool identities were sent with the same provider wire name"
     );
 }
