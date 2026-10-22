@@ -14,11 +14,13 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
+const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -397,9 +399,28 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the lock is held, the linked `SQLite` version or durability settings
-    /// are unsupported, or opening and migrating the database fails.
+    /// Returns an error if the coordinator lock remains held for 500 ms, the linked `SQLite`
+    /// version or durability settings are unsupported, or opening and migrating the database
+    /// fails.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        Self::open_with_lock_wait(path, COORDINATOR_LOCK_WAIT)
+    }
+
+    /// Opens a local `SQLite` database, waiting up to `lock_wait` for its exclusive coordinator
+    /// lock and holding that lock until drop.
+    ///
+    /// A zero duration makes the lock attempt immediate. Other lock errors are returned without
+    /// retrying.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CoordinatorAlreadyRunning`] if the lock remains held for `lock_wait`,
+    /// the linked `SQLite` version or durability settings are unsupported, or opening and
+    /// migrating the database fails.
+    pub fn open_with_lock_wait(
+        path: impl AsRef<Path>,
+        lock_wait: Duration,
+    ) -> Result<Self, StoreError> {
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path
             .parent()
@@ -414,11 +435,7 @@ impl Store {
             .read(true)
             .write(true)
             .open(lock_path)?;
-        match FileExt::try_lock(&lock) {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(StoreError::CoordinatorAlreadyRunning),
-            Err(TryLockError::Error(error)) => return Err(error.into()),
-        }
+        acquire_coordinator_lock(&lock, lock_wait)?;
 
         let mut connection = Connection::open(&path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
@@ -3836,6 +3853,29 @@ fn coordinator_lock_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(".lock");
     PathBuf::from(name)
+}
+
+fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), StoreError> {
+    let started = Instant::now();
+    let mut attempted = false;
+    loop {
+        if attempted && started.elapsed() >= lock_wait {
+            return Err(StoreError::CoordinatorAlreadyRunning);
+        }
+        attempted = true;
+
+        match FileExt::try_lock(lock) {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) => {
+                let remaining = lock_wait.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Err(StoreError::CoordinatorAlreadyRunning);
+                }
+                std::thread::sleep(COORDINATOR_LOCK_RETRY_INTERVAL.min(remaining));
+            }
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
 }
 
 fn load_unsettled_effects(
