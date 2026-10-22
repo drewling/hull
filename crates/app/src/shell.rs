@@ -2316,12 +2316,11 @@ mod tests {
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
         detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
         focus_narrow_detail, focus_ring_visibility, focus_roster_seat, increase_contrast_override,
-        keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
-        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
-        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
-        status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
-        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-        wide_focus_target_is_visible,
+        move_narrow_focus_for_tab, palette_row_child_index, roster_status_label,
+        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
+        set_keyboard_navigation_active, sidebar_entries, status_glyph_font_size,
+        step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
+        truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
