@@ -29,6 +29,17 @@ pub struct HeldDeliveryInput {
     pub expected_control_revision: u64,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RetireHeldDeliveryInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub delivery: HeldDeliveryId,
+    pub expected_revision: u64,
+    pub actor: Actor,
+    pub reason: HeldDeliveryRetirementReason,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HeldDeliveryCursor {
     project: ProjectId,
@@ -281,14 +292,17 @@ impl Store {
     /// conflicts, or persistence fails.
     pub fn retire_held_delivery(
         &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        delivery: HeldDeliveryId,
-        expected_revision: u64,
-        actor: Actor,
-        reason: HeldDeliveryRetirementReason,
+        input: RetireHeldDeliveryInput,
     ) -> Result<CommitReceipt, StoreError> {
+        let RetireHeldDeliveryInput {
+            command_id,
+            project,
+            seat,
+            delivery,
+            expected_revision,
+            actor,
+            reason,
+        } = input;
         let payload_hash = payload_hash(
             "retire_held_delivery",
             &(project, seat, delivery, expected_revision, actor, reason),

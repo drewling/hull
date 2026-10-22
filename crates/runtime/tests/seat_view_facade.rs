@@ -3,7 +3,9 @@ use hull_core::{
     HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason,
     HeldDeliverySource, ProjectId, ProjectRelativePath, QuiescenceState, SeatId, ViewAvailability,
 };
-use hull_runtime::{HeldDeliveryInput, Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{
+    HeldDeliveryInput, RetireHeldDeliveryInput, Runtime, RuntimeCommand, ShutdownMode,
+};
 use hull_store::Store;
 use tempfile::TempDir;
 
@@ -247,15 +249,15 @@ async fn runtime_held_delivery_facade_preserves_page_and_real_retirement_actor()
     assert!(first_page.next_cursor.is_none());
 
     let retire_receipt = runtime
-        .retire_held_delivery(
-            retire_command,
+        .retire_held_delivery(RetireHeldDeliveryInput {
+            command_id: retire_command,
             project,
             seat,
             delivery,
-            1,
-            Actor::Seat(actor_seat),
-            HeldDeliveryRetirementReason::Superseded,
-        )
+            expected_revision: 1,
+            actor: Actor::Seat(actor_seat),
+            reason: HeldDeliveryRetirementReason::Superseded,
+        })
         .await
         .unwrap();
     assert!(
@@ -322,30 +324,30 @@ async fn runtime_held_delivery_facade_preserves_page_and_real_retirement_actor()
     );
     assert_eq!(
         reopened
-            .retire_held_delivery(
-                retire_command,
+            .retire_held_delivery(RetireHeldDeliveryInput {
+                command_id: retire_command,
                 project,
                 seat,
                 delivery,
-                1,
-                Actor::Seat(actor_seat),
-                HeldDeliveryRetirementReason::Superseded,
-            )
+                expected_revision: 1,
+                actor: Actor::Seat(actor_seat),
+                reason: HeldDeliveryRetirementReason::Superseded,
+            },)
             .await
             .unwrap(),
         retire_receipt
     );
     assert!(matches!(
         reopened
-            .retire_held_delivery(
-                retire_command,
+            .retire_held_delivery(RetireHeldDeliveryInput {
+                command_id: retire_command,
                 project,
                 seat,
                 delivery,
-                1,
-                Actor::User,
-                HeldDeliveryRetirementReason::Superseded,
-            )
+                expected_revision: 1,
+                actor: Actor::User,
+                reason: HeldDeliveryRetirementReason::Superseded,
+            },)
             .await,
         Err(hull_runtime::RuntimeError::Store(
             hull_store::StoreError::CommandPayloadConflict

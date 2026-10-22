@@ -8,7 +8,9 @@ use futures_util::StreamExt;
 pub mod lifecycle;
 mod seat_view;
 mod tools;
-pub use hull_store::{HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage};
+pub use hull_store::{
+    HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, RetireHeldDeliveryInput,
+};
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
     ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,

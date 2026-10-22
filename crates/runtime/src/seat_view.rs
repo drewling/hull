@@ -1,8 +1,7 @@
-use hull_core::{
-    Actor, CommandId, DeliveryPolicy, HeldDeliveryId, HeldDeliveryRetirementReason, ProjectId,
-    SeatId, SeatViewSnapshot,
+use hull_core::{CommandId, DeliveryPolicy, ProjectId, SeatId, SeatViewSnapshot};
+use hull_store::{
+    HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, RetireHeldDeliveryInput,
 };
-use hull_store::{HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage};
 
 use crate::{CommandReceipt, Runtime, RuntimeError};
 
@@ -95,26 +94,10 @@ impl Runtime {
     /// Returns a Store error if the delivery is missing, no longer held, or its revision conflicts.
     pub async fn retire_held_delivery(
         &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        delivery: HeldDeliveryId,
-        expected_revision: u64,
-        actor: Actor,
-        reason: HeldDeliveryRetirementReason,
+        input: RetireHeldDeliveryInput,
     ) -> Result<CommandReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.retire_held_delivery(
-                command_id,
-                project,
-                seat,
-                delivery,
-                expected_revision,
-                actor,
-                reason,
-            )
-        })
-        .await
+        self.store_call(move |store| store.retire_held_delivery(input))
+            .await
     }
 }
