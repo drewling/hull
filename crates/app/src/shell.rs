@@ -523,13 +523,7 @@ impl AppShell {
 }
 
 fn selected_seat_unavailability(snapshot: &FixtureSnapshot, seat_id: &str) -> Option<&'static str> {
-    match snapshot.seats.iter().find(|seat| seat.id == seat_id) {
-        None => Some("Seat was removed"),
-        Some(seat) if matches!(seat.status, crate::fixtures::SeatStatus::Stale) => {
-            Some("Seat is offline")
-        }
-        Some(_) => None,
-    }
+    (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }
 
 #[cfg(target_os = "macos")]
@@ -2147,7 +2141,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_seat_that_becomes_stale_or_disappears_is_unavailable() {
+    fn stale_seat_remains_openable_but_removed_seat_is_unavailable() {
         let populated = fixture_snapshot(FixtureScreen::Populated);
         let seat_id = populated.seats[0].id.as_str();
         assert_eq!(selected_seat_unavailability(&populated, seat_id), None);
@@ -2160,7 +2154,7 @@ mod tests {
         let stale_seat_id = disconnected.seats[0].id.as_str();
         assert_eq!(
             selected_seat_unavailability(&disconnected, stale_seat_id),
-            Some("Seat is offline")
+            None
         );
     }
 }
