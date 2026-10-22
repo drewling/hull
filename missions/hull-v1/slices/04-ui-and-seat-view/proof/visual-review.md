@@ -15,7 +15,7 @@ These are the U3 findings that are still open after #130. Each one closes only w
 | U3-3 | C8 Increase Contrast cannot be graded without changing the owner's system setting. Add a `HULL_INCREASE_CONTRAST=1` override like `HULL_APPEARANCE` | Workbench 3.1, C8 | Not graded in [U3 follow-up](#u3-follow-up-102-104-113-121-on-main-native-grade-2026-10-22) | Closed by #211 (merged 02d8077). C8 Pass at 759c9b6 and re-graded Pass at merge head d0787c7 ([grade](#c8-increase-contrast-pr-211-native-grade-2026-10-22)) |
 | U3-4 | C17 palette seat row: status glyph in the icon slot, context "{pod} · {status label}" and a right-aligned tabular age slot. Today the age sits inside the context string | Palette 3, workbench 7 | `palette.rs` `palette_seat_result` builds "{status} · {pod} · {age}" (read from code, Not graded) | Open, glyph slot in the Lucide PR |
 | U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Open |
-| U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Fixed by #221 at b779eda ([grade](#u3-6-disconnected-banner-pr-221-at-b779eda-native-grade-2026-10-22)) |
+| U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Fixed by #221 at b779eda, re-graded Pass at merge head ee50109 ([grade](#u3-6-disconnected-banner-pr-221-at-b779eda-native-grade-2026-10-22)) |
 | U3-7 | At 760 x 480 the disconnected banner text starts under the third traffic light. Already on main 686c4f8. Fix: in rail mode, start the banner after the traffic-light inset (about 72 px) | Workbench 6, C6 | [u36-rail-overlap-dark-760x480.png](u36/u36-rail-overlap-dark-760x480.png) | Open |
 | R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
 
@@ -24,6 +24,8 @@ These are the U3 findings that are still open after #130. Each one closes only w
 **Build:** `hull-app` debug at b779eda (`crates/app` tree `6ce0a00`, SHA-256 `408f6b67…`). **Before:** main 686c4f8 (tree `4d48664`, the #221 base). **Method:** `HULL_FIXTURE_STATE=disconnected`, scenarios `c29` (Cmd-K, `impl`, Return) and `c29-sidebar` (Down, Down, Return). Light and dark, 1280 x 800 and 760 x 480, runs t1 and t2 hash-identical. Two runs that did not match their pair were discarded and recaptured.
 
 **Verdict: Pass.** Posted on #221.
+
+**Re-grade: Pass at merge head ee50109** (tree `ec0e310`, SHA-256 `55952939…`) against main 02d8077 (tree `73f8676`). All 16 frame sets (2 runs x 4 configs x 2 paths) are hash-identical to the b779eda frames, and main still has no banner on an open seat.
 
 Sidebar open, light 1280 x 800, before (top) and after (bottom):
 
@@ -64,7 +66,7 @@ Before (left) and after (right), light and dark 1280 x 800:
 
 **Build:** `hull-app` debug at 759c9b6 (`crates/app` tree `0384b1f`, SHA-256 `79d7c63b…`). **Before:** `HULL_INCREASE_CONTRAST=0` on the same build, byte-identical to main d4a764a (the #211 base) in all four configs. **Scenario:** roster, Down Down, Return, Cmd-K. Light and dark, 1280 x 800 and 760 x 480, runs t1 and t2 hash-identical. One run came back at the wrong window size and was recaptured.
 
-**Verdict: Pass at 759c9b6.** Posted on #211. ui-impl then merged main into the branch, which changed the `crates/app` tree.
+**Verdict: Pass at 759c9b6.** Posted on #211, merged as 02d8077 after the re-grade below. ui-impl merged main into the branch first, which changed the `crates/app` tree.
 
 **Re-grade: Pass at d0787c7** (tree `73f8676`, SHA-256 `dfad3235…`) against main 391f802 (tree `75d4bcc`). Off is byte-identical to main in all four configs, and on is hash-identical across t1 and t2. Roster on/off diffs match the 759c9b6 run pixel for pixel. The palette diff is larger only because main now has more bordered controls in the seat detail, and those switch correctly ([dark](c8b/c8-palette-dark-1280x800.png), [light](c8b/c8-palette-light-1280x800.png)).
 
