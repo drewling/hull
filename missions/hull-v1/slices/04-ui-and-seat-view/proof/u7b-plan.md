@@ -59,7 +59,7 @@ Status values: Ready (main 7d41edd can reach the state today, on the 100-seat de
 | Header, tabs, control bar, empty transcript | `detail.scn` open | C1 to C4, C13 | Mobbin Browserbase run detail, Lemni agents | Ready (R10 #192 and R10-1) |
 | Cmd-1 and Cmd-2 tab switch with detail focus, wide and rail | `detail.scn`, `rail-kbd.scn` | C4, C6 | Zed tab strip | Ready |
 | Missing model and cost | header "model unavailable", "cost unavailable" | C13 | none | Ready |
-| Stale seat header "Last updated {age} ago" | `stale.scn` (opens row 11 `seat-010`) | C29 | none | Waiting on U3-9 |
+| Stale seat header "Last updated {age} ago" | `stale.scn` (opens row 11 `seat-010`) | C29 | none | Waiting on U3-11 |
 | Failed, running, idle header pill | open rows 4, 1, 3 | C10 | none | Ready |
 | Active transcript, tool rows, errors, provisional text | needs U4 transcript | C1, C3 | Mobbin Browserbase run detail | Waiting on U4 |
 | New output pill, follow latest, gap or reset | needs live output | C9 | none | Waiting on U4 |
@@ -76,7 +76,7 @@ Status values: Ready (main 7d41edd can reach the state today, on the 100-seat de
 
 ## Baseline
 
-A before set on main 7d41edd is captured with the ee50109 debug binary, which has the same `crates/app` tree (ec0e310): populated (workbench, focus, tab, reasons, detail, stale, rail-kbd), 1000-seat cap, Increase Contrast, and the no-project, loading, error, no-seats and disconnected states. It is the "before" row for every U7b board. It is not a grade. Every scenario in every config has two runs with identical frame hashes. Two runs were discarded and recaptured (dark 1280 `detail`, where the window went active and the frames changed, and light 760 `c29`, captured at 1524 px instead of 1520). Frames stay in the designer's scratch kit until a U7b board needs them. The 4 stale-header frames (one per config) are committed as one board, the U3-9 evidence.
+A before set on main 7d41edd is captured with the ee50109 debug binary, which has the same `crates/app` tree (ec0e310): populated (workbench, focus, tab, reasons, detail, stale, rail-kbd), 1000-seat cap, Increase Contrast, and the no-project, loading, error, no-seats and disconnected states. It is the "before" row for every U7b board. It is not a grade. Every scenario in every config has two runs with identical frame hashes. Two runs were discarded and recaptured (dark 1280 `detail`, where the window went active and the frames changed, and light 760 `c29`, captured at 1524 px instead of 1520). Frames stay in the designer's scratch kit until a U7b board needs them. The 4 stale-header frames (one per config) are committed as one board, the U3-11 evidence.
 
 ## Boards
 
@@ -84,8 +84,8 @@ One board per screen family, built with [`docs/scripts/ui-capture/board.sh`](../
 
 ## Open before U7b can start
 
-- U3-4, U3-5, U3-7 and U3-9 in [visual-review.md](visual-review.md#u3-open-items-for-uiimpl-2026-10-22). U3-1, U3-2, U3-3, U3-6 and R10-1 are closed.
+- U3-4, U3-5, U3-7 and U3-11 in [visual-review.md](visual-review.md#u3-open-items-for-uiimpl-2026-10-22). U3-1, U3-2, U3-3, U3-6 and R10-1 are closed.
 - Lucide (with the U3-4 glyph slot) and 12-seat fixture PRs merged and graded. R10, R10-1, C8 and G4 are done.
-- U3-9 stale header line.
+- U3-11 stale header line.
 - The release build at the U7b SHA. Every grade so far used debug builds.
 - U4, U5, U6a land the transcript, control and terminal states. Rows waiting on them stay Not graded until then and are not dropped from the index.
