@@ -1,5 +1,21 @@
 # Slice 08 implementation plan
 
+<!-- mission-status:start -->
+## Generated plan delivery status
+
+Done means all listed delivery PRs merged. It is not proof-contract acceptance. Unmapped items remain open.
+
+| Plan item | State | Delivery PRs |
+|---|---|---|
+| V0 | done | #170 |
+| V1 | open | none recorded |
+| V2 | open | none recorded |
+| V3 | open | none recorded |
+| V4 | open | none recorded |
+| V5 | open | none recorded |
+| V6 | open | none recorded |
+<!-- mission-status:end -->
+
 Design owner: design.architect. Routing and merge owner: main.lead. Date: 2026-10-22. Planning only. [SPEC](SPEC.md) and [GOAL](../../../../GOAL.md) remain acceptance authority. Proposed symbols/test paths below are not existing APIs or passing evidence.
 
 ## Scope and entry gate

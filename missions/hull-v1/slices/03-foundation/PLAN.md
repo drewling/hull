@@ -10,9 +10,9 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | F1 | done | #21, #57 |
 | F2a | done | #31 |
 | F2b | done | #53, #63 |
-| F3a | done | #23, #30, #32, #35, #42, #134 |
-| F3b | done | #160, #161 |
-| F3c | done | #117, #128, #142, #147, #148, #150, #151, #153, #154, #156, #158 |
+| F3a | done | #23, #30, #32, #35, #42, #134, #164 |
+| F3b | done | #160, #161, #171 |
+| F3c | done | #117, #128, #142, #147, #148, #150, #151, #153, #154, #156, #158, #166 |
 | F4 | done | #27, #40, #43 |
 | F5a1 | done | #66 |
 | F5a2 | done | #79, #86 |
