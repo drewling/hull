@@ -1,8 +1,9 @@
 use fs4::{FileExt, TryLockError};
 pub use hull_core::SeatLifecycleState;
+pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
     FileWriteConflictReason, FileWriteStatus, Generation, OwnerFence, ProjectId,
     ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
     SeatId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
@@ -20,7 +21,12 @@ use thiserror::Error;
 
 mod seat_view;
 pub use seat_view::{
-    HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, RetireHeldDeliveryInput,
+    AcquireSeatControlInput, AcquireSeatControlResult, HeldDeliveryCursor, HeldDeliveryInput,
+    HeldDeliveryPage, HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
+    RetireHeldDeliveryInput, SeatControlStatus, UpdateSeatControlOutcomeInput,
+};
+use seat_view::{
+    current_control_revision, timestamp_text, validate_expected_generation, validate_project_seat,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
@@ -58,6 +64,10 @@ pub enum StoreError {
     HeldDeliveryNotFound,
     #[error("held-delivery cursor is not valid for this project and seat")]
     InvalidHeldDeliveryCursor,
+    #[error("transcript cursor is not valid for this project and run")]
+    InvalidTranscriptCursor,
+    #[error("transcript sequence contains a gap within the requested snapshot")]
+    TranscriptGap,
     #[error("task does not exist")]
     TaskNotFound,
     #[error("queue item does not exist")]
@@ -108,6 +118,8 @@ pub enum StoreError {
     RevisionConflict,
     #[error("a human control lease is active")]
     HumanControlActive,
+    #[error("automatic admission is blocked by seat control")]
+    ControlBlocked,
     #[error("seat has active work, a pending obligation, reconciliation, or live control claim")]
     LifecycleBlocked,
 }
@@ -371,13 +383,6 @@ pub struct StartupSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct TranscriptRecord {
-    pub run: RunId,
-    pub sequence: u64,
-    pub artifact: ArtifactRef,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeClaim {
     pub lease: OwnerLease,
     pub wake: WakeId,
@@ -443,14 +448,7 @@ fn start_attempt_in_transaction(
 ) -> Result<(CommitReceipt, RunContext), StoreError> {
     let (project, retrying_interrupted_run) =
         validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
-    let human_controlled: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
-        params![project.to_string(), fence.seat.to_string(), chrono::Utc::now().to_rfc3339()],
-        |row| row.get(0),
-    )?;
-    if human_controlled {
-        return Err(StoreError::HumanControlActive);
-    }
+    seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;
     let context = load_run_context(transaction, run)?;
     if !context.sources.contains(&route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
@@ -1222,6 +1220,74 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
     ) -> Result<GenerateAdmission, StoreError> {
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            None,
+        )
+    }
+
+    /// Atomically admits a new Generate and changes one selected held item to Submitted.
+    /// Runtime must verify the held artifact bytes and hash before calling this method. Store
+    /// compares that verified hash with the immutable reference and performs the held-row CAS,
+    /// guard validation, Generate admission, events, and receipt in one immediate transaction.
+    ///
+    /// # Errors
+    /// Returns an error if the command conflicts with a prior receipt, held delivery or control
+    /// preconditions are stale, or the database cannot atomically persist the admission.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_held_generate(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        held: &seat_view::HeldGenerateAdmission,
+    ) -> Result<GenerateAdmission, StoreError> {
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            Some(held),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn admit_generate_inner(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        held: Option<&seat_view::HeldGenerateAdmission>,
+    ) -> Result<GenerateAdmission, StoreError> {
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1250,6 +1316,51 @@ impl Store {
                 });
             }
 
+            let held_record = if let Some(held) = held {
+                if held.project != scope.project() || held.seat != owner {
+                    return Err(StoreError::SeatNotFound);
+                }
+                validate_project_seat(&transaction, held.project, held.seat)?;
+                validate_expected_generation(
+                    &transaction,
+                    held.seat,
+                    held.expected_generation,
+                    Timestamp::now(),
+                )?;
+                if current_control_revision(&transaction, held.project, held.seat)?
+                    != held.expected_control_revision
+                {
+                    return Err(StoreError::RevisionConflict);
+                }
+                let row: Option<(i64, String)> = transaction
+                    .query_row(
+                        "SELECT revision,record_json FROM held_deliveries
+                         WHERE id=?1 AND project_id=?2 AND seat_id=?3 AND disposition='held'",
+                        params![
+                            held.delivery.to_string(),
+                            held.project.to_string(),
+                            held.seat.to_string(),
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                let Some((revision, record_json)) = row else {
+                    return Err(StoreError::HeldDeliveryNotFound);
+                };
+                if u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?
+                    != held.expected_delivery_revision
+                {
+                    return Err(StoreError::RevisionConflict);
+                }
+                let record: hull_core::HeldDeliveryRecord = serde_json::from_str(&record_json)?;
+                if record.payload != held.payload {
+                    return Err(StoreError::HeldDeliveryConflict);
+                }
+                Some(record)
+            } else {
+                None
+            };
+
             if expires_at.as_utc() <= chrono::Utc::now() {
                 return Err(StoreError::StaleFence);
             }
@@ -1267,6 +1378,12 @@ impl Store {
             if parse_id::<ProjectId>(&project_text)? != scope.project() {
                 return Err(StoreError::ProjectNotFound);
             }
+            seat_view::ensure_automatic_admission(
+                &transaction,
+                scope.project(),
+                owner,
+                Timestamp::now(),
+            )?;
             let owns_pending_task: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND owner=?2 AND state='pending')",
                 params![task.to_string(), owner.to_string()],
@@ -1337,10 +1454,57 @@ impl Store {
                     state: RunState::Running,
                 },
             )?;
+            let mut last_cursor = cursor;
+            if let (Some(held), Some(mut record)) = (held.as_ref(), held_record) {
+                let next_revision = held
+                    .expected_delivery_revision
+                    .checked_add(1)
+                    .ok_or(StoreError::MalformedRecord)?;
+                let at = Timestamp::now();
+                record.revision = next_revision;
+                record.disposition = hull_core::HeldDeliveryDisposition::Submitted {
+                    new_command: command_id,
+                    at,
+                };
+                let changed = transaction.execute(
+                    "UPDATE held_deliveries SET revision=?2,disposition='submitted',
+                     disposition_command_id=?3,disposition_at=?4,record_json=?5
+                     WHERE id=?1 AND project_id=?6 AND seat_id=?7 AND revision=?8 AND disposition='held'",
+                    params![
+                        held.delivery.to_string(),
+                        i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                        command_id.to_string(),
+                        timestamp_text(at),
+                        serde_json::to_string(&record)?,
+                        held.project.to_string(),
+                        held.seat.to_string(),
+                        i64::try_from(held.expected_delivery_revision)
+                            .map_err(|_| StoreError::MalformedRecord)?,
+                    ],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::RevisionConflict);
+                }
+                let held_scope = Scope::new(held.project, None, None)
+                    .map_err(|_| StoreError::MalformedRecord)?;
+                last_cursor = append_event(
+                    &transaction,
+                    &held_scope,
+                    AggregateId::HeldDelivery(held.delivery),
+                    next_revision,
+                    command_id,
+                    held.actor,
+                    DomainEvent::HeldDeliverySubmitted {
+                        delivery: held.delivery,
+                        record_revision: next_revision,
+                        command: command_id,
+                    },
+                )?;
+            }
             let receipt = CommitReceipt {
                 command_id,
                 first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
+                last_cursor: Some(last_cursor),
                 task: Some(task),
                 queue_item: None,
             };
@@ -1570,14 +1734,7 @@ impl Store {
             };
             let task = parse_id::<TaskId>(&task_text)?;
             let seat = parse_id::<SeatId>(&seat_text)?;
-            let human_controlled: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
-                params![project.to_string(), seat.to_string(), now.as_utc().to_rfc3339()],
-                |row| row.get(0),
-            )?;
-            if human_controlled {
-                return Err(StoreError::HumanControlActive);
-            }
+            seat_view::ensure_automatic_admission(&transaction, project, seat, now)?;
             let assigned_owner: Option<String> = transaction
                 .query_row(
                     "SELECT owner FROM queue_items WHERE task_id=?1 AND state='pending'",
@@ -3248,6 +3405,12 @@ impl Store {
             }
             validate_run_owner_fence(&transaction, run, fence)?;
             let context = load_run_context(&transaction, run)?;
+            seat_view::ensure_automatic_admission(
+                &transaction,
+                context.scope.project(),
+                fence.seat,
+                Timestamp::now(),
+            )?;
             let attempt_state: Option<String> = transaction
                 .query_row(
                     "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -3308,14 +3471,12 @@ impl Store {
             let run = parse_id::<RunId>(&run)?;
             if state != "intent" { return Err(StoreError::InvalidTransition); }
             let project = validate_run_owner_fence(&transaction, run, fence)?;
-            let human_controlled: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
-                params![project.to_string(), fence.seat.to_string(), chrono::Utc::now().to_rfc3339()],
-                |row| row.get(0),
+            seat_view::ensure_automatic_admission(
+                &transaction,
+                project,
+                fence.seat,
+                Timestamp::now(),
             )?;
-            if human_controlled {
-                return Err(StoreError::HumanControlActive);
-            }
             let attempt_state: String = transaction.query_row(
                 "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                 params![run.to_string(), attempt],
@@ -4265,7 +4426,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 11 {
+    if version > 12 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -4539,6 +4700,29 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              CREATE INDEX held_deliveries_by_project_seat_sequence
                  ON held_deliveries(project_id,seat_id,sequence);
              PRAGMA user_version=11;",
+        )?;
+        transaction.commit()?;
+        version = 11;
+    }
+    if version == 11 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE seat_control_sessions(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL REFERENCES seats(id),
+                 request_id TEXT NOT NULL,
+                 expected_generation INTEGER CHECK(expected_generation IS NULL OR expected_generation > 0),
+                 control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
+                 holder TEXT NOT NULL,
+                 runtime_epoch TEXT NOT NULL,
+                 actor_json TEXT NOT NULL,
+                 outcome TEXT NOT NULL CHECK(outcome IN ('pending','blocked','acquired','released')),
+                 reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','stale_generation','store_unavailable','unsupported_operation')),
+                 lease_hash TEXT,
+                 PRIMARY KEY(project_id,seat_id),
+                 CHECK((outcome='acquired' AND lease_hash IS NOT NULL) OR (outcome!='acquired' AND lease_hash IS NULL))
+             );
+             PRAGMA user_version=12;",
         )?;
         transaction.commit()?;
     }

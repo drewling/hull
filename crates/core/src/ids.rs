@@ -53,6 +53,7 @@ opaque_id!(
     MessageId,
     HeldDeliveryId,
     WakeId,
+    ControlHolderId,
 );
 
 /// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.
