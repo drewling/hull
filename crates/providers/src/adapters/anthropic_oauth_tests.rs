@@ -44,6 +44,7 @@ impl OAuthStore for MemoryStore {
 fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .user_agent(HULL_USER_AGENT)
         .build()
         .expect("fixture HTTP client");
     AnthropicOAuthSessionManager::with_parts(
@@ -95,10 +96,13 @@ async fn begin_sign_in_builds_pkce_authorization_for_localhost_callback() {
         .query_pairs()
         .into_owned()
         .collect();
+    assert_eq!(attempt.authorization_url().host_str(), Some("claude.com"));
+    assert_eq!(attempt.authorization_url().path(), "/cai/oauth/authorize");
     let redirect = query.get("redirect_uri").expect("redirect URI");
     assert!(redirect.starts_with("http://localhost:"));
     assert!(redirect.ends_with(CALLBACK_PATH));
     assert_eq!(query.get("response_type").map(String::as_str), Some("code"));
+    assert_eq!(query.get("code").map(String::as_str), Some("true"));
     assert_eq!(query.get("client_id").map(String::as_str), Some(CLIENT_ID));
     assert_eq!(
         query.get("code_challenge_method").map(String::as_str),
@@ -152,6 +156,7 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
     let state = query.get("state").unwrap().clone();
     let redirect = Url::parse(query.get("redirect_uri").unwrap()).unwrap();
     let port = redirect.port().unwrap();
+    let expected_state = state.clone();
     let manager_task = tokio::spawn({
         let sessions = sessions.clone();
         async move { sessions.complete_sign_in(attempt).await }
@@ -159,12 +164,32 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
     let token_task = tokio::spawn(async move {
         let (mut stream, _) = token_listener.accept().await.unwrap();
         let request = read_request(&mut stream).await;
-        let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
-        assert!(request.contains("content-type: application/x-www-form-urlencoded"));
-        assert!(request.contains("grant_type=authorization_code"));
-        assert!(request.contains("state="));
+        let request = String::from_utf8_lossy(&request);
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("content-type: application/json")
+        );
+        assert!(request.to_ascii_lowercase().contains("user-agent: hull/"));
         assert!(!request.contains("anthropic-beta:"));
-        let body = r#"{"access_token":"access-live-test","refresh_token":"refresh-live-test","expires_in":3600,"token_type":"Bearer","scope":"user:profile user:inference user:developer"}"#;
+        let body = request
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| serde_json::from_str::<serde_json::Value>(body).unwrap())
+            .unwrap();
+        assert_eq!(body["grant_type"], "authorization_code");
+        assert_eq!(body["code"], "code-test");
+        assert_eq!(body["client_id"], CLIENT_ID);
+        assert_eq!(
+            body["redirect_uri"],
+            format!("http://localhost:{}/callback", redirect.port().unwrap())
+        );
+        assert_eq!(body["state"], expected_state);
+        assert!(
+            body["code_verifier"]
+                .as_str()
+                .is_some_and(|verifier| (43..=128).contains(&verifier.len()))
+        );
+        let body = r#"{"access_token":"access-live-test","refresh_token":"refresh-live-test","expires_in":3600,"token_type":"Bearer","scope":"org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"}"#;
         write_response(&mut stream, body).await;
     });
     let mut callback = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -499,7 +524,9 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
     .await
     .expect("provider accepts OAuth session");
     let captured = server.join().unwrap();
+    assert!(captured.starts_with("post /v1/messages?beta=true http/1.1"));
     assert!(captured.contains("authorization: bearer adapter-access-test"));
+    assert!(captured.contains("user-agent: hull/"));
     assert!(captured.contains("anthropic-beta: oauth-2025-04-20"));
     assert!(!captured.contains("x-api-key:"));
 }
@@ -566,10 +593,21 @@ async fn write_response(stream: &mut TcpStream, body: &str) {
 }
 
 #[test]
-fn keychain_store_uses_hull_service_and_secret_debug_is_redacted() {
+fn keychain_store_isolates_subscription_tokens_and_secret_debug_is_redacted() {
     let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
-    let store = KeychainAnthropicOAuthStore::with_store(backend);
     let reference = CredentialRef::from("account-keychain-boundary-test");
+    let console_entry = backend
+        .build(
+            "com.hull.desktop.anthropic-subscription-oauth",
+            reference.as_str(),
+            None,
+        )
+        .unwrap();
+    let console_tokens = r#"{"access_token":"old-console-access","refresh_token":"old-console-refresh","expires_at":4102444800,"scopes":["user:inference"]}"#;
+    console_entry.set_password(console_tokens).unwrap();
+
+    let store = KeychainAnthropicOAuthStore::with_store(Arc::clone(&backend));
+    assert!(store.load(&reference).unwrap().is_none());
     let tokens = StoredTokens {
         access_token: "hidden-access-value".to_owned(),
         refresh_token: "hidden-refresh-value".to_owned(),
@@ -582,6 +620,8 @@ fn keychain_store_uses_hull_service_and_secret_debug_is_redacted() {
     assert!(value.contains("hidden-access-value"));
     assert!(!format!("{tokens:?}").contains("hidden-access-value"));
     assert!(!format!("{store:?}").contains("hidden-access-value"));
+    assert_eq!(console_entry.get_password().unwrap(), console_tokens);
     store.remove(&reference).unwrap();
     store.remove(&reference).unwrap();
+    assert_eq!(console_entry.get_password().unwrap(), console_tokens);
 }
