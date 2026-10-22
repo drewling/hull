@@ -380,7 +380,8 @@ async fn checked_response(response: Response) -> Result<Response, ProviderError>
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
-    let _body = response.text().await.unwrap_or_default();
+    let mut response = response;
+    super::consume_error_body_prefix(&mut response).await;
     Err(match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
