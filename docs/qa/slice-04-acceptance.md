@@ -2,7 +2,7 @@
 
 Status: **plan only, not test evidence**. No U7a acceptance tests have been added or run from this document. U7a is the headless public-Runtime proof owned by core.qa. Native-app walkthroughs, screenshots, accessibility, and visual review are U7b evidence and remain separate.
 
-Plan basis: Slice 04 `SPEC.md`, `PLAN.md`, and `U1-HANDOFF.md`, checked against `origin/main` `3f6a23dceec200180e3cc9a39e20cd080bfbc0d7` on 2026-10-22. U1a (#181) and U1b (#185) are marked done in PLAN. U1c (#214) has merged, but the generated PLAN status still shows it open pending rollup; U6a remains open. The handoff predates those merges, so its “no public Runtime facade” statement is superseded by the exact current-main APIs listed below. No U7a result is inferred from source inspection.
+Plan basis: Slice 04 `SPEC.md`, `PLAN.md`, and `U1-HANDOFF.md`, checked against `origin/main` `b552824262ba834d7974ea8fc758f6db789821b7` on 2026-10-22. The generated PLAN marks U1a (#181), U1b (#185), U1c (#214/#217), and U7a (#216) done; U6a remains open. This document is the U7a acceptance plan, not acceptance evidence: no U7a tests have been added or run from it. The handoff predates the merged facade work, so its “no public Runtime facade” statement is superseded by the exact current-main APIs listed below. No U7a result is inferred from source inspection.
 
 ## Goal and acceptance boundary
 
