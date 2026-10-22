@@ -82,6 +82,12 @@ fn toggle_sidebar_state(roster: &mut RosterUiState) -> PaletteFocusTarget {
     }
 }
 
+fn focus_roster_seat(roster: &mut RosterUiState, rail_index: &mut usize, seat_index: usize) {
+    *rail_index = seat_index;
+    roster.keyboard_navigation_active = true;
+    roster.wide_focus_target = Some(WideFocusTarget::Roster);
+}
+
 fn step_wide_focus_target(
     current: Option<WideFocusTarget>,
     reverse: bool,
@@ -242,6 +248,9 @@ impl AppShell {
                         .seats
                         .iter()
                         .position(|seat| seat.id == seat_id);
+                    if let Some(index) = self.selected_index {
+                        focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
+                    }
                     self.close_palette(window);
                 }
                 PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
@@ -2130,11 +2139,11 @@ mod tests {
     use super::{
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         appearance_override, consume_palette_enter_key_up, detail_empty_copy, detail_tab_shortcut,
-        keyboard_row_is_focused, palette_row_child_index, seat_accessibility_label,
-        seat_name_has_id_suffix, selected_seat_unavailability, sidebar_entries,
-        status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
-        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-        wide_focus_target_is_visible,
+        focus_roster_seat, keyboard_row_is_focused, palette_row_child_index,
+        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
+        sidebar_entries, status_glyph_font_size, step_wide_focus_target,
+        swallow_held_palette_enter, toggle_sidebar_state, truncate_palette_query,
+        truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -2154,6 +2163,21 @@ mod tests {
 
         assert_eq!(indices.len(), snapshot.seats.len());
         assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn palette_pick_moves_the_roster_focus_ring_to_the_selected_seat() {
+        let mut roster = RosterUiState {
+            wide_focus_target: Some(WideFocusTarget::ProjectSwitcher),
+            ..Default::default()
+        };
+        let mut rail_index = 2;
+
+        focus_roster_seat(&mut roster, &mut rail_index, 5);
+
+        assert_eq!(rail_index, 5);
+        assert!(roster.keyboard_navigation_active);
+        assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
     }
 
     #[test]
