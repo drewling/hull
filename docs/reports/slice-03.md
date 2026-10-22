@@ -1,10 +1,22 @@
 # Slice 03 close report: foundation
 
-Date: 2026-10-21. Status: **close report draft, not slice acceptance**. Slice 03 SPEC remains `placeholder`; its proof contract has not been fully judged. This report records merged implementation and available evidence without treating partial or fixture-only coverage as end-to-end acceptance.
+Date: 2026-10-22. Status: **close report, for the reviewer's proof judgment**. This report records merged implementation and evidence without treating partial or fixture-only coverage as end-to-end acceptance. Judgment is recorded in `rig proof`, not here.
+
+## GOAL requirements covered by this slice
+
+| GOAL requirement | Proof | PRs | Boundary |
+|---|---|---|---|
+| 1. Fully Rust app and harness | Headless Runtime, Store, broker and MCP wiring run as Rust crates with public-boundary acceptance tests (`crates/runtime/tests/f5a2_acceptance.rs`, `f5a3_acceptance.rs`). | #66, #79, #89, #86, #93 | One consistent architecture. The desktop app is slice 04. |
+| 2. Latest MCP support | Stdio and Streamable HTTP fixture tests (`crates/mcp/tests/protocol.rs`) and Runtime authorization (`f5a3_acceptance.rs`). | #27, #40, #43, #89 | Local fixture servers. No remote production MCP service was exercised. |
+| 3. Broad provider support, fallback, cost | Anthropic and OpenAI adapters with fixture tests. **Live proof:** one real tool call per provider, see `docs/qa/live-provider-proof.md`. Anthropic `claude-sonnet-4-5`, 4253 ms, 1465 in and 131 out tokens, tool ok, estimated $0.00636. OpenAI `gpt-6-astra` via ChatGPT OAuth (Codex backend), 6106 ms, 484 in and 68 out tokens, tool ok, estimated $0.00824. | #23, #30, #32, #42, #54, #62, #68, #92, #117, #128, #134 | Only two providers exist, not jcode's full set. Fallback is proven with fixtures only, a forced real-provider failure was not run. Costs are estimates from stated rates, not billing records. The OpenAI API key path returns 401, only the OAuth path works. |
+| 11. Survives restarts, idle shutdown | Restart, lifecycle and wake tests (`f5b_acceptance.rs`, `f6_runtime_restart_acceptance.rs`, `f6_process_preflight.rs`). Interrupted-turn recovery: Store #116 and #119, Runtime #122, with core-qa's child-kill acceptance (a mid-turn process kill, reopen, then explicit retry that does not repeat a settled effect) passing on the merged head `bb386e3`. | #93, #96, #105, #109, #110, #114, #116, #119, #122, #124 | The child-kill acceptance is core-qa's external test (SHA-256 `a33e9bcb...`), not yet a committed mainline file. Manual macOS sleep/resume was not run. |
+| 13. Stays light | Runtime-only baseline in `docs/qa/f6-runtime-footprint.md`. | #112, #115 | Runtime only. UI, launcher, MCP server and process counts are not measured. GOAL 13 has no numeric budget. |
+
+**Deferrals, with reasons:** F3b (the remaining provider families, auth matrix and catalog routing beyond Anthropic and OpenAI) is deferred because two working providers are enough for the foundation proof and the rest can land in small provider-family PRs alongside slices 04 to 05. It stays open in the 03 PLAN. Manual macOS sleep/resume needs a physical laptop sleep and is a manual check, not a close blocker. Both are recorded as v1 gaps.
 
 ## Outcome
 
-The Hull foundation now has shared domain contracts, a durable SQLite store, provider adapters, MCP transports, a headless Runtime and tool broker, lifecycle/recovery support, restart/concurrency probes, and a Runtime-only footprint baseline. The merged work is substantial, but the SPEC's complete proof contract is not yet established. In particular, the required one-flow test through a real provider, fallback, tool call and recorded cost is not evidenced here. The UI and launcher are outside the measured footprint, and two owner proofs remain pending below.
+The Hull foundation now has shared domain contracts, a durable SQLite store, provider adapters, MCP transports, a headless Runtime and tool broker, lifecycle/recovery support, restart/concurrency probes, and a Runtime-only footprint baseline. The merged work is substantial, but the SPEC's complete proof contract is not yet established. In particular, the one-flow test through a real provider with forced fallback and Store-recorded cost is covered in parts, not as one run. The UI and launcher are outside the measured footprint. The live-provider proof and the F5c interrupted-turn proof have since landed, with the gaps listed below.
 
 ## Merged work
 
@@ -15,7 +27,7 @@ Relevant implementation and verification PRs on `main` include:
 - **MCP and Runtime:** #27, #40 and #43 (stdio and Streamable HTTP transport work and diagnostic handling); #66, #79 and #89 (Runtime facade, durable tool broker and production MCP wiring); #86 (public tool acceptance); #101 (F5b Store QA probes); #93 (F5b Runtime lifecycle/recovery); #109 and #110 (restart and lifecycle probes).
 - **Footprint evidence:** #112 measured the Runtime-only baseline; #115 corrected metric attribution and table values. #118 restored workspace formatting and Clippy gates.
 
-This is a relevant-PR index, not a claim that every historical Slice 03 PR is listed. Slice 04 UI work and unrelated CI or planning changes are omitted. #119 is an open tests-only F5c follow-up at the time of this draft and is not listed as merged.
+This is a relevant-PR index, not a claim that every historical Slice 03 PR is listed. Slice 04 UI work and unrelated CI or planning changes are omitted. #116, #119 and #122 are the merged F5c work.
 
 ## Evidence mapped to the Slice 03 SPEC
 
@@ -52,11 +64,11 @@ These are descriptive measurements, not a threshold result. GOAL 13 defines broa
 - **Manual macOS sleep/resume:** not performed. Automated idle/wake tests are not a substitute for host sleep/resume validation.
 - **Simultaneous independent Store connections:** intentionally rejected while a live coordinator owns the Store lock. The second-process test establishes this boundary; it does not prove concurrent independent Store writers are supported.
 - **UI and launcher footprint:** not measured. The reported baseline is Runtime-only and excludes the desktop shell and launcher.
-- **Credentialed live-provider proof:** **PENDING.** Anthropic OAuth support is merged, but the authorized live smoke and its cost/evidence are owned by core-impl-2. Placeholder for owner completion: `[owner to add exact run evidence, result, and recorded cost]`.
-- **F5c interrupted-turn Runtime proof:** **PENDING.** Store interruption state is merged in #116. The separate #119 changes are Store tests only and do not prove Runtime startup reconciliation, child-process mid-turn interruption, or explicit retry behavior. Placeholder for Runtime owner completion: `[owner to add merged Runtime PR/SHA and real mid-turn kill/reopen/retry evidence]`.
-- **Complete SPEC proof contract:** not yet demonstrated as one real-provider end-to-end execution with tool call, forced provider failure/fallback and recorded cost. Do not infer this from the separate fixture-backed tests.
+- **Credentialed live-provider proof:** done for one tool call per provider (#128, `docs/qa/live-provider-proof.md`). Not done: a forced real-provider failure with fallback, and cost read back from the Store instead of estimated by the example. An earlier Anthropic `Protocol` failure was not reproduced, so its root cause is unknown.
+- **F5c interrupted-turn proof:** done. Store #116 and #119, Runtime #122. Evidence is the Store tests in `crates/store/tests/f5c_interrupted.rs`, the Runtime tests `generate_retry_has_own_command_receipt_and_preserves_original_uncertainty`, `explicit_retry_uses_new_attempt_and_replays_without_redispatch` and `architect_recovery_allows_new_generation_without_stale_recovery_lease`, plus core-qa's child-kill acceptance as external evidence on `bb386e3`. Landing that acceptance as a committed test is a follow-up.
+- **Complete SPEC proof contract:** the single flow of project, seat, real-provider tool call, forced failure with fallback and recorded cost is covered in parts, not as one run. The live proof covers the real-provider tool call and estimated cost. Fixtures cover fallback. Do not read the parts as one end-to-end execution.
 - **Numeric GOAL 13 footprint thresholds:** none are specified for these startup, idle-RSS or per-seat-RSS values. The baseline does not establish a pass or fail against an invented threshold.
 
 ## Close decision
 
-**Not marking Slice 03 closed in this document.** The report is a factual evidence summary. Slice acceptance remains pending the responsible owners' live-provider and F5c Runtime evidence, completion of the SPEC proof contract, and the required proof judgment recorded in the mission's proof surface.
+**Not marking Slice 03 closed in this document.** The report is a factual evidence summary for the reviewer's `rig proof judge`. The reviewer judges each SPEC item against files under `docs/reports/` and `proof/`, and the gaps above are what the judgment should weigh.
