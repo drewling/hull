@@ -73,7 +73,7 @@ fn store_uses_supported_linked_sqlite_and_holds_single_coordinator_lock() {
     assert!(version_at_least(Store::linked_sqlite_version(), (3, 51, 3)));
     store.verify_durability().unwrap();
     assert!(matches!(
-        Store::open(directory.path().join("hull.sqlite3")),
+        Store::open_with_lock_wait(directory.path().join("hull.sqlite3"), Duration::ZERO),
         Err(StoreError::CoordinatorAlreadyRunning)
     ));
     assert_eq!(store.database_path(), directory.path().join("hull.sqlite3"));
