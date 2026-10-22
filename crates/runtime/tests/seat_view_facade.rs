@@ -39,6 +39,10 @@ async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: Se
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This exercises public Runtime control replay and reopen against SQLite end to end."
+)]
 async fn runtime_seat_view_and_control_facade_reopen_and_replay_without_waking() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -177,6 +181,10 @@ async fn runtime_seat_view_and_control_facade_reopen_and_replay_without_waking()
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This exercises held-delivery metadata, paging, actor audit, and receipt replay across reopen."
+)]
 async fn runtime_held_delivery_facade_preserves_page_and_real_retirement_actor() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
