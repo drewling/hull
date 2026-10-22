@@ -3,9 +3,11 @@
 import contextlib
 import importlib.machinery
 import importlib.util
+import hashlib
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,7 +29,9 @@ class MissionStatusTests(unittest.TestCase):
         self.names = ["01-research", "03-foundation", "07-autonomy"]
         self.config = {"plan_rule_pr": 100, "legacy_slice_overrides": {}}
         self.write("project.yaml", "kind: project\n")
-        self.write(status.MISSION / "mission.yaml", "\n".join("- ref: slices/" + s + "/slice.yaml" for s in self.names))
+        self.write(status.MISSION / "mission.yaml", "\n".join("- ref: slices/" + s + "/slice.yaml" for s in self.names)
+                   + "\nproofPolicy:\n  judges:\n    - review-reviewer@hull\n")
+        self.write("docs/judgment-evidence.md", "Immutable judgment evidence.\n")
         self.write(status.MISSION / "status.yaml", "historical_items: []\n")
         self.proof = {"slices": []}
         for name in self.names:
@@ -48,12 +52,35 @@ class MissionStatusTests(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
 
-    def judgment(self, name, sequence, item, verdict, previous=None):
-        identity = f"receipt-{sequence}"
+    def judgment(self, name, sequence, item, verdict, previous=None, **overrides):
+        scope = str(status.MISSION / "slices" / name)
+        hash_json = lambda value: hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+        policy_revision = hash_json(["review-reviewer@hull"])
+        record = {"version": 1, "scope": scope, "sequence": sequence,
+                  "operationId": f"operation-{sequence}", "itemId": item,
+                  "itemRevision": hash_json([scope, item, "Retain state.", policy_revision]), "policyRevision": policy_revision,
+                  "policySource": str(status.MISSION / "mission.yaml"), "previous": previous,
+                  "actor": "review-reviewer@hull", "provenance": "transport:v1",
+                  "at": "2026-10-22T01:00:00Z", "verdict": verdict, "reason": "Retained judgment.",
+                  "evidence": [{"ref": "docs/judgment-evidence.md", "sha256": hashlib.sha256((self.root / "docs/judgment-evidence.md").read_bytes()).hexdigest()}],
+                  "subject": {"kind": "artifact", "ref": "docs/judgment-evidence.md"}, "intent": "d" * 64}
+        record.update(overrides)
+        record["id"] = hashlib.sha256(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+        lines = []
+        for key, value in record.items():
+            if key == "evidence":
+                lines.append("evidence:")
+                for evidence in value:
+                    lines.extend(["  - ref: " + json.dumps(evidence["ref"]),
+                                  "    sha256: " + json.dumps(evidence["sha256"])])
+            elif key == "subject":
+                lines.append("subject:")
+                lines.extend("  " + k + ": " + json.dumps(v) for k, v in value.items())
+            else:
+                lines.append(key + ": " + json.dumps(value, ensure_ascii=False))
         self.write(status.MISSION / "slices" / name / "proof/judgments" / f"{sequence:08d}.md",
-                   "---\n" + f"sequence: {sequence}\nitemId: {item}\nverdict: {verdict}\n"
-                   + f"id: {identity}\nprevious: {previous or 'null'}\n---\n\nRetained judgment.\n")
-        return identity
+                   "---\n" + "\n".join(lines) + "\n---\n\nRetained judgment.\n")
+        return record["id"]
 
     def pr(self, number, merged, body=""):
         return {"number": number, "title": "Work", "headRefName": "slice-03/work", "mergedAt": merged,
@@ -254,9 +281,78 @@ class MissionStatusTests(unittest.TestCase):
         with self.assertRaises(status.StatusError):
             status.judgment_states(self.root, name)
         self.judgment(name, 1, "state", "accept")
-        self.write(path, (self.root / path).read_text().replace("verdict: accept", "verdict: accept\nverdict: withdraw"))
+        self.write(path, (self.root / path).read_text().replace('verdict: "accept"', 'verdict: "accept"\nverdict: "withdraw"'))
         with self.assertRaises(status.StatusError):
             status.judgment_states(self.root, name)
+
+    def test_bad_receipt_id_cannot_claim_acceptance_with_matching_fingerprints(self):
+        snapshot, _ = self.render()
+        path = status.MISSION / "slices/01-research/proof/judgments/00000001.md"
+        text = (self.root / path).read_text()
+        self.write(path, text.replace('id: "', 'id: "0', 1))
+        snapshot["proof_inputs"] = status.proof_inputs(self.root, snapshot["slices"])
+        self.write(status.SNAPSHOT, status.json_text(snapshot))
+        self.assertEqual(self.check(), 1)
+
+    def test_wrong_scope_with_valid_hash_is_rejected(self):
+        self.judgment("01-research", 1, "state", "accept", scope="missions/hull-v1/slices/03-foundation")
+        with self.assertRaisesRegex(status.StatusError, "scope"):
+            self.capture()
+
+    def test_edited_reason_with_old_hash_is_rejected(self):
+        self.judgment("03-foundation", 1, "state", "accept")
+        path = status.MISSION / "slices/03-foundation/proof/judgments/00000001.md"
+        self.write(path, (self.root / path).read_text().replace('reason: "Retained judgment."', 'reason: "Edited judgment."'))
+        with self.assertRaises(status.StatusError):
+            status.judgment_states(self.root, "03-foundation")
+
+    def test_verdict_edit_invalidates_original_receipt_hash(self):
+        self.judgment("03-foundation", 1, "state", "accept")
+        path = status.MISSION / "slices/03-foundation/proof/judgments/00000001.md"
+        self.write(path, (self.root / path).read_text().replace('verdict: "accept"', 'verdict: "reject"'))
+        with self.assertRaisesRegex(status.StatusError, "content hash mismatch"):
+            status.judgment_states(self.root, "03-foundation")
+
+    def test_current_revision_policy_actor_and_evidence_fail_closed(self):
+        for changes in ({"itemRevision": "0" * 64}, {"policyRevision": "0" * 64},
+                        {"actor": "not-a-judge"}, {"policySource": "project.yaml"},
+                        {"evidence": [{"ref": "docs/judgment-evidence.md", "sha256": "0" * 64}]}):
+            with self.subTest(changes=changes):
+                self.judgment("01-research", 1, "state", "accept", **changes)
+                with self.assertRaises(status.StatusError):
+                    self.capture()
+
+    def test_unknown_yaml_key_type_nesting_and_features_fail_closed(self):
+        from mission_status_receipts import ReceiptError, read_receipt
+        self.judgment("03-foundation", 1, "state", "accept")
+        path = self.root / status.MISSION / "slices/03-foundation/proof/judgments/00000001.md"
+        original = path.read_text()
+        variants = [original.replace("version: 1", "version: true"),
+                    original.replace("version: 1", "version: 1\nunexpected: data"),
+                    original.replace("subject:\n", "subject:\n  extra: nested\n"),
+                    original.replace('reason: "Retained judgment."', "reason: |-\n  Retained judgment."),
+                    original.replace('reason: "Retained judgment."', "reason: &anchor text"),
+                    original.replace('reason: "Retained judgment."', "reason: *anchor"),
+                    original.replace('reason: "Retained judgment."', "reason: !!str text"),
+                    original.replace("evidence:\n", "evidence: {}\n")]
+        for text in variants:
+            with self.subTest(text=text):
+                self.write(path, text)
+                with self.assertRaises((ReceiptError, ValueError)):
+                    read_receipt(path, str(status.MISSION / "slices/03-foundation"))
+
+    def test_real_slice03_rig_receipts_have_exact_content_hashes(self):
+        # Copy actual committed rig receipts, including wrapped plain/quoted reasons,
+        # rather than using invented IDs as proof that the hash algorithm agrees.
+        source = SCRIPT.resolve().parents[2] / status.MISSION / "slices/03-foundation/proof/judgments"
+        target = self.root / status.MISSION / "slices/03-foundation/proof/judgments"
+        target.mkdir(parents=True, exist_ok=True)
+        for sequence in range(1, 5):
+            shutil.copyfile(source / f"{sequence:08d}.md", target / f"{sequence:08d}.md")
+        self.assertEqual(status.judgment_states(self.root, "03-foundation"), {
+            "item-b86e878d135a517807cb": "accepted",
+            "item-40e82c6894ea86a97e91": "rejected",
+            "item-cf9268f90e98b3fa455c": "withdrawn"})
 
     def test_unrelated_table_cannot_satisfy_a_plan_reference(self):
         path = status.MISSION / "slices/03-foundation/PLAN.md"

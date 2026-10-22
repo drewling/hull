@@ -1272,10 +1272,10 @@
     "pr": 135
   },
   "proof_inputs": {
-    "docs/qa/live-provider-proof.md": "ec80e72e09b96e77c455e8c3090c9aa504faa752aa39a9c29948e0244b3c2367",
+    "docs/qa/live-provider-proof.md": "9cbcc8e27ec82111270a32f168f780722e9724fbd451e724b381c6b445c2534b",
     "docs/reports/slice-01.md": "ad485f751bc6d9c664b2569f27824970d48a1e0cc119976091c0048d05b92841",
     "docs/reports/slice-02.md": "671c51523f411c736e20ea3981cc6ed719cb266450b6c828943f78c572819343",
-    "docs/reports/slice-03.md": "3ab374d0406fa7ae9de1fce6c380f99ac38f31680656f779dcbc4bbccd4dd3e1",
+    "docs/reports/slice-03.md": "9da8e9b5f591f17513e1e1ce3fe32c2a3f638f396e9d03f0e5571f2e506b88c7",
     "missions/hull-v1/mission.yaml": "ac815cfaa9a10bfb8ebfee3691fab04d1e5c185b92a9bf1510326ed9cba6d5c4",
     "missions/hull-v1/slices/01-research-and-spec/SPEC.md": "a5a9d678096b8c6848f3f8eff9677b315b65a9b25a29a1bfddf8e599a614366b",
     "missions/hull-v1/slices/01-research-and-spec/proof/judgments/00000001.md": "846970aed2c677fc345b403b97b6c05149acc80130261a38544efddf00aa8d56",
@@ -1482,6 +1482,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T03:44:53Z",
+  "updated_at": "2026-10-22T03:43:20Z",
   "version": 1
 }
