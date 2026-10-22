@@ -17,7 +17,7 @@ The resolver boundary must distinguish `Resolved`, `SkippedGap` and `ResolutionE
 - An unclassified missing mapping, unavailable/corrupt zone data, invalid zone, range/overflow or platform failure is a visible `ResolutionError`, not a skipped occurrence. Do not dispatch or advance past it as though it succeeded. Keep the routine visibly blocked until repaired or explicitly changed, without a retry storm.
 - Chrono's bare `LocalResult::None` does not prove a gap. The selected resolver adapter must supply transition evidence for the gap classification; without it, fail closed as `ResolutionError`. Preview and execution use the same rule. One-off work still requires an unambiguous validated instant before save, rather than silently dropping the request.
 
-Primary API evidence checked 2026-10-22: [Chrono LocalResult](https://docs.rs/chrono/0.4.45/chrono/offset/enum.LocalResult.html) documents `Ambiguous` in earliest/latest order and `None` for both gaps and resolution failures. W0 must verify the selected adapter's concrete gap-detection API before freezing its dependency/version. Acceptance must cover a real named-zone fold and gap plus forced invalid-zone/resolution failure, with visible durable history/error distinctions. These are implementation requirements, not completed test evidence.
+Primary API evidence checked 2026-10-22: [Chrono LocalResult](https://docs.rs/chrono/0.4.45/chrono/offset/enum.LocalResult.html) documents `Ambiguous` in earliest/latest order and `None` for both gaps and resolution failures. No concrete gap-detection API has been selected or established by PR #168; that remains an open W0 obligation, not an available capability. W0 must verify the selected adapter's concrete gap-detection API before freezing its dependency/version. Acceptance must cover a real named-zone fold and gap plus forced invalid-zone/resolution failure, with visible durable history/error distinctions. These are implementation requirements, not completed test evidence.
 
 ### Decision urgency and local notification policy
 
@@ -29,7 +29,7 @@ Default previews are generic and reveal no question, project or asker, including
 
 ### Native macOS scheduling scope and remaining W0 gates
 
-The execution target is native macOS. Wasm Local-time behavior is unsupported and cannot stand in for native DST acceptance. Recurrence resolves a stored named zone, not an implicit machine-local zone that changes an existing routine's meaning.
+The execution target is native macOS. This is an accepted product scope statement, not a research finding. Wasm Local-time behavior is unsupported and cannot stand in for native DST acceptance. Recurrence resolves a stored named zone, not an implicit machine-local zone that changes an existing routine's meaning.
 
 These decisions close only the four requested policy questions. Recurrence grammar/parser and exact timezone-data pin, coalescing/overlap, missed/paused interval handling, composer target and the owner-acknowledged workflow DTOs remain W0 obligations under the PLAN's W1 merge gate. No scheduler, notification delivery or acceptance pass is claimed by this documentation PR. REVISIT through a separate reviewed decision if a supported platform or any of these policies changes.
 
