@@ -10,12 +10,60 @@ These are the U3 findings that are still open after #130. Each one closes only w
 
 | ID | Item | Brief rule | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| U3-1 | Wide palette seat pick: the ring stays on the old row. It should move to the picked seat's row or to the detail | Palette 2, focus return: going to a seat focuses that target | [pick-wide.png](pr130/pick-wide.png) | Closed by R10 at 9259ba0 ([grade](#r10-static-seat-detail-at-9259ba0-branch-head-3fe17c9-native-grade-2026-10-22)) once R10 merges |
-| U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Open |
+| U3-1 | Wide palette seat pick: the ring stays on the old row. It should move to the picked seat's row or to the detail | Palette 2, focus return: going to a seat focuses that target | [pick-wide.png](pr130/pick-wide.png) | Closed by R10 at 9259ba0 ([grade](#r10-static-seat-detail-at-9259ba0-branch-head-3fe17c9-native-grade-2026-10-22)). Still fixed at cb5d33b ([R10-1 grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)) |
+| U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Fixed by #209 at 2899365 ([grade](#c29-disconnected-palette-pr-209-at-2899365-native-grade-2026-10-22)) once #209 merges |
 | U3-3 | C8 Increase Contrast cannot be graded without changing the owner's system setting. Add a `HULL_INCREASE_CONTRAST=1` override like `HULL_APPEARANCE` | Workbench 3.1, C8 | Not graded in [U3 follow-up](#u3-follow-up-102-104-113-121-on-main-native-grade-2026-10-22) | Open |
 | U3-4 | C17 palette seat row: status glyph in the icon slot, context "{pod} · {status label}" and a right-aligned tabular age slot. Today the age sits inside the context string | Palette 3, workbench 7 | `palette.rs` `palette_seat_result` builds "{status} · {pod} · {age}" (read from code, Not graded) | Open, glyph slot in the Lucide PR |
 | U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Open |
-| R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Open, blocks R10 |
+| U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Open |
+| R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
+
+## R10-1 rail keyboard path, PR #192 at cb5d33b, native grade, 2026-10-22
+
+**Build:** `hull-app` debug at cb5d33b (`crates/app` tree `fbbef814`), built by design.designer under the shared lock (SHA-256 `a9491cc2…`). **Before:** 9259ba0, the R10 grade build. **Method:** [`docs/scripts/ui-capture`](../../../../../docs/scripts/ui-capture/README.md) with real posted keys, no focus stealing. New scenario `rail-kbd` at 760 x 480: launch, Down to `qa` (ring), Return, Cmd-2, Cmd-1, Shift-Tab, Tab, Cmd-2. Runs t1 and t2, light and dark, 19:16Z to 19:32Z. Every after frame has the same pixels in t1 and t2 (light frames differ only in PNG color-profile bytes, AE 0). One t1 light try dropped all keys under load and was retried. Before runs are also identical across t1 and t2. **Regression:** the full R10 set (detail, stale, palette, pick-wide) rerun at 1280 x 800 and 760 x 480, both themes, 2 runs, and compared with the R10 grade frames.
+
+**Verdict: Pass.** R10-1 is fixed. In rail mode Return on a glyph moves focus to the detail, and Cmd-1/2, Tab and Shift-Tab all work from there. No regression in the R10 rows. U3-1 is still fixed.
+
+Before (9259ba0): after Return, every frame is the same. Cmd-2 does nothing and focus never leaves the rail.
+
+![Rail keyboard before light](r10-1/rail-kbd-before-light.png)
+
+After (cb5d33b), light then dark:
+
+![Rail keyboard after light](r10-1/rail-kbd-after-light.png)
+![Rail keyboard after dark](r10-1/rail-kbd-after-dark.png)
+
+| Row | Result | Evidence |
+| --- | --- | --- |
+| C4 rail path: Return on a glyph moves focus to the detail | Pass | `ret` frame: the detail opens for `qa` with the focus ring on the detail pane, and the rail glyph keeps the `selected` fill without the ring. Both themes, both runs |
+| 5.3 Cmd-1/2 at 760 x 480 (C6) | Pass | `cmd2` shows Terminal active with "No terminal output". `cmd1` returns to Transcript and is the same pixels as `ret` |
+| Focus moves both ways (C4) | Pass | `shtab` puts the ring back on the `qa` glyph in the rail. `tab` returns it to the detail (same as `ret`). `tab-cmd2` shows Cmd-2 works again after the round trip (same as `cmd2`) |
+| Regression: R10 rows at 1280 x 800 and 760 x 480 | Pass | Header, tabs, Observing bar, stale open and palette look the same as the R10 grade frames ([detail focus 1280](r10-1/regress-light-1280x800-detail-focus.png), [palette 1280 dark](r10-1/regress-dark-1280x800-palette-empty.png)). The 1280 window captured 8 pt shorter this session (1584 px), so pixels shift and frames were compared by eye. At 760 x 480 the stale seat open now lands focus on the detail instead of the rail glyph ([stale open](r10-1/regress-dark-760x480-stale-open.png)), which is the R10-1 rule working |
+| U3-1 wide pick still fixed | Pass | `pick-wide` frames: the ring moves to the picked seat in both runs and themes |
+
+Not graded here: VoiceOver announcements on the focus move, Lucide icons, G4 labels and the 12-seat fixture.
+
+## C29 disconnected palette, PR #209 at 2899365, native grade, 2026-10-22
+
+**Build:** `hull-app` debug at 2899365 (`crates/app` tree `45ca8ed0`), built by design.designer under the shared lock (SHA-256 `7624f3f6…`). **Before:** d4a764a, whose `crates/app` tree `fdeed3f0` is the #209 base. **Method:** `ui-capture` with `HULL_FIXTURE_STATE=disconnected`: Cmd-K, type `impl`, Return. Light and dark, 1280 x 800 and 760 x 480, runs t1 and t2 (19:33Z to 19:38Z), every frame the same hash across runs.
+
+**Verdict: Pass.** U3-2 is fixed. A banner defect found during this grade is already on main and is tracked as U3-6, not charged to #209.
+
+Before (top) and after (bottom), light 1280 x 800:
+
+![C29 before and after](c29/c29-light-1280x800.png)
+
+After, dark 760 x 480 (palette, then opened):
+
+![C29 after dark rail](c29/c29-after-dark-760x480.png)
+
+| Row | Result | Evidence |
+| --- | --- | --- |
+| Palette 6.5: stale seats stay pickable while disconnected | Pass | Before: the `impl` row carries "Runtime disconnected" and the footer says "Unavailable: Runtime disconnected". Return does nothing (pal-impl and opened frames are the same hash). After: the row reads "Stale · core · 12s" with no reason, the footer says "↵ Open", and Return opens `impl` with the sidebar row selected. All four configs, both runs |
+| Banner stays when a seat is open (workbench 6) | Not graded for #209 | The banner disappears after Return in every config, but main d4a764a does the same when a stale seat is opened from the sidebar (Down, Down, Return, 2 runs, light 1280). Main and 2899365 give the same frame hashes on that path ([main sidebar open](c29/main-sidebar-open-light-1280x800.png)). `disconnected_banner` is drawn only in the `FixtureScreen::Disconnected` empty state, which #209 does not touch. Pre-existing, logged as U3-6. Thanks to design.researcher for the catch |
+| Control actions disabled with reason while disconnected | Not graded | Not reached by this scenario. The PR keeps `control_actions(.., disconnected)` unchanged (read from code) |
+
+The opened detail shows main's placeholder ("Seat details are coming in the next UI increment") because R10 is not in #209's base. That is not graded here.
 
 ## R10 static seat detail at 9259ba0 (branch head 3fe17c9), native grade, 2026-10-22
 

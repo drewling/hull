@@ -41,11 +41,13 @@ struct ShellUiState {
     increase_contrast: bool,
     roster: RosterUiState,
     palette_enter_latched: bool,
+    detail_tab: DetailTab,
 }
 
 #[derive(Default)]
 struct RosterUiState {
     keyboard_navigation_active: bool,
+    narrow_detail_focus_active: bool,
     sidebar_overlay: bool,
     wide_focus_target: Option<WideFocusTarget>,
 }
@@ -63,14 +65,63 @@ enum PaletteFocusTarget {
     SidebarOverlay,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DetailTab {
+    #[default]
+    Transcript,
+    Terminal,
+}
+
+#[derive(Clone, Copy)]
+struct DetailLayout {
+    name_limit: usize,
+    rail_mode: bool,
+}
+
 fn toggle_sidebar_state(roster: &mut RosterUiState) -> PaletteFocusTarget {
     roster.sidebar_overlay = !roster.sidebar_overlay;
     roster.keyboard_navigation_active = true;
+    roster.narrow_detail_focus_active = false;
     roster.wide_focus_target = Some(WideFocusTarget::Roster);
     if roster.sidebar_overlay {
         PaletteFocusTarget::SidebarOverlay
     } else {
         PaletteFocusTarget::Shell
+    }
+}
+
+fn focus_roster_seat(roster: &mut RosterUiState, rail_index: &mut usize, seat_index: usize) {
+    *rail_index = seat_index;
+    roster.keyboard_navigation_active = true;
+    roster.narrow_detail_focus_active = false;
+    roster.wide_focus_target = Some(WideFocusTarget::Roster);
+}
+
+fn focus_narrow_detail(roster: &mut RosterUiState) {
+    roster.keyboard_navigation_active = false;
+    roster.narrow_detail_focus_active = true;
+    roster.wide_focus_target = Some(WideFocusTarget::Detail);
+}
+
+fn focus_narrow_roster(roster: &mut RosterUiState) {
+    roster.keyboard_navigation_active = true;
+    roster.narrow_detail_focus_active = false;
+    roster.wide_focus_target = Some(WideFocusTarget::Roster);
+}
+
+fn move_narrow_focus_for_tab(
+    roster: &mut RosterUiState,
+    reverse: bool,
+    has_selected_seat: bool,
+) -> bool {
+    if reverse && roster.narrow_detail_focus_active {
+        focus_narrow_roster(roster);
+        true
+    } else if !reverse && roster.keyboard_navigation_active && has_selected_seat {
+        focus_narrow_detail(roster);
+        true
+    } else {
+        false
     }
 }
 
@@ -111,6 +162,34 @@ fn wide_focus_target_is_visible(
     expected: WideFocusTarget,
 ) -> bool {
     !narrow && target == Some(expected)
+}
+
+fn detail_focus_is_visible(
+    narrow: bool,
+    narrow_detail_focus_active: bool,
+    wide_focus_target: Option<WideFocusTarget>,
+) -> bool {
+    if narrow {
+        narrow_detail_focus_active
+    } else {
+        wide_focus_target_is_visible(false, wide_focus_target, WideFocusTarget::Detail)
+    }
+}
+
+fn detail_tab_shortcut(
+    key: &str,
+    platform_modifier: bool,
+    has_selected_seat: bool,
+    detail_has_focus: bool,
+) -> Option<DetailTab> {
+    if !platform_modifier || !has_selected_seat || !detail_has_focus {
+        return None;
+    }
+    match key {
+        "1" => Some(DetailTab::Transcript),
+        "2" => Some(DetailTab::Terminal),
+        _ => None,
+    }
 }
 
 impl AppShell {
@@ -218,6 +297,9 @@ impl AppShell {
                         .seats
                         .iter()
                         .position(|seat| seat.id == seat_id);
+                    if let Some(index) = self.selected_index {
+                        focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
+                    }
                     self.close_palette(window);
                 }
                 PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
@@ -312,6 +394,22 @@ impl AppShell {
         }
         if self.palette.is_open() {
             self.handle_palette_key_down(event, window, cx);
+            return;
+        }
+        let narrow = window.bounds().size.width < px(960.);
+        let detail_has_focus = detail_focus_is_visible(
+            narrow,
+            self.ui.roster.narrow_detail_focus_active,
+            self.ui.roster.wide_focus_target,
+        );
+        if let Some(tab) = detail_tab_shortcut(
+            key,
+            event.keystroke.modifiers.platform,
+            self.selected_index.is_some(),
+            detail_has_focus,
+        ) {
+            self.ui.detail_tab = tab;
+            cx.notify();
             return;
         }
         self.handle_roster_key_down(event, window, cx);
@@ -424,6 +522,15 @@ impl AppShell {
         cx.notify();
     }
 
+    fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus_target = toggle_sidebar_state(&mut self.ui.roster);
+        match focus_target {
+            PaletteFocusTarget::Shell => self.focus_handle.focus(window),
+            PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window),
+        }
+        cx.notify();
+    }
+
     fn handle_roster_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -436,15 +543,7 @@ impl AppShell {
             && key == TOGGLE_SIDEBAR_SHORTCUT.key
             && !event.is_held
         {
-            self.ui.roster.sidebar_overlay = !self.ui.roster.sidebar_overlay;
-            self.ui.roster.keyboard_navigation_active = true;
-            self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
-            if self.ui.roster.sidebar_overlay {
-                self.overlay_focus_handle.focus(window);
-            } else {
-                self.focus_handle.focus(window);
-            }
-            cx.notify();
+            self.toggle_roster_sidebar(window, cx);
             return;
         }
         match key {
@@ -452,7 +551,8 @@ impl AppShell {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), false);
                 self.ui.roster.keyboard_navigation_active = true;
-                if wide_mode && !self.ui.roster.sidebar_overlay {
+                self.ui.roster.narrow_detail_focus_active = false;
+                if !self.ui.roster.sidebar_overlay || !wide_mode {
                     self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
                 }
                 if self.ui.roster.sidebar_overlay {
@@ -464,7 +564,8 @@ impl AppShell {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), true);
                 self.ui.roster.keyboard_navigation_active = true;
-                if wide_mode && !self.ui.roster.sidebar_overlay {
+                self.ui.roster.narrow_detail_focus_active = false;
+                if !self.ui.roster.sidebar_overlay || !wide_mode {
                     self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
                 }
                 if self.ui.roster.sidebar_overlay {
@@ -484,7 +585,18 @@ impl AppShell {
                     cx.notify();
                 }
             }
+            "tab" if !wide_mode => {
+                if move_narrow_focus_for_tab(
+                    &mut self.ui.roster,
+                    event.keystroke.modifiers.shift,
+                    self.selected_index.is_some(),
+                ) {
+                    self.focus_handle.focus(window);
+                    cx.notify();
+                }
+            }
             "tab" if wide_mode => {
+                self.ui.roster.narrow_detail_focus_active = false;
                 self.ui.roster.wide_focus_target = Some(step_wide_focus_target(
                     self.ui.roster.wide_focus_target,
                     event.keystroke.modifiers.shift,
@@ -506,8 +618,13 @@ impl AppShell {
                     return;
                 }
                 self.selected_index = Some(self.rail_index);
+                if !wide_mode {
+                    focus_narrow_detail(&mut self.ui.roster);
+                }
                 if self.ui.roster.sidebar_overlay {
                     self.ui.roster.sidebar_overlay = false;
+                    self.focus_handle.focus(window);
+                } else if !wide_mode {
                     self.focus_handle.focus(window);
                 }
                 cx.notify();
@@ -523,13 +640,7 @@ impl AppShell {
 }
 
 fn selected_seat_unavailability(snapshot: &FixtureSnapshot, seat_id: &str) -> Option<&'static str> {
-    match snapshot.seats.iter().find(|seat| seat.id == seat_id) {
-        None => Some("Seat was removed"),
-        Some(seat) if matches!(seat.status, crate::fixtures::SeatStatus::Stale) => {
-            Some("Seat is offline")
-        }
-        Some(_) => None,
-    }
+    (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }
 
 #[cfg(target_os = "macos")]
@@ -580,10 +691,10 @@ impl Render for AppShell {
             (self.ui.roster.sidebar_overlay && self.ui.roster.keyboard_navigation_active)
                 || self.ui.roster.wide_focus_target == Some(WideFocusTarget::Roster)
         };
-        let detail_focused = wide_focus_target_is_visible(
+        let detail_focused = detail_focus_is_visible(
             narrow,
+            self.ui.roster.narrow_detail_focus_active,
             self.ui.roster.wide_focus_target,
-            WideFocusTarget::Detail,
         );
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
@@ -624,12 +735,15 @@ impl Render for AppShell {
             ));
         }
 
-        let content = if let Some(index) = self.selected_index {
-            selected_seat_placeholder(&self.snapshot, index, &theme, detail_focused)
-                .into_any_element()
-        } else {
-            main_region(&self.snapshot, &theme, detail_focused, cx).into_any_element()
+        let detail_layout = DetailLayout {
+            name_limit: if window.bounds().size.width < px(1_100.) {
+                18
+            } else {
+                32
+            },
+            rail_mode: narrow,
         };
+        let content = self.render_main_content(&theme, detail_focused, detail_layout, cx);
         let mut root = root.child(content);
         if self.ui.roster.sidebar_overlay {
             root = root.child(sidebar_overlay(
@@ -662,6 +776,31 @@ impl Render for AppShell {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))
+    }
+}
+
+impl AppShell {
+    fn render_main_content(
+        &mut self,
+        theme: &Theme,
+        detail_focused: bool,
+        layout: DetailLayout,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if let Some(index) = self.selected_index {
+            selected_seat_detail(
+                &self.snapshot,
+                index,
+                theme,
+                detail_focused,
+                self.ui.detail_tab,
+                layout,
+                cx.entity().downgrade(),
+            )
+            .into_any_element()
+        } else {
+            main_region(&self.snapshot, theme, detail_focused, cx).into_any_element()
+        }
     }
 }
 
@@ -1245,6 +1384,7 @@ fn sidebar(
                                         shell.selected_index = Some(seat_index);
                                         shell.rail_index = seat_index;
                                         shell.ui.roster.keyboard_navigation_active = false;
+                                        shell.ui.roster.narrow_detail_focus_active = false;
                                         shell.ui.roster.wide_focus_target = None;
                                         cx.notify();
                                     });
@@ -1734,17 +1874,163 @@ fn main_region(
     region
 }
 
-fn selected_seat_placeholder(
+fn selected_seat_detail(
     snapshot: &FixtureSnapshot,
     index: usize,
     theme: &Theme,
     focused: bool,
+    active_tab: DetailTab,
+    layout: DetailLayout,
+    shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
-    let name = snapshot
-        .seats
-        .get(index)
-        .map_or_else(|| "Seat".to_owned(), |seat| seat.name.clone());
+    let Some(seat) = snapshot.seats.get(index) else {
+        return empty_state("Seat unavailable", "Select a seat from the sidebar.", theme);
+    };
     let mut detail = div()
+        .flex_1()
+        .w_full()
+        .flex()
+        .flex_col()
+        .bg(theme.bg)
+        .child(detail_header(seat, layout, theme))
+        .child(detail_tabs(active_tab, theme, shell))
+        .child(detail_content(active_tab, theme))
+        .child(detail_control_bar(theme));
+    if focused {
+        detail = detail.border_2().border_color(theme.focus);
+    }
+    detail
+}
+
+fn detail_header(seat: &SeatFixture, layout: DetailLayout, theme: &Theme) -> impl IntoElement {
+    let pod = seat.pod.unwrap_or("Ungrouped");
+    let name = truncate_seat_name(&seat.name, layout.name_limit);
+    div()
+        .h(px(48.))
+        .w_full()
+        .pl(px(if layout.rail_mode { 48. } else { 16. }))
+        .pr(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .bg(theme.bg)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(TITLE_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!("· {pod} · model unavailable")),
+                ),
+        )
+        .child(detail_status_pill(seat, theme))
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .flex_shrink_0()
+                .child("cost unavailable"),
+        )
+        .child(disabled_detail_action("Control", theme))
+}
+
+fn detail_status_pill(seat: &SeatFixture, theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(24.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(theme.surface)
+        .text_size(px(META_SIZE))
+        .text_color(theme.status_color(seat.status))
+        .flex_shrink_0()
+        .child(seat.status.glyph())
+        .child(seat.status.label())
+}
+
+fn detail_tabs(
+    active_tab: DetailTab,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    div()
+        .h(px(32.))
+        .w_full()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .bg(theme.surface)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(detail_tab_button(
+            "Transcript",
+            DetailTab::Transcript,
+            active_tab,
+            theme,
+            shell.clone(),
+        ))
+        .child(detail_tab_button(
+            "Terminal",
+            DetailTab::Terminal,
+            active_tab,
+            theme,
+            shell,
+        ))
+}
+
+fn detail_tab_button(
+    label: &'static str,
+    tab: DetailTab,
+    active_tab: DetailTab,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    div()
+        .id(label)
+        .h(px(28.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .rounded(px(CONTROL_RADIUS))
+        .text_size(px(META_SIZE))
+        .text_color(if active_tab == tab {
+            theme.text
+        } else {
+            theme.text_muted
+        })
+        .when(active_tab == tab, |element| element.bg(theme.selected))
+        .focusable()
+        .focus(|style| style.border_2().border_color(theme.focus))
+        .on_click(move |_, _, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.ui.detail_tab = tab;
+                shell.ui.roster.wide_focus_target = Some(WideFocusTarget::Detail);
+                shell.ui.roster.keyboard_navigation_active = false;
+                cx.notify();
+            });
+        })
+        .child(label)
+}
+
+fn detail_content(active_tab: DetailTab, theme: &Theme) -> impl IntoElement {
+    let (title, description) = detail_empty_copy(active_tab);
+    div()
         .flex_1()
         .w_full()
         .flex()
@@ -1756,18 +2042,64 @@ fn selected_seat_placeholder(
             div()
                 .text_size(px(TITLE_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(name),
+                .child(title),
         )
         .child(
             div()
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
-                .child("Seat details are coming in the next UI increment."),
-        );
-    if focused {
-        detail = detail.border_2().border_color(theme.focus);
+                .child(description),
+        )
+}
+
+fn detail_empty_copy(active_tab: DetailTab) -> (&'static str, &'static str) {
+    match active_tab {
+        DetailTab::Transcript => (
+            "No transcript entries",
+            "This fixture has no recorded seat activity.",
+        ),
+        DetailTab::Terminal => (
+            "No terminal output",
+            "This fixture has no recorded process output.",
+        ),
     }
-    detail
+}
+
+fn detail_control_bar(theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(40.))
+        .w_full()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .bg(theme.surface)
+        .border_t_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Observing · read-only"),
+        )
+        .child(disabled_detail_action("Take control", theme))
+        .child(disabled_detail_action("Pause delivery", theme))
+}
+
+fn disabled_detail_action(label: &'static str, theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(CONTROL_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_faint)
+        .flex_shrink_0()
+        .child(label)
 }
 
 struct TooltipText(String, Theme);
@@ -1889,8 +2221,10 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{
-        PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget, appearance_override,
-        consume_palette_enter_key_up, keyboard_row_is_focused, palette_row_child_index,
+        DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
+        appearance_override, consume_palette_enter_key_up, detail_empty_copy,
+        detail_focus_is_visible, detail_tab_shortcut, focus_narrow_detail, focus_roster_seat,
+        keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
         seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
         sidebar_entries, status_glyph_font_size, step_wide_focus_target,
         swallow_held_palette_enter, toggle_sidebar_state, truncate_palette_query,
@@ -1914,6 +2248,21 @@ mod tests {
 
         assert_eq!(indices.len(), snapshot.seats.len());
         assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn palette_pick_moves_the_roster_focus_ring_to_the_selected_seat() {
+        let mut roster = RosterUiState {
+            wide_focus_target: Some(WideFocusTarget::ProjectSwitcher),
+            ..Default::default()
+        };
+        let mut rail_index = 2;
+
+        focus_roster_seat(&mut roster, &mut rail_index, 5);
+
+        assert_eq!(rail_index, 5);
+        assert!(roster.keyboard_navigation_active);
+        assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
     }
 
     #[test]
@@ -2042,6 +2391,140 @@ mod tests {
             Some(WideFocusTarget::Detail),
             WideFocusTarget::Detail,
         ));
+        assert!(!detail_focus_is_visible(
+            true,
+            false,
+            Some(WideFocusTarget::Detail),
+        ));
+    }
+
+    #[test]
+    fn narrow_roster_tab_focuses_detail_and_shift_tab_returns_to_roster() {
+        let mut roster = RosterUiState {
+            keyboard_navigation_active: true,
+            ..Default::default()
+        };
+
+        assert!(move_narrow_focus_for_tab(&mut roster, false, true));
+
+        assert!(!roster.keyboard_navigation_active);
+        assert!(detail_focus_is_visible(
+            true,
+            roster.narrow_detail_focus_active,
+            roster.wide_focus_target,
+        ));
+        assert_eq!(
+            detail_tab_shortcut(
+                "1",
+                true,
+                true,
+                detail_focus_is_visible(
+                    true,
+                    roster.narrow_detail_focus_active,
+                    roster.wide_focus_target,
+                ),
+            ),
+            Some(DetailTab::Transcript)
+        );
+        assert_eq!(
+            detail_tab_shortcut(
+                "2",
+                true,
+                true,
+                detail_focus_is_visible(
+                    true,
+                    roster.narrow_detail_focus_active,
+                    roster.wide_focus_target,
+                ),
+            ),
+            Some(DetailTab::Terminal)
+        );
+
+        assert!(move_narrow_focus_for_tab(&mut roster, true, true));
+
+        assert!(roster.keyboard_navigation_active);
+        assert!(!detail_focus_is_visible(
+            true,
+            roster.narrow_detail_focus_active,
+            roster.wide_focus_target,
+        ));
+        assert!(!move_narrow_focus_for_tab(&mut roster, false, false));
+    }
+
+    #[test]
+    fn narrow_return_focus_enables_detail_shortcuts_without_revealing_stale_wide_ring() {
+        let mut roster = RosterUiState::default();
+        focus_narrow_detail(&mut roster);
+
+        assert!(detail_focus_is_visible(
+            true,
+            roster.narrow_detail_focus_active,
+            roster.wide_focus_target,
+        ));
+        assert_eq!(
+            detail_tab_shortcut(
+                "1",
+                true,
+                true,
+                detail_focus_is_visible(
+                    true,
+                    roster.narrow_detail_focus_active,
+                    roster.wide_focus_target,
+                ),
+            ),
+            Some(DetailTab::Transcript)
+        );
+        assert_eq!(
+            detail_tab_shortcut(
+                "2",
+                true,
+                true,
+                detail_focus_is_visible(
+                    true,
+                    roster.narrow_detail_focus_active,
+                    roster.wide_focus_target,
+                ),
+            ),
+            Some(DetailTab::Terminal)
+        );
+        assert!(!detail_focus_is_visible(
+            true,
+            false,
+            roster.wide_focus_target,
+        ));
+    }
+
+    #[test]
+    fn detail_tabs_have_explicit_fixture_empty_states() {
+        assert_eq!(
+            detail_empty_copy(DetailTab::Transcript),
+            (
+                "No transcript entries",
+                "This fixture has no recorded seat activity."
+            )
+        );
+        assert_eq!(
+            detail_empty_copy(DetailTab::Terminal),
+            (
+                "No terminal output",
+                "This fixture has no recorded process output."
+            )
+        );
+    }
+
+    #[test]
+    fn detail_tab_shortcuts_require_selected_focused_seat() {
+        assert_eq!(
+            detail_tab_shortcut("1", true, true, true),
+            Some(DetailTab::Transcript)
+        );
+        assert_eq!(
+            detail_tab_shortcut("2", true, true, true),
+            Some(DetailTab::Terminal)
+        );
+        assert_eq!(detail_tab_shortcut("2", false, true, true), None);
+        assert_eq!(detail_tab_shortcut("2", true, false, true), None);
+        assert_eq!(detail_tab_shortcut("2", true, true, false), None);
     }
 
     #[test]
@@ -2147,7 +2630,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_seat_that_becomes_stale_or_disappears_is_unavailable() {
+    fn stale_seat_remains_openable_but_removed_seat_is_unavailable() {
         let populated = fixture_snapshot(FixtureScreen::Populated);
         let seat_id = populated.seats[0].id.as_str();
         assert_eq!(selected_seat_unavailability(&populated, seat_id), None);
@@ -2160,7 +2643,7 @@ mod tests {
         let stale_seat_id = disconnected.seats[0].id.as_str();
         assert_eq!(
             selected_seat_unavailability(&disconnected, stale_seat_id),
-            Some("Seat is offline")
+            None
         );
     }
 }
