@@ -1,0 +1,10 @@
+# Wide-mode Tab traversal (PR #102): switcher, roster ring, detail, then Shift-Tab back.
+shot launch
+tab
+shot tab1
+tab
+shot tab2
+tab
+shot tab3
+shift+tab
+shot stab1

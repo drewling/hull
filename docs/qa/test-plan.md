@@ -23,6 +23,20 @@ Use a temporary project directory and a child process for the crash/resume integ
 
 Test view state and keyboard/action behavior at the smallest testable UI boundary. For visual regression, render deterministic fixtures at fixed window size, scale factor, theme, and fonts. Compare focused component snapshots for stable controls and capture end-to-end screenshots for each named screen/state required by the slice. Store reviewed baselines beside the UI tests, use a documented update command, and attach screenshots plus review notes to the slice proof. Do not make a single pixel-perfect full-window golden the only UI test: platform font/rendering changes make it noisy. Exercise command palette keyboard navigation, seat takeover/handback, and the typing guard as behavior tests in addition to screenshots.
 
+### Pre-merge screenshot gate
+
+For any PR that changes visible app output, the screenshots come before the merge, not after. Run [`docs/scripts/ui-capture`](../scripts/ui-capture/README.md) against the PR head. It captures the native window at any time, with no idle wait, no focus change and no movement of the owner's windows. The only requirement is an unlocked screen. Put the light and dark captures in the PR body next to the pinned reference. The designer grades the captures against the slice brief checklist and leaves a GitHub review. Partial rows block merge unless the lead accepts the limit. Full rules: the slice-04 PLAN, "UI merge gate". Fixed-fixture component snapshots stay the regression check. The capture gate is the quality check, and it can fail a PR whose tests all pass.
+
+## Per-PR local gate
+
+CI runs the full workspace on every PR. Seats do not repeat that locally for every change. Before pushing, run only what the change touches, on the pinned toolchain:
+
+- `cargo fmt --all -- --check`
+- `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate> --all-targets` for each touched crate, plus any crate that depends on a changed public API
+- `cargo +1.88 clippy -p <crate> --all-targets -- -D warnings` for each touched crate, which keeps the MSRV honest
+
+The full workspace run (`--workspace` fmt, Clippy, tests and doctests) is the lead's pre-merge check and CI's job. A seat runs it only for a change that touches shared manifests, the lockfile or a crate most of the workspace depends on. The build-load rules below still apply.
+
 ## Slice-to-check map
 
 | Slice | Contract evidence | Automated checks |
