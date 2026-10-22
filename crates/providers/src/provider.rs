@@ -119,6 +119,13 @@ pub enum ProviderError {
     Cancelled,
     #[error("provider returned an invalid response")]
     Protocol,
+    #[error("provider returned HTTP {status} ({error_type})")]
+    HttpResponse {
+        status: u16,
+        error_type: &'static str,
+        #[source]
+        source: Box<Self>,
+    },
 }
 
 /// Provider adapter boundary. Implementations are immutable and may be shared across routes.
@@ -142,7 +149,7 @@ pub trait Provider: Send + Sync {
 impl ProviderError {
     /// Converts a safe provider error class into the retry-policy class.
     #[must_use]
-    pub const fn failure_kind(&self) -> FailureKind {
+    pub fn failure_kind(&self) -> FailureKind {
         match self {
             Self::Authentication => FailureKind::Authentication,
             Self::RateLimited { .. } => FailureKind::RateLimited,
@@ -151,6 +158,7 @@ impl ProviderError {
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
             Self::Protocol => FailureKind::Other,
+            Self::HttpResponse { source, .. } => source.failure_kind(),
         }
     }
 }

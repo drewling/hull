@@ -727,23 +727,44 @@ async fn duplicate_internal_tool_call_ids_are_rejected_before_network_request() 
 
 #[tokio::test]
 async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
-    for (status, retry_after, expected) in [
-        ("401 Unauthorized", None, ProviderError::Authentication),
+    for (status_line, status_code, wire_error_type, retry_after, expected) in [
+        (
+            "401 Unauthorized",
+            401,
+            "authentication_error",
+            None,
+            ProviderError::Authentication,
+        ),
         (
             "429 Too Many Requests",
+            429,
+            "rate_limit_error",
             Some("12"),
             ProviderError::RateLimited {
                 retry_after: Some(Duration::from_secs(12)),
             },
         ),
-        ("400 Bad Request", None, ProviderError::InvalidRequest),
-        ("503 Service Unavailable", None, ProviderError::Transient),
+        (
+            "400 Bad Request",
+            400,
+            "invalid_request_error",
+            None,
+            ProviderError::InvalidRequest,
+        ),
+        (
+            "503 Service Unavailable",
+            503,
+            "api_error",
+            None,
+            ProviderError::Transient,
+        ),
     ] {
-        let (endpoint, captured, server) = fixture(
-            status,
-            "sensitive provider response".to_owned(),
-            retry_after,
-        );
+        let body = serde_json::json!({
+            "type": "error",
+            "error": { "type": wire_error_type, "message": "sensitive provider response" }
+        })
+        .to_string();
+        let (endpoint, captured, server) = fixture(status_line, body, retry_after);
         let adapter = AnthropicAdapter::new(
             ProviderId::from("anthropic"),
             endpoint.clone(),
@@ -761,11 +782,61 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         server.join().expect("fixture server joined");
         let captured = captured.recv().expect("captured request");
         assert!(captured.contains("test-key"));
-        assert_eq!(error, expected);
+        let ProviderError::HttpResponse {
+            status: response_status,
+            error_type,
+            source,
+        } = &error
+        else {
+            panic!("expected HTTP diagnostic metadata");
+        };
+        assert_eq!(*response_status, status_code);
+        assert_eq!(*error_type, wire_error_type);
+        let expected_failure_kind = expected.failure_kind();
+        assert_eq!(**source, expected);
+        assert_eq!(error.failure_kind(), expected_failure_kind);
         let rendered = format!("{error:?} {error}");
         assert!(!rendered.contains("test-key"));
         assert!(!rendered.contains("sensitive provider response"));
     }
+}
+
+#[tokio::test]
+async fn anthropic_http_error_reports_status_and_allowlisted_type_without_body() {
+    let body = serde_json::json!({
+        "type": "error",
+        "error": { "type": "invalid_request_error", "message": "private balance detail" }
+    })
+    .to_string();
+    let (endpoint, captured, server) = fixture("400 Bad Request", body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let result = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await;
+    server.join().expect("fixture server joined");
+    let captured = captured.recv().expect("captured request");
+    assert!(captured.contains("test-key"));
+    let Err(error) = result else {
+        panic!("expected provider error");
+    };
+    assert_eq!(error.failure_kind(), crate::FailureKind::InvalidRequest);
+    assert!(matches!(
+        error,
+        ProviderError::HttpResponse {
+            status: 400,
+            error_type: "invalid_request_error",
+            ..
+        }
+    ));
+    let rendered = format!("{error:?} {error}");
+    assert!(!rendered.contains("private balance detail"));
 }
 
 #[tokio::test]
@@ -788,7 +859,13 @@ async fn large_error_body_is_not_read_to_completion() {
     let _ = shutdown.send(());
     server.join().expect("partial error fixture joined");
     let result = result.expect("error mapping must not wait for the complete provider body");
-    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(matches!(
+        result,
+        Err(ProviderError::HttpResponse {
+            source,
+            ..
+        }) if *source == ProviderError::InvalidRequest
+    ));
 }
 
 #[tokio::test]

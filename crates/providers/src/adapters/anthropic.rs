@@ -385,8 +385,8 @@ async fn checked_response(response: Response) -> Result<Response, ProviderError>
         .and_then(|value| value.to_str().ok())
         .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
     let mut response = response;
-    super::consume_error_body_prefix(&mut response).await;
-    Err(match status {
+    let body = super::consume_error_body_prefix(&mut response).await;
+    let source = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
@@ -397,7 +397,35 @@ async fn checked_response(response: Response) -> Result<Response, ProviderError>
         }
         status if status.is_server_error() => ProviderError::Transient,
         _ => ProviderError::Protocol,
+    };
+    Err(ProviderError::HttpResponse {
+        status: status.as_u16(),
+        error_type: anthropic_error_type(&body),
+        source: Box::new(source),
     })
+}
+
+fn anthropic_error_type(body: &[u8]) -> &'static str {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return "unknown";
+    };
+    let Some(error_type) = value
+        .pointer("/error/type")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return "unknown";
+    };
+    match error_type {
+        "invalid_request_error" => "invalid_request_error",
+        "authentication_error" => "authentication_error",
+        "permission_error" => "permission_error",
+        "not_found_error" => "not_found_error",
+        "request_too_large" => "request_too_large",
+        "rate_limit_error" => "rate_limit_error",
+        "api_error" => "api_error",
+        "overloaded_error" => "overloaded_error",
+        _ => "unknown",
+    }
 }
 
 fn map_transport_error(error: &reqwest::Error) -> ProviderError {
