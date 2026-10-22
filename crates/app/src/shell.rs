@@ -10,7 +10,10 @@ use std::time::Duration;
 use objc2_app_kit::NSWorkspace;
 
 use crate::{
-    fixtures::{FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture},
+    fixtures::{
+        FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture,
+        SeatStatus,
+    },
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
         TOGGLE_SIDEBAR_SHORTCUT, fixture_palette_results, label_match_ranges,
@@ -1623,15 +1626,17 @@ fn seat_row(
                 .mr(px(8.))
                 .text_size(px(BODY_SIZE))
                 .child(visible_name),
-        )
-        .child(
+        );
+    if let Some(status_label) = roster_status_label(status) {
+        row = row.child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .flex_shrink_0()
                 .mr(px(8.))
-                .child(status.label()),
+                .child(status_label),
         );
+    }
     if held > 0 {
         row = row.child(
             div()
@@ -1689,6 +1694,15 @@ fn status_glyph_font_size(glyph: &str) -> f32 {
         "■" => 11.0,
         "◌" => 19.0,
         _ => 10.0,
+    }
+}
+
+fn roster_status_label(status: SeatStatus) -> Option<&'static str> {
+    match status {
+        SeatStatus::Waiting | SeatStatus::Failed | SeatStatus::Stale | SeatStatus::Human => {
+            Some(status.label())
+        }
+        SeatStatus::Running | SeatStatus::Idle => None,
     }
 }
 
@@ -2225,10 +2239,10 @@ mod tests {
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
         detail_focus_is_visible, detail_tab_shortcut, focus_narrow_detail, focus_roster_seat,
         keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
-        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
-        sidebar_entries, status_glyph_font_size, step_wide_focus_target,
-        swallow_held_palette_enter, toggle_sidebar_state, truncate_palette_query,
-        truncate_seat_name, wide_focus_target_is_visible,
+        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
+        selected_seat_unavailability, sidebar_entries, status_glyph_font_size,
+        step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
+        truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -2312,6 +2326,16 @@ mod tests {
             seat_accessibility_label("worker", "Idle", 0, "3m"),
             "worker, Idle, last active 3m"
         );
+    }
+
+    #[test]
+    fn roster_status_words_are_limited_to_attention_states() {
+        assert_eq!(roster_status_label(SeatStatus::Running), None);
+        assert_eq!(roster_status_label(SeatStatus::Idle), None);
+        assert_eq!(roster_status_label(SeatStatus::Waiting), Some("Waiting"));
+        assert_eq!(roster_status_label(SeatStatus::Failed), Some("Failed"));
+        assert_eq!(roster_status_label(SeatStatus::Stale), Some("Stale"));
+        assert_eq!(roster_status_label(SeatStatus::Human), Some("You"));
     }
 
     #[test]
