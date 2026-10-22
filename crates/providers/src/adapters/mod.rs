@@ -14,6 +14,7 @@ async fn consume_error_body_prefix(response: &mut reqwest::Response) {
 
 mod anthropic;
 mod credentials;
+mod keychain;
 mod openai;
 
 #[cfg(test)]
@@ -21,4 +22,5 @@ mod tests;
 
 pub use anthropic::AnthropicAdapter;
 pub use credentials::{AuthError, CredentialSource, EnvCredentialSource, Secret};
+pub use keychain::{CredentialStoreError, KeychainCredentialStore};
 pub use openai::OpenAiAdapter;
