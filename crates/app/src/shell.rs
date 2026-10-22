@@ -57,9 +57,6 @@ struct RosterUiState {
 
 fn set_keyboard_navigation_active(roster: &mut RosterUiState, active: bool) {
     roster.keyboard_navigation_active = active;
-    if !active {
-        roster.narrow_detail_focus_active = false;
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2318,8 +2315,7 @@ mod tests {
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
         detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
-        focus_ring_visibility,
-        focus_narrow_detail, focus_roster_seat, increase_contrast_override,
+        focus_narrow_detail, focus_ring_visibility, focus_roster_seat, increase_contrast_override,
         keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
         roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
         selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
@@ -2439,7 +2435,10 @@ mod tests {
         // Mouse click/hover clears keyboard modality before click handlers run.
         set_keyboard_navigation_active(&mut roster, false);
         roster.wide_focus_target = Some(WideFocusTarget::Roster);
+        roster.narrow_detail_focus_active = true;
         assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
+        assert_eq!(focus_ring_visibility(&roster, true), (false, false, false));
+        assert!(roster.narrow_detail_focus_active);
 
         // Arrow navigation opts into visible focus.
         let mut rail_index = 0;
