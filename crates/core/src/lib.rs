@@ -14,10 +14,10 @@ pub use events::{
     FileWriteStatus, QueueItemCloseReason, RunState,
 };
 pub use ids::{
-    AttemptId, CommandId, EffectId, EventCursor, EventId, Generation, HeldDeliveryId,
-    InvalidGeneration, InvalidProviderCallId, MessageId, MissionId, PodId, ProjectId,
-    ProviderCallId, QueueItemId, RigId, RunId, SeatId, SliceId, TaskId, Timestamp, ToolCallId,
-    WakeId,
+    AttemptId, CommandId, ControlHolderId, EffectId, EventCursor, EventId, Generation,
+    HeldDeliveryId, InvalidGeneration, InvalidProviderCallId, MessageId, MissionId, PodId,
+    ProjectId, ProviderCallId, QueueItemId, RigId, RunId, SeatId, SliceId, TaskId, Timestamp,
+    ToolCallId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -31,8 +31,9 @@ pub use scope::{Scope, ScopeError, TaskContext};
 pub use seat_view::{
     AttentionReason, DeliveryGuardState, DeliveryPolicy, ExecutionState, HeldDeliveryDisposition,
     HeldDeliveryReason, HeldDeliveryRecord, HeldDeliveryRetirementReason, HeldDeliverySource,
-    LastActivity, QuiescenceState, SeatAttention, SeatControlReason, SeatDeliveryControl,
-    SeatLifecycleState, SeatTaskSummary, SeatUsage, SeatView, SeatViewSnapshot, UsageCoverage,
+    LastActivity, QuiescenceState, SeatAttention, SeatControlOutcome, SeatControlReason,
+    SeatDeliveryControl, SeatLifecycleState, SeatTaskSummary, SeatUsage, SeatView,
+    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, UsageCoverage,
     ViewAvailability,
 };
 pub use usage::{
