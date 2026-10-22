@@ -2515,10 +2515,13 @@ impl Store {
                 if has_running_attempt || !has_interrupted_attempt {
                     return Err(StoreError::InvalidTransition);
                 }
-                transaction.execute(
+                let changed = transaction.execute(
                     "UPDATE runs SET state='running' WHERE id=?1 AND state='interrupted'",
                     [run.to_string()],
                 )?;
+                if changed != 1 {
+                    return Err(StoreError::InvalidTransition);
+                }
                 first_cursor = Some(append_event(
                     &transaction,
                     &context.scope,
@@ -3234,8 +3237,9 @@ impl Store {
     /// Durably records an artifact reference and its transcript event after the caller has
     /// written and verified the artifact bytes.
     ///
-    /// Terminal-run commits are allowed only with the immutable fence stored in the original run
-    /// context, including after queue handoff. This method does not verify filesystem bytes.
+    /// Commits are allowed with the immutable original run fence or a fence recorded for an
+    /// attempt. This preserves late terminal commits while allowing retries to use a fresh owner
+    /// generation. This method does not verify filesystem bytes.
     ///
     /// # Errors
     ///
@@ -3257,7 +3261,7 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_transcript_fence(fence, &context)?;
+            validate_transcript_fence(&transaction, run, fence, &context)?;
             let sequence_sql = i64::try_from(sequence).map_err(|_| StoreError::LimitExceeded)?;
             let existing: Option<String> = transaction
                 .query_row(
@@ -4285,8 +4289,23 @@ fn validate_run_owner_fence_for_attempt_start(
     Ok((parse_id(&project)?, interrupted))
 }
 
-fn validate_transcript_fence(fence: OwnerFence, context: &RunContext) -> Result<(), StoreError> {
-    if context.owner == fence {
+fn validate_transcript_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    fence: OwnerFence,
+    context: &RunContext,
+) -> Result<(), StoreError> {
+    let owns_run = context.owner == fence;
+    let owns_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND owner_seat=?2 AND owner_generation=?3)",
+        params![
+            run.to_string(),
+            fence.seat.to_string(),
+            i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+        ],
+        |row| row.get(0),
+    )?;
+    if owns_run || owns_attempt {
         Ok(())
     } else {
         Err(StoreError::WrongOwner)
