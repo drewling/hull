@@ -48,7 +48,7 @@ These are the only checks that would need Cargo. They are not run.
 
 1. `cargo metadata` for each candidate at its pin, to confirm declared rust-version and feature graph without building native code.
 2. `cargo check` of a throwaway crate that depends on one candidate at a time, with `JOBS=4` and sccache, after the lead approves and the mutex is held. Native builds (whisper.cpp, sherpa-onnx static libraries) are heavy, so each one is a separate Cargo job.
-3. Confirm that sherpa-onnx's build does not fetch models or runtime artifacts from the network. The Rust examples download model files when needed, per the PR 200 inputs. V0 must pin and disable that download. I have not verified the build script behavior.
+3. Build-time network fetch (verified by reading source, not by building). The `sherpa-onnx-sys` build script at the pinned SHA (`sherpa-onnx/rust/sherpa-onnx-sys/build.rs`, 887 lines) downloads prebuilt native libraries from `https://github.com/k2-fsa/sherpa-onnx/releases/download` unless `SHERPA_ONNX_LIB_DIR` points to an existing directory. `SHERPA_ONNX_ARCHIVE_DIR` can supply a local archive instead, and the script fails if that archive is missing. `DOCS_RS` skips the step. V0 must set one of the two local variables for every offline build, and the run record must state which one was used. Model files are separate: the Rust examples download them when needed, per the PR 200 inputs, and V0 must pin and disable that download.
 
 Open question for core-qa: is a native-build check in scope for V0, or only metadata? Native builds are the expensive part under host load 83.
 
@@ -124,7 +124,7 @@ Decision blocker B5: numeric targets for quality, latency, resources and cancell
 
 ## 10. Not verified in this pass
 
-- sherpa-onnx build script behavior regarding network fetches.
+- Runtime behavior of the sherpa-onnx build. Section 4 is based on reading `build.rs` at the pinned SHA. I did not build it, so the download path is confirmed in source only.
 - Pin resolution through the GitHub API in this pass. PR 200 reports it, not re-run here.
 - Common Voice terms.
 - Any engine build, model download, audio download, microphone run or cloud call.
