@@ -9,3 +9,4 @@
 AGENTS.md
 .agents/
 .rig-handoffs/
+__pycache__/
