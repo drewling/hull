@@ -23,7 +23,7 @@ W=${SIZE%x*} H=${SIZE#*x}
 BIN=${HULL_APP_BIN:-$ROOT/target/debug/hull-app}
 TOOLS=${HULL_CAPTURE_TOOLS:-$ROOT/target/ui-capture}
 mkdir -p "$OUT" "$TOOLS"
-for t in keys wid; do
+for t in keys wid park; do
   [ "$TOOLS/$t" -nt "$HERE/$t.swift" ] || swiftc -O -o "$TOOLS/$t" "$HERE/$t.swift"
 done
 
@@ -40,11 +40,8 @@ for _ in $(seq 50); do
 done
 [ -n "${WIN:-}" ] || { echo "no window for pid $PID" >&2; exit 4; }
 
-# Park off screen and size it. Setting position and size never activates the app.
-osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID)
-  set size of window 1 to {$W, $H}
-  set position of window 1 to {-($W - 4), 200}
-end tell" >/dev/null
+# Park off screen and size it through the Accessibility API. This never activates the app.
+"$TOOLS/park" "$PID" "$W" "$H" || exit 5
 sleep 1.5
 
 while IFS= read -r line || [ -n "$line" ]; do
