@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Obvious defaults, do not wait for the owner
+Owner rule (icons sat undecided until he asked). When a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records it in `DECISIONS.md` and `docs/PROVENANCE.md`, and proceeds. Escalate only for paid or irreversible choices, or ones that change product direction. The icon pick, Lucide 1.61.0 (ISC), is recorded in the UI brief PR #132. REVISIT only if a seat picks something the owner later rejects.
+
 ## 2026-10-22 Wide Toggle sidebar hides the sidebar (design.designer)
 The brief only defined Cmd-\ below 960 px (overlay over the rail). The PR #130 grade found that at 1280 x 800 the toggle switches the sidebar to overlay mode, which changes almost nothing on screen while the palette says "Show or hide the seat sidebar". Decision: at 960 px and wider, Toggle sidebar hides the sidebar and the main region takes the full width, the same as Zed's `workspace::ToggleLeftDock`. Workbench section 2 and C6 are updated. Not a REVISIT.
 
