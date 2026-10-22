@@ -1,0 +1,234 @@
+use crate::{
+    Actor, ArtifactRef, CommandId, CostAmount, EventCursor, Generation, HeldDeliveryId, PodId,
+    ProjectId, RunId, SeatId, TaskId, Timestamp, TokenUsage, UsageStatus,
+};
+use serde::{Deserialize, Serialize};
+
+/// Whether a projected value is known to be present, absent, unsupported, or unresolved.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "availability", content = "value", rename_all = "snake_case")]
+pub enum ViewAvailability<T> {
+    Available(T),
+    Unavailable,
+    Unsupported,
+    Unknown,
+}
+
+/// Persisted lifecycle of a durable seat, independent of its current work state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatLifecycleState {
+    Awake,
+    IdlePending,
+    Dormant,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionReason {
+    Waiting,
+    Failed,
+    Stale,
+    Blocked,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "reason", rename_all = "snake_case")]
+pub enum SeatAttention {
+    None,
+    NeedsAttention { reason: AttentionReason },
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "at", rename_all = "snake_case")]
+pub enum LastActivity {
+    NeverActive,
+    At(Timestamp),
+    Unknown,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatTaskSummary {
+    pub id: TaskId,
+    pub title: String,
+}
+
+/// Completeness of one usage dimension across all included attempts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageCoverage {
+    Complete,
+    Partial,
+    Unknown,
+}
+
+/// Seat-level usage aggregate. `tokens` and `costs` are known subtotals, not assumed-complete
+/// totals. Their coverage fields describe whether any included attempt lacks that dimension.
+/// The optional cache-write bucket detail is aggregated only when every token record has
+/// compatible provider-specific detail. Costs remain separated by currency. Catalog revisions are
+/// the sorted distinct set of revisions represented by included usage records. `status` is the least
+/// certain status among included records; an empty history uses `Unknown` coverage and status.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatUsage {
+    pub status: UsageStatus,
+    pub token_coverage: UsageCoverage,
+    pub tokens: Option<TokenUsage>,
+    pub cost_coverage: UsageCoverage,
+    pub costs: Vec<CostAmount>,
+    pub catalog_revisions: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryPolicy {
+    Automatic,
+    Paused,
+}
+
+/// Why an input was retained instead of being delivered to an occupant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldDeliveryReason {
+    DeliveryPaused,
+    HumanControlActive,
+    GenerationChanged,
+    ControlStateUnknown,
+}
+
+/// Auditable reason an operator retired a held input without submitting it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldDeliveryRetirementReason {
+    UserDiscarded,
+    Superseded,
+}
+
+/// Typed origin for a held input. The command ID is the stable source identity; actor is a
+/// displayable category and is not authorization.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HeldDeliverySource {
+    pub actor: Actor,
+    pub command: CommandId,
+}
+
+/// Durable disposition of an item that was held from automatic delivery.
+///
+/// `Submitted` records admission of a new command only. It is not proof that a provider or
+/// process received or executed that command.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "data", rename_all = "snake_case")]
+pub enum HeldDeliveryDisposition {
+    Held,
+    Retired {
+        reason: HeldDeliveryRetirementReason,
+        actor: Actor,
+        command: CommandId,
+        at: Timestamp,
+    },
+    Submitted {
+        new_command: CommandId,
+        at: Timestamp,
+    },
+}
+
+/// Durable metadata for a held input. Payload bytes remain in their immutable artifact.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HeldDeliveryRecord {
+    pub id: HeldDeliveryId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    /// Generation of the occupant the original submission targeted, if one existed. This is the
+    /// occupant generation observed when the hold was admitted and is immutable thereafter.
+    pub original_generation: Option<Generation>,
+    pub source: HeldDeliverySource,
+    pub payload: ArtifactRef,
+    pub reason: HeldDeliveryReason,
+    pub created_at: Timestamp,
+    pub control_revision: u64,
+    pub revision: u64,
+    pub disposition: HeldDeliveryDisposition,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryGuardState {
+    Open,
+    Protected,
+    Pending,
+    Blocked,
+    Unknown,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionState {
+    Idle,
+    Active,
+    Stopping,
+    Unknown,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuiescenceState {
+    Quiescent,
+    Pending,
+    Blocked,
+    Unknown,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatControlReason {
+    DeliveryInFlight,
+    ExecutionInFlight,
+    UncancellableOperation,
+    StaleGeneration,
+    StoreUnavailable,
+    UnsupportedOperation,
+}
+
+/// Observed control state. Only desired policy, revision, and held count are Store-owned;
+/// effectiveness and execution/quiescence are Runtime observations, not authority grants.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatDeliveryControl {
+    pub desired_policy: ViewAvailability<DeliveryPolicy>,
+    pub effective_guard: DeliveryGuardState,
+    pub execution: ExecutionState,
+    pub quiescence: QuiescenceState,
+    pub control_revision: ViewAvailability<u64>,
+    pub held_delivery_count: ViewAvailability<u64>,
+    pub reason: Option<SeatControlReason>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatView {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub pod: ViewAvailability<Option<PodId>>,
+    pub generation: ViewAvailability<Option<Generation>>,
+    pub display_name: String,
+    pub lifecycle: ViewAvailability<SeatLifecycleState>,
+    pub attention: SeatAttention,
+    pub current_task: ViewAvailability<Option<SeatTaskSummary>>,
+    pub current_run: ViewAvailability<Option<RunId>>,
+    pub route_label: ViewAvailability<Option<String>>,
+    pub last_activity: LastActivity,
+    pub usage: ViewAvailability<SeatUsage>,
+    pub delivery: SeatDeliveryControl,
+}
+
+/// Complete project seat projection and the durable event cursor from one coherent snapshot.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatViewSnapshot {
+    pub project: ProjectId,
+    pub cursor: EventCursor,
+    pub observed_at: Timestamp,
+    /// Seats are authoritative only when this is `Available(())`.
+    pub availability: ViewAvailability<()>,
+    pub seats: Vec<SeatView>,
+}
