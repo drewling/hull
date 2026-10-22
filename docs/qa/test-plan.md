@@ -53,3 +53,7 @@ Several seats building at once pushed host load above 200 and starved CI and the
 - One heavy cargo command (test, clippy, check) at a time outside CI. Serialize with `until mkdir /tmp/hull-cargo.lock 2>/dev/null; do sleep 5; done; <cmd>; rmdir /tmp/hull-cargo.lock`.
 - Do not start a build while load is above 60. Review, read and write docs while someone else builds.
 - A lock with no live holder is stale. Anyone may remove it.
+
+## Integration bugs: read the reference first (2026-10-22)
+
+When a seat hits an integration bug (auth 401, protocol or stream parse errors, a request shape the provider rejects), read the working reference source before probing or retrying. jcode (`/Users/light/Documents/GitHub/jcode`) has the provider and auth code that already works, and OpenRig (`/Users/light/Documents/GitHub/openrig`) has the team and queue code. Mirror the shape that works, then probe only the difference. Example: the live-provider proof lost about 30 minutes to a 401 that jcode's own OpenAI and Anthropic OAuth paths already explained.
