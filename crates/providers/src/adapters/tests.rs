@@ -1,7 +1,4 @@
-use super::{
-    AnthropicAdapter, AuthError, CredentialSource, JcodeAnthropicOAuthCredentialSource,
-    OpenAiAdapter, Secret,
-};
+use super::{AnthropicAdapter, AuthError, CredentialSource, OpenAiAdapter, Secret};
 use crate::{
     Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
     DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route,
@@ -14,10 +11,8 @@ use hull_core::{
 };
 use serde_json::{Value, json};
 use std::{
-    fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -146,37 +141,6 @@ fn partial_error_body_fixture() -> (String, mpsc::Sender<()>, thread::JoinHandle
         let _ = shutdown_receiver.recv();
     });
     (format!("http://{address}"), shutdown_sender, handle)
-}
-
-struct TemporaryAuthFile(PathBuf);
-
-impl TemporaryAuthFile {
-    fn new(contents: &str) -> Self {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "hull-anthropic-oauth-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&directory).expect("create auth fixture directory");
-        let path = directory.join("auth.json");
-        fs::write(&path, contents).expect("write auth fixture");
-        Self(path)
-    }
-
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for TemporaryAuthFile {
-    fn drop(&mut self) {
-        if let Some(directory) = self.0.parent() {
-            let _ = fs::remove_dir_all(directory);
-        }
-    }
 }
 
 fn stalled_stream_fixture(data: &str) -> (String, thread::JoinHandle<()>) {
@@ -378,95 +342,6 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
             if usage.input == 7 && usage.output == 3 && usage.cache_read == 4 && usage.cache_write == 2
     )));
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
-}
-
-#[tokio::test]
-async fn jcode_oauth_uses_bearer_contract_and_never_sends_api_key_header() {
-    let stream_body = [
-        json!({"type":"message_start","message":{"usage":{"input_tokens":2}}}),
-        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
-        json!({"type":"message_stop"}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, captured, server) = fixture("200 OK", stream_body, None);
-    let auth_file = TemporaryAuthFile::new(
-        r#"{"anthropic_accounts":[{"label":"active","access":"fake-oauth-token","expires":4102444800000}],"active_anthropic_account":"active"}"#,
-    );
-    let source = Arc::new(JcodeAnthropicOAuthCredentialSource::from_auth_file(
-        auth_file.path(),
-    ));
-    let adapter = AnthropicAdapter::with_jcode_oauth_credentials(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        source.clone(),
-    );
-    let stream = adapter
-        .stream(
-            request(
-                endpoint,
-                vec![text_message(Role::User, "hello")],
-                Vec::new(),
-            ),
-            CancellationToken::new(),
-        )
-        .await
-        .expect("local OAuth fixture accepts request");
-    let events = stream.collect::<Vec<_>>().await;
-    server.join().expect("fixture server joined");
-
-    assert!(matches!(events.last(), Some(Ok(ProviderEvent::Completed))));
-    let captured = captured.recv().expect("captured HTTP request");
-    let lower = captured.to_ascii_lowercase();
-    assert!(lower.starts_with("post /v1/messages?beta=true http/1.1"));
-    assert!(lower.contains("authorization: bearer fake-oauth-token"));
-    assert!(!lower.contains("x-api-key:"));
-    assert!(lower.contains("user-agent: claude-cli/2.1.280 (external, sdk-cli)"));
-    assert!(lower.contains("anthropic-beta: oauth-2025-04-20,claude-code-20250219"));
-    assert!(lower.contains("accept: application/json"));
-    let body = captured.split_once("\r\n\r\n").expect("HTTP body").1;
-    let body: Value = serde_json::from_str(body).expect("valid Messages request JSON");
-    assert_eq!(
-        body["system"][0]["text"],
-        "You are Claude Code, Anthropic's official CLI for Claude."
-    );
-    assert!(!format!("{source:?}").contains("fake-oauth-token"));
-    assert_eq!(
-        fs::read_to_string(auth_file.path()).expect("auth file remains readable"),
-        r#"{"anthropic_accounts":[{"label":"active","access":"fake-oauth-token","expires":4102444800000}],"active_anthropic_account":"active"}"#
-    );
-}
-
-#[tokio::test]
-async fn jcode_oauth_authentication_failure_does_not_leak_token() {
-    let (endpoint, captured, server) = fixture("401 Unauthorized", String::new(), None);
-    let auth_file = TemporaryAuthFile::new(
-        r#"{"anthropic_accounts":[{"label":"active","access":"fake-oauth-token","expires":4102444800000}],"active_anthropic_account":"active"}"#,
-    );
-    let adapter = AnthropicAdapter::with_jcode_oauth_credentials(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(JcodeAnthropicOAuthCredentialSource::from_auth_file(
-            auth_file.path(),
-        )),
-    );
-
-    let result = adapter
-        .stream(
-            request(
-                endpoint,
-                vec![text_message(Role::User, "hello")],
-                Vec::new(),
-            ),
-            CancellationToken::new(),
-        )
-        .await;
-    server.join().expect("fixture server joined");
-    let error = result.err().expect("401 maps to provider error");
-    assert!(matches!(error, ProviderError::Authentication));
-    let _captured_request = captured.recv().expect("captured HTTP request");
-    assert!(!format!("{error:?}").contains("fake-oauth-token"));
 }
 
 #[tokio::test]

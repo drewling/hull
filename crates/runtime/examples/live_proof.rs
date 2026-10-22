@@ -28,10 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let id = ProviderId::from("anthropic");
             (
                 id.clone(),
-                Arc::new(AnthropicAdapter::from_jcode_oauth(
-                    id,
-                    "https://api.anthropic.com",
-                )),
+                Arc::new(AnthropicAdapter::from_env(id, "https://api.anthropic.com")),
                 "claude-sonnet-4-5",
                 3_000_000,
                 15_000_000,
@@ -41,7 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let id = ProviderId::from("openai");
             (
                 id.clone(),
-                Arc::new(OpenAiAdapter::from_jcode_oauth(id)),
+                Arc::new(OpenAiAdapter::from_env(id, "https://api.openai.com/v1")),
                 "gpt-6-astra",
                 10_000_000,
                 50_000_000,
@@ -61,7 +58,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         provider_id.clone(),
         match provider.as_str() {
             "anthropic" => "https://api.anthropic.com",
-            "openai" => "https://chatgpt.com/backend-api/codex",
+            "openai" => "https://api.openai.com/v1",
             _ => unreachable!(),
         },
         model,

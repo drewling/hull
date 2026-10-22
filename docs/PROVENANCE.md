@@ -4,7 +4,7 @@ Every source Hull ports or studies, with its licence. Update when code is ported
 
 | Source | Licence | Use |
 |---|---|---|
-| jcode (`1jehuang/jcode`, fork) | MIT | May port with attribution. Pin a committed SHA, never the dirty tree. |
+| jcode (`1jehuang/jcode`, fork) | MIT | Study only for design ideas. Hull implements its own provider and credential behavior. Never read another tool's auth files or reuse its identity, headers, prompts, or user agent. |
 | OpenRig | Apache-2.0 | May port with attribution. |
 | GPUI | Apache-2.0 | May depend on. |
 | Zed app code, Zeron | GPL/AGPL | Study only. Never copy. |
@@ -13,6 +13,6 @@ Every source Hull ports or studies, with its licence. Update when code is ported
 
 Ported files are listed below as they land (source path, SHA, Hull path).
 
-| Jcode source (SHA) | Hull path | Use |
+| Source (SHA) | Hull path | Use |
 |---|---|---|
-| `jcode-provider-anthropic-runtime/src/lib.rs` (`bbdca493d97f6473b71a248764d13bc9c9b803fb`); `OAUTH.md` (same SHA) | `crates/providers/src/adapters/anthropic.rs`, `crates/providers/src/adapters/credentials.rs` | Adapted the documented Jcode Anthropic OAuth request contract and read-only local credential-file selection; no Jcode implementation code copied. |
+| No provider authentication implementation is ported from Jcode. | N/A | Provider credentials and request identity are Hull-owned. Anthropic uses API keys. Any future OpenAI sign-in requires an eligible Hull-owned client registration. |
