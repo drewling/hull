@@ -38,6 +38,8 @@ class MissionStatusTests(unittest.TestCase):
             ready = name.startswith("01")
             self.proof["slices"].append({"id": name, "readiness": {"state": "ready" if ready else "not-ready", "items": [
                 {"id": "state", "text": "Retain state.", "state": "accepted" if ready else "pending", "judgment": None}]}})
+            if ready:
+                self.judgment(name, 1, "state", "accept")
         self.write(status.MISSION / "slices/03-foundation/PLAN.md", "# Plan\n\n| ID / wave | Work |\n|---|---|\n| F5c / 1 | Interrupted turn |\n\n| Plan item | Delivery PRs |\n|---|---|\n| F5c | #99 |\n")
         self.prs = [self.pr(99, "2026-10-21T01:00:00Z"), self.pr(100, "2026-10-22T01:00:00Z")]
 
@@ -45,6 +47,13 @@ class MissionStatusTests(unittest.TestCase):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
+
+    def judgment(self, name, sequence, item, verdict, previous=None):
+        identity = f"receipt-{sequence}"
+        self.write(status.MISSION / "slices" / name / "proof/judgments" / f"{sequence:08d}.md",
+                   "---\n" + f"sequence: {sequence}\nitemId: {item}\nverdict: {verdict}\n"
+                   + f"id: {identity}\nprevious: {previous or 'null'}\n---\n\nRetained judgment.\n")
+        return identity
 
     def pr(self, number, merged, body=""):
         return {"number": number, "title": "Work", "headRefName": "slice-03/work", "mergedAt": merged,
@@ -171,6 +180,83 @@ class MissionStatusTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), "--check"],
                                 env={"PATH": ""}, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_matching_fingerprints_cannot_hide_stale_pending_states(self):
+        # Exact incident: receipts exist while captured rig still reports pending.
+        snapshot, _ = self.render()
+        name = "03-foundation"
+        first = self.judgment(name, 1, "state", "withdraw")
+        self.judgment(name, 2, "state", "accept", first)
+        self.judgment(name, 3, "rejected-item", "reject")
+        self.judgment(name, 4, "withdrawn-item", "withdraw")
+        proof = snapshot["slices"][name]
+        proof["items"] += [dict(proof["items"][0], id=other) for other in ("rejected-item", "withdrawn-item")]
+        self.assertEqual(status.judgment_states(self.root, name),
+                         {"state": "accepted", "rejected-item": "rejected", "withdrawn-item": "withdrawn"})
+        snapshot["proof_inputs"] = status.proof_inputs(self.root, snapshot["slices"])
+        self.write(status.SNAPSHOT, status.json_text(snapshot))
+        self.assertEqual(self.check(), 1)
+
+    def test_capture_refuses_branch_only_judgments_before_writing(self):
+        self.judgment("03-foundation", 1, "state", "accept")
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        with self.assertRaisesRegex(status.StatusError, "[Mm]erge.*first"):
+            self.capture()
+        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+
+    def test_latest_sequence_wins_per_item_not_global_or_timestamp(self):
+        name = "03-foundation"
+        first = self.judgment(name, 1, "state", "withdraw")
+        self.judgment(name, 2, "state", "accept", first)
+        self.judgment(name, 3, "other-item", "reject")
+        ready = self.proof["slices"][1]["readiness"]
+        ready["items"][0]["state"] = "accepted"
+        ready["state"] = "ready"
+        _, outputs = self.render()
+        self.assertIn("[x] Retain state.", outputs[status.MISSION / "slices" / name / "SPEC.md"])
+
+    def test_withdraw_supersedes_accept_without_falling_back(self):
+        name = "03-foundation"
+        first = self.judgment(name, 1, "state", "accept")
+        self.judgment(name, 2, "state", "withdraw", first)
+        self.proof["slices"][1]["readiness"]["items"][0]["state"] = "withdrawn"
+        snapshot, outputs = self.render()
+        self.assertIn("[ ] Retain state.", outputs[status.MISSION / "slices" / name / "SPEC.md"])
+        snapshot["slices"][name]["items"][0]["state"] = "accepted"
+        with self.assertRaises(status.StatusError):
+            status.project(self.root, snapshot, self.config)
+
+    def test_reject_supersedes_accept_and_invalid_lineage_fails_closed(self):
+        name = "03-foundation"
+        first = self.judgment(name, 1, "state", "accept")
+        self.judgment(name, 2, "state", "reject", first)
+        self.proof["slices"][1]["readiness"]["items"][0]["state"] = "rejected"
+        self.render()
+        self.assertEqual(self.check(), 0)
+        self.judgment(name, 2, "state", "accept", "wrong-parent")
+        with self.assertRaises(status.StatusError):
+            self.capture()
+
+    def test_missing_judgment_cannot_claim_acceptance(self):
+        snapshot = self.capture()
+        snapshot["slices"]["03-foundation"]["items"][0]["state"] = "accepted"
+        with self.assertRaisesRegex(status.StatusError, "pending"):
+            status.project(self.root, snapshot, self.config)
+
+    def test_sequence_gap_duplicate_field_and_unknown_verdict_fail_closed(self):
+        name = "03-foundation"
+        path = status.MISSION / "slices" / name / "proof/judgments/00000001.md"
+        self.judgment(name, 2, "state", "accept")
+        with self.assertRaises(status.StatusError):
+            status.judgment_states(self.root, name)
+        (self.root / path.with_name("00000002.md")).unlink()
+        self.judgment(name, 1, "state", "unexpected")
+        with self.assertRaises(status.StatusError):
+            status.judgment_states(self.root, name)
+        self.judgment(name, 1, "state", "accept")
+        self.write(path, (self.root / path).read_text().replace("verdict: accept", "verdict: accept\nverdict: withdraw"))
+        with self.assertRaises(status.StatusError):
+            status.judgment_states(self.root, name)
 
     def test_unrelated_table_cannot_satisfy_a_plan_reference(self):
         path = status.MISSION / "slices/03-foundation/PLAN.md"

@@ -162,6 +162,64 @@ def proof_inputs(root, slices):
     return result
 
 
+def judgment_states(root, name):
+    """Mirror rig's journal ordering: latest sequence per item, including withdraw.
+
+    This reads only the journal's top-level identity/verdict scalars, not general
+    YAML or evidence authorization. Unsupported/ambiguous records fail closed.
+    Rig still validates receipt hashes, policy, revisions and evidence online.
+    """
+    home = root / MISSION / "slices" / name / "proof" / "judgments"
+    latest = {}
+    seen = set()
+    paths = sorted(p for p in home.iterdir() if not p.name.startswith(".")) if home.exists() else []
+    fields = ("sequence", "itemId", "id", "previous", "verdict")
+    for sequence, path in enumerate(paths, 1):
+        if path.name != f"{sequence:08d}.md" or not path.is_file() or path.is_symlink():
+            raise StatusError(f"{name}: invalid judgment sequence at {path.name}")
+        match = re.match(r"\A---\n([\s\S]*?)\n---(?:\n|$)", path.read_text())
+        if not match:
+            raise StatusError(f"{name}/{path.name}: incomplete judgment frontmatter")
+        record = {}
+        for field in fields:
+            values = re.findall(r"^" + field + r": ([^\n]+)$", match[1], flags=re.M)
+            if len(values) != 1:
+                raise StatusError(f"{name}/{path.name}: missing or duplicate {field}")
+            value = values[0].strip()
+            if value.startswith('"'):
+                value = json.loads(value)
+            elif value.startswith("'") and value.endswith("'"):
+                value = value[1:-1].replace("''", "'")
+            elif not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+                raise StatusError(f"{name}/{path.name}: unsupported {field} scalar")
+            if not isinstance(value, str) or not value:
+                raise StatusError(f"{name}/{path.name}: invalid {field} scalar")
+            record[field] = value
+        prior = latest.get(record["itemId"])
+        previous = (prior or {}).get("id", "null")
+        if (record["sequence"] != str(sequence) or record["previous"] != previous
+                or record["id"] in seen or record["verdict"] not in ("accept", "reject", "withdraw")):
+            raise StatusError(f"{name}/{path.name}: invalid judgment sequence, verdict or correction lineage")
+        seen.add(record["id"])
+        latest[record["itemId"]] = record
+    return {item: {"accept": "accepted", "reject": "rejected", "withdraw": "withdrawn"}[row["verdict"]]
+            for item, row in latest.items()}
+
+
+def validate_judgment_states(root, slices):
+    for name, proof in slices.items():
+        states = judgment_states(root, name)
+        for item in proof["items"]:
+            expected = states.get(item["id"], "pending")
+            if item["state"] != expected:
+                raise StatusError(f"{name}/{item['id']}: snapshot/rig state {item['state']} disagrees "
+                                  f"with latest committed judgment ({expected}). Merge judgments first, "
+                                  "then refresh on main; if rig reports unknown, resolve its proof issues first.")
+        expected_ready = all(item["state"] == "accepted" for item in proof["items"])
+        if (proof["state"] == "ready") != expected_ready:
+            raise StatusError(f"{name}: slice readiness disagrees with item judgments; refresh on main")
+
+
 def capture(root, config, old=None):
     run(root, "git", "fetch", "origin", "main")
     names = slice_names(root)
@@ -176,6 +234,7 @@ def capture(root, config, old=None):
             for i in readiness["items"]]}
     if set(slices) != set(names):
         raise StatusError("rig projection does not cover the manifest's slices")
+    validate_judgment_states(root, slices)
     raw_prs = json.loads(run(root, "gh", "pr", "list", "--state", "merged", "--limit", "1000",
                              "--json", "number,title,headRefName,mergedAt,mergeCommit,body"))
     if len(raw_prs) >= 1000:
@@ -224,6 +283,7 @@ def project(root, snapshot, config):
         raise StatusError("Unsupported or incomplete snapshot")
     if proof_inputs(root, snapshot["slices"]) != snapshot["proof_inputs"]:
         raise StatusError("Proof inputs changed; run docs/scripts/mission-status with rig and gh")
+    validate_judgment_states(root, snapshot["slices"])
     plans = {name: plan(root, name) for name in names}
     rule = next((p for p in snapshot["merged_prs"] if p["number"] == config.get("plan_rule_pr")), None)
     expected_boundary = {"pr": config.get("plan_rule_pr"), "merge_commit": rule["merge_commit"] if rule else None,
