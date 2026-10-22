@@ -1,6 +1,6 @@
 use crate::{
-    Actor, ArtifactRef, CommandId, ControlHolderId, CostAmount, EventCursor, Generation,
-    HeldDeliveryId, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, TokenUsage, UsageStatus,
+    Actor, ArtifactRef, CommandId, CostAmount, EventCursor, Generation, HeldDeliveryId, PodId,
+    ProjectId, RunId, SeatId, TaskId, Timestamp, TokenUsage, UsageStatus,
 };
 use serde::{Deserialize, Serialize};
 
