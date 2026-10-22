@@ -71,7 +71,7 @@ All values were checked for contrast (section 8). Colors are sRGB hex. Sizes are
 | `terminal_fg` | `#e4e4e7` | `#18181b` | terminal default foreground |
 
 Rules:
-- Status colors never stand alone. Each comes with a glyph shape and a text label (section 5.2).
+- Status colors never stand alone. Each comes with a distinct glyph shape, and the status word is always in the tooltip and accessibility label. Rows show the word for the attention states only (section 4).
 - The accent marks focus, primary actions and selection emphasis only. It is never a status color.
 - Human control gets its own hue (violet), so it can never be confused with running (green) or focus (blue).
 - Terminal ANSI colors: use the standard 16-color mapping from a palette whose 8 normal colors each pass at least 3:1 on `terminal_bg`. ui.impl proposes the 16 values in its PR. I review them against this rule, since an emulator palette isn't a Hull brand decision.
@@ -98,17 +98,52 @@ Respect the macOS text size setting by scaling all type tokens together. Never s
 - Row height: seat row 28 px for a single line, and 44 px when it shows a second metadata line (setting, default single-line). Palette row 32 px. Tab 32 px. Button 28 px, compact 24 px.
 - Horizontal padding: rows 8 px inside a 4 px inset from the sidebar edge. Main content 16 px. Transcript blocks 16 px side, 12 px between blocks.
 - Radius: controls and rows 6 px, palette and popovers 10 px, window content 0 px.
-- Icons: 16 px, line weight matching SF Symbols regular. Status glyphs 8 px of visible ink (plus or minus 1, measured in a native capture), centered in a fixed 16 px slot. Font size may differ per glyph to reach this.
+- Icons: 16 px SVG line icons from one set, section 3.4. Status glyphs are Hull-drawn SVGs with 8 px of visible ink (plus or minus 1, measured in a native capture), centered in a fixed 16 px slot. No font characters stand in for icons or glyphs.
 - Elevation: only floating layers (palette, menu, tooltip) get a shadow. Dark: `0 8 24 rgba(0,0,0,0.5)`. Light: `0 8 24 rgba(0,0,0,0.12)` plus a 1 px `border`.
 - Motion: at most 120 ms ease-out for the palette opening and hover fades, 0 ms for selection changes. With Reduce Motion on, all transitions are instant. Streaming text appears without animation, and there is no blinking except the text caret.
+
+### 3.4 Icons (added 2026-10-22, audit G3)
+
+One SVG line-icon set, [Lucide](https://github.com/lucide-icons/lucide) at tag [`1.61.0`](https://github.com/lucide-icons/lucide/tree/1.61.0/icons) (released 2026-10-21), ISC license. Checked 2026-10-22: every name below returns its SVG at that tag.
+
+- **Why Lucide.** It is a maintained single-style line set on a 24 grid with round caps, which matches the quiet line icons in the Zeron reference. Zeron itself mixes Solar-style UI icons with vscode-symbols file icons. Its `THIRD_PARTY_NOTICES.md` at `911ec56e` records a license only for the file icons, and upstream Solar is [CC BY 4.0](https://icon-sets.iconify.design/solar/), which needs attribution. Lucide's ISC terms are simpler and its provenance is clear, so Hull takes Zeron's look, not its files.
+- **Render.** 16 x 16 logical px, `stroke-width` 1.5 (Lucide ships 2), `currentColor`, round caps and joins. Color is `text_muted` at rest, `text` on a selected row or pressed control, `text_faint` when unavailable. Evidence: [stroke 1.5 vs 2 at 16 pt, both themes](../../missions/hull-v1/slices/04-ui-and-seat-view/proof/brief-g4-g3/g3-lucide-stroke-1.5-vs-2.png). At 2 the icons outweigh 13 px body text. At 1.5 they sit at text weight, as Zeron's do (its `magnifer.svg` is 1.5).
+- **Assets.** Vendor only the files below, unmodified except `stroke-width="1.5"`, into `crates/app/assets/icons/{name}.svg`, plus Lucide's `LICENSE` as `crates/app/assets/icons/LICENSE.lucide`. Load them through a GPUI `AssetSource` and the `svg()` element (both in GPUI 0.2.2). Record the set, tag and license in `docs/PROVENANCE.md`. Add an icon by adding its file and a row here.
+- **Status glyphs stay Hull's own.** Six 16 x 16 SVGs in [`docs/design/assets/status/`](assets/status/) (running, waiting, idle, failed, stale, you), copied to `crates/app/assets/status/`. Shapes differ so grayscale still separates them (C10): [render, both themes and grayscale](../../missions/hull-v1/slices/04-ui-and-seat-view/proof/brief-g4-g3/g3-status-glyphs.png). They replace the font glyphs, including the thin "×" for Failed.
+
+| Use | Lucide name |
+| --- | --- |
+| Palette search field, "Search seats" | `search` |
+| Project switcher, group header disclosure (open) | `chevron-down` |
+| Group header disclosure (collapsed), tool-call row (collapsed) | `chevron-right` |
+| Project rows, recent projects, no-project state | `folder` |
+| Open project… | `folder-open` |
+| Toggle sidebar, rail toggle | `panel-left` |
+| New, add | `plus` |
+| Close, clear search | `x` |
+| Show transcript, Transcript tab | `scroll-text` |
+| Show terminal, Terminal tab | `square-terminal` |
+| Take control | `hand` |
+| Hand back control | `undo-2` |
+| Pause automatic delivery | `pause` |
+| Resume automatic delivery | `play` |
+| Review held messages… | `inbox` |
+| Stop work… | `circle-stop` |
+| Go to next seat that needs you | `arrow-right` |
+| Switch project… | `folder` |
+| Error block label, failed banner | `circle-alert` |
+| Runtime disconnected banner | `wifi-off` |
+
+Keycaps (7.1) stay text. They are key names, not icons.
 
 ## 4. Seat roster
 
 Each row shows one primary signal. Everything else is secondary or lives in the detail view.
 
 ```text
-[glyph] name                 secondary indicator   age
-  ●     impl                 ⏸ 2 held              2m
+[glyph] name                 [label]   secondary   age
+  ●     impl                           ⏸ 2 held    2m
+  ◐     qa                   Waiting               12s
 ```
 
 - **Primary signal**: the status glyph plus the row's text color, picked by this priority order (first match wins):
@@ -118,15 +153,16 @@ Each row shows one primary signal. Everything else is secondary or lives in the 
   4. Running: green filled circle, "Running".
   5. Idle or dormant: hollow circle in `text_faint`, "Idle".
   6. Stale or disconnected: dashed circle in `status_waiting`, "Stale" (overrides 3 to 5 when the data is stale).
+- **Status label only when the seat needs a look** (changed 2026-10-22, audit G4). The row shows the status word in `type_meta` `text_muted`, right-aligned before the age, only for Waiting, Failed, Stale and You. Running and Idle rows show the glyph alone: they are the normal case, and a word on every row turned 100 rows into a spreadsheet. The glyph shapes differ in grayscale (section 3.4), so C10 still holds. Every row keeps the full status in its tooltip and accessibility label, and the palette seat row keeps its status word in the context (palette brief 4). Pixel proof, built from the native capture of main by erasing only the Running and Idle labels: [dark, before / after / Zeron `sidebar-layout_compact.png`](../../missions/hull-v1/slices/04-ui-and-seat-view/proof/brief-g4-g3/g4-before-after-zeron-dark.png) and [light, before / after](../../missions/hull-v1/slices/04-ui-and-seat-view/proof/brief-g4-g3/g4-before-after-light.png). After the change the eye goes straight to the Waiting, Failed, Stale and You rows, which is the brief's first job (section 1). It is still denser than Zeron, whose rows carry only a title and an age. That is deliberate: Hull's attention states must be readable without color.
 - **Secondary indicators** go right-aligned, in `type_meta` and `text_muted`, at most two:
   - held-delivery count ("⏸ 2 held")
   - "paused" when automatic delivery is paused but you are not in control
   - unknown cost shows nothing in the row. It shows only in the detail view, as "cost unavailable".
 - **Age**: time since the last activity ("12s", "2m", "3h"). It refreshes at most once per second for visible rows only.
-- **Long names**: truncate at 18 characters at the default 248 px sidebar, in the middle for names that end in an index or ID and at the end otherwise. The status label and age never clip. The full name is in the tooltip and the accessibility label.
+- **Long names**: truncate at 18 characters at the default 248 px sidebar, in the middle for names that end in an index or ID and at the end otherwise. A status label, when shown, and the age never clip. The full name is in the tooltip and the accessibility label.
 - **Selection**: background `selected`, name weight 600. Selection is tied to the seat ID and survives reordering. Rows never move under the pointer while the mouse is pressed.
 - **Group header**: `type_label` in `text_muted` with a count ("core · 3") and a disclosure chevron. Collapsed groups still show an amber or red dot when any seat inside them needs attention.
-- **Accessibility label per row**: "{name}, {primary status}, {secondary}, last active {age}".
+- **Accessibility label and tooltip per row**: "{name}, {primary status}, {secondary}, last active {age}". The primary status is always spoken and shown in the tooltip, including Running and Idle, whose rows show no label.
 
 ## 5. Seat detail
 
@@ -247,9 +283,9 @@ U7b grades every screenshot and recording against these rows. A failing row is a
 | C7 | Appearance | Switching the macOS light/dark setting updates the open window live, with no restart. |
 | C8 | Increase Contrast | With Increase Contrast on, `border` becomes `border_strong` and `text_faint` becomes `text_muted`. Status remains understandable. |
 | C9 | Reduce Motion | With Reduce Motion on, nothing animates except the caret. |
-| C10 | Status not color-only | In a grayscale screenshot every status is distinguishable by glyph shape and label. |
+| C10 | Status not color-only | In a grayscale screenshot every status is distinguishable by glyph shape alone. Waiting, Failed, Stale and You rows also show their label. Running and Idle rows show no label, and their status is in the tooltip and accessibility label (section 4). |
 | C11 | Human control is unmistakable | The violet frame from 5.4 is visible in a thumbnail-size screenshot (25% scale). |
-| C12 | One primary signal per row | No roster row shows more than one status glyph and two secondary indicators. |
+| C12 | One primary signal per row | No roster row shows more than one status glyph and two secondary indicators. A status label appears only on Waiting, Failed, Stale and You rows. A Running or Idle row with a status label is a Fail. |
 | C13 | Copy | Plain wording, sentence case, no em dashes, the status vocabulary from 5.2 only. |
 | C14 | Density | At 1280 x 800, at least 20 seat rows are visible in the sidebar without scrolling (header and switcher included). |
 
@@ -285,13 +321,28 @@ Rejected after inspection:
    - Shell plus sidebar plus the states in section 6.
    - The palette (section 7).
    - Seat detail with the control bar on fixture data (section 5).
-3. **Fixture data must cover every state in sections 4 to 6**, so each one can be screenshotted:
-   - 100 seats across 4 pods plus ungrouped
-   - long names
-   - every primary status
-   - held counts
-   - stale and disconnected
-   - every control-bar state
-4. **Screenshots.** For each PR, attach screenshots in both themes at 1280 x 800, plus a 760 x 480 shot for shell PRs. I review each against section 8 and record findings in `missions/hull-v1/slices/04-ui-and-seat-view/proof/visual-review.md`.
+3. **Fixture data must cover every state in sections 4 to 6**, so each one can be screenshotted. Two rosters (changed 2026-10-22):
+   - **Realistic default.** Without any variable set, the populated and disconnected screens show the 12 seats below. Every capture for a PR uses it, so screenshots look like a real team rather than a test grid. It covers every primary status, a held count, the same name in two pods, an Ungrouped group and a long name.
+   - **Stress roster.** `HULL_FIXTURE_SEAT_COUNT=N` (1 to 1,000) replaces it with the generated roster that exists today. Use it only when density, overflow or the palette cap is in scope (C14, the 50-row cap). C14 is graded at `HULL_FIXTURE_SEAT_COUNT=100`.
+   - The project is "Hull". The no-project screen lists recent projects Hull, OpenRig and jcode. The disconnected screen marks every seat Stale, as now.
+
+   | Order | Name | Pod | Status | Age | Held | What it exercises |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | 1 | lead | main | Running | 12s | 0 | plain running row, no label |
+   | 2 | architect | design | Idle | 18m | 0 | idle row, no label |
+   | 3 | researcher | design | Running | 40s | 0 | |
+   | 4 | designer | design | Waiting | 3m | 0 | attention label |
+   | 5 | impl | core | Running | 4s | 2 | held count on a running row ("⏸ 2 held") |
+   | 6 | impl-2 | core | Failed | 7m | 0 | attention label, red glyph |
+   | 7 | qa | core | Running | 1m | 0 | |
+   | 8 | impl | ui | You | 2m | 0 | human control, same name as row 5 in another pod |
+   | 9 | reviewer | review | Idle | 1h | 0 | |
+   | 10 | provider-smoke-20261021-a3f9 | none (Ungrouped) | Stale | 3h | 0 | long name, middle truncation, stale label |
+   | 11 | docs-writer | none (Ungrouped) | Idle | 2d | 0 | day age |
+   | 12 | release-notes | none (Ungrouped) | Running | 22s | 0 | |
+
+   Pods appear in this order: main, design, core, ui, review, then Ungrouped last. Seat IDs stay stable (`seat-lead`, `seat-impl-core`, `seat-impl-ui` and so on) so selection tests can name them. Screens still to come keep their own fixture rows:
+   - every control-bar state (section 5.4)
+4. **Screenshots.** Every UI PR follows the [UI merge gate](../../missions/hull-v1/slices/04-ui-and-seat-view/PLAN.md#ui-merge-gate-added-2026-10-22): before and after captures inline in the PR body, both themes at 1280 x 800, plus 760 x 480 when layout changed, on the realistic default fixture. I grade the native build against section 8 before merge and record findings in `missions/hull-v1/slices/04-ui-and-seat-view/proof/visual-review.md`.
 
 Unverified: no Hull UI exists yet. Every contrast number is computed from the token values (WCAG 2.2 relative luminance), not measured on rendered pixels. U7b re-checks the rendered screenshots.
