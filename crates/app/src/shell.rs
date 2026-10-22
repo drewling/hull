@@ -195,6 +195,29 @@ fn detail_focus_is_visible(
     }
 }
 
+fn focus_ring_visibility(roster: &RosterUiState, narrow: bool) -> (bool, bool, bool) {
+    let keyboard_navigation_active = roster.keyboard_navigation_active;
+    let project_switcher = keyboard_navigation_active
+        && wide_focus_target_is_visible(
+            narrow,
+            roster.wide_focus_target,
+            WideFocusTarget::ProjectSwitcher,
+        );
+    let roster_focused = keyboard_navigation_active
+        && if narrow {
+            !roster.narrow_detail_focus_active
+        } else {
+            roster.sidebar_overlay || roster.wide_focus_target == Some(WideFocusTarget::Roster)
+        };
+    let detail = keyboard_navigation_active
+        && detail_focus_is_visible(
+            narrow,
+            roster.narrow_detail_focus_active,
+            roster.wide_focus_target,
+        );
+    (project_switcher, roster_focused, detail)
+}
+
 fn detail_tab_shortcut(
     key: &str,
     platform_modifier: bool,
@@ -746,25 +769,8 @@ impl Render for AppShell {
             self.ui.increase_contrast,
         );
         let narrow = window.bounds().size.width < px(960.);
-        let project_switcher_focused = self.ui.roster.keyboard_navigation_active
-            && wide_focus_target_is_visible(
-                narrow,
-                self.ui.roster.wide_focus_target,
-                WideFocusTarget::ProjectSwitcher,
-            );
-        let roster_focused = if narrow {
-            self.ui.roster.keyboard_navigation_active && !self.ui.roster.narrow_detail_focus_active
-        } else {
-            self.ui.roster.keyboard_navigation_active
-                && ((self.ui.roster.sidebar_overlay && self.ui.roster.keyboard_navigation_active)
-                    || self.ui.roster.wide_focus_target == Some(WideFocusTarget::Roster))
-        };
-        let detail_focused = self.ui.roster.keyboard_navigation_active
-            && detail_focus_is_visible(
-                narrow,
-                self.ui.roster.narrow_detail_focus_active,
-                self.ui.roster.wide_focus_target,
-            );
+        let (project_switcher_focused, roster_focused, detail_focused) =
+            focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -2312,6 +2318,7 @@ mod tests {
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
         detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
+        focus_ring_visibility,
         focus_narrow_detail, focus_roster_seat, increase_contrast_override,
         keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
         roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
@@ -2426,35 +2433,22 @@ mod tests {
     #[test]
     fn focus_ring_follows_keyboard_navigation_not_mouse_input() {
         let mut roster = RosterUiState::default();
-        assert!(!keyboard_row_is_focused(
-            roster.keyboard_navigation_active,
-            0,
-            0,
-        ));
+        assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
+        assert_eq!(focus_ring_visibility(&roster, true), (false, false, false));
 
         // Mouse click/hover clears keyboard modality before click handlers run.
         set_keyboard_navigation_active(&mut roster, false);
-        assert!(!keyboard_row_is_focused(
-            roster.keyboard_navigation_active,
-            0,
-            0,
-        ));
+        roster.wide_focus_target = Some(WideFocusTarget::Roster);
+        assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
 
         // Arrow navigation opts into visible focus.
-        set_keyboard_navigation_active(&mut roster, true);
-        assert!(keyboard_row_is_focused(
-            roster.keyboard_navigation_active,
-            0,
-            0,
-        ));
+        let mut rail_index = 0;
+        focus_roster_seat(&mut roster, &mut rail_index, 0);
+        assert_eq!(focus_ring_visibility(&roster, false), (false, true, false));
 
         // A subsequent mouse down hides the ring until the next keyboard action.
         set_keyboard_navigation_active(&mut roster, false);
-        assert!(!keyboard_row_is_focused(
-            roster.keyboard_navigation_active,
-            0,
-            0,
-        ));
+        assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
     }
 
     #[test]
