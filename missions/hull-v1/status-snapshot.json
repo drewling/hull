@@ -1,5 +1,5 @@
 {
-  "main_hash": "e05db9d2cdd06934c2e1523062b62a3e907ac9fa",
+  "main_hash": "01bf5248720308e83d80e3f6337b6f6206b23eef",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -1403,6 +1403,48 @@
       "slices": [
         "03-foundation"
       ]
+    },
+    {
+      "merge_commit": "b340064a8d879df22e74064fa59ca89b21ca8394",
+      "merged_at": "2026-10-22T05:14:56Z",
+      "number": 152,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "dea65fe5c56f9c2a0e5af7de0ae79c65ff5086fb",
+      "merged_at": "2026-10-22T05:16:04Z",
+      "number": 153,
+      "plan_items": [
+        {
+          "item": "F3c",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "01bf5248720308e83d80e3f6337b6f6206b23eef",
+      "merged_at": "2026-10-22T06:54:07Z",
+      "number": 154,
+      "plan_items": [
+        {
+          "item": "F3c",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
     }
   ],
   "mission": "hull:hull-v1",
@@ -1622,6 +1664,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-22T05:06:54Z",
+  "updated_at": "2026-10-22T06:54:18Z",
   "version": 1
 }
