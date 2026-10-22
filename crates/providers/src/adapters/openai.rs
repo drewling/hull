@@ -1,4 +1,4 @@
-use super::{CredentialSource, EnvCredentialSource, JcodeOpenAiOAuthCredentialSource};
+use super::{CredentialSource, EnvCredentialSource};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, SseDecoder,
@@ -24,7 +24,6 @@ pub struct OpenAiAdapter {
     provider_id: ProviderId,
     base_url: String,
     credentials: Arc<dyn CredentialSource>,
-    oauth_source: Option<Arc<JcodeOpenAiOAuthCredentialSource>>,
     store: bool,
 }
 
@@ -68,7 +67,6 @@ impl OpenAiAdapter {
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
-            oauth_source: None,
             store: false,
         }
     }
@@ -83,20 +81,6 @@ impl OpenAiAdapter {
         )
     }
 
-    /// Creates a read-only `ChatGPT` OAuth adapter using Jcode's active `OpenAI` account.
-    #[must_use]
-    pub fn from_jcode_oauth(provider_id: ProviderId) -> Self {
-        Self::with_jcode_oauth(provider_id, "https://chatgpt.com/backend-api/codex")
-    }
-
-    /// Creates a read-only Jcode OAuth adapter for a configurable Codex endpoint.
-    #[must_use]
-    pub fn with_jcode_oauth(provider_id: ProviderId, base_url: impl Into<String>) -> Self {
-        let mut adapter = Self::from_env(provider_id, base_url);
-        adapter.oauth_source = Some(Arc::new(JcodeOpenAiOAuthCredentialSource::new()));
-        adapter
-    }
-
     /// Enables or disables response storage. Storage is disabled by default.
     #[must_use]
     pub fn with_storage(mut self, store: bool) -> Self {
@@ -105,7 +89,7 @@ impl OpenAiAdapter {
     }
 
     fn responses_url(&self) -> String {
-        if self.base_url.ends_with("/v1") || self.base_url.ends_with("/codex") {
+        if self.base_url.ends_with("/v1") {
             format!("{}/responses", self.base_url)
         } else {
             format!("{}/v1/responses", self.base_url)
@@ -131,7 +115,6 @@ impl Provider for OpenAiAdapter {
         let base_url = self.base_url.clone();
         let store = self.store;
         let credentials = Arc::clone(&self.credentials);
-        let oauth_source = self.oauth_source.clone();
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -148,37 +131,17 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let oauth = oauth_source
-                .as_ref()
-                .map(|source| {
-                    source
-                        .resolve_active()
-                        .map_err(|_| ProviderError::Authentication)
-                })
-                .transpose()?;
-            let secret = match oauth.as_ref() {
-                Some(credentials) => &credentials.access_token,
-                None => &credentials
-                    .resolve(credential_ref)
-                    .map_err(|_| ProviderError::Authentication)?,
-            };
-            let mut body = request_body(&request, oauth.is_some())?;
+            let secret = credentials
+                .resolve(credential_ref)
+                .map_err(|_| ProviderError::Authentication)?;
+            let mut body = request_body(&request)?;
             body["store"] = json!(store);
             let response = {
-                let mut send = client
+                let send = client
                     .post(url)
                     .bearer_auth(secret.expose())
                     .header("content-type", "application/json")
                     .json(&body);
-                if let Some(account_id) = oauth
-                    .as_ref()
-                    .and_then(|credentials| credentials.account_id.as_deref())
-                {
-                    send = send.header("chatgpt-account-id", account_id);
-                }
-                if oauth.is_some() {
-                    send = send.header("originator", "codex_cli_rs");
-                }
                 let send = send.send();
                 pin_mut!(send);
                 let cancellation_wait = cancellation.clone();
@@ -203,25 +166,15 @@ impl Provider for OpenAiAdapter {
     }
 }
 
-fn request_body(request: &ProviderRequest, codex_mode: bool) -> Result<Value, ProviderError> {
+fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     openai_tool_names(request.tools())?;
-    let (input, instructions) = request_input(request, codex_mode)?;
+    let input = request_input(request)?;
     let mut body = json!({
         "model": request.route().model,
         "input": input,
         "stream": true,
     });
-    if codex_mode {
-        body["instructions"] = json!(if instructions.is_empty() {
-            "You are Codex, OpenAI's coding agent.".to_owned()
-        } else {
-            instructions.join("\n\n")
-        });
-        body["store"] = json!(false);
-        body["tool_choice"] = json!("auto");
-        body["parallel_tool_calls"] = json!(false);
-        body["include"] = json!(["reasoning.encrypted_content"]);
-    } else if let Some(max_output_tokens) = request.max_output_tokens() {
+    if let Some(max_output_tokens) = request.max_output_tokens() {
         body["max_output_tokens"] = json!(max_output_tokens);
     }
     if !request.tools().is_empty() {
@@ -243,35 +196,13 @@ fn request_body(request: &ProviderRequest, codex_mode: bool) -> Result<Value, Pr
     Ok(body)
 }
 
-fn request_input(
-    request: &ProviderRequest,
-    codex_mode: bool,
-) -> Result<(Vec<Value>, Vec<String>), ProviderError> {
+fn request_input(request: &ProviderRequest) -> Result<Vec<Value>, ProviderError> {
     let mut input = Vec::new();
-    let mut instructions = Vec::new();
     let mut call_ids = BTreeMap::new();
     let mut provider_ids = BTreeSet::new();
     for message in request.messages() {
         for block in message.content() {
             match block {
-                ContentBlock::Text { text } if codex_mode && message.role() == Role::System => {
-                    instructions.push(text.clone());
-                }
-                ContentBlock::Text { text } if codex_mode && message.role() == Role::User => {
-                    input.push(json!({
-                        "type": "message",
-                        "role": "user",
-                        "content": [{"type": "input_text", "text": text}],
-                    }));
-                }
-                ContentBlock::Text { text } if codex_mode && message.role() == Role::Assistant => {
-                    input.push(json!({
-                        "type": "message",
-                        "role": "assistant",
-                        "content": [{"type": "output_text", "text": text}],
-                    }));
-                }
-                ContentBlock::Text { .. } if codex_mode && message.role() == Role::System => {}
                 ContentBlock::Text { text } => input.push(json!({
                     "role": match message.role() {
                         Role::System => "system",
@@ -320,7 +251,7 @@ fn request_input(
         }
     }
 
-    Ok((input, instructions))
+    Ok(input)
 }
 
 fn openai_tool_name(name: &str) -> String {
