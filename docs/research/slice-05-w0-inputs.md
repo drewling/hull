@@ -68,3 +68,12 @@ What the sources do not settle, and what W0 must record before W1:
 - Who owns the policy record: the architect drafts it, and main.lead accepts it in DECISIONS.md.
 
 Nothing in this section freezes a value. It only names the decisions the W0 owners must make.
+
+## 8. Gap-detection adapter candidates (checked 2026-10-22, not chosen)
+
+PR 175 requires the selected resolver to supply transition evidence, because chrono's bare `None` does not prove a gap. Two candidates expose that evidence. Neither is selected here, and neither has been run on a named zone.
+
+- `jiff` 0.2.38 (Unlicense OR MIT, rust_version 1.70, not yanked, checked on crates.io). Its `AmbiguousOffset` documentation names fold and gap cases. It defines a gap as a civil time that is skipped, and a fold as a repeated civil time, and it reports the offset before and after each transition. Source: https://docs.rs/jiff/0.2.38/jiff/tz/enum.AmbiguousOffset.html
+- `tz-rs` 0.7.3 (MIT OR Apache-2.0, rust_version 1.85, not yanked, checked on crates.io). Its `DateTime::find` returns `unique()` as `None` for a time skipped by a forward transition, and the crate documentation includes that case. Source: https://docs.rs/tz-rs/0.7.3/tz/
+
+Open for W0: choose one candidate, verify its gap and fold behaviour on a real named zone (for example America/New_York on the March and November transitions), and record the pin and MSRV before W1. A W0 test is required by PR 175's acceptance text. This note does not run it.
