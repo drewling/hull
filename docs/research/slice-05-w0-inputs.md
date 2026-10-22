@@ -50,3 +50,21 @@ Owners: design.architect drafts, main.lead records in DECISIONS. This note suppl
 
 - Notification policy and urgency enum beyond the plan's own text.
 - Mobbin reinspection for W4, which the plan requires before styling.
+
+## 6. Notifications and urgency (inputs only, not a policy)
+
+Sources checked 2026-10-22 against `origin/main`:
+
+- GOAL.md asks for push notifications for the decision inbox later, and asks that the inbox and notifications be designed so a remote delivery can be added without building mobile access now. Source: `GOAL.md`, the "Remote access from my phone" item.
+- The slice 05 SPEC asks for inbox and notifications that can support remote delivery later. Source: `missions/hull-v1/slices/05-doing-the-work/SPEC.md`, item 4.
+- `docs/research/decision-inbox.md` says waiting items sort by explicit urgency or blocking impact, then oldest first. It says a selected row stays selected when new items arrive. It also says domain events stay transport-neutral so a later mobile notification can carry a decision ID.
+- The slice 05 PLAN lists `urgency` as a field of `DecisionRequest`, and makes W0's urgency and notification policies a W1 merge gate that needs an accepted, linked DECISIONS commit. Source: `missions/hull-v1/slices/05-doing-the-work/PLAN.md`, the DecisionRequest row and the W1 merge gate.
+
+What the sources do not settle, and what W0 must record before W1:
+
+- The urgency enum: its values, their order, and whether urgency and blocking impact are one field or two. No source defines values.
+- Which urgency levels, if any, may create a local notification, and whether that is ever allowed while the app is closed. ADR 0002 limits execution to a running, awake coordinator, so no notification can be sent from a stopped app.
+- Notification de-duplication and coalescing, and whether a notification is tied to a decision ID, a revision, or both.
+- Who owns the policy record: the architect drafts it, and main.lead accepts it in DECISIONS.md.
+
+Nothing in this section freezes a value. It only names the decisions the W0 owners must make.
