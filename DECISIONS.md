@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Read the reference source before probing integration bugs
+Owner rule: on an integration bug a seat reads jcode or OpenRig's working code first and mirrors it, instead of guessing or retrying. Recorded in `docs/qa/test-plan.md` because AGENTS.md is generated and gitignored. Also opened a UI quality audit (`docs/reports/ui-quality-audit.md`, designer) after the owner judged the built UI poor, to separate process causes from unbuilt work. REVISIT after the audit lands.
+
 ## 2026-10-21 F2b staged-write conflict recovery
 For project-file writes, persist the intent before touching the target, stage and verify the new bytes, compare the target against the expected missing/hash state, preserve the original before replacement, rename, and hash the installed bytes again. Any observed mismatch settles as a conflict and never claims success. The filesystem does not provide a portable compare-and-swap across the check-to-rename interval, so a concurrent human edit in that residual window cannot be prevented with this API; the post-install hash detects and reports the changed result. A real-filesystem acceptance test covers a changed target conflict without overwriting the human edit. REVISIT if a required platform provides a portable atomic conditional-replace primitive or evidence demonstrates this boundary is insufficient.
 
