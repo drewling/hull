@@ -263,7 +263,9 @@ The required U3 polish fixes refine the palette rules above:
 - Unavailable actions explain their state: disconnected runtime uses "Runtime disconnected", an empty project uses "No seats in this project", and "Open project…" lists recent projects or explains that a project must be opened from disk.
 - Render no more than 50 seat rows at once. If additional seats match, show one informational row: "{n} more seats. Keep typing to narrow." Filtering applies before this cap.
 
-C17's per-seat glyph slot, separate pod/status context, and right-aligned age slot are deferred to a later UI increment. The current detail text remains unchanged in this PR.
+C17 seat rows follow [palette brief section 3](slice-04-palette.md#3-layout) (updated 2026-10-22, U3 polish): the status glyph SVG from 3.4 in its status color in the icon slot, context "{pod} · {status label}" (Ungrouped seats show the status label only), and the age in the right slot, tabular and right-aligned. The glyph slot ships with the Lucide PR. The context and age slot are open item U3-4 in the [visual review](../../missions/hull-v1/slices/04-ui-and-seat-view/proof/visual-review.md#u3-open-items-for-uiimpl-2026-10-22).
+
+Text mocks in this brief use font characters (● ◐ ×) as stand-ins for the status SVGs. The app draws the SVGs.
 
 ### 7.1 Keycaps
 
