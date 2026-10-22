@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Capture native Hull screenshots any time, without stealing focus or waiting for the owner to be idle.
+#
+# How: the app is launched in the background (GPUI does not activate it), its window is parked off
+# screen with System Events, keys go straight to the process with CGEvent.postToPid, and
+# `screencapture -l <window id>` reads the window buffer. Verified 2026-10-22 on main ba81e85-era
+# builds: the frontmost app stayed unchanged, Cmd-K opened the palette, and the capture was complete
+# with the window 1276 pt off screen.
+#
+# Usage: capture.sh <out-dir> <light|dark> <width>x<height> <scenario-file> [ENV=VALUE ...]
+#   scenario-file: one step per line. `shot <name>` captures, any other line is passed to `keys`
+#   (cmd+k, down, tab, shift+tab, enter, esc, text:<s>, sleep:<ms>). Lines starting with # are ignored.
+# Env: HULL_APP_BIN (default target/debug/hull-app under the repo root).
+#
+# Requirements: the owner's screen must be unlocked (window buffers are not composited while locked)
+# and the calling terminal needs Accessibility permission for System Events. No idle wait.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+OUT=$1 THEME=$2 SIZE=$3 SCEN=$4
+shift 4
+W=${SIZE%x*} H=${SIZE#*x}
+BIN=${HULL_APP_BIN:-$ROOT/target/debug/hull-app}
+TOOLS=${HULL_CAPTURE_TOOLS:-$ROOT/target/ui-capture}
+mkdir -p "$OUT" "$TOOLS"
+for t in keys wid; do
+  [ "$TOOLS/$t" -nt "$HERE/$t.swift" ] || swiftc -O -o "$TOOLS/$t" "$HERE/$t.swift"
+done
+
+if lsappinfo info -only name "$(lsappinfo front)" | grep -q loginwindow; then
+  echo "screen is locked: window buffers are blank until unlock" >&2; exit 3
+fi
+
+env HULL_APPEARANCE="$THEME" "$@" "$BIN" </dev/null >"$OUT/app.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null || true' EXIT
+for _ in $(seq 50); do
+  WIN=$("$TOOLS/wid" "$PID" | awk 'NR==1{print $1}')
+  [ -n "$WIN" ] && break; sleep 0.2
+done
+[ -n "${WIN:-}" ] || { echo "no window for pid $PID" >&2; exit 4; }
+
+# Park off screen and size it. Setting position and size never activates the app.
+osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID)
+  set size of window 1 to {$W, $H}
+  set position of window 1 to {-($W - 4), 200}
+end tell" >/dev/null
+sleep 1.5
+
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in
+    ''|'#'*) ;;
+    shot\ *) sleep 0.4; screencapture -o -x -l "$WIN" "$OUT/${line#shot }.png"; echo "$OUT/${line#shot }.png" ;;
+    *) # shellcheck disable=SC2086
+       "$TOOLS/keys" "$PID" $line ;;
+  esac
+done <"$SCEN"

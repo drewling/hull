@@ -111,6 +111,19 @@ Each proof index entry names screenshot/state, theme/window dimensions, candidat
 
 Store review notes in this slice's `proof/` and durable build/test reports in `docs/reports/`. Use `rig proof add` when the installed scope resolver works. Current known resolver selects another workspace and rejects Hull paths, so the lead-approved temporary report/index path must record that blocked proof-registration step, not manufacture a proof record or claim a clean scope audit. Lead registers/audits when tooling is repaired.
 
+### UI merge gate (added 2026-10-22)
+
+The [UI quality audit](../../../../docs/reports/ui-quality-audit.md) found nine UI PRs merged with no formal review and no pre-merge pixel check, and grades written after the code they graded. From now on, a PR that changes anything visible in `crates/app` merges only when all of these hold:
+
+1. **Captures in the PR body.** The implementer runs [`docs/scripts/ui-capture`](../../../../docs/scripts/ui-capture/README.md) on the PR head. It needs no idle time and takes no focus, so there is no reason to skip it. Light and dark at 1280 x 800, plus 760 x 480 when layout changed, each placed side by side with its pinned reference from the brief board (Zeron `911ec56e` or a cited Mobbin screen). Captures use the realistic default fixture. The 100-seat stress fixture is added only when density or overflow is in scope.
+2. **Designer pixel review before merge.** design.designer reviews the captures themselves (not the code) against the brief checklist and the reference, and leaves a GitHub review: approve or request changes. Every checklist row is Pass, Fail, or Not graded. A row read from code is Not graded, never Pass.
+3. **Taste pass.** The same review runs /impeccable (critique) and /hallmark (audit) and answers one question in a sentence: would this screen look finished next to the reference? A no is a finding even when every measured row passes.
+4. **Partial is not pass.** A Partial or Fail row, or an open finding the PR touches, blocks merge unless the lead logs an accepted limit in `DECISIONS.md`. Earlier open findings are tracked in `proof/visual-review.md` and are fixed before new visual surface is added on top of them.
+5. **No placeholder product copy.** No visible text describes the development process ("coming in the next increment"). Unbuilt regions use the brief's empty or skeleton state.
+6. **Brief changes are proven in pixels.** When the designer changes a token, a layout or a row rule, the brief PR includes a capture or a mock next to the reference before ui.impl builds it.
+
+The designer reviews within one working pass of the PR going green. If the designer seat is down, the lead or review.reviewer performs the same pixel review from the captures. The gate is never skipped.
+
 ### Measurement protocol and budget decision
 
 SPEC requires numbers in an ADR before measurement. U0 asks lead/QA to accept the proposed [ADR0007 numeric budgets](../../../../docs/adr/0007-ui-performance-budgets.md), linked from ADR0004, before performance runs. That decision defines startup, frame-work, presented scroll/input and UI-memory targets, per-metric sampling and the pinned Rust 1.99.1 calibration process. These are provisional engineering budgets, not already measured results or owner-imposed resource caps. Record the accepted ADR commit in the report. Do not retune thresholds after seeing results to produce a pass.
