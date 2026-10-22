@@ -416,7 +416,9 @@ async fn run(provider: &'static str, model: &str) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FailureReason, ProviderError, provider_failure_reason, safe_http_error_type, valid_model_id};
+    use super::{
+        FailureReason, ProviderError, provider_failure_reason, safe_http_error_type, valid_model_id,
+    };
 
     #[test]
     fn model_override_accepts_ids_and_rejects_output_injection() {
