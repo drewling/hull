@@ -6,7 +6,7 @@ kind: adr
 
 # ADR 0007: UI performance budgets and U0 measurement contract
 
-Disposition: proposed for lead/QA acceptance before U0 timings. These are provisional engineering targets, not measured product results or owner-imposed resource caps. Relates to [ADR 0004](0004-gpui-viewport.md), slice 04 [SPEC](../../missions/hull-v1/slices/04-ui-and-seat-view/SPEC.md) item 4, [U0/U7 plan](../../missions/hull-v1/slices/04-ui-and-seat-view/PLAN.md#measurement-protocol-and-budget-decision), and [GOAL](../../GOAL.md) items 4 and 13.
+Disposition: accepted 2026-10-21 as a provisional engineering decision in [PR #26](https://github.com/tayoonabule/hull/pull/26), recorded by lead in commit `cf39a2fdb963ba6d2bfe109dde67ef69898b0894` ([decision log](../../DECISIONS.md)). Numeric acceptance thresholds frozen 2026-10-22 by the lead's U0 direction, before new U0/product timing runs. Engineering provenance remains provisional and unmeasured: acceptance of a target is not evidence of achieving it, nor an owner-imposed resource cap. Relates to [ADR 0004](0004-gpui-viewport.md), slice 04 [SPEC](../../missions/hull-v1/slices/04-ui-and-seat-view/SPEC.md) item 4, [U0/U7 plan](../../missions/hull-v1/slices/04-ui-and-seat-view/PLAN.md#measurement-protocol-and-budget-decision), and [GOAL](../../GOAL.md) items 4 and 13.
 
 ## Evidence, and what it does not establish
 
@@ -16,7 +16,7 @@ Checked 2026-10-21, Apple's [responsiveness guidance](https://developer.apple.co
 
 The inspected [GPUI uniform_list implementation](https://github.com/zed-industries/zed/blob/92447a17cc008225c73619f1c3f0cdefc8ababf3/crates/gpui/src/elements/uniform_list.rs) explains viewport-backed fixed-height layout. That source-head reference supports the workload distinction, not proof that stable 0.2.2 satisfies variable-height performance. Existing [toolkit UX references](../research/toolkit.md) remain the visual authority. Mobbin screenshots and Zed/Zeron marketing provide no numeric performance measurements.
 
-## Decision: freeze initial targets, then measure
+## Accepted decision: frozen targets, then measure
 
 Use one reference Apple Silicon Mac with model, RAM, macOS, power/thermal state, scale, window size and refresh rate recorded before the run. The release build uses Hull's pinned **Rust 1.99.1**, the selected exact GPUI family, recorded lockfile and candidate SHA. Use the same reference host for comparisons. Another machine is a separately labeled profile, never mixed into one percentile.
 
@@ -29,7 +29,7 @@ Use one reference Apple Silicon Mac with model, RAM, macOS, power/thermal state,
 | Cmd-K/query/seat-selection feedback | p95 <= **100 ms**, p99 <= **200 ms** | Native input receipt to visible local feedback. Does not bound provider/tool completion or authorize optimistic control acknowledgement. |
 | Incremental UI RSS, paired runtime baseline | Settled median <= **64 MiB** at one idle seat; <= **128 MiB** at 20 active seats; observed peak <= **256 MiB** in the 100-seat render stress | Difference between matched UI-attached and runtime-only coordinator RSS, with raw totals also reported. These memory numbers are unmeasured initial investigation budgets, not values derived from the executable size or a per-seat allocation allowance. |
 
-All values are provisional until reviewed. After lead/QA accept this ADR, record the accepted ADR commit before U0's new performance measurements. Failure requires investigation, not changing the threshold in the same report to obtain a pass. The frame-work budgets deliberately reserve time for other pipeline stages. The launch and memory budgets are Hull product choices to keep startup and the viewport cheap, not externally established best values. U0 may propose an evidence-backed revision through a separate reviewed decision before subsequent acceptance runs. Preserve the original miss and rationale.
+These unchanged values are the frozen acceptance thresholds for subsequent U0/U7 measurements. The prior 2026-10-21 decision deferred binding thresholds until U0 calibration; the lead's 2026-10-22 freeze supersedes that timing, not the values or workload. Record this reviewed ADR commit as the target baseline before new runs. Failure requires investigation, not changing the threshold in the same report to obtain a pass. The frame-work budgets deliberately reserve time for other pipeline stages. The launch and memory budgets are Hull product choices to keep startup and the viewport cheap, not externally established best values. U0 may propose an evidence-backed revision through a separate reviewed ADR before subsequent acceptance runs. Preserve the original miss and rationale. If instrumentation cannot observe a target, report unavailable and leave that gate open rather than relax the definition.
 
 A 120 Hz display has approximately 8.3 ms refresh intervals versus 16.7 ms at 60 Hz. Record a separate 120 Hz trace when available, with missed deadlines against its actual refresh; do not call a 60 Hz pass a 120 Hz pass. The initial required presentation profile is 60 Hz. Disable neither accessibility settings nor platform features merely to improve a result. Record Reduce Motion/Increase Contrast conditions and keep visual/keyboard/IME/VoiceOver acceptance separate.
 
