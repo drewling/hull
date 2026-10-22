@@ -417,6 +417,7 @@ fn held_delivery_retirement_is_audited_without_auto_flush() {
             seat,
             input.id,
             record.revision,
+            Actor::User,
             HeldDeliveryRetirementReason::UserDiscarded,
         )
         .unwrap();
@@ -442,6 +443,7 @@ fn held_delivery_retirement_is_audited_without_auto_flush() {
                 seat,
                 input.id,
                 record.revision,
+                Actor::User,
                 HeldDeliveryRetirementReason::UserDiscarded,
             )
             .unwrap(),

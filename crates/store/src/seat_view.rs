@@ -286,11 +286,12 @@ impl Store {
         seat: SeatId,
         delivery: HeldDeliveryId,
         expected_revision: u64,
+        actor: Actor,
         reason: HeldDeliveryRetirementReason,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash(
             "retire_held_delivery",
-            &(project, seat, delivery, expected_revision, reason),
+            &(project, seat, delivery, expected_revision, actor, reason),
         )?;
         self.with_connection(|connection| {
             let transaction =
@@ -323,7 +324,7 @@ impl Store {
             record.revision = next_revision;
             record.disposition = HeldDeliveryDisposition::Retired {
                 reason,
-                actor: Actor::User,
+                actor,
                 command: command_id,
                 at,
             };
@@ -333,7 +334,7 @@ impl Store {
                     delivery.to_string(),
                     i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
                     retirement_reason_text(reason),
-                    serde_json::to_string(&Actor::User)?,
+                    serde_json::to_string(&actor)?,
                     command_id.to_string(),
                     timestamp_text(at),
                     serde_json::to_string(&record)?,
@@ -350,7 +351,7 @@ impl Store {
                 AggregateId::HeldDelivery(delivery),
                 next_revision,
                 command_id,
-                Actor::User,
+                actor,
                 DomainEvent::HeldDeliveryRetired {
                     delivery,
                     record_revision: next_revision,
@@ -672,6 +673,9 @@ fn run_projection(
     seat: SeatId,
 ) -> Result<RunProjection, StoreError> {
     let mut statement = transaction.prepare(
+        // RunId and AttemptId are UUIDv7 (`Uuid::now_v7`), so their timestamp prefix provides
+        // best-effort recency ordering for this display projection. Equal-timestamp ties are
+        // arbitrary; this ordering is not used for authority or lifecycle decisions.
         "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running' ORDER BY id DESC LIMIT 2",
     )?;
     let rows = statement.query_map(params![project.to_string(), seat.to_string()], |row| {
