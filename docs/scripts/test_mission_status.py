@@ -147,7 +147,7 @@ class MissionStatusTests(unittest.TestCase):
         with self.assertRaises(status.StatusError):
             status.project(self.root, snapshot, self.config)
         path = status.MISSION / "slices/03-foundation/PLAN.md"
-        self.write(path, (self.root / path).read_text() + "\n| F7 / 2 | New scope |\n")
+        self.write(path, (self.root / path).read_text().replace("| F5c / 1", "| F7 / 2 | New scope |\n| F5c / 1"))
         outputs = status.project(self.root, snapshot, self.config)
         self.assertIn("| F7 | done | #101 |", outputs[path])
 
@@ -171,6 +171,13 @@ class MissionStatusTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), "--check"],
                                 env={"PATH": ""}, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_unrelated_table_cannot_satisfy_a_plan_reference(self):
+        path = status.MISSION / "slices/03-foundation/PLAN.md"
+        self.write(path, (self.root / path).read_text() + "\n| Reference | Notes |\n|---|---|\n| F9 | Not a task |\n")
+        self.prs.append(self.pr(101, "2026-10-22T01:00:01Z", "Plan item: 03/F9"))
+        with self.assertRaisesRegex(status.StatusError, "F9 does not exist"):
+            status.project(self.root, self.capture(), self.config)
 
     def test_rule_history_cannot_disappear_after_activation(self):
         old = self.capture()

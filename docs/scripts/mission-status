@@ -115,20 +115,23 @@ def plan(root, name):
     authored = re.sub(re.escape(START) + r".*?" + re.escape(END), "", text, flags=re.S)
     ids = set()
     deliveries = {}
-    delivery_table = False
+    table = None
     for line in authored.splitlines():
         if not line.startswith("|"):
-            delivery_table = False
+            table = None
             continue
         cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if re.fullmatch(r"(?:ID|Task) / (?:wave|dependency)", cells[0]):
+            table = "tasks"
+            continue
         if cells[0] == "Plan item" and len(cells) > 1 and cells[1] == "Delivery PRs":
-            delivery_table = True
+            table = "deliveries"
             continue
         candidate = cells[0].split(" / ")[0].strip(" `")
         if ITEM.fullmatch(candidate):
-            if delivery_table:
+            if table == "deliveries":
                 deliveries[candidate] = sorted(set(map(int, re.findall(r"#(\d+)", cells[1]))))
-            else:
+            elif table == "tasks":
                 ids.add(candidate)
     if set(deliveries) - ids:
         raise StatusError(f"{name}: delivery mapping names absent plan items")
