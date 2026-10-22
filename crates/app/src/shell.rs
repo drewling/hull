@@ -109,6 +109,22 @@ fn focus_narrow_roster(roster: &mut RosterUiState) {
     roster.wide_focus_target = Some(WideFocusTarget::Roster);
 }
 
+fn move_narrow_focus_for_tab(
+    roster: &mut RosterUiState,
+    reverse: bool,
+    has_selected_seat: bool,
+) -> bool {
+    if reverse && roster.narrow_detail_focus_active {
+        focus_narrow_roster(roster);
+        true
+    } else if !reverse && roster.keyboard_navigation_active && has_selected_seat {
+        focus_narrow_detail(roster);
+        true
+    } else {
+        false
+    }
+}
+
 fn step_wide_focus_target(
     current: Option<WideFocusTarget>,
     reverse: bool,
@@ -506,6 +522,15 @@ impl AppShell {
         cx.notify();
     }
 
+    fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus_target = toggle_sidebar_state(&mut self.ui.roster);
+        match focus_target {
+            PaletteFocusTarget::Shell => self.focus_handle.focus(window),
+            PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window),
+        }
+        cx.notify();
+    }
+
     fn handle_roster_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -518,16 +543,7 @@ impl AppShell {
             && key == TOGGLE_SIDEBAR_SHORTCUT.key
             && !event.is_held
         {
-            self.ui.roster.sidebar_overlay = !self.ui.roster.sidebar_overlay;
-            self.ui.roster.keyboard_navigation_active = true;
-            self.ui.roster.narrow_detail_focus_active = false;
-            self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
-            if self.ui.roster.sidebar_overlay {
-                self.overlay_focus_handle.focus(window);
-            } else {
-                self.focus_handle.focus(window);
-            }
-            cx.notify();
+            self.toggle_roster_sidebar(window, cx);
             return;
         }
         match key {
@@ -569,24 +585,15 @@ impl AppShell {
                     cx.notify();
                 }
             }
-            "tab"
-                if !wide_mode
-                    && event.keystroke.modifiers.shift
-                    && self.ui.roster.narrow_detail_focus_active =>
-            {
-                focus_narrow_roster(&mut self.ui.roster);
-                self.focus_handle.focus(window);
-                cx.notify();
-            }
-            "tab"
-                if !wide_mode
-                    && !event.keystroke.modifiers.shift
-                    && self.ui.roster.keyboard_navigation_active
-                    && self.selected_index.is_some() =>
-            {
-                focus_narrow_detail(&mut self.ui.roster);
-                self.focus_handle.focus(window);
-                cx.notify();
+            "tab" if !wide_mode => {
+                if move_narrow_focus_for_tab(
+                    &mut self.ui.roster,
+                    event.keystroke.modifiers.shift,
+                    self.selected_index.is_some(),
+                ) {
+                    self.focus_handle.focus(window);
+                    cx.notify();
+                }
             }
             "tab" if wide_mode => {
                 self.ui.roster.narrow_detail_focus_active = false;
@@ -2222,8 +2229,8 @@ mod tests {
     use super::{
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
-        detail_focus_is_visible, detail_tab_shortcut, focus_narrow_detail, focus_narrow_roster,
-        focus_roster_seat, keyboard_row_is_focused, palette_row_child_index,
+        detail_focus_is_visible, detail_tab_shortcut, focus_narrow_detail, focus_roster_seat,
+        keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
         seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
         sidebar_entries, status_glyph_font_size, step_wide_focus_target,
         swallow_held_palette_enter, toggle_sidebar_state, truncate_palette_query,
@@ -2398,13 +2405,13 @@ mod tests {
     }
 
     #[test]
-    fn narrow_roster_return_or_tab_focuses_detail_and_shift_tab_returns_to_roster() {
+    fn narrow_roster_tab_focuses_detail_and_shift_tab_returns_to_roster() {
         let mut roster = RosterUiState {
             keyboard_navigation_active: true,
             ..Default::default()
         };
 
-        focus_narrow_detail(&mut roster);
+        assert!(move_narrow_focus_for_tab(&mut roster, false, true));
 
         assert!(!roster.keyboard_navigation_active);
         assert!(detail_focus_is_visible(
@@ -2439,12 +2446,56 @@ mod tests {
             Some(DetailTab::Terminal)
         );
 
-        focus_narrow_roster(&mut roster);
+        assert!(move_narrow_focus_for_tab(&mut roster, true, true));
 
         assert!(roster.keyboard_navigation_active);
         assert!(!detail_focus_is_visible(
             true,
             roster.narrow_detail_focus_active,
+            roster.wide_focus_target,
+        ));
+        assert!(!move_narrow_focus_for_tab(&mut roster, false, false));
+    }
+
+    #[test]
+    fn narrow_return_focus_enables_detail_shortcuts_without_revealing_stale_wide_ring() {
+        let mut roster = RosterUiState::default();
+        focus_narrow_detail(&mut roster);
+
+        assert!(detail_focus_is_visible(
+            true,
+            roster.narrow_detail_focus_active,
+            roster.wide_focus_target,
+        ));
+        assert_eq!(
+            detail_tab_shortcut(
+                "1",
+                true,
+                true,
+                detail_focus_is_visible(
+                    true,
+                    roster.narrow_detail_focus_active,
+                    roster.wide_focus_target,
+                ),
+            ),
+            Some(DetailTab::Transcript)
+        );
+        assert_eq!(
+            detail_tab_shortcut(
+                "2",
+                true,
+                true,
+                detail_focus_is_visible(
+                    true,
+                    roster.narrow_detail_focus_active,
+                    roster.wide_focus_target,
+                ),
+            ),
+            Some(DetailTab::Terminal)
+        );
+        assert!(!detail_focus_is_visible(
+            true,
+            false,
             roster.wide_focus_target,
         ));
     }
