@@ -2,6 +2,9 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Sign in with ChatGPT is out of v1
+Owner direction via advisor. API keys in the macOS Keychain are v1 auth for both Anthropic and OpenAI. Sign in with ChatGPT is dropped from v1 unless open self-registration is confirmed without a partner waitlist. This supersedes the SIWC follow-up in the provider auth entry below. Nothing waits on it. Owner standing instruction: make reversible, obvious choices and log them here, escalate only paid, irreversible or product-direction calls. REVISIT only if OpenAI confirms open registration.
+
 ## 2026-10-22 No one-off CI checks or tests (owner standing rule)
 Tayo, verbatim: "i don't want all these unnecessary CI checks that we've added for 1 off reasons, same with tests, and that's a standing rule ygm. it ads bloat and mess". CI is fmt, clippy, test and doctest only. Keep tests that cover real product behaviour. Do not add checks or tests that exist only to pin a one-off incident or a process rule. mission-status stays a plain script the merger runs to keep docs in sync, not a CI gate. The planned reference-dependency CI guard is cancelled, the study-only rule below is enforced by review. Cleanup of the existing mission-status CI step, its hardening and one-off tests is a separate PR. REVISIT only if the owner says otherwise.
 
