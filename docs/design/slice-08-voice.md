@@ -1,6 +1,6 @@
 # Slice 08 voice design brief (V4)
 
-Owner: design.designer. Date: 2026-10-22. Status: draft IA and states to inform V0. Finish before V5. Plan item: `08-voice/V4`.
+Owner: design.designer. Date: 2026-10-22. Status: V0/V1 contract input, not accepted UI. Finish before V5. Plan item: `08-voice/V4`.
 
 Authority:
 - The [slice 08 plan](../../missions/hull-v1/slices/08-voice/PLAN.md) owns scope and behavior. [GOAL](../../GOAL.md) requirement 12 is product authority.
@@ -34,7 +34,7 @@ No new destination. Voice belongs to the text field.
 
 | Entry | What it does |
 | --- | --- |
-| Hold right ⌥ while a Hull text field has focus | Push to talk. Recording starts on press and stops on release. Release never submits. Proposed default, the same hold key Halo offers ([Halo guide](https://halo-mac.com/guides/dictation-any-app-mac/), read 2026-10-22). Not ⌃⌥, Wispr's no-Fn default, because ⌃⌥ is the VoiceOver modifier. Not Fn, which macOS owns for system dictation and the emoji picker. V0 confirms GPUI can tell right ⌥ from left and sees a modifier-only key-up reliably. If it can't, the key is user-set with no default, and the mic button is the path |
+| Hold right ⌥ while a Hull text field has focus | Push to talk. Recording starts on press and stops on release. Release never submits. Proposed default, not accepted until native accessibility and input acceptance passes. It is the same hold key Halo offers ([Halo guide](https://halo-mac.com/guides/dictation-any-app-mac/), read 2026-10-22). Wispr's Mac default is Fn, and setup uses ⌃⌥ only on a Mac without an Fn key ([Wispr setup guide](https://docs.wisprflow.ai/articles/3152211871-setup-guide), read 2026-10-22). Not ⌃⌥, because it is the VoiceOver modifier. Not Fn, which macOS owns for system dictation and the emoji picker. V0 confirms GPUI can tell right ⌥ from left and sees a modifier-only key-up reliably. If it can't, the key is user-set with no default, and the mic button is the path |
 | `mic` button at the right end of each inventoried field | Click to start, click again to stop. For long dictation without holding a key. Focus order puts it after the field |
 | Cmd-K "Dictate into this field" | Same as clicking the button. Listed only when a dictatable field has focus |
 | Escape while recording or transcribing | Cancel. Nothing is inserted. Escape does not also close the sheet or popover underneath |
@@ -67,7 +67,7 @@ Recording uses `status_error` red on purpose. A live microphone deserves the ala
 
 ### 4.1 Target changed
 
-The text binds to the field that had focus when recording started. If that field was closed, its inbox request changed revision or was answered elsewhere, or the user typed in it during transcription, Hull does not insert. Instead a card appears in place of the strip (`raised`, radius 6):
+The text binds to the field that had focus when recording started, pinned by project, seat, seat generation and target field (for an inbox reply, the request and its revision). If any of those changed, if the field was closed, its inbox request changed revision or was answered elsewhere, or the user typed in it during transcription, Hull does not insert. Instead a card appears in place of the strip (`raised`, radius 6):
 
 ```text
 Dictated text wasn't added: the question changed while you were speaking.
