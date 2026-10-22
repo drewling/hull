@@ -8,7 +8,7 @@ Ship one app-wide away switch, bounded decisions on the user's behalf, and an ev
 
 Use the existing Runtime, SQLite event/receipt protocol, effect broker, user model and decision inbox. No second agent loop, scheduler, permission engine or briefing database. Away increases only the set of decisions eligible for delegated answering. It never expands tool credentials, project access or hard-limit authority. Spending money, client-facing sends/publication and irreversible actions still require explicit asking. Ordinary text input and manual answering remain usable.
 
-The [domain model](../../../../docs/architecture/domain.md) settles app-wide presence with project/seat/tool/destination-scoped authority and no mandatory expiry. This supersedes the time-bounded default and unresolved scope question in the older research. Do not silently introduce an expiry or budget cap. Optional user-selected expiry needs a separate accepted policy and resume test. [ADR 0002](../../../../docs/adr/0002-file-first-durability.md) still limits execution to a running, awake coordinator. Away is not a background service or a promise of execution through Quit/sleep.
+The [domain model](../../../../docs/architecture/domain.md) settles app-wide presence with project/seat/tool/destination-scoped authority and no mandatory expiry. This supersedes the time-bounded default and unresolved scope question in the older research, including its opening expiry statement and expiry proof target. Do not silently introduce an expiry or budget cap. Optional user-selected expiry needs a separate accepted policy and resume test. [ADR 0002](../../../../docs/adr/0002-file-first-durability.md) still limits execution to a running, awake coordinator. Away is not a background service or a promise of execution through Quit/sleep.
 
 ## Evidence and design direction
 
@@ -37,7 +37,7 @@ A0 freezes exact Rust names with core, Runtime, app and QA owners. All mutations
 
 ## Owners, PR boundaries and dependency waves
 
-Proposed new paths may be collapsed into an existing module after A0, with this table updated before file overlap. No new crate by default. Core owner serializes migrations, root manifests/lockfile and shared provenance edits. Store, Runtime and app tasks within each owner are serial, not parallel worktrees editing the same files.
+Proposed new paths may be collapsed into an existing module after A0, with this table updated before file overlap. No new crate by default. Core owner serializes migrations, root manifests/lockfile and shared provenance edits. Slice 05/06 Runtime work must finish before A2 takes the same files; lead routes one Runtime owner at a time across slices. Store, Runtime and app tasks within each owner are serial, not parallel worktrees editing the same files.
 
 | Task / wave | Owner and exclusive files | Deliverable and dependency | Acceptance before merge |
 |---|---|---|---|
