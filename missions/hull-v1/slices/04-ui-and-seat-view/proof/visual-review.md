@@ -2,6 +2,30 @@
 
 Graded by design.designer against [the U2a brief](../../../../../docs/design/slice-04-workbench.md#8-visual-acceptance-checklist), 2026-10-21.
 
+## U3 follow-up: #102, #104, #113, #121 on main, native grade, 2026-10-22
+
+**Build:** `hull-app` debug at ba81e85, which includes #121. **Method:** [`docs/scripts/ui-capture`](../../../../../docs/scripts/ui-capture/README.md), run while the owner was using the machine. The frontmost app was sampled every 100 ms during 4 runs (93, 114, 65 and 71 samples): it was always the owner's app, never Hull. One earlier unsampled rail run is excluded. Its keys arrived late and the window ended up key, most likely while the owner was switching Spaces. Scenarios: `tab.scn`, `focus.scn`, `rail-focus.scn`, `palette-pick-overlay.scn`, `reasons.scn`. Rows are graded from captures only. A code citation explains a cause and does not grade a row.
+
+**Verdict: one P1 and the #121 check both fail on the same cause. Everything else from #102 and #104 holds.**
+
+| Item | Result | Evidence |
+| --- | --- | --- |
+| #102 wide Tab order (C4) | Pass | Tab: project switcher ring, then roster row ring, then detail region ring. Shift-Tab returns to the roster row. One ring at a time ([tab-wide.png](u3-followup/tab-wide.png)) |
+| #104 no stale ring in rail | Pass | At 760 x 480 the rail shows no wide ring at launch or after Esc closes the overlay ([focus-rail.png](u3-followup/focus-rail.png), frames 1 and 3) |
+| C23 focus return after Esc | Pass | Ring on row 3, Cmd-K, Esc: the ring is back on row 3 ([focus-wide.png](u3-followup/focus-wide.png), frames 1 to 3). Rail: Cmd-\ overlay, Down, Esc returns the ring to the rail |
+| #121 palette Toggle sidebar | **Fail** | 4 of 4 runs (rail 3, wide 1). Return on "Toggle sidebar" opens the overlay, then **also opens the focused seat** and drops the ring. Rail: qa opens in the main region. Wide: provider-agent opens and the roster ring disappears ([focus-wide.png](u3-followup/focus-wide.png) frame 4, [focus-rail.png](u3-followup/focus-rail.png) frames 4 to 6). Cmd-\ from the keyboard works (frame 5, ring back, no seat opened) |
+| **P1** palette pick with overlay open | **Fail** | Rail, overlay open with the ring on qa, Cmd-K, "seat-005", Return: **qa opens, not seat-005** ([pick-bug-rail.png](u3-followup/pick-bug-rail.png)). Captured once. A repeat is pending a desktop Space (see Not graded) |
+| C29 no project | Pass | "take": "No seat selected". "open": "Open selected seat" unavailable with "No seat selected", and "Open project…" unavailable with "Project opening is not available…" ([c29-reasons.png](u3-followup/c29-reasons.png)) |
+| C29 no seats | Pass | "Take control" and "Open selected seat" unavailable with "No seats in this project", as brief 6.5 asks |
+| C29 disconnected | Not graded | Capture blocked (see Not graded). The earlier dark capture only shows the empty query |
+| #113 bar and alignment (C16, C18) | Pass | Light "qa", measured at 2x: the accent bar is 4 px wide (2 pt) and 32 px tall (16 pt) at row top + 16 px (8 pt). Magnifier, section header and row label all start at x 745 to 746 against the border at 720, so the inset is 12.5 pt. That is within ±1 px at 2x of the 12 pt target, which passes |
+
+**Cause of both failures** (from source, explains the captures): GPUI 0.2.2 fires a keyboard `ClickEvent` on the focused element when Return is released (`gpui/src/elements/div.rs` line 2179). The palette acts on Return keydown, closes, and hands focus back to the overlay row. The keyup then lands as a click on that row, and `seat_row`'s `on_click` (`shell.rs` 1199) selects the row and clears `keyboard_navigation_active`. Fix for ui.impl: ignore `event.is_keyboard()` clicks in the seat row and rail glyph handlers (keyboard Return is already handled in `handle_roster_key_down`), or swallow the Return keyup that belongs to the palette. Add a test that runs palette Return with the overlay focused and checks `selected_index` and the ring. Sent to ui.impl at 01:36Z.
+
+**Not graded:** the cap (`HULL_FIXTURE_SEAT_COUNT=1000`, "{n} more seats" row), C29 disconnected, and a second run of the pick bug. From 01:24Z the owner was in a full-screen app. New windows then open on another Space, where Accessibility exposes no window and posted keys do not arrive, so the capture tool stops with exit 5 instead of switching Spaces. A retry loop reruns these when the owner returns to a desktop Space, and they will be added here.
+
+**Also seen:** the earlier "Seat details are coming in the next UI increment" placeholder and the other first-sight gaps are in the [UI quality audit](../../../../../docs/reports/ui-quality-audit.md). They are not repeated here.
+
 ## U3 command palette (PR #94), native grade
 
 **Build:** the PR #94 head at 9e95895, merged as 9d3beb0. Graded against C15 to C30 in [the U3 brief](../../../../../docs/design/slice-04-palette.md). The earlier head 106eba6 differs only by lint fixes: its 10 light captures are pixel-identical to 9e95895, so the dark and scroll captures from 106eba6 stand for the merged code.
