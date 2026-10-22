@@ -18,7 +18,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | U6a | open | none recorded |
 | U6b | open | none recorded |
 | U7a | open | none recorded |
-| U7b | done | #136 |
+| U7b | done | #136, #173 |
 <!-- mission-status:end -->
 
 Design owner: design.architect. Routing and merge owner: main.lead. Date: 2026-10-21. Status: implementation plan, not slice acceptance. [SPEC](SPEC.md) and [GOAL](../../../../GOAL.md) are authoritative. This plan extends the [foundation contract](../../../../docs/architecture/foundation-interfaces.md), not a second harness or a second source of operational truth.
