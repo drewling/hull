@@ -37,6 +37,9 @@ enum AnthropicCredentials {
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const OAUTH_BETA_HEADERS: &str = "claude-code-20250219,oauth-2025-04-20";
+const CLAUDE_AGENT_SDK_SYSTEM_IDENTITY: &str =
+    "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
 
 impl AnthropicAdapter {
     /// Creates an adapter with an injected credential source and a transport base URL.
@@ -199,7 +202,15 @@ impl Provider for AnthropicAdapter {
                 ),
             };
             let url = Self::messages_url(route.endpoint(), oauth);
-            let body = request_body(&request)?;
+            let mut body = request_body(&request)?;
+            if oauth {
+                let identity = json!({"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY});
+                if let Some(system) = body.get_mut("system").and_then(Value::as_array_mut) {
+                    system.insert(0, identity);
+                } else {
+                    body["system"] = json!([identity]);
+                }
+            }
             let response = {
                 let mut send = client
                     .post(url)
@@ -207,7 +218,7 @@ impl Provider for AnthropicAdapter {
                     .header("content-type", "application/json");
                 send = if oauth {
                     send.header("authorization", format!("Bearer {}", secret.expose()))
-                        .header("anthropic-beta", "oauth-2025-04-20")
+                        .header("anthropic-beta", OAUTH_BETA_HEADERS)
                 } else {
                     send.header("x-api-key", secret.expose())
                 };
