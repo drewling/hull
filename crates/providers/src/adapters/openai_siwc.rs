@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
@@ -29,6 +29,7 @@ const RESOURCE: &str = "https://api.openai.com/v1";
 const CALLBACK_PATH: &str = "/auth/callback";
 const CALLBACK_LIMIT: usize = 8 * 1024;
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_CALLBACK_ATTEMPTS: usize = 5;
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
 const REQUIRED_SCOPES: [&str; 2] = ["resource.invoke", "chatgpt.tokens.use.direct"];
@@ -135,13 +136,6 @@ impl KeychainOpenAiSiwcStore {
             .set_password(&serialized)
             .map_err(|_| OpenAiSiwcError)
     }
-
-    fn remove_profile(&self, reference: &CredentialRef) -> Result<(), OpenAiSiwcError> {
-        match self.entry(&profile_account(reference))?.delete_credential() {
-            Ok(()) | Err(keyring_core::error::Error::NoEntry) => Ok(()),
-            Err(_) => Err(OpenAiSiwcError),
-        }
-    }
 }
 
 impl fmt::Debug for KeychainOpenAiSiwcStore {
@@ -165,7 +159,23 @@ struct ManagerInner {
     store: KeychainOpenAiSiwcStore,
     endpoints: Endpoints,
     host_id_lock: AsyncMutex<()>,
-    refresh_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+}
+
+type ProfileLock = AsyncMutex<u64>;
+static PROFILE_LOCKS: OnceLock<Mutex<HashMap<String, Arc<ProfileLock>>>> = OnceLock::new();
+
+fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
+    let registry = PROFILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut locks = registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = profile_account(reference);
+    if let Some(lock) = locks.get(&key) {
+        return Arc::clone(lock);
+    }
+    let lock = Arc::new(AsyncMutex::new(0));
+    locks.insert(key, Arc::clone(&lock));
+    lock
 }
 
 #[derive(Clone)]
@@ -206,7 +216,6 @@ impl OpenAiSiwcSessionManager {
                 store,
                 endpoints: Endpoints::production(),
                 host_id_lock: AsyncMutex::new(()),
-                refresh_locks: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -221,10 +230,12 @@ impl OpenAiSiwcSessionManager {
         &self,
         existing: Option<CredentialRef>,
     ) -> Result<OpenAiSiwcSignInAttempt, OpenAiSiwcError> {
-        let saved = if let Some(reference) = existing.as_ref() {
-            Some(self.load_profile(reference).await?.ok_or(OpenAiSiwcError)?)
+        let (saved, epoch) = if let Some(reference) = existing.as_ref() {
+            let guard = profile_lock(reference).lock_owned().await;
+            let saved = self.load_profile(reference).await?.ok_or(OpenAiSiwcError)?;
+            (Some(saved), *guard)
         } else {
-            None
+            (None, 0)
         };
         let host_id = self.host_id().await?;
         let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -256,7 +267,9 @@ impl OpenAiSiwcSessionManager {
                 .append_pair("code_challenge_method", "S256")
                 .append_pair("code_challenge", &challenge);
             if let Some(profile) = saved.as_ref() {
-                query.append_pair("id_token_hint", &profile.id_token);
+                if !profile.id_token.is_empty() {
+                    query.append_pair("id_token_hint", &profile.id_token);
+                }
                 if let Some(email) = profile.email.as_deref() {
                     query.append_pair("login_hint", email);
                 }
@@ -272,6 +285,7 @@ impl OpenAiSiwcSessionManager {
             nonce,
             verifier,
             host_id,
+            epoch,
             saved,
         })
     }
@@ -287,6 +301,12 @@ impl OpenAiSiwcSessionManager {
         &self,
         attempt: OpenAiSiwcSignInAttempt,
     ) -> Result<CredentialRef, OpenAiSiwcError> {
+        if let Some(saved) = attempt.saved.as_ref() {
+            let reference = CredentialRef::from(saved.client_id.as_str());
+            if *profile_lock(&reference).lock().await != attempt.epoch {
+                return Err(OpenAiSiwcError);
+            }
+        }
         let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri).await?;
         if callback.state != attempt.state {
             return Err(OpenAiSiwcError);
@@ -343,7 +363,13 @@ impl OpenAiSiwcSessionManager {
             scopes: grants.into_iter().collect(),
             host_id: attempt.host_id,
         };
-        self.save_profile(reference.clone(), profile).await?;
+        let mut guard = profile_lock(&reference).lock_owned().await;
+        if attempt.saved.is_some() && *guard != attempt.epoch {
+            return Err(OpenAiSiwcError);
+        }
+        *guard = guard.saturating_add(1);
+        self.save_profile_locked(reference.clone(), profile, guard)
+            .await?;
         Ok(reference)
     }
 
@@ -367,18 +393,29 @@ impl OpenAiSiwcSessionManager {
         &self,
         reference: &CredentialRef,
     ) -> Result<Secret, OpenAiSiwcError> {
+        let guard = profile_lock(reference).lock_owned().await;
         let profile = self.load_profile(reference).await?.ok_or(OpenAiSiwcError)?;
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
             return Ok(Secret::new(profile.access_token));
         }
-        let lock = self.refresh_lock(reference.as_str());
-        let _guard = lock.lock().await;
-        let mut profile = self.load_profile(reference).await?.ok_or(OpenAiSiwcError)?;
-        validate_stored_profile(&profile)?;
-        if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            return Ok(Secret::new(profile.access_token));
-        }
+        let manager = self.clone();
+        let reference = reference.clone();
+        tokio::spawn(async move {
+            manager
+                .refresh_access_token(reference, profile, guard)
+                .await
+        })
+        .await
+        .map_err(|_| OpenAiSiwcError)?
+    }
+
+    async fn refresh_access_token(
+        &self,
+        reference: CredentialRef,
+        mut profile: StoredProfile,
+        guard: tokio::sync::OwnedMutexGuard<u64>,
+    ) -> Result<Secret, OpenAiSiwcError> {
         let refresh_token = profile.refresh_token.clone();
         let response = self.refresh(&profile.client_id, &refresh_token).await?;
         validate_token_value(&response.access_token)?;
@@ -403,7 +440,7 @@ impl OpenAiSiwcSessionManager {
             .checked_add(response.expires_in)
             .ok_or(OpenAiSiwcError)?;
         let access_token = profile.access_token.clone();
-        self.save_profile(reference.clone(), profile).await?;
+        self.save_profile_locked(reference, profile, guard).await?;
         Ok(Secret::new(access_token))
     }
 
@@ -416,20 +453,28 @@ impl OpenAiSiwcSessionManager {
         &self,
         reference: &CredentialRef,
     ) -> Result<RevocationOutcome, OpenAiSiwcError> {
-        let lock = self.refresh_lock(reference.as_str());
-        let _guard = lock.lock().await;
-        let Some(profile) = self.load_profile(reference).await? else {
+        let lock = profile_lock(reference);
+        let mut guard = lock.lock_owned().await;
+        *guard = guard.saturating_add(1);
+        let Some(mut profile) = self.load_profile(reference).await? else {
             return Ok(RevocationOutcome::Confirmed);
         };
+        let refresh_token = profile.refresh_token.clone();
+        let client_id = profile.client_id.clone();
+        profile.access_token.clear();
+        profile.refresh_token.clear();
+        profile.id_token.clear();
+        self.save_profile_locked(reference.clone(), profile, guard)
+            .await?;
         let endpoint = self.revocation_endpoint().await.ok();
         let revoked = if let Some(endpoint) = endpoint {
             self.inner
                 .client
                 .post(endpoint)
                 .form(&[
-                    ("token", profile.refresh_token.as_str()),
+                    ("token", refresh_token.as_str()),
                     ("token_type_hint", "refresh_token"),
-                    ("client_id", profile.client_id.as_str()),
+                    ("client_id", client_id.as_str()),
                 ])
                 .send()
                 .await
@@ -437,7 +482,6 @@ impl OpenAiSiwcSessionManager {
         } else {
             false
         };
-        self.remove_profile(reference.clone()).await?;
         Ok(if revoked {
             RevocationOutcome::Confirmed
         } else {
@@ -450,22 +494,9 @@ impl OpenAiSiwcSessionManager {
         if let Some(host_id) = self.load_host_id().await? {
             return Ok(host_id);
         }
-        let host_id = format!("hull-host:{}", random_value()?);
+        let host_id = random_host_id()?;
         self.save_host_id(host_id.clone()).await?;
         Ok(host_id)
-    }
-
-    fn refresh_lock(&self, reference: &str) -> Arc<AsyncMutex<()>> {
-        let mut locks = self
-            .inner
-            .refresh_locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(
-            locks
-                .entry(reference.to_owned())
-                .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
-        )
     }
 
     async fn exchange_code(
@@ -614,22 +645,20 @@ impl OpenAiSiwcSessionManager {
             .map_err(|_| OpenAiSiwcError)?
     }
 
-    async fn save_profile(
+    async fn save_profile_locked(
         &self,
         reference: CredentialRef,
         profile: StoredProfile,
+        guard: tokio::sync::OwnedMutexGuard<u64>,
     ) -> Result<(), OpenAiSiwcError> {
         let store = self.inner.store.clone();
-        tokio::task::spawn_blocking(move || store.save_profile(&reference, &profile))
-            .await
-            .map_err(|_| OpenAiSiwcError)?
-    }
-
-    async fn remove_profile(&self, reference: CredentialRef) -> Result<(), OpenAiSiwcError> {
-        let store = self.inner.store.clone();
-        tokio::task::spawn_blocking(move || store.remove_profile(&reference))
-            .await
-            .map_err(|_| OpenAiSiwcError)?
+        tokio::task::spawn_blocking(move || {
+            let result = store.save_profile(&reference, &profile);
+            drop(guard);
+            result
+        })
+        .await
+        .map_err(|_| OpenAiSiwcError)?
     }
 }
 
@@ -648,6 +677,7 @@ pub struct OpenAiSiwcSignInAttempt {
     nonce: String,
     verifier: String,
     host_id: String,
+    epoch: u64,
     saved: Option<StoredProfile>,
 }
 
@@ -788,11 +818,16 @@ async fn wait_for_callback(
     redirect_uri: &str,
 ) -> Result<Callback, OpenAiSiwcError> {
     timeout(CALLBACK_TIMEOUT, async move {
-        let (stream, address) = listener.accept().await.map_err(|_| OpenAiSiwcError)?;
-        if !address.ip().is_loopback() {
-            return Err(OpenAiSiwcError);
+        for _ in 0..MAX_CALLBACK_ATTEMPTS {
+            let (stream, address) = listener.accept().await.map_err(|_| OpenAiSiwcError)?;
+            if !address.ip().is_loopback() {
+                continue;
+            }
+            if let Ok(callback) = parse_callback(stream, redirect_uri).await {
+                return Ok(callback);
+            }
         }
-        parse_callback(stream, redirect_uri).await
+        Err(OpenAiSiwcError)
     })
     .await
     .map_err(|_| OpenAiSiwcError)?
@@ -919,6 +954,32 @@ fn random_value() -> Result<String, OpenAiSiwcError> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| OpenAiSiwcError)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn random_host_id() -> Result<String, OpenAiSiwcError> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| OpenAiSiwcError)?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "urn:uuid:{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    ))
 }
 
 fn parse_scopes(scopes: &str) -> BTreeSet<String> {
