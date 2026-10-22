@@ -40,6 +40,10 @@ pub enum StoreError {
     CommandPayloadConflict,
     #[error("project does not exist")]
     ProjectNotFound,
+    #[error("seat already exists")]
+    SeatAlreadyExists,
+    #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
+    InvalidSeatRole,
     #[error("task does not exist")]
     TaskNotFound,
     #[error("queue item does not exist")]
@@ -113,6 +117,33 @@ pub struct CommitReceipt {
     pub task: Option<TaskId>,
     pub queue_item: Option<QueueItemId>,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRecord {
+    pub id: ProjectId,
+    pub name: String,
+    /// `None` only represents a project that predates the roster migration.
+    pub created_at: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatRecord {
+    pub id: SeatId,
+    pub project: ProjectId,
+    pub name: String,
+    pub role: String,
+    pub created_at: Timestamp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRoster {
+    pub project: ProjectRecord,
+    pub seats: Vec<SeatRecord>,
+    pub cursor: EventCursor,
+    pub has_more: bool,
+}
+
+const MAX_PROJECT_ROSTER_LIMIT: usize = 500;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct OwnerLease {
@@ -916,6 +947,7 @@ impl Store {
         name: &str,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash("create_project", &(project, name))?;
+        let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -923,8 +955,14 @@ impl Store {
                 return Ok(receipt);
             }
             transaction.execute(
-                "INSERT INTO projects(id, name) VALUES (?1, ?2)",
-                params![project.to_string(), name],
+                "INSERT INTO projects(id, name, created_at) VALUES (?1, ?2, ?3)",
+                params![
+                    project.to_string(),
+                    name,
+                    created_at
+                        .as_utc()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+                ],
             )?;
             let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
             let cursor = append_event(
@@ -948,6 +986,168 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
+        })
+    }
+
+    /// Creates a durable project member with a descriptive role.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the project does not exist, the seat ID is already registered, the
+    /// role is invalid, the command payload conflicts with an earlier receipt, or persistence fails.
+    pub fn create_seat(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        name: &str,
+        role: &str,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash("create_seat", &(project, seat, name, role))?;
+        let created_at = Timestamp::now();
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            if role.trim().is_empty()
+                || role.chars().count() > 128
+                || role.chars().any(char::is_control)
+            {
+                return Err(StoreError::InvalidSeatRole);
+            }
+            let project_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !project_exists {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let seat_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
+                [seat.to_string()],
+                |row| row.get(0),
+            )?;
+            if seat_exists {
+                return Err(StoreError::SeatAlreadyExists);
+            }
+            transaction.execute(
+                "INSERT INTO seats(id,project_id,name,role,created_at) VALUES (?1,?2,?3,?4,?5)",
+                params![
+                    seat.to_string(),
+                    project.to_string(),
+                    name,
+                    role,
+                    created_at
+                        .as_utc()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+                ],
+            )?;
+            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Seat(seat),
+                1,
+                command_id,
+                Actor::User,
+                DomainEvent::SeatCreated {
+                    seat,
+                    name: name.to_owned(),
+                    role: role.to_owned(),
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: None,
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Reads a coherent, bounded project roster and its latest project event cursor.
+    ///
+    /// The project timestamp is absent only for rows migrated from a schema that did not record it.
+    /// Seats are ordered by creation time and then stable ID. `has_more` reports truncation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ProjectNotFound`] when the project is absent or
+    /// [`StoreError::LimitExceeded`] when `limit` is zero or exceeds 500.
+    pub fn project_roster(
+        &self,
+        project: ProjectId,
+        limit: usize,
+    ) -> Result<ProjectRoster, StoreError> {
+        if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
+            return Err(StoreError::LimitExceeded);
+        }
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let project_row: Option<(String, Option<String>)> = transaction
+                .query_row(
+                    "SELECT name,created_at FROM projects WHERE id=?1",
+                    [project.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((name, created_at)) = project_row else {
+                return Err(StoreError::ProjectNotFound);
+            };
+            let project_record = ProjectRecord {
+                id: project,
+                name,
+                created_at: created_at
+                    .as_deref()
+                    .map(parse_timestamp)
+                    .transpose()?,
+            };
+            let mut statement = transaction.prepare(
+                "SELECT id,name,role,created_at FROM seats WHERE project_id=?1 ORDER BY created_at,id LIMIT ?2",
+            )?;
+            let mut rows = statement.query(params![
+                project.to_string(),
+                i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?
+            ])?;
+            let mut seats = Vec::with_capacity(limit);
+            let mut has_more = false;
+            while let Some(row) = rows.next()? {
+                if seats.len() == limit {
+                    has_more = true;
+                    break;
+                }
+                seats.push(SeatRecord {
+                    id: parse_id(&row.get::<_, String>(0)?)?,
+                    project,
+                    name: row.get(1)?,
+                    role: row.get(2)?,
+                    created_at: parse_timestamp(&row.get::<_, String>(3)?)?,
+                });
+            }
+            drop(rows);
+            drop(statement);
+            let cursor = transaction.query_row(
+                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
+                [project.to_string()],
+                |row| row.get::<_, i64>(0),
+            )?;
+            transaction.commit()?;
+            Ok(ProjectRoster {
+                project: project_record,
+                seats,
+                cursor: EventCursor::new(
+                    u64::try_from(cursor).map_err(|_| StoreError::MalformedRecord)?,
+                ),
+                has_more,
+            })
         })
     }
 
@@ -4059,7 +4259,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 9 {
+    if version > 10 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -4282,6 +4482,23 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         if has_foreign_key_violations {
             return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
         }
+        version = 9;
+    }
+    if version == 9 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE projects ADD COLUMN created_at TEXT;
+             CREATE TABLE seats(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 name TEXT NOT NULL,
+                 role TEXT NOT NULL,
+                 created_at TEXT NOT NULL
+             );
+             CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
+             PRAGMA user_version=10;",
+        )?;
+        transaction.commit()?;
     }
     Ok(())
 }
