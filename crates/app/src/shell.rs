@@ -1847,7 +1847,7 @@ fn detail_header(seat: &SeatFixture, layout: DetailLayout, theme: &Theme) -> imp
     div()
         .h(px(48.))
         .w_full()
-        .pl(px(if layout.rail_mode { 32. } else { 16. }))
+        .pl(px(if layout.rail_mode { 48. } else { 16. }))
         .pr(px(16.))
         .flex()
         .items_center()
