@@ -48,10 +48,10 @@ Owners: design.architect drafts, main.lead records in DECISIONS. This note suppl
 
 ## 6. Not covered
 
-- Notification policy and urgency enum beyond the plan's own text.
+- Notification policy and urgency enum beyond the plan's own text. Section 7 lists the sourced inputs only.
 - Mobbin reinspection for W4, which the plan requires before styling.
 
-## 6. Notifications and urgency (inputs only, not a policy)
+## 7. Notifications and urgency (inputs only, not a policy)
 
 Sources checked 2026-10-22 against `origin/main`:
 
