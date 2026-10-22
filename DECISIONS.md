@@ -2,6 +2,18 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-22 Slice 06 M0 decisions D1 to D8 (main.lead accepted, from docs/architecture/user-model.md)
+
+D1 to D6 are accepted as written in the M0 register: 16 KiB and 64 belief active-model caps, versioned byte-based whole-request counting with refusal of augmentation on routes without a verified budget, refinement budgets (128 episodes, 64 KiB excerpts, one in flight per scope), import formats (`.txt`, `.md`, versioned JSONL, 2 MiB per file, 10 MiB per batch, 1000 candidates), retention (active plus one previous revision, raw imports removed after adopt or cancel unless kept), and explicit source and route disclosure before any cloud use of imported text.
+
+Source episode retention, set here because D5 left it open: keep at most 5000 episodes per scope and 180 days, oldest first, and forgetting a source removes its episodes at once.
+
+D7 evaluation bar: the owner's own past decisions form the dataset, with a temporal split (earlier 70 percent for calibration, latest 30 percent as final holdout), and the no-model and simple-preference-list baselines are compared with identical context. Minimum 50 holdout items before any rate is claimed. core.qa owns the scoring rubric and writes it before M2.
+
+D8 auto-answer: stays off by default. It can be enabled for one scope only if the holdout shows the model right on at least 95 percent of at-or-above-threshold items, the model beats both baselines, and the owner turns it on. Hard boundaries are never auto-answered. Manual suggestions say Unevaluated until then.
+
+REVISIT: the 95 percent bar, the 50 item minimum and the episode caps once real data exists. Plan item: `06-user-model/M0`.
+
 ## 2026-10-22 Slice 05 W0 selects Jiff for named-zone resolution (architect, delegated by main.lead)
 
 Select `jiff = "=0.2.38"` for the recurrence resolver, not tz-rs. Use `default-features = false` with `std` and `tzdb-bundle-always`, and an explicit `jiff::tz::TimeZoneDatabase::bundled()` handle. This is a dependency selection for W1 integration, not a Cargo manifest change or a delivered scheduler. main.lead delegated this obvious-default choice at 13:58 UTC. Plan item: `05-doing-the-work/W0`.
