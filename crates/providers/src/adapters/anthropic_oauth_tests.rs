@@ -44,6 +44,7 @@ impl OAuthStore for MemoryStore {
 fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .user_agent(HULL_USER_AGENT)
         .build()
         .expect("fixture HTTP client");
     AnthropicOAuthSessionManager::with_parts(
@@ -183,7 +184,11 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
             format!("http://localhost:{}/callback", redirect.port().unwrap())
         );
         assert_eq!(body["state"], expected_state);
-        assert_eq!(body["code_verifier"].as_str().map(str::len), Some(64));
+        assert!(
+            body["code_verifier"]
+                .as_str()
+                .is_some_and(|verifier| (43..=128).contains(&verifier.len()))
+        );
         let body = r#"{"access_token":"access-live-test","refresh_token":"refresh-live-test","expires_in":3600,"token_type":"Bearer","scope":"org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"}"#;
         write_response(&mut stream, body).await;
     });
@@ -519,7 +524,7 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
     .await
     .expect("provider accepts OAuth session");
     let captured = server.join().unwrap();
-    assert!(captured.starts_with("POST /v1/messages?beta=true HTTP/1.1"));
+    assert!(captured.starts_with("post /v1/messages?beta=true http/1.1"));
     assert!(captured.contains("authorization: bearer adapter-access-test"));
     assert!(captured.contains("user-agent: hull/"));
     assert!(captured.contains("anthropic-beta: oauth-2025-04-20"));

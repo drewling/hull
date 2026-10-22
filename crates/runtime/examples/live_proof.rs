@@ -37,7 +37,6 @@ struct Failure {
 
 #[derive(Clone, Copy)]
 enum FailureReason {
-    InvalidArguments,
     SetupFailed,
     OAuthFailed,
     BrowserOpenFailed,
@@ -61,7 +60,6 @@ enum FailureReason {
 impl FailureReason {
     fn as_string(self) -> String {
         match self {
-            Self::InvalidArguments => "invalid_arguments".to_owned(),
             Self::SetupFailed => "setup_failed".to_owned(),
             Self::OAuthFailed => "oauth_failed".to_owned(),
             Self::BrowserOpenFailed => "browser_open_failed".to_owned(),
