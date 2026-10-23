@@ -2,7 +2,7 @@
 
 Plan item: 03-foundation/F3b
 
-**Status:** OpenAI live proof passed according to the advisor-provided run record. The live and scripted evidence below are distinct. The OpenAI result answers the Hull-credential question raised by `live-proof-retraction.md`; this report supersedes that retraction only for the question of whether a Hull-owned OpenAI sign-in has succeeded. The retraction remains accurate for the earlier Jcode-credential run and is not itself edited.
+**Status:** OpenAI live proof passed according to the advisor-provided run record. The live and scripted evidence below are distinct. The OpenAI result establishes that a Hull-owned OpenAI sign-in has succeeded; it does not change the status of the earlier Jcode-credential run.
 
 No access tokens, authorization URLs, request headers, or credential values are included here.
 

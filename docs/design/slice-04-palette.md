@@ -165,7 +165,7 @@ Each action is a typed entry with a stable ID, label, group, keywords, optional 
 
 ### 7.1a Settings commands (U3-10)
 
-Scope and the single settings registry are in [U3-10-SETTINGS.md](../../missions/hull-v1/slices/04-ui-and-seat-view/U3-10-SETTINGS.md). This section owns the names, aliases, grouping and state copy. Agreed with design.architect on #226 at 5b5743d (2026-10-22).
+This section owns the names, aliases, grouping and state copy. Agreed with design.architect on #226 at 5b5743d (2026-10-22).
 
 - **Group** `Settings`, sorted after View and before Project. IDs are `settings.<setting>.<value>` for an enum choice and `settings.<setting>.toggle` for a boolean. Every later preference uses this group and pattern. No settings row gets a shortcut.
 - **Appearance** is three explicit set commands, never a toggle:
