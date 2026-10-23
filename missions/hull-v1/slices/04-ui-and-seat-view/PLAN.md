@@ -14,7 +14,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | U1c | done | #214, #217 |
 | U2a | done | #132, #138 |
 | U2b | open | none recorded |
-| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232 |
+| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232, #243, #245 |
 | U4 | open | none recorded |
 | U5 | open | none recorded |
 | U6a | open | none recorded |
