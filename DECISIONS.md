@@ -278,3 +278,13 @@ PLAN W3a asks for a public facade example. The public Runtime plus real SQLite i
 ## 2026-10-23 Overnight mode: parallel slices, entry gates narrowed (main.lead)
 
 Tayo is away roughly 05:00 to 13:00Z and expects the mission done on return. At the advisor's relay, slices with no technical dependency run in parallel now. This supersedes the earlier decision to keep 07 A1 closed until slices 05 and 06 are accepted. New start conditions: 06 M1 after M0, 07 A1 after A0 (merged), 08 V1 after V0 (merged), U2b on core-impl-2 in files disjoint from ui-impl's open U3 rows, with `main` merged often. Acceptance items are never skipped. Each slice still needs its own gates and review, and slice acceptance still needs its listed evidence. Any seat stuck over 20 minutes gets a lead decision logged here, and reviewer turnaround target is 15 minutes. REVISIT: A2 depends on a real slice 06 evaluator and W-gates, so it cannot merge before those land.
+
+## 2026-10-23 Slice 06 held-out set and slice 08 audio set method (main.lead)
+
+Tayo cleared use of his real history for the 06 held-out set. Decisions for the researcher's extractor:
+- Labelling: the extractor applies a written rubric to pair a situation with the owner's next recorded call, with a 10 percent second pass. Labels are mechanical, not model judgment of what he would want.
+- Storage: redacted input text may be stored locally under `~/.hull-proof/slice06/` (0700), never in git. Only the extraction script and aggregate counts and metrics are committed.
+- Scope: owner log first. Session jsonl is in scope only after a role-field check shows user turns can be identified. Any session matching a secret pattern is dropped whole. A smaller usable holdout is accepted over any leak risk.
+- Split: holdout is 2026-10-20 onward, the rest is train or prompt material. Owner-log pairs after the dated cut fall in holdout, so a minimum-size check applies, see the 06 plan bar.
+- Slice 08 uses public CC BY 4.0 OpenSLR speech (LibriSpeech test-clean and test-other, small fixed subset with hashes in a manifest) plus TTS speech. Common Voice stays out until its terms are confirmed. No Tayo voice. Downloads allowed for the small fixed subset only, into the local proof directory, not git.
+REVISIT: small usable holdout may fail the 06 minimum-size bar. If so the 06 acceptance report must say so, not weaken the bar.
