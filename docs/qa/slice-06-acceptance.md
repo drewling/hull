@@ -1,6 +1,6 @@
 # Slice 06 held-out evaluation: QA mechanics
 
-Plan item: `06-user-model/M6a` (owner-history evaluation mechanics; not M6b product acceptance).
+Plan item: `06-user-model/M6b` (supporting test mechanics only; not production M6b acceptance).
 
 ## Current evidence boundary
 
@@ -35,4 +35,4 @@ cargo test --locked -p hull-runtime --test user_model_learning -- --nocapture
 
 Expected absent-data output contains `SKIP: HULL_SLICE06_EVAL_DATASET is unset`; no private file should be opened. An authorized local run may set the variable to the approved holdout path, capture only the aggregate line, and keep the path and data local. Null labels remain skipped; do not report a metric until there are at least 50 distinct labeled holdout items and the evaluation protocol is approved. Do not add the dataset path or records to command logs, CI configuration, PR text, screenshots, or repository artifacts.
 
-These checks are a staging harness, not Slice 06 acceptance. M6a remains open until the owner-approved labeler and production proposal API are present, the pinned temporal split is independently verified, at least 50 distinct labeled holdout items are available, and aggregate-only production evaluation compares the required baselines. M6b remains separate real Runtime+SQLite acceptance; M6c remains native walkthrough/footprint evidence.
+These checks are a staging harness, not Slice 06 acceptance. M6a remains open until the owner-approved labeler and production proposal API are present, the pinned temporal split is independently verified, at least 50 distinct labeled holdout items are available, and aggregate-only production evaluation compares the required baselines. The harness file is listed among M6b QA artifacts, but this mechanics-only test does not provide M6b real Runtime+SQLite acceptance; M6c remains native walkthrough/footprint evidence.
