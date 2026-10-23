@@ -44,6 +44,12 @@ Slices 01 and 02 may overlap once 01's harness and domain findings are written, 
 
 The plugin system and remote/mobile access (GOAL.md "Future goals"). Keep clean extension points and a remotely deliverable inbox/notification model, but build neither.
 
+## Mission close criterion: final native visual grade
+
+The mission cannot close until design.designer gives a passing final visual grade against both Zed and Zeron (zeron.sh). Zed is the bar for general chrome. Zeron is the bar for agent-specific surfaces, including the session list, agent detail and subagents. Grade this last, over every main surface that exists at mission end, including surfaces added by slices 05 to 08. Match those references in visual quality and workbench craft while preserving Hull's product behavior.
+
+Use native side-by-side captures of the actual release Hull app against Zed and Zeron for their respective surfaces, covering light and dark themes in both wide and rail layouts. The inventory includes roster, seat view, palette, settings, banners, overlay and About, plus every main work, inbox, routine, user-model, autonomy and voice surface implemented by mission end. Record the exact Hull candidate SHA, Zed version and Zeron reference version or capture date, capture dimensions, paired evidence, designer findings and final Pass or Fail. Fix failed surfaces and regrade before mission closure. This is one mission-level close gate, not a new per-slice implementation gate. Zed and Zeron are visual references only. Do not copy application code or add a runtime dependency on either.
+
 ## Status
 
 Created 2026-10-21. Rig `hull` being launched. Slice 01 starts first.

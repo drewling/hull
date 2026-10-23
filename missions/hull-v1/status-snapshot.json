@@ -1,5 +1,5 @@
 {
-  "main_hash": "b031cf60b674d709c1531884b8f9625e3fb97ad3",
+  "main_hash": "b46beb90794ff4e80851dea2380c754ba3dc415c",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -2553,6 +2553,104 @@
       "slices": [
         "05-doing-the-work"
       ]
+    },
+    {
+      "merge_commit": "4d8381534f72b6140f4762cb116d5fc4daf63994",
+      "merged_at": "2026-10-23T02:17:19Z",
+      "number": 241,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "87ad4bd522ee86ab9e357b5595eef5e2045ed46e",
+      "merged_at": "2026-10-23T02:10:11Z",
+      "number": 242,
+      "plan_items": [
+        {
+          "item": "W3a",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
+    },
+    {
+      "merge_commit": "78aeac7da0f2e002cb7e961dcad5a53a7f3aeb0d",
+      "merged_at": "2026-10-23T02:29:47Z",
+      "number": 243,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "483ab6f0702bc8da36cd73a0e3239889d872076b",
+      "merged_at": "2026-10-23T02:34:38Z",
+      "number": 244,
+      "plan_items": [
+        {
+          "item": "W2a",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
+    },
+    {
+      "merge_commit": "998deaad2d15200d312ed9c2018140233fa9a500",
+      "merged_at": "2026-10-23T02:49:54Z",
+      "number": 245,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "30d615e8dd259997ccfa7ea1151c3f1fd384887d",
+      "merged_at": "2026-10-23T03:41:18Z",
+      "number": 247,
+      "plan_items": [
+        {
+          "item": "W3a",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
+    },
+    {
+      "merge_commit": "b46beb90794ff4e80851dea2380c754ba3dc415c",
+      "merged_at": "2026-10-23T03:49:29Z",
+      "number": 248,
+      "plan_items": [
+        {
+          "item": "W3a",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
     }
   ],
   "mission": "hull:hull-v1",
@@ -2773,6 +2871,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T01:54:30Z",
+  "updated_at": "2026-10-23T03:49:55Z",
   "version": 1
 }
