@@ -274,3 +274,13 @@ Slice 05 PLAN line 32 blocked all implementation until slices 03 and 04 were acc
 ## 2026-10-23 W3a acceptance form (main.lead)
 
 PLAN W3a asks for a public facade example. The public Runtime plus real SQLite integration test `crates/runtime/tests/work_routing.rs` exercises the same path with the real store and the normal Generate and tool broker (project.write_file), including replay, fencing, evidence and User-only acceptance, and it is run by QA and independently by the architect. It is accepted as the W3a facade acceptance, so no `crates/runtime/examples` file is required. The guard behaviour named in the W3a gate belongs to the W3b delivery surface and is checked there, W3a adds no guard path. REVISIT if the reviewer or Tayo wants a runnable example for documentation.
+
+## 2026-10-23 Slice 06 held-out set and slice 08 audio set method (main.lead)
+
+Tayo cleared use of his real history for the 06 held-out set. Decisions for the researcher's extractor:
+- Labelling: the extractor applies a written rubric to pair a situation with the owner's next recorded call, with a 10 percent second pass. Labels are mechanical, not model judgment of what he would want.
+- Storage: redacted input text may be stored locally under `~/.hull-proof/slice06/` (0700), never in git. Only the extraction script and aggregate counts and metrics are committed.
+- Scope: owner log first. Session jsonl is in scope only after a role-field check shows user turns can be identified. Any session matching a secret pattern is dropped whole. A smaller usable holdout is accepted over any leak risk.
+- Split: holdout is 2026-10-20 onward, the rest is train or prompt material. Owner-log pairs after the dated cut fall in holdout, so a minimum-size check applies, see the 06 plan bar.
+- Slice 08 uses public CC BY 4.0 OpenSLR speech (LibriSpeech test-clean and test-other, small fixed subset with hashes in a manifest) plus TTS speech. Common Voice stays out until its terms are confirmed. No Tayo voice. Downloads allowed for the small fixed subset only, into the local proof directory, not git.
+REVISIT: small usable holdout may fail the 06 minimum-size bar. If so the 06 acceptance report must say so, not weaken the bar.
