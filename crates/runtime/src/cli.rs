@@ -1,0 +1,709 @@
+//! Headless command surface over the public Runtime facade.
+
+use hull_core::{
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
+    DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
+    DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
+    MessageId, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    Timestamp, ViewAvailability,
+};
+use hull_store::{AnswerDecisionInput, HeldDeliveryInput, Store};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    env,
+    error::Error,
+    fmt, fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use crate::{DecisionInboxFilter, DecisionReadContext, Runtime, RuntimeCommand, ShutdownMode};
+
+const ROSTER_LIMIT: usize = 500;
+const TRANSCRIPT_PAGE_LIMIT: usize = 100;
+const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
+const TRANSCRIPT_MAX_PAGES: usize = 100;
+const STARTUP_LIMIT: usize = 10_000;
+
+#[derive(Debug)]
+pub struct CliError(pub String);
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for CliError {}
+
+impl From<crate::RuntimeError> for CliError {
+    fn from(error: crate::RuntimeError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CliRequest {
+    pub json: bool,
+    pub command: CliCommand,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CliCommand {
+    Run {
+        idle_after_seconds: Option<u64>,
+    },
+    Status,
+    Seats,
+    SeatTranscript {
+        seat: String,
+    },
+    SeatSend {
+        seat: String,
+        text: String,
+        route: Option<String>,
+        source: Option<PathBuf>,
+    },
+    SeatStop {
+        seat: String,
+    },
+    Projects,
+    Inbox,
+    InboxAnswer {
+        decision: String,
+        option: String,
+        response: Option<String>,
+    },
+}
+
+/// Parses the small, stable command grammar without adding an argument-parsing dependency.
+///
+/// # Errors
+/// Returns an error when arguments do not match the command grammar.
+pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
+    let mut args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let json_output = args.contains(&"--json");
+    args.retain(|arg| *arg != "--json");
+    let command = match args.as_slice() {
+        ["run"] => CliCommand::Run {
+            idle_after_seconds: None,
+        },
+        ["run", "--idle-after-seconds", seconds] => CliCommand::Run {
+            idle_after_seconds: Some(parse_u64(seconds, "idle-after-seconds")?),
+        },
+        ["status"] => CliCommand::Status,
+        ["seats"] => CliCommand::Seats,
+        ["projects"] => CliCommand::Projects,
+        ["inbox"] => CliCommand::Inbox,
+        ["inbox", "answer", decision, option] => CliCommand::InboxAnswer {
+            decision: (*decision).to_owned(),
+            option: (*option).to_owned(),
+            response: None,
+        },
+        ["inbox", "answer", decision, option, response] => CliCommand::InboxAnswer {
+            decision: (*decision).to_owned(),
+            option: (*option).to_owned(),
+            response: Some((*response).to_owned()),
+        },
+        ["seat", seat, "transcript"] => CliCommand::SeatTranscript {
+            seat: (*seat).to_owned(),
+        },
+        ["seat", seat, "stop"] => CliCommand::SeatStop {
+            seat: (*seat).to_owned(),
+        },
+        ["seat", seat, "send", text] => CliCommand::SeatSend {
+            seat: (*seat).to_owned(),
+            text: (*text).to_owned(),
+            route: env::var("HULL_ROUTE_ID").ok(),
+            source: env::var_os("HULL_ROUTE_SOURCE").map(PathBuf::from),
+        },
+        [
+            "seat",
+            seat,
+            "send",
+            "--route",
+            route,
+            "--source",
+            source,
+            text,
+        ] => CliCommand::SeatSend {
+            seat: (*seat).to_owned(),
+            text: (*text).to_owned(),
+            route: Some((*route).to_owned()),
+            source: Some(PathBuf::from(source)),
+        },
+        _ => return Err(CliError(usage().to_owned())),
+    };
+    Ok(CliRequest {
+        json: json_output,
+        command,
+    })
+}
+
+fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
+    value
+        .parse()
+        .map_err(|_| CliError(format!("{label} must be a non-negative integer")))
+}
+
+#[must_use]
+pub fn usage() -> &'static str {
+    "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID --source FILE] TEXT | seat ID stop | projects | inbox [answer DECISION OPTION [RESPONSE]]"
+}
+
+/// Resolves the same per-user data directory used by the app host.
+///
+/// # Errors
+/// Returns an error when the home directory cannot be resolved.
+pub fn default_data_dir() -> Result<PathBuf, CliError> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
+        Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(data) = env::var_os("XDG_DATA_HOME") {
+            return Ok(PathBuf::from(data).join("hull"));
+        }
+        let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
+        Ok(PathBuf::from(home).join(".local/share/hull"))
+    }
+}
+
+/// Opens the app-compatible Store and Runtime for one CLI process.
+///
+/// # Errors
+/// Returns an error when the data directory, Store, or Runtime cannot be opened.
+pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
+    fs::create_dir_all(data_dir)
+        .map_err(|error| CliError(format!("create data directory: {error}")))?;
+    let project = load_or_create_project_id(data_dir)?;
+    let store = Store::open(data_dir.join("hull.sqlite"))
+        .map_err(|error| CliError(format!("open Hull store: {error}")))?;
+    let runtime = Runtime::new(store, data_dir.join("artifacts"), Vec::new(), Vec::new())?;
+    match runtime.project_roster(project, 1).await {
+        Ok(_) => {}
+        Err(crate::RuntimeError::Store(hull_store::StoreError::ProjectNotFound)) => {
+            runtime
+                .submit(RuntimeCommand::CreateProject {
+                    command_id: CommandId::new(),
+                    project,
+                    name: "My workspace".to_owned(),
+                })
+                .await?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok((runtime, project))
+}
+
+fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, CliError> {
+    let path = data_dir.join("project-id");
+    match fs::read_to_string(&path) {
+        Ok(value) => uuid::Uuid::parse_str(value.trim())
+            .map(ProjectId::from_uuid)
+            .map_err(|_| CliError("saved workspace identity is invalid".into())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let project = ProjectId::new();
+            fs::write(&path, project.as_uuid().to_string())
+                .map_err(|error| CliError(format!("write workspace identity: {error}")))?;
+            Ok(project)
+        }
+        Err(error) => Err(CliError(format!("read workspace identity: {error}"))),
+    }
+}
+
+/// Executes a request against the same Runtime methods available to the desktop app.
+///
+/// # Errors
+/// Returns an error when Runtime cannot load or submit the requested operation.
+pub async fn execute(
+    runtime: &Runtime,
+    project: ProjectId,
+    artifact_root: &Path,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::Run { .. } => Err(CliError(
+            "run requires the foreground command runner".into(),
+        )),
+        CliCommand::Status => status(runtime, project).await,
+        CliCommand::Seats => {
+            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        CliCommand::SeatTranscript { seat } => transcript(runtime, project, seat).await,
+        CliCommand::SeatSend {
+            seat,
+            text,
+            route,
+            source,
+        } => {
+            send(
+                runtime,
+                project,
+                artifact_root,
+                seat,
+                text,
+                route.as_deref(),
+                source.as_deref(),
+            )
+            .await
+        }
+        CliCommand::SeatStop { seat } => stop(runtime, project, seat).await,
+        CliCommand::Projects => Err(CliError(
+            "project listing is waiting for the Runtime list_projects facade".into(),
+        )),
+        CliCommand::Inbox => inbox(runtime, project).await,
+        CliCommand::InboxAnswer {
+            decision,
+            option,
+            response,
+        } => answer_inbox(runtime, project, decision, option, response.as_deref()).await,
+    }
+}
+
+async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
+    let snapshot = runtime.snapshot(project).await?;
+    let seats = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let wakes = runtime
+        .pending_wakes_due(project, Timestamp::now(), ROSTER_LIMIT)
+        .await?;
+    Ok(json!({
+        "project": project,
+        "event_cursor": snapshot.cursor,
+        "tasks": snapshot.tasks.len(),
+        "seats": seats.seats.len(),
+        "awake_seats": seats.seats.iter().filter(|seat| matches!(seat.lifecycle, ViewAvailability::Available(hull_core::SeatLifecycleState::Awake))).count(),
+        "due_wakes": wakes.len(),
+    }))
+}
+
+async fn transcript(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat_id: &str,
+) -> Result<Value, CliError> {
+    let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
+    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let seat = snapshot
+        .seats
+        .iter()
+        .find(|seat| seat.seat == seat_id)
+        .ok_or_else(|| CliError("seat was not found in this project".into()))?;
+    let active_run = match seat.current_run {
+        ViewAvailability::Available(run) => run,
+        _ => None,
+    };
+    let run = match active_run {
+        Some(run) => Some(run),
+        None => runtime
+            .startup_snapshot(project, STARTUP_LIMIT)
+            .await?
+            .runs
+            .into_iter()
+            .rev()
+            .find(|record| record.context.owner.seat == seat_id)
+            .map(|record| record.context.run),
+    };
+    let Some(run) = run else {
+        return Ok(
+            json!({ "project": project, "seat": seat_id, "messages": [], "next_cursor": null }),
+        );
+    };
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    for _ in 0..TRANSCRIPT_MAX_PAGES {
+        let page = runtime
+            .transcript_content_page(
+                project,
+                run,
+                cursor,
+                TRANSCRIPT_PAGE_LIMIT,
+                TRANSCRIPT_PAGE_BYTES,
+            )
+            .await?;
+        cursor = page.next_cursor;
+        let is_done = cursor.is_none();
+        pages.extend(page.blocks);
+        if is_done {
+            break;
+        }
+    }
+    let next_cursor = cursor;
+    Ok(
+        json!({ "project": project, "seat": seat_id, "run": run, "messages": pages, "next_cursor": next_cursor }),
+    )
+}
+
+async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Value, CliError> {
+    let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
+    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let seat = snapshot
+        .seats
+        .iter()
+        .find(|seat| seat.seat == seat_id)
+        .ok_or_else(|| CliError("seat was not found in this project".into()))?;
+    let Some(run) = (match seat.current_run {
+        ViewAvailability::Available(run) => run,
+        _ => None,
+    }) else {
+        return Ok(json!({ "seat": seat_id, "stopped": false, "reason": "no active run" }));
+    };
+    runtime
+        .submit(RuntimeCommand::Cancel {
+            command_id: CommandId::new(),
+            run,
+        })
+        .await?;
+    Ok(json!({ "seat": seat_id, "run": run, "stopped": true }))
+}
+
+#[allow(clippy::too_many_lines)]
+async fn send(
+    runtime: &Runtime,
+    project: ProjectId,
+    artifact_root: &Path,
+    seat_id: &str,
+    text: &str,
+    route_id: Option<&str>,
+    source_path: Option<&Path>,
+) -> Result<Value, CliError> {
+    let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
+    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let seat = snapshot
+        .seats
+        .iter()
+        .find(|seat| seat.seat == seat_id)
+        .ok_or_else(|| CliError("seat was not found in this project".into()))?;
+    let ViewAvailability::Available(generation) = seat.generation else {
+        return Err(CliError(
+            "seat generation is unknown; refresh the seat projection".into(),
+        ));
+    };
+    let ViewAvailability::Available(control_revision) = seat.delivery.control_revision else {
+        return Err(CliError("seat control revision is unknown".into()));
+    };
+    let now = Timestamp::now();
+    let human_control = runtime
+        .human_control_lease(project, seat_id, now)
+        .await?
+        .is_some();
+    let held_reason = if human_control {
+        Some(HeldDeliveryReason::HumanControlActive)
+    } else {
+        match seat.delivery.desired_policy {
+            ViewAvailability::Available(DeliveryPolicy::Paused) => {
+                Some(HeldDeliveryReason::DeliveryPaused)
+            }
+            ViewAvailability::Available(DeliveryPolicy::Automatic) => None,
+            _ => Some(HeldDeliveryReason::ControlStateUnknown),
+        }
+    };
+    let command = CommandId::new();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: text.to_owned(),
+        }],
+    );
+    if let Some(reason) = held_reason {
+        let delivery = HeldDeliveryId::new();
+        let relative = ProjectRelativePath::new(format!("cli/held/{delivery}.json"))
+            .map_err(|error| CliError(error.to_string()))?;
+        let bytes = serde_json::to_vec(&message).map_err(json_error)?;
+        let destination = artifact_root.join(relative.as_str());
+        let parent = destination
+            .parent()
+            .ok_or_else(|| CliError("held message path has no parent".into()))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| CliError(format!("create held message directory: {error}")))?;
+        fs::write(&destination, &bytes)
+            .map_err(|error| CliError(format!("persist held message: {error}")))?;
+        let payload = ArtifactRef {
+            path: relative,
+            content_hash: ContentHash::sha256(&bytes),
+            media_type: Some("application/json".to_owned()),
+        };
+        runtime
+            .record_held_delivery(
+                command,
+                HeldDeliveryInput {
+                    id: delivery,
+                    project,
+                    seat: seat_id,
+                    expected_generation: generation,
+                    source: HeldDeliverySource {
+                        actor: Actor::User,
+                        command,
+                    },
+                    payload,
+                    reason,
+                    expected_control_revision: control_revision,
+                },
+            )
+            .await?;
+        return Ok(
+            json!({ "seat": seat_id, "held": true, "delivery": delivery, "reason": reason }),
+        );
+    }
+    let route_id = route_id
+        .map(str::to_owned)
+        .or_else(|| env::var("HULL_ROUTE_ID").ok())
+        .ok_or_else(|| CliError("send needs --route ID or HULL_ROUTE_ID".into()))?;
+    let source_path = source_path
+        .map(Path::to_path_buf)
+        .or_else(|| env::var_os("HULL_ROUTE_SOURCE").map(PathBuf::from))
+        .ok_or_else(|| CliError("send needs --source FILE or HULL_ROUTE_SOURCE".into()))?;
+    let source = fs::read(&source_path).map_err(|error| {
+        CliError(format!(
+            "read route source {}: {error}",
+            source_path.display()
+        ))
+    })?;
+    let source_relative = source_path
+        .to_str()
+        .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new(source_relative).map_err(|error| CliError(error.to_string()))?,
+        ContentHash::sha256(&source),
+    );
+    let route = hull_providers::RouteId::from(route_id.as_str());
+    let task = TaskId::new();
+    let run = RunId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: command,
+            project,
+            task,
+            title: text
+                .lines()
+                .next()
+                .unwrap_or("CLI request")
+                .chars()
+                .take(160)
+                .collect(),
+            queue_item: hull_core::QueueItemId::new(),
+            owner: seat_id,
+        })
+        .await?;
+    runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run,
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?,
+            owner: seat_id,
+            route,
+            route_source: source_revision,
+            messages: vec![message],
+            max_output_tokens: None,
+        })
+        .await?;
+    Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
+}
+
+async fn inbox(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
+    let context = DecisionReadContext::for_local_user(vec![project])?;
+    let page = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
+        .await?;
+    serde_json::to_value(page).map_err(json_error)
+}
+
+async fn answer_inbox(
+    runtime: &Runtime,
+    project: ProjectId,
+    decision_id: &str,
+    option_id: &str,
+    response: Option<&str>,
+) -> Result<Value, CliError> {
+    let decision_id = parse_id::<DecisionId>(decision_id, "decision")?;
+    let option_id = parse_id::<DecisionOptionId>(option_id, "option")?;
+    let context = DecisionReadContext::for_local_user(vec![project])?;
+    let page = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
+        .await?;
+    let decision = page
+        .decisions
+        .iter()
+        .find(|item| item.request.id == decision_id)
+        .ok_or_else(|| CliError("decision is not waiting in this project's inbox".into()))?;
+    let option = decision
+        .request
+        .response_options
+        .iter()
+        .find(|item| item.id == option_id)
+        .ok_or_else(|| CliError("option does not belong to this decision".into()))?;
+    let payload = match option.response {
+        DecisionResponseKind::Choose => DecisionResponsePayload::Choose {
+            value: DecisionValue::Text(
+                response
+                    .ok_or_else(|| CliError("this option needs a response value".into()))?
+                    .to_owned(),
+            ),
+        },
+        DecisionResponseKind::Approve => DecisionResponsePayload::Approve,
+        DecisionResponseKind::Reject => DecisionResponsePayload::Reject {
+            reason: response.map(str::to_owned),
+        },
+        DecisionResponseKind::Defer => DecisionResponsePayload::Defer { until: None },
+        DecisionResponseKind::ResolveBlock => DecisionResponsePayload::ResolveBlock {
+            answer: response
+                .ok_or_else(|| CliError("this option needs an answer".into()))?
+                .to_owned(),
+        },
+    };
+    let command = CommandId::new();
+    let answer = DecisionAnswer {
+        decision: decision_id,
+        expected_revision: decision.request.revision,
+        command,
+        actor: Actor::User,
+        origin: AnswerOrigin::Manual,
+        selected_option: option_id,
+        payload,
+        proposal: decision.request.proposal.clone(),
+        note: None,
+    };
+    runtime
+        .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
+            answer,
+            fence: None,
+            continuation_wake: None,
+        }))
+        .await?;
+    Ok(json!({ "decision": decision_id, "answered": true }))
+}
+
+fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T, CliError> {
+    serde_json::from_value(Value::String(value.to_owned()))
+        .map_err(|_| CliError(format!("invalid {label} ID")))
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn json_error(error: serde_json::Error) -> CliError {
+    CliError(format!("JSON encoding failed: {error}"))
+}
+
+/// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
+/// when interrupted. A zero idle timeout leaves shutdown disabled.
+///
+/// # Errors
+/// Returns an error when Runtime startup, lifecycle reconciliation, or shutdown fails.
+pub async fn run_foreground(
+    runtime: &Runtime,
+    project: ProjectId,
+    idle_after_seconds: Option<u64>,
+) -> Result<(), CliError> {
+    runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
+    let holder = format!("hull-cli-{}", std::process::id());
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("hull-cli/lifecycle")
+            .map_err(|error| CliError(error.to_string()))?,
+        ContentHash::sha256(b"hull-cli-lifecycle-v1"),
+    );
+    let idle_policy = crate::lifecycle::IdlePolicy {
+        enabled: idle_after_seconds.is_some_and(|seconds| seconds > 0),
+        idle_after: chrono::Duration::seconds(
+            i64::try_from(idle_after_seconds.unwrap_or_default()).unwrap_or(i64::MAX),
+        ),
+    };
+    let run_result = loop {
+        tokio::select! {
+            signal = tokio::signal::ctrl_c() => {
+                if let Err(error) = signal {
+                    break Err(CliError(format!("wait for interrupt: {error}")));
+                }
+                break Ok(());
+            }
+            () = tokio::time::sleep(Duration::from_secs(5)) => {
+                let now = Timestamp::now();
+                let snapshot = match runtime.startup_snapshot(project, STARTUP_LIMIT).await {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => break Err(error.into()),
+                };
+                // Keep due wakes visible and unclaimed until a provider/route dispatcher exists.
+                if let Err(error) = runtime.pending_wakes_due(project, now, ROSTER_LIMIT).await {
+                    break Err(error.into());
+                }
+                if idle_policy.enabled {
+                    for seat in snapshot.seats {
+                        let expires = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(30));
+                        let Ok(lease) = runtime
+                            .acquire_owner(seat.seat, holder.clone(), expires)
+                            .await
+                        else {
+                            continue;
+                        };
+                        let decision = runtime.reconcile_seat_idle(
+                            CommandId::new(), project, seat.seat, lease.fence,
+                            source_revision.clone(), now, Some(seat.last_activity_utc),
+                            idle_policy, STARTUP_LIMIT,
+                        ).await;
+                        if matches!(decision, Ok(crate::lifecycle::IdleDecision::Dormant)) {
+                            let _ = runtime.release_owner(lease.fence, holder.clone()).await;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    let shutdown = runtime.shutdown(ShutdownMode::Drain).await;
+    run_result?;
+    shutdown?;
+    Ok(())
+}
+
+/// Serializes command output as JSON or a readable pretty-printed value.
+///
+/// # Errors
+/// Returns an error when serialization fails.
+pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliError> {
+    if json_output {
+        serde_json::to_string(value).map_err(json_error)
+    } else {
+        serde_json::to_string_pretty(value).map_err(json_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parser_accepts_json_in_any_position_and_parses_send_configuration() {
+        let request = parse_args(&[
+            "seat".into(),
+            "seat-id".into(),
+            "send".into(),
+            "--route".into(),
+            "provider-route".into(),
+            "--source".into(),
+            "routes.toml".into(),
+            "hello".into(),
+            "--json".into(),
+        ])
+        .unwrap();
+        assert!(request.json);
+        assert_eq!(
+            request.command,
+            CliCommand::SeatSend {
+                seat: "seat-id".into(),
+                text: "hello".into(),
+                route: Some("provider-route".into()),
+                source: Some(PathBuf::from("routes.toml")),
+            }
+        );
+    }
+
+    #[test]
+    fn parser_rejects_unknown_commands_with_usage() {
+        let error = parse_args(&["unknown".into()]).unwrap_err();
+        assert!(error.0.contains("Usage: hull"));
+    }
+}
