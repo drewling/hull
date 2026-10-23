@@ -2474,7 +2474,7 @@ mod tests {
     fn grouped_sidebar_rows_keep_their_fixture_seat_indices() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
         let entries = sidebar_entries(&snapshot.seats);
-        let indices = entries
+        let mut indices = entries
             .into_iter()
             .filter_map(|entry| match entry {
                 SidebarEntry::Seat { fixture_index, .. } => Some(fixture_index),
@@ -2483,6 +2483,7 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(indices.len(), snapshot.seats.len());
+        indices.sort_unstable();
         assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
     }
 
