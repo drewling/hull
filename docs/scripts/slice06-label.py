@@ -8,7 +8,7 @@ prints record text, prompts or model output, and it never writes record text
 anywhere except the proof dir.
 
 Primary labeller: the local Codex login (ChatGPT backend, Responses API).
-Second labeller: a different model family (Gemini Flash), reached through the local OpenRouter login.
+Second labeller: Gemini Pro through the existing local OpenRouter login.
 Both logins are read at run time. Token values are never printed or written.
 
 Rubric (the only label source; the model applies it, it does not invent labels):
@@ -52,7 +52,7 @@ SEED = 606
 CODEX_URL = "https://chatgpt.com/backend-api/codex/responses"
 CODEX_MODEL = "gpt-6.1-sol"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-SECOND_MODEL = "google/gemini-2.5-flash"
+SECOND_MODEL = "google/gemini-2.5-pro"
 
 INSTRUCTIONS = (
     "You label one decision per item. For each numbered item, read the PROPOSAL and the "
@@ -267,12 +267,48 @@ def redaction_gate(rows: list[dict]) -> list[dict]:
     return ok
 
 
+def self_test() -> int:
+    """Exercise parsing and unparsable handling with synthetic data and no network."""
+    failures = []
+    if parse_batch('{"0":"approve"}', 1) != {0: "approve"}:
+        failures.append("valid synthetic label did not parse")
+
+    UNPARSABLE.clear()
+    persisted = []
+
+    def invalid_response(_prompt: str) -> str:
+        return "not a label response"
+
+    labels = label_items(
+        [{"record_id": "synthetic-id", "input": "synthetic proposal", "recorded_answer": "synthetic reply"}],
+        invalid_response,
+        "synthetic test",
+        lambda rows, batch: persisted.append((rows, batch)),
+    )
+    if labels:
+        failures.append("unparsable synthetic response was assigned a label")
+    if UNPARSABLE != ["synthetic-id"]:
+        failures.append("unparsable synthetic item was not counted")
+    if len(persisted) != 1 or persisted[0][1]:
+        failures.append("unparsable synthetic item was incorrectly persisted as labelled")
+    if failures:
+        print("self-test FAILED:", len(failures), "checks")
+        return 1
+    print("self-test passed: valid parse and unparsable item accounting, no network")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    ap.add_argument("--self-test", action="store_true", help="run synthetic checks without network access")
     ap.add_argument("--proof", default=str(Path.home() / ".hull-proof" / "slice06"))
-    ap.add_argument("--phase", choices=["holdout", "train", "second"], required=True)
+    ap.add_argument("--phase", choices=["holdout", "train", "second"])
     ap.add_argument("--limit", type=int, default=0, help="label only the first N rows (testing)")
     args = ap.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if args.phase is None:
+        ap.error("--phase is required unless --self-test is used")
 
     proof = Path(args.proof)
     labels_dir = proof / "labels"

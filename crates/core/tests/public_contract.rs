@@ -205,7 +205,7 @@ fn event_envelope_round_trips_with_cursor_and_correlation() {
         id: EventId::new(),
         cursor: EventCursor::new(4),
         schema_version: 1,
-        scope: Scope::new(project, None, None).unwrap(),
+        scope: Scope::new(project, None, None).unwrap().into(),
         aggregate: AggregateId::Project(project),
         aggregate_version: 1,
         correlation: hull_core::CommandId::new(),
