@@ -37,7 +37,7 @@ The 2026-10-21 spike in [PR #15](https://github.com/tayoonabule/hull/pull/15), f
 
 U0 uses the owner-selected `gpui-pre` and `gpui-kit` 0.8.0 family with the single Rust 1.99 toolchain (current pin 1.99.1), as updated in ADR0004. ADR0007's numeric thresholds remain frozen before measurements. Fix required capabilities in this selected path, with no alternative-toolkit escape clause. Integrating the manifest and lockfile and proving native acceptance are implementation work, not results claimed by this plan.
 
-Core manifest owner integrates the selected dependency family and lockfile before dependent checks. Rust 1.99 is the only supported toolchain. Earlier minimum-version research does not create a second 1.88 acceptance gate. Preserve required dependency licence notices once without a per-item PROVENANCE step.
+Core manifest owner integrates the selected dependency family and lockfile before dependent checks. The former 1.88 minimum note was superseded by the 2026-10-23 workspace policy in `DECISIONS.md`: Hull supports Rust 1.99 and pins 1.99.1 for builds. Dependency changes are validated on that pinned toolchain; no separate older-toolchain gate is maintained. Preserve required dependency licence notices once without a per-item PROVENANCE step.
 
 ## Research and design constraints
 
