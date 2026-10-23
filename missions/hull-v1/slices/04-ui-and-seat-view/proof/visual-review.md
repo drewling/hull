@@ -16,10 +16,22 @@ These are the U3 findings that are still open after #130. Each one closes only w
 | U3-4 | C17 palette seat row: status glyph in the icon slot, context "{pod} · {status label}" and a right-aligned tabular age slot. Today the age sits inside the context string | Palette 3, workbench 7 | `palette.rs` `palette_seat_result` builds "{status} · {pod} · {age}" (read from code, Not graded) | Open, glyph slot in the Lucide PR |
 | U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Open |
 | U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Closed by #221 (merged 77b1bc6). Pass at b779eda, re-graded Pass at merge head ee50109 ([grade](#u3-6-disconnected-banner-pr-221-at-b779eda-native-grade-2026-10-22)) |
-| U3-7 | At 760 x 480 the disconnected banner text starts under the third traffic light. Already on main 686c4f8. Fix: in rail mode, start the banner after the traffic-light inset (about 72 px) | Workbench 6, C6 | [u36-rail-overlap-dark-760x480.png](u36/u36-rail-overlap-dark-760x480.png) | Open |
+| U3-7 | At 760 x 480 the disconnected banner text starts under the third traffic light. Already on main 686c4f8. Fix: in rail mode, start the banner after the traffic-light inset (about 72 px) | Workbench 6, C6 | [u36-rail-overlap-dark-760x480.png](u36/u36-rail-overlap-dark-760x480.png) | Fixed in #243, Pass at 4361fb3 ([grade](#u3-7-rail-banner-inset-pr-243-at-4361fb3-native-grade-2026-10-23)) |
 | U3-8 | Mouse clicks draw the 2 px focus ring around the whole detail pane and the Terminal tab. The ring should be focus-visible: none on launch, none after a click, shown after arrow keys, hidden again by the next click | Workbench C4, focus ring is keyboard-only | Owner report on signed 7d41edd, populated, wide. Posted clicks cannot reach the parked capture window, so the grade uses one on-screen session on the fix head | Fixed in #229, Pass at 2bb9d2d ([grade](#u3-8-focus-visible-ring-pr-229-at-2bb9d2d-native-grade-2026-10-23)) |
 | U3-11 | Stale seat detail header has the "Stale" pill but no "Last updated {age} ago" line. Seen on main 7d41edd in light and dark at 1280 x 800 and 760 x 480, 2 runs each with identical hashes: open `seat-010` (Stale, 1h) with `stale.scn`. Fix: add the line under the header title for Stale seats, using the seat's age | Workbench 6, seat stale | [u311-stale-header-4configs.png](u7b/u311-stale-header-4configs.png) | Open |
 | R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
+
+## U3-7 rail banner inset, PR #243 at 4361fb3, native grade, 2026-10-23
+
+Exact head 4361fb3, `crates/app` tree 76074f0, debug build. Before is main tree a69bc64 (2bb9d2d binary, same tree as main). Disconnected fixture (`HULL_FIXTURE_STATE=disconnected`), parked off-screen capture, no focus change. Light and dark at 1280 x 800 and 760 x 480, 2 runs each. All 40 head frames are hash-identical across the 2 runs. Scenarios: launch, open a seat with the keyboard, and the C29 sidebar path (launch, ring, opened).
+
+| Check | Before main | After 4361fb3 | Grade |
+|---|---|---|---|
+| Rail 760 x 480: banner text clears the traffic lights | text starts at x 138 (2x px), touching the third light, which ends at x 137. The "L" sits under the light | text starts at x 262 (2x px), 125 px (62 pt) right of the third light, in light and dark | Pass |
+| Rail: banner still reads as one line with a seat open | single line, no truncation | single line, ends at x 1154 of 1520, no truncation | Pass |
+| Wide 1280 x 800 unchanged | banner at the 12 pt inset | every frame hash-identical to main in light and dark (launch, opened, C29 sidebar) | Pass |
+
+The only pixels that changed at 760 x 480 are the banner text row (diff box x 126 to 1156, y 19 to 43). Boards: [rail before and after](u37/u37-rail-760x480.png), [wide unchanged](u37/u37-wide-unchanged.png).
 
 ## U3-8 focus-visible ring, PR #229 at 2bb9d2d, native grade, 2026-10-23
 
