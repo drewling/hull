@@ -200,6 +200,26 @@ impl InboxState {
         self.answer_status = Some("Saving your answer…".into());
         Some(input)
     }
+    /// Complete only a definitive Runtime rejection that guarantees no answer was committed.
+    /// Transport failures and unknown outcomes must use `finish_answer` and exact-command retry.
+    pub fn finish_rejected_answer(&mut self, command: CommandId, reason: &str) -> bool {
+        if self
+            .pending_answer
+            .as_ref()
+            .is_none_or(|input| input.answer.command != command)
+        {
+            return false;
+        }
+        self.pending_answer = None;
+        self.answer_in_flight = false;
+        self.status = InboxStatus::Loading;
+        self.loading_since = Instant::now();
+        self.answer_status = Some(format!(
+            "Answer rejected: {reason}. Refresh the question before trying again. Your draft is kept."
+        ));
+        true
+    }
+
     pub fn finish_answer(&mut self, command: CommandId, result: Result<(), String>) -> bool {
         if self
             .pending_answer
@@ -344,6 +364,30 @@ pub(crate) mod tests {
         );
         s.status = InboxStatus::Disconnected;
         assert!(!s.can_answer());
+    }
+
+    #[test]
+    fn definitive_rejection_releases_pending_answer_but_requires_fresh_question() {
+        let (snapshot, input) = fixture();
+        let mut s = InboxState::default();
+        let request = s.begin_load(DecisionInboxFilter::WaitingOnYou);
+        s.finish_load(request, Ok(page(vec![snapshot.clone()])), false);
+        s.draft = "Keep this draft".into();
+        assert!(s.begin_answer(input.clone()));
+        assert!(!s.finish_rejected_answer(CommandId::new(), "stale revision"));
+        assert!(s.answer_in_flight);
+        assert!(s.finish_rejected_answer(input.answer.command, "stale revision"));
+        assert!(s.pending_answer.is_none());
+        assert!(!s.answer_in_flight);
+        assert!(s.retry_answer().is_none());
+        assert!(!s.can_answer());
+        assert_eq!(s.draft, "Keep this draft");
+        assert!(!s.finish_answer(input.answer.command, Ok(())));
+        let request = s.begin_load(DecisionInboxFilter::WaitingOnYou);
+        s.finish_load(request, Ok(page(vec![snapshot])), false);
+        let mut corrected = input;
+        corrected.answer.command = CommandId::new();
+        assert!(s.begin_answer(corrected));
     }
 
     #[test]
