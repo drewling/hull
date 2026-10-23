@@ -16,7 +16,7 @@ Hard boundaries are never auto-answered. Manual suggestions say Unevaluated unti
 The rubric bar for independently scorable decision lineages is 50. It is not lowered.
 
 ## Run
-- Extractor: `docs/scripts/slice06-extract`, branch `feat/slice06-source-sessions` (head `81b9c3c`). It reads jcode jsonl sessions, jcode snapshots (`session_*.json`) and Claude project logs. Session files with a secret are dropped whole.
+- Extractor: `docs/scripts/slice06-extract`, branch `feat/slice06-source-sessions` (head `7ad2318`, after the relay and reminder fixes). It reads jcode jsonl sessions, jcode snapshots (`session_*.json`) and Claude project logs. Session files with a secret are dropped whole.
 - Dataset revision: `s06-2026-10-23-v1`. Holdout start: `2026-10-20T00:00:00Z`.
 - Output: local proof dir only, outside the repository (0700 dir, 0600 files). Not in Git.
 - Counts are a live snapshot. The sources grow, so counts can differ between runs.
