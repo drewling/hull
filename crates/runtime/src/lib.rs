@@ -7,13 +7,15 @@
 use futures_util::StreamExt;
 pub mod lifecycle;
 mod seat_view;
+mod workflows;
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
     TranscriptMessageBlock,
 };
 mod tools;
 pub use hull_store::{
-    HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, RetireHeldDeliveryInput,
+    CreateMissionInput, CreateSliceInput, CreateWorkInput, HeldDeliveryCursor, HeldDeliveryInput,
+    HeldDeliveryPage, RetireHeldDeliveryInput, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -21,11 +23,11 @@ pub use tools::{
 };
 
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails, CommandId,
-    ContentBlock, ContentHash, EffectId, EventCursor, McpCall, Message, MessageId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId,
-    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
-    ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails,
+    CommandId, ContentBlock, ContentHash, EffectId, EventCursor, McpCall, Message, MessageId,
+    OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
+    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
@@ -344,6 +346,57 @@ pub enum RuntimeCommand {
         title: String,
         queue_item: QueueItemId,
         owner: SeatId,
+    },
+    CreateMission {
+        input: CreateMissionInput,
+    },
+    CreateSlice {
+        input: CreateSliceInput,
+    },
+    CreateWork {
+        input: CreateWorkInput,
+    },
+    HandoffWork {
+        command_id: CommandId,
+        task: TaskId,
+        source: QueueItemId,
+        successor: QueueItemId,
+        from_owner: SeatId,
+        to_owner: SeatId,
+        fence: OwnerFence,
+    },
+    SetObligationBlocked {
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_queue_version: u64,
+        fence: OwnerFence,
+        reason: Option<String>,
+    },
+    AttachWorkEvidence {
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        artifact: ArtifactRef,
+    },
+    CompleteWorkWithEvidence {
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        evidence: Vec<ArtifactRef>,
+    },
+    AcceptWork {
+        command_id: CommandId,
+        task: TaskId,
+        actor: Actor,
+        expected_work_revision: u64,
+        evidence: Vec<ArtifactRef>,
     },
     Generate {
         command_id: CommandId,
@@ -815,6 +868,14 @@ impl Runtime {
                 })
                 .await
             }
+            command @ (RuntimeCommand::CreateMission { .. }
+            | RuntimeCommand::CreateSlice { .. }
+            | RuntimeCommand::CreateWork { .. }
+            | RuntimeCommand::HandoffWork { .. }
+            | RuntimeCommand::SetObligationBlocked { .. }
+            | RuntimeCommand::AttachWorkEvidence { .. }
+            | RuntimeCommand::CompleteWorkWithEvidence { .. }
+            | RuntimeCommand::AcceptWork { .. }) => self.submit_workflow_command(command).await,
             RuntimeCommand::Generate {
                 command_id,
                 run,
@@ -8037,5 +8098,232 @@ mod tests {
         }
 
         assert_eq!(provider_calls.load(Ordering::SeqCst), 200);
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This public Runtime journey verifies scoped work routing, blocked state, durable evidence, acceptance, and replay ordering."
+    )]
+    async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file_read() {
+        use hull_core::{Actor, MissionId, SliceId};
+        use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput};
+
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let project = ProjectId::new();
+        let first_seat = SeatId::new();
+        let second_seat = SeatId::new();
+        let task = TaskId::new();
+        let mission = MissionId::new();
+        let slice = SliceId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "workflow-facade".into(),
+            })
+            .await
+            .unwrap();
+        for seat in [first_seat, second_seat] {
+            runtime
+                .submit(RuntimeCommand::CreateSeat {
+                    command_id: CommandId::new(),
+                    project,
+                    seat,
+                    name: "workflow-owner".into(),
+                    role: "worker".into(),
+                })
+                .await
+                .unwrap();
+        }
+        runtime
+            .submit(RuntimeCommand::CreateMission {
+                input: CreateMissionInput {
+                    command_id: CommandId::new(),
+                    project,
+                    mission,
+                    name: "slice-mission".into(),
+                },
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateSlice {
+                input: CreateSliceInput {
+                    command_id: CommandId::new(),
+                    parent: Scope::new(project, Some(mission), None).unwrap(),
+                    slice,
+                    name: "implementation".into(),
+                },
+            })
+            .await
+            .unwrap();
+        let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
+        let first_obligation = QueueItemId::new();
+        runtime
+            .submit(RuntimeCommand::CreateWork {
+                input: CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope: scope.clone(),
+                    title: "Implement a workflow".into(),
+                    outcome: "A durable, reviewable result".into(),
+                    done_condition: "Evidence is attached and accepted".into(),
+                    first_obligation,
+                    owner: first_seat,
+                    source_revision: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let first_holder = "workflow-first-owner".to_owned();
+        let first_owner = runtime
+            .acquire_owner(
+                first_seat,
+                first_holder.clone(),
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .await
+            .unwrap();
+        let successor = QueueItemId::new();
+        runtime
+            .submit(RuntimeCommand::HandoffWork {
+                command_id: CommandId::new(),
+                task,
+                source: first_obligation,
+                successor,
+                from_owner: first_seat,
+                to_owner: second_seat,
+                fence: first_owner.fence,
+            })
+            .await
+            .unwrap();
+        runtime
+            .release_owner(first_owner.fence, first_holder)
+            .await
+            .unwrap();
+        let second_holder = "workflow-second-owner".to_owned();
+        let second_owner = runtime
+            .acquire_owner(
+                second_seat,
+                second_holder.clone(),
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .await
+            .unwrap();
+        let before_block = runtime.work_snapshot(project, task, 32).await.unwrap();
+        assert_eq!(before_block.scope, scope);
+        assert_eq!(before_block.obligations.len(), 2);
+        let active = before_block
+            .obligations
+            .iter()
+            .find(|obligation| obligation.id == successor)
+            .unwrap();
+        assert_eq!(active.owner, second_seat);
+        assert_eq!(active.state, hull_store::QueueItemState::Pending);
+        runtime
+            .submit(RuntimeCommand::SetObligationBlocked {
+                command_id: CommandId::new(),
+                task,
+                item: successor,
+                expected_queue_version: active.queue_version,
+                fence: second_owner.fence,
+                reason: Some("waiting on review input".into()),
+            })
+            .await
+            .unwrap();
+        let blocked = runtime.work_snapshot(project, task, 32).await.unwrap();
+        let active = blocked
+            .obligations
+            .iter()
+            .find(|obligation| obligation.id == successor)
+            .unwrap();
+        assert_eq!(
+            active.blocked_reason.as_deref(),
+            Some("waiting on review input")
+        );
+        runtime
+            .submit(RuntimeCommand::SetObligationBlocked {
+                command_id: CommandId::new(),
+                task,
+                item: successor,
+                expected_queue_version: active.queue_version,
+                fence: second_owner.fence,
+                reason: None,
+            })
+            .await
+            .unwrap();
+
+        let artifact_bytes = b"accepted workflow evidence";
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new(format!("{project}/work/result.txt")).unwrap(),
+            content_hash: ContentHash::sha256(artifact_bytes),
+            media_type: Some("text/plain".into()),
+        };
+        let artifact_path = root.path().join("artifacts").join(artifact.path.as_str());
+        fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
+        fs::write(&artifact_path, artifact_bytes).unwrap();
+        let complete_id = CommandId::new();
+        let complete_command = || RuntimeCommand::CompleteWorkWithEvidence {
+            command_id: complete_id,
+            project,
+            task,
+            item: successor,
+            expected_work_revision: 1,
+            fence: second_owner.fence,
+            evidence: vec![artifact.clone()],
+        };
+        let receipt = runtime.submit(complete_command()).await.unwrap();
+        fs::remove_file(&artifact_path).unwrap();
+        assert_eq!(runtime.submit(complete_command()).await.unwrap(), receipt);
+
+        let completed = runtime.work_snapshot(project, task, 32).await.unwrap();
+        assert_eq!(completed.revision, 2);
+        assert_eq!(completed.evidence.len(), 1);
+        assert_eq!(
+            completed
+                .obligations
+                .iter()
+                .find(|obligation| obligation.id == successor)
+                .unwrap()
+                .state,
+            hull_store::QueueItemState::Completed
+        );
+        runtime
+            .release_owner(second_owner.fence, second_holder)
+            .await
+            .unwrap();
+        assert!(matches!(
+            runtime
+                .submit(RuntimeCommand::AcceptWork {
+                    command_id: CommandId::new(),
+                    task,
+                    actor: Actor::Seat(second_seat),
+                    expected_work_revision: completed.revision,
+                    evidence: vec![artifact.clone()],
+                })
+                .await,
+            Err(RuntimeError::Store(StoreError::WrongOwner))
+        ));
+        runtime
+            .submit(RuntimeCommand::AcceptWork {
+                command_id: CommandId::new(),
+                task,
+                actor: Actor::User,
+                expected_work_revision: completed.revision,
+                evidence: vec![artifact],
+            })
+            .await
+            .unwrap();
+        assert!(
+            runtime
+                .work_snapshot(project, task, 32)
+                .await
+                .unwrap()
+                .acceptance
+                .is_some()
+        );
     }
 }
