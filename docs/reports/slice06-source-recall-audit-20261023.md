@@ -37,7 +37,7 @@ A deterministic local sample of 10 dropped rows per rule was reviewed on the sou
 
 This is a small diagnostic sample, not a population estimate. The observed proposal false-drop rate was 1 of 10 in that sample before correction. The other three samples had 0 of 10 observed false drops each. Broader audit may change these rates.
 
-Earlier single-rule sensitivity counts were collected before Codex archives and expanded Jcode backups were included. They are not current-source estimates: relaxing relay added 184 rows and 29 lineages, automation added 126 rows and 19 lineages, system/tool exclusion added 172 rows and 16 lineages, and proposal validation added 6,029 rows and 721 lineages. Each number is a separate marginal relaxation, not additive. A current-source sensitivity run is in progress and will replace these provisional scope-limited counts before the PR is finalized.
+Earlier single-rule sensitivity counts were collected before Codex archives and expanded Jcode backups were included. They are not current-source estimates: relaxing relay added 184 rows and 29 lineages, automation added 126 rows and 19 lineages, system/tool exclusion added 172 rows and 16 lineages, and proposal validation added 6,029 rows and 721 lineages. Each number is a separate marginal relaxation, not additive. A current-source sensitivity run was attempted but exceeded its 10-minute runtime limit before producing aggregate results. These provisional scope-limited counts are the only measured per-rule sensitivity deltas available. No current-source per-rule delta is claimed. The hand-audit above found one possible false drop in 10 proposal-rule samples, which led to the explicit-commitment matcher correction.
 
 ## Metadata-only source audit and missing redaction terms
 
