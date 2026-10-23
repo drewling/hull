@@ -55,6 +55,7 @@ impl Store {
         }
         if input.limit == 0
             || input.limit > MAX_BRIEFING_PAGE_LIMIT
+            || input.authorized_projects.is_empty()
             || input.authorized_projects.len() > MAX_AUTHORIZED_PROJECTS
         {
             return Err(StoreError::LimitExceeded);
