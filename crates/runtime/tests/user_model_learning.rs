@@ -146,6 +146,7 @@ fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
 #[cfg(test)]
 mod mechanics_tests {
     use super::*;
+    use std::io::Write;
 
     fn synthetic_record(record_id: String, group_id: String, timestamp: &str) -> HoldoutRecord {
         let item_id = format!("synthetic-item-{record_id}");
@@ -167,6 +168,41 @@ mod mechanics_tests {
             redaction_version: "synthetic-scan-v1".into(),
             scan_passed: true,
         }
+    }
+
+    #[test]
+    fn local_jsonl_schema_is_readable_and_parse_errors_are_content_redacted() {
+        let valid_file = tempfile::NamedTempFile::new().unwrap();
+        let row = serde_json::json!({
+            "dataset_revision": "synthetic-mechanics-only",
+            "record_id": "synthetic-record",
+            "group_id": "synthetic-group",
+            "item_id": "synthetic-item",
+            "timestamp": "2026-10-20T00:00:00Z",
+            "source_family": "synthetic-source",
+            "policy_lineage": "synthetic-lineage",
+            "input": "synthetic private-looking text",
+            "context_tags": ["synthetic"],
+            "allowed_answers": ["yes"],
+            "recorded_answer": "yes",
+            "split": "holdout",
+            "redaction_version": "synthetic-v1",
+            "scan_passed": true
+        });
+        serde_json::to_writer(valid_file.as_file(), &row).unwrap();
+        let loaded = load_jsonl(valid_file.path()).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].record_id, "synthetic-record");
+
+        let invalid_file = tempfile::NamedTempFile::new().unwrap();
+        writeln!(
+            invalid_file.as_file(),
+            r#"{{"input":"SYNTHETIC_SECRET_MARKER"}}"#
+        )
+        .unwrap();
+        let error = load_jsonl(invalid_file.path()).unwrap_err();
+        assert_eq!(error, "dataset row does not match the required schema");
+        assert!(!error.contains("SYNTHETIC_SECRET_MARKER"));
     }
 
     #[test]
