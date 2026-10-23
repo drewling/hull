@@ -67,7 +67,7 @@ fn public_briefing_rejects_empty_authorization_without_mutating_store_and_keeps_
                 limit: 1,
             })
             .unwrap();
-        assert!(page.items.is_empty());
+        assert_eq!(page.items, Vec::new());
     }
 
     let over_limit = store.briefing_page(BriefingPageInput {
