@@ -32,6 +32,8 @@ Source episode retention, set here because D5 left it open: keep at most 5000 ep
 
 D7 evaluation bar: the owner's own past decisions form the dataset, with a temporal split (earlier 70 percent for calibration, latest 30 percent as final holdout), and the no-model and simple-preference-list baselines are compared with identical context. Minimum 50 holdout items before any rate is claimed. core.qa owns the scoring rubric and writes it before M2.
 
+For the M6b historical interaction dataset, the advisor-approved chronological lineage split supersedes the earlier 20 percent hash holdout: sort whole-session lineages by first decision timestamp, then reserve the latest of 50 lineages or 30 percent of available lineages, whichever is larger, capped at the available total. Train only on earlier lineages. This tests learning from the past to predict future decisions and prevents future-to-past leakage. If fewer than 50 lineages exist, place all available lineages in holdout and report `INSUFFICIENT_HOLDOUT` without lowering the 50-lineage bar. Exact-text duplicates across splits remain only in holdout. Plan item: 06-user-model/M6b.
+
 D8 auto-answer: stays off by default. It can be enabled for one scope only if the holdout shows the model right on at least 95 percent of at-or-above-threshold items, the model beats both baselines, and the owner turns it on. Hard boundaries are never auto-answered. Manual suggestions say Unevaluated until then.
 
 REVISIT: the 95 percent bar, the 50 item minimum and the episode caps once real data exists. Plan item: `06-user-model/M0`.
