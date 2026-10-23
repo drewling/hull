@@ -2425,7 +2425,7 @@
       "number": 230,
       "plan_items": [
         {
-          "item": "W2a",
+          "item": "W0",
           "slice": "05-doing-the-work"
         }
       ],
@@ -2731,6 +2731,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T01:01:55Z",
+  "updated_at": "2026-10-23T01:10:55Z",
   "version": 1
 }

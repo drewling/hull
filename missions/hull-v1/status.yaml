@@ -540,7 +540,8 @@ generated_status: {
             177,
             180,
             199,
-            218
+            218,
+            230
           ],
           "state": "done"
         },
@@ -553,10 +554,8 @@ generated_status: {
         },
         {
           "id": "W2a",
-          "prs": [
-            230
-          ],
-          "state": "done"
+          "prs": [],
+          "state": "open"
         },
         {
           "id": "W2b",
@@ -820,7 +819,7 @@ generated_status: {
     90,
     125
   ],
-  "updated_at": "2026-10-23T01:01:55Z"
+  "updated_at": "2026-10-23T01:10:55Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
