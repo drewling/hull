@@ -12,6 +12,21 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+fn assert_answered_snapshot_serialization(events: &[hull_core::EventEnvelope]) {
+    let snapshot = events.iter().find_map(|event| {
+        if let hull_core::DomainEvent::DecisionAnswered { snapshot, .. } = &event.event {
+            Some(snapshot)
+        } else {
+            None
+        }
+    });
+    let snapshot = snapshot.unwrap();
+    assert_eq!(
+        serde_json::to_value(snapshot).unwrap(),
+        serde_json::to_value(snapshot.as_ref()).unwrap()
+    );
+}
+
 fn setup() -> (
     TempDir,
     Store,
@@ -203,18 +218,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         .decision_history_page(Actor::User, &[project], project, decision, None, 20)
         .unwrap();
     assert_eq!(history.events.len(), 3);
-    let answered_event_snapshot = history.events.iter().find_map(|event| {
-        if let hull_core::DomainEvent::DecisionAnswered { snapshot, .. } = &event.event {
-            Some(snapshot)
-        } else {
-            None
-        }
-    });
-    let answered_event_snapshot = answered_event_snapshot.unwrap();
-    assert_eq!(
-        serde_json::to_value(answered_event_snapshot).unwrap(),
-        serde_json::to_value(answered_event_snapshot.as_ref()).unwrap()
-    );
+    assert_answered_snapshot_serialization(&history.events);
     let outbox = reopened
         .decision_outbox_page(Actor::User, &[project], None, 20)
         .unwrap();
@@ -484,7 +488,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         .events_after(project, hull_core::EventCursor::ZERO, 100)
         .unwrap();
     assert_eq!(after.events.len(), before.events.len());
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     assert_eq!(
         store
             .get_decision(Actor::Seat(requester), &[project], project, decision)
@@ -574,7 +578,7 @@ fn resolve_block_rejects_changed_owner_generation_without_answer_or_wake() {
         store.answer_decision(answer),
         Err(StoreError::DecisionBlockerChanged)
     ));
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     assert_eq!(
         store
             .get_decision(Actor::User, &[project], project, decision)
