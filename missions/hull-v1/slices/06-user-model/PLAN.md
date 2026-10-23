@@ -13,11 +13,11 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | M2b | open | none recorded |
 | M3a | open | none recorded |
 | M3b | open | none recorded |
-| M4 | open | none recorded |
+| M4 | done | #314 |
 | M5a | open | none recorded |
 | M5b | open | none recorded |
 | M6a | done | #206, #294, #295, #302 |
-| M6b | done | #257, #260, #271, #276, #277, #297 |
+| M6b | done | #257, #260, #271, #276, #277, #297, #315 |
 | M6c | open | none recorded |
 <!-- mission-status:end -->
 

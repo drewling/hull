@@ -5,7 +5,7 @@ Owner: design.designer. Prepared 2026-10-22, index refreshed against main 7d41ed
 ## Rules
 
 - Release build at the exact accepted SHA, captured with [`docs/scripts/ui-capture`](../../../../../docs/scripts/ui-capture/README.md). Light and dark at 1280 x 800, plus light and dark at 760 x 480 (the minimum size, C6).
-- Default realistic 12-seat fixture unless the row says otherwise. Main still defaults to 100 seats (`fixture_seat_count`), so the default rows wait on ui.impl's 12-seat fixture PR. Row numbers below are the current fixture order: 1 `impl` Running with 2 held, 2 `qa` Waiting, 3 `provider-agent-20261021-very-long-name` Idle, 4 `seat-003` Failed, 5 `seat-004` Stale, 6 `seat-005` Human. Stress roster only for C14 (`HULL_FIXTURE_SEAT_COUNT=100`) and the palette cap (`=1000`).
+- Default realistic 12-seat capture uses `--capture-fixture populated`; add `--seat-count 100` for C14 or `--seat-count 1000` for the palette cap. Every fixture launch requires an existing scratch `--data-dir` outside Application Support/Hull. The row order follows the workbench brief's 12-seat table.
 - Every row is Pass, Fail or Not graded. A row read from code is Not graded. Each scenario needs 2 valid runs, and every run is hash-checked: frames that should differ must differ.
 - No captures while the screen is locked or the owner is in a full-screen Space (capture exits 3 or 5). Those runs are discarded and logged, not graded.
 - Behavior that a still cannot prove (Enter, Escape, focus return, live appearance switch, follow latest) is graded from a frame sequence, with the key sequence stated.
@@ -21,17 +21,17 @@ Status values: Ready (main 7d41edd can reach the state today, on the 100-seat de
 | --- | --- | --- | --- | --- |
 | Populated, grouped and Ungrouped, no seat selected | default | C1 to C3, C5, C10, C12, C13 | Mobbin Relevance AI agent queues, Lemni agents (workbench 9) | Ready |
 | Seat selected, focus ring keyboard path | `tab.scn`, `row-enter.scn` | C4 | Zed/Zeron sidebar focus | Ready |
-| 100-seat density | `HULL_FIXTURE_SEAT_COUNT=100` | C14 | Zeron `sidebar-layout_compact.png` | Ready |
+| 100-seat density | `--capture-fixture populated --seat-count 100` | C14 | Zeron `sidebar-layout_compact.png` | Ready |
 | Long name truncation, full value in tooltip | row 3 `provider-agent-20261021-very-long-name` | C5 | none | Ready (tooltip needs a real pointer, Not graded by the capture tool) |
 | Held count | row 1 `impl` "2 held", and `seat-013` "Waiting 2 held" | C12 | none | Ready (seen in the baseline frames) |
 | Rail at 760 x 480, overlay open and closed | `rail-focus.scn` | C6, C4 | Zed narrow dock | Ready |
 | Wide Toggle sidebar hides | `focus.scn` Cmd-\ | C6 | Zed `workspace::ToggleLeftDock` | Waiting on U3-5 |
-| Banner clear of traffic lights at 760 x 480 | `HULL_FIXTURE_STATE=disconnected`, `c29-sidebar.scn` | C6, C29 | none | Waiting on U3-7 |
-| No project | `HULL_FIXTURE_STATE=no-project` | C29, C13 | Zeron `tabs-empty-state.png` | Ready |
-| Loading (blank first 150 ms, then skeleton) | `HULL_FIXTURE_STATE=loading` | C9 | none | Ready |
-| Project load error | `HULL_FIXTURE_STATE=error` | C1, C13 | none | Ready |
-| No seats | `HULL_FIXTURE_STATE=no-seats` | C29 | none | Ready |
-| Runtime disconnected banner vs seat Stale | `HULL_FIXTURE_STATE=disconnected`, `c29.scn`, `c29-sidebar.scn` | C29, C10 | none | Ready (U3-2 and U3-6 closed, U3-7 open) |
+| Banner clear of traffic lights at 760 x 480 | `--capture-fixture disconnected`, `c29-sidebar.scn` | C6, C29 | none | Waiting on U3-7 |
+| No project | `--capture-fixture no-project` | C29, C13 | Zeron `tabs-empty-state.png` | Ready |
+| Static loading state | `--capture-fixture loading` | C9 | none | Ready |
+| Static project load error | `--capture-fixture error` | C1, C13 | none | Ready |
+| No seats | `--capture-fixture no-seats` | C29 | none | Ready |
+| Runtime disconnected banner vs seat Stale | `--capture-fixture disconnected`, `c29.scn`, `c29-sidebar.scn` | C29, C10 | none | Ready (U3-2 and U3-6 closed, U3-7 open) |
 | Appearance switches live | the owner's macOS appearance setting. `HULL_APPEARANCE` is fixed at launch, so it cannot prove a live switch | C7 | none | Not graded unless the owner flips it during a session |
 | Increase Contrast | `HULL_INCREASE_CONTRAST=1`, `contrast.scn` | C8, C30 | none | Ready (U3-3 closed by #211) |
 | Reduce Motion | system setting only | C9 | none | Not graded unless a test override lands |
@@ -45,7 +45,7 @@ Status values: Ready (main 7d41edd can reach the state today, on the 100-seat de
 | Seat rows: glyph, context, age slot | `palette.scn` | C17 | Zeron recent threads | Waiting on U3-4 |
 | No results | `workbench.scn` palette-nomatch | C22 | Zeron `tabs-commands-no-results.png` | Ready |
 | Unavailable action and reason | `reasons.scn` | C21, C29 | none | Ready |
-| Long list and 50-seat cap | `HULL_FIXTURE_SEAT_COUNT=1000` `cap.scn` | C21 | none | Ready |
+| Long list and 50-seat cap | `--capture-fixture populated --seat-count 1000` `cap.scn` | C21 | none | Ready |
 | Enter, Escape, focus return | `focus.scn`, `palette-pick-overlay.scn` | C23, C26 | none | Ready (U3-1 open) |
 | Project scope | switcher click | C28 | none | Not graded (needs a real pointer) |
 | IME | needs an input method | C27 | none | Not graded by the tool. Test evidence only |
