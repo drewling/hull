@@ -14,7 +14,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | U1c | done | #214, #217 |
 | U2a | done | #132, #138 |
 | U2b | open | none recorded |
-| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232 |
+| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232, #243, #245 |
 | U4 | open | none recorded |
 | U5 | open | none recorded |
 | U6a | open | none recorded |
@@ -114,6 +114,10 @@ Lead assigns queue rows after slice 03 acceptance. A table row is an exclusive o
 All ui.impl source rows are sequential PRs, not parallel work. U1b and U6a share runtime owner and facade files, so lead serializes them. QA can author separate integration test files while runtime work proceeds, but test/dependency integration waits on the acknowledged production contract. Foundation F4 has priority over U0/U2 app work until slice 03 is accepted. A shared-type change is a small core.impl PR with design.architect contract update and all consumers acknowledging it, never local shadow types. No branch changes another seat's reserved files without a handoff.
 
 ## Acceptance matrix and evidence
+
+Final mission-wide Zed and Zeron side-by-side acceptance is defined in the [mission close criterion](../../SPEC.md#mission-close-criterion-final-native-visual-grade), graded last by design.designer across all surfaces present at mission end, including slices 05 to 08.
+
+Polish proceeds in waves as small U3 rows: fix shared root causes first, including tokens, type, spacing and icons, then refine each area when feature work touches it. These waves serve the existing UI review process and the single mission close gate, not additional gates.
 
 This is planned verification, not a claim that product tests exist or passed. `docs/qa/slice-04-acceptance.md` will map each row to exact candidate SHA, commands, fixtures/live boundary, observed output and artifacts. Default workspace checks: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets`, and `cargo test --workspace --doc`. Also build and launch `cargo build --release -p hull-app` on macOS with actual selected native dependencies. Headless/GPUI tests supplement but cannot replace the native walkthrough.
 
