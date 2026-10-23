@@ -37,7 +37,7 @@ Use [away-mode research](../../../../docs/research/away-mode-briefing.md), inspe
 | [OpenHands at 9057a57](https://github.com/OpenHands/OpenHands/tree/9057a57f4a7b5a74e93989090edaffc21e3554ff), MIT | Persistent-agent control-center context only, not proof of bounded autonomy or accurate briefing. |
 | [Slack presence, Mobbin](https://mobbin.com/screens/174ec472-ef7a-427c-969a-d6ba5bb55e18) and [Linear inbox, Mobbin](https://mobbin.com/screens/18c6955a-c42f-4cc1-9aa2-0276456720fb) | Previously inspected presence controls and unread/context presentation. Presence is distinct from authority; an inbox is not a return briefing. Reinspect before A4's surface brief. |
 
-Designer extends the accepted workbench tokens and navigation using /impeccable and /design-taste-frontend. No new theme or copied screenshots/source. Permitted adaptations carry exact license/path attribution in PROVENANCE. This plan does not select a new dependency.
+Designer extends the accepted workbench tokens and navigation using /impeccable and /design-taste-frontend. No new theme or copied screenshots/source. Copied code retains required legal notices once under docs/CONVENTIONS.md, without a per-item PROVENANCE step. This plan does not select a new dependency.
 
 ## Required behavior contracts
 

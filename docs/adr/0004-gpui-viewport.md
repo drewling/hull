@@ -6,26 +6,20 @@ kind: adr
 
 # ADR 0004: GPUI as an isolated native viewport
 
-Disposition: accepted 2026-10-21.
-
-Open slice 04 gate: toolkit selection is not a native-performance, accessibility or dependency-licence pass. The measured GPUI gate and fallback below remain conditional.
-
-## Context
-
-Hull requires the quality/interaction bar of Zed and Zeron, a command palette and responsive streaming seat views. [Toolkit research](../research/toolkit.md) compares GPUI, iced, egui and Slint, with pinned primary evidence and inspected Mobbin screens. [GPUI's guide](https://github.com/zed-industries/zed/blob/92447a17cc008225c73619f1c3f0cdefc8ababf3/crates/gpui/README.md) and [Zeron's independent viewport architecture](https://github.com/zeronsh/zeron/blob/911ec56e412786f706f58b7d0bda5729c9d5d488/ARCHITECTURE.md) support product fit, not a comparative speed ranking.
+Disposition: accepted 2026-10-21, dependency selection updated by owner direction 2026-10-23.
 
 ## Accepted decision
 
-Use GPUI only in `hull-app`. Keep GPUI entities, actions and platform executors out of domain/store/provider/MCP/runtime contracts. Project runtime survives hiding/closing a view, and background I/O/markdown work cannot block rendering. The app consumes cursor-based snapshots/events and sends typed runtime commands. Runtime authorization is not a click handler or UI focus state.
+Use the owner-selected `gpui-pre` toolkit family with `gpui-kit` 0.8.0 in `hull-app`, on the single Rust 1.99 toolchain (current repository pin 1.99.1). Use latest stable dependencies and integrate the manifest and lockfile together. This supersedes the earlier GPUI 0.2.2 selection. Dependency integration and native acceptance are implementation work, not results claimed by this ADR.
 
-Create Hull's own components/theme/command registry. Do not import GPL/AGPL Zed app crates. GPUI toolkit manifests declare Apache-2.0, but the complete resolved graph still needs a licence audit and provenance. Current Zeron uses `zeronsh/zui` and a forked component package, not direct Zed. Current Longbridge components target `gpui-pre`, a separate dependency identity. Do not mix these families because names look similar.
+Keep GPUI entities, actions and platform executors out of domain, Store, provider, MCP and Runtime contracts. Project Runtime survives hiding or closing a view. Background I/O, inference and markdown processing do not block rendering. The app consumes cursor-based snapshots and sends typed Runtime commands. Runtime authorization is not a click handler or focus state.
 
-Selected U0 baseline, frozen 2026-10-22: published `gpui = "=0.2.2"` in [hull-app's manifest](../../crates/app/Cargo.toml), built with the exact **Rust 1.99.1** [toolchain pin](../../rust-toolchain.toml) and the committed [Cargo.lock](../../Cargo.lock). This selects the existing stable dependency, not an upgrade or a claim that 0.2.2 is the newest release. Use the same resolved family for native build, capability and license evidence. Do not mix `gpui`, `gpui-pre`, Zeron's zui fork or source-head toolkit crates.
+Use Hull's existing components, semantic theme tokens, settings and command registry. Integrate the selected component toolkit into those authorities rather than creating parallel systems. Read Zed and Zeron to understand their implementation quality. Copying and dependencies follow actual licences and [CONVENTIONS](../CONVENTIONS.md), with required legal notices retained once.
 
-Source-head split-platform/accessibility APIs are not evidence they exist in this release. A required capability missing from the selected family needs a separately reviewed exception identifying the exact complete toolkit revision, capabilities and license/build evidence before adoption. Iced remains the first fallback if the bounded native gate fails, not an alternate renderer shipped in parallel. Pin selection does not close the native gate.
+Commit to this toolkit. Fix capability, accessibility, virtualization and integration defects in the selected path. There is no iced escape clause, second renderer or timebox-then-drop decision.
 
-## Acceptance and fallback
+## Native acceptance
 
-Before UI adoption, build a real Apple Silicon shell, palette, seat list and variable-height streaming transcript. Prove keyboard/focus/IME/copy behavior, stable list IDs/roles, VoiceOver actions, viewport virtualization and bounded memory/idle CPU. Capture light/dark screenshots against Zed/Zeron and actual cited Mobbin references. Record normalized startup/input/frame/RSS measurements, define thresholds before measurement, and do not substitute framework marketing for evidence. [Gate details](../research/toolkit.md). [ADR 0007](0007-ui-performance-budgets.md) defines the accepted, frozen numerical startup/frame/scroll/memory targets, their measured-versus-provisional provenance and the U0 Rust 1.99.1 calibration process. Its acceptance does not turn the standalone spike into product performance evidence.
+Build the Apple Silicon shell, palette, seat list and variable-height streaming transcript. Prove keyboard, focus, IME, copy behavior, stable list IDs, VoiceOver actions, virtualization and bounded memory and idle CPU. Capture native light and dark surfaces against Zed and Zeron. Record startup, input, frame and RSS measurements against [ADR 0007](0007-ui-performance-budgets.md). Toolkit selection is not a performance or accessibility pass.
 
-The architecture can be accepted with toolkit choice explicitly conditional and runtime independent of it. Slice 04 cannot claim UI acceptance until the native gate passes. Failing application virtualization should first be fixed as an app defect, not used as unsupported evidence that a different toolkit is faster.
+The dated [toolkit research](../research/toolkit.md) and [GPUI spike](../research/gpui-spike.md) remain historical evidence. Measurements against GPUI 0.2.2 do not establish acceptance of the new dependency family. Slice 04 closes only when the actual selected app passes its native contract.

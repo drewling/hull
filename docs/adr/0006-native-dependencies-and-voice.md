@@ -8,11 +8,11 @@ kind: adr
 
 Disposition: accepted 2026-10-21.
 
-Accepted interpretation: Rust-owned orchestration with isolated native dependencies, per the lead's 2026-10-21 direction. REVISIT if the owner requires zero C/C++ in the dependency graph. No voice engine is selected and no inference benchmark is claimed.
+Accepted interpretation: Rust-owned orchestration with isolated native dependencies, per the lead's 2026-10-21 direction. REVISIT if the owner requires zero C/C++ in the dependency graph. The owner selected local sherpa-onnx with Parakeet v3, Apple SpeechAnalyzer behind the same trait, and an explicitly opted-in cloud realtime adapter. No inference benchmark is claimed.
 
 ## Context
 
-GOAL.md says fully Rust app/harness, macOS first, and asks to begin voice research with popular Rust implementations. The existing [decision log](../../DECISIONS.md) interprets this as Rust-owned product/orchestration with thin native inference FFI behind a replaceable trait and a pure-Rust or cloud fallback path. This does not turn third-party bindings into a pure-Rust engine.
+GOAL.md says fully Rust app/harness, macOS first, and asks to begin voice research with popular Rust implementations. The existing [decision log](../../DECISIONS.md) interprets this as Rust-owned product/orchestration with thin native inference FFI behind the shared Transcriber trait and the selected local and explicitly opted-in cloud adapters. This does not turn third-party bindings into a pure-Rust engine.
 
 [The Candle Whisper example](https://github.com/huggingface/candle/tree/12bb5d1f6350f4ea9827d9086f213feec1f0af6a/candle-examples/examples/whisper), commit 2026-10-14, and [official sherpa-onnx Rust examples](https://github.com/k2-fsa/sherpa-onnx/tree/a63f82130d91d99a23a43f346104706881b31ff/rust-api-examples), commit 2026-10-21, are complementary Rust/native candidates identified by the voice researcher. Canonical whisper-rs moved to Codeberg and sherpa-rs is deprecated. Native examples are not latency or shipping-quality evidence.
 
@@ -42,9 +42,9 @@ refreshing the lockfile or changing the native dependency graph.
 
 Hull-owned application, domain, harness, adapters and policies are Rust. Native OS APIs and narrowly wrapped third-party engines, including a SQLite runtime if ADR 0002 is accepted, are allowed with explicit provenance, reproducible builds and separate licence/security review. Do not replace the harness or UI architecture with a non-Rust service. A zero-native-dependencies interpretation would require revisiting store and platform choices, not just voice.
 
-Voice ships only in slice 08. Document a Rust `Transcriber` seam over bounded audio input, cancellation, capability discovery and typed results. Keep capture/resampling/VAD/inference/text insertion separate, but do not scaffold those modules or crates now. Evaluate a Rust implementation and a native engine on real supported hardware before selecting a backend. Models have separate licences/checksums/redistribution terms from engine code.
+Voice ships only in slice 08. Document a Rust `Transcriber` seam over bounded audio input, cancellation, capability discovery and typed results. Keep capture/resampling/VAD/inference/text insertion separate, but do not scaffold those modules or crates now. Implement the selected backends and measure them on real supported hardware. Fix the selected paths without timebox-then-drop or backup implementation clauses. Models have separate licences/checksums/redistribution terms from engine code.
 
-Capture is explicit push-to-talk, with visible state, cancel and editable transcript review. Capability checks/startup never start the microphone. Do not silently upload audio or silently submit transcribed text. A cloud fallback is available only with explicit configuration/authority and disclosure that audio leaves the machine. If offline engines are unavailable, text input remains usable and voice fails clearly. Retain bounded temporary audio only as needed, and verify cleanup after cancellation/crash.
+Capture is explicit push-to-talk, with visible state, cancel and editable transcript review. Capability checks/startup never start the microphone. Do not silently upload audio or silently submit transcribed text. The cloud adapter is available only with explicit configuration, authority and disclosure that audio leaves the machine. It is not an automatic response to local failure. If offline engines are unavailable, text input remains usable and voice fails clearly. Retain bounded temporary audio only as needed, and verify cleanup after cancellation/crash.
 
 ## Alternatives and consequences
 
