@@ -341,6 +341,10 @@ fn usage_cost(usage: &ViewAvailability<SeatUsage>) -> String {
     let ViewAvailability::Available(usage) = usage else {
         return "cost unavailable".to_owned();
     };
+    usage_cost_available(usage)
+}
+
+fn usage_cost_available(usage: &SeatUsage) -> String {
     if usage.status == UsageStatus::Unknown
         || usage.cost_coverage == UsageCoverage::Unknown
         || usage.costs.is_empty()
@@ -385,7 +389,7 @@ fn usage_summary(usage: &ViewAvailability<SeatUsage>) -> String {
     let ViewAvailability::Available(usage) = usage else {
         return format!("{}; tokens unavailable", availability_words(usage));
     };
-    let cost = usage_cost(&ViewAvailability::Available(usage.clone()));
+    let cost = usage_cost_available(usage);
     let tokens = match (usage.tokens, usage.token_coverage) {
         (Some(tokens), UsageCoverage::Complete) => format!(
             "{} tokens",
