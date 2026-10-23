@@ -1379,7 +1379,8 @@ fn notification_for_event(
     let Some(recipient) = recipient else {
         return Ok(None);
     };
-    let latest = load_decision_record(transaction, event.scope.project(), snapshot.request.id)?;
+    let project = event.scope.project().ok_or(StoreError::MalformedRecord)?;
+    let latest = load_decision_record(transaction, project, snapshot.request.id)?;
     let is_current_event = latest.updated_cursor == event.cursor;
     let eligibility = if !is_current_event {
         DecisionNotificationEligibility::Superseded
@@ -1387,7 +1388,7 @@ fn notification_for_event(
         let expires_at: Option<String> = transaction
             .query_row(
                 "SELECT expires_at FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
-                params![event.scope.project().to_string(), seat.to_string()],
+                params![project.to_string(), seat.to_string()],
                 |row| row.get(0),
             )
             .optional()?
@@ -1406,7 +1407,7 @@ fn notification_for_event(
     Ok(Some(DecisionNotification {
         event: event.id,
         cursor: event.cursor,
-        project: event.scope.project(),
+        project,
         decision: snapshot.request.id,
         revision: snapshot.request.revision,
         kind,

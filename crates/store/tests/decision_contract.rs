@@ -370,7 +370,8 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
 }
 
 #[test]
-fn schema_thirteen_migrates_additively_to_decision_snapshots() {
+#[allow(clippy::too_many_lines)]
+fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema() {
     let (directory, store, project, requester, task, item, fence) = setup();
     let path = directory.path().join("decision.sqlite3");
     let prior_events = store
@@ -378,6 +379,40 @@ fn schema_thirteen_migrates_additively_to_decision_snapshots() {
         .unwrap()
         .events;
     drop(store);
+    let (prior_rows, preserved_sequence) = {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let prior_rows = {
+            let mut statement = connection
+                .prepare("SELECT cursor,event_id,payload FROM events ORDER BY cursor")
+                .unwrap();
+            statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        let current_sequence: i64 = connection
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name='events'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let preserved_sequence = current_sequence + 17;
+        connection
+            .execute(
+                "UPDATE sqlite_sequence SET seq=?1 WHERE name='events'",
+                [preserved_sequence],
+            )
+            .unwrap();
+        (prior_rows, preserved_sequence)
+    };
     {
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection
@@ -388,6 +423,89 @@ fn schema_thirteen_migrates_additively_to_decision_snapshots() {
                  PRAGMA user_version=13;",
             )
             .unwrap();
+    }
+
+    drop(Store::open(&path).unwrap());
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let migrated_rows = {
+            let mut statement = connection
+                .prepare("SELECT cursor,event_id,payload FROM events ORDER BY cursor")
+                .unwrap();
+            statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        let migrated_sequence: i64 = connection
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name='events'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(migrated_rows, prior_rows);
+        assert_eq!(migrated_sequence, preserved_sequence);
+        let leftover_rebuild_tables: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type='table' AND name='events_with_global_scope'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leftover_rebuild_tables, 0);
+
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .unwrap();
+        let project_text = project.to_string();
+        let foreign_project_text = ProjectId::new().to_string();
+        let scope_payload = |project: &str| {
+            format!(r#"{{"scope":{{"project":"{project}","mission":null,"slice":null}}}}"#)
+        };
+        let assert_rejected = |event_id: &str, project_id: Option<&str>, payload: &str| {
+            let result = connection.execute(
+                "INSERT INTO events(event_id,project_id,payload) VALUES(?1,?2,?3)",
+                rusqlite::params![event_id, project_id, payload],
+            );
+            assert!(result.is_err(), "invalid event row {event_id} was accepted");
+        };
+
+        assert_rejected("missing-scope", Some(project_text.as_str()), "{}");
+        assert_rejected(
+            "missing-scope-project",
+            Some(project_text.as_str()),
+            r#"{"scope":{"mission":null,"slice":null}}"#,
+        );
+        assert_rejected("missing-project-id", None, &scope_payload(&project_text));
+        assert_rejected(
+            "mixed-global-project",
+            Some(project_text.as_str()),
+            r#"{"scope":{"kind":"owner_global"}}"#,
+        );
+        assert_rejected(
+            "mismatched-project",
+            Some(project_text.as_str()),
+            &scope_payload(&foreign_project_text),
+        );
+        assert_rejected(
+            "orphan-project",
+            Some(foreign_project_text.as_str()),
+            &scope_payload(&foreign_project_text),
+        );
+        assert_rejected(
+            "non-exact-global-marker",
+            None,
+            r#"{"scope":{"kind":"owner_global","extra":true}}"#,
+        );
     }
 
     let reopened = Store::open(&path).unwrap();
@@ -409,6 +527,10 @@ fn schema_thirteen_migrates_additively_to_decision_snapshots() {
         migrated_events.last().map(|event| &event.event),
         Some(hull_core::DomainEvent::DecisionCreated { .. })
     ));
+    assert_eq!(
+        migrated_events.last().unwrap().cursor.get(),
+        u64::try_from(preserved_sequence + 1).unwrap()
+    );
 }
 
 #[test]
