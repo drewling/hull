@@ -20,7 +20,7 @@ Findings so far:
 - The Hugging Face mirror of the OpenSLR collection says its datasets are distributed under CC BY-SA 4.0, and points to the Google language-resources licence page for detail. That is the mirror's statement, not the host's per-dataset terms.
 - The Google language-resources repository says that unless otherwise noted its original files are Apache-2.0, and some datasets are CC BY 4.0. Each dataset's own notice decides its licence.
 - MediaSpeech (SLR108) states CC BY 4.0 on its OpenSLR page. Its speech comes from media videos, so it is a candidate only for noisy or media-domain strata.
-- LibriSpeech (SLR12) has conflicting licence statements. A Hugging Face dataset card lists CC BY 4.0, and a Kaggle mirror lists CC BY-SA 4.0. Treat LibriSpeech as licence-unconfirmed until the OpenSLR page is read directly.
+- LibriSpeech (SLR12) states CC BY 4.0 on its OpenSLR page, which was read directly on 2026-10-23. A Kaggle mirror says CC BY-SA 4.0. The OpenSLR page governs, and the mirror's statement is recorded as a conflict and not used.
 
 Action for the corpus manifest: read the licence line on each candidate's OpenSLR page and record the exact SLR number, licence text and access date. Where two sources disagree, use the OpenSLR page and record the conflict.
 
@@ -28,7 +28,7 @@ Action for the corpus manifest: read the licence line on each candidate's OpenSL
 
 | Stratum | Candidate | Licence status | Note |
 |---|---|---|---|
-| Clean read English | LibriSpeech (SLR12) | Conflicting statements, unconfirmed | Check the OpenSLR page before use |
+| Clean read English | LibriSpeech (SLR12) | CC BY 4.0 on OpenSLR page, read 2026-10-23 | Mirror conflict recorded (Kaggle says CC BY-SA 4.0). Confirm before any redistribution |
 | Media and noisy speech | MediaSpeech (SLR108) | CC BY 4.0 on OpenSLR page | Covers French, Arabic, Turkish and Spanish only, so it adds no English stratum |
 | Synthetic TTS | Owner-approved TTS voices | Per voice and per provider terms, unconfirmed | Mechanics only, not a quality corpus |
 
