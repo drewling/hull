@@ -117,6 +117,8 @@ pub enum ProviderError {
     UnsupportedCapability,
     #[error("provider request was cancelled")]
     Cancelled,
+    #[error("provider output truncated at max_tokens")]
+    MaxTokens,
     #[error("provider returned an invalid response")]
     Protocol,
     #[error(
@@ -171,7 +173,9 @@ impl ProviderError {
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
-            Self::Protocol | Self::ProtocolDiagnostic { .. } => FailureKind::Other,
+            Self::MaxTokens | Self::Protocol | Self::ProtocolDiagnostic { .. } => {
+                FailureKind::Other
+            }
             Self::HttpResponse { source, .. } => source.failure_kind(),
         }
     }
@@ -307,6 +311,11 @@ mod tests {
         assert_eq!(
             ProviderError::Cancelled.failure_kind(),
             FailureKind::Cancelled
+        );
+        assert_eq!(ProviderError::MaxTokens.failure_kind(), FailureKind::Other);
+        assert_eq!(
+            ProviderError::MaxTokens.to_string(),
+            "provider output truncated at max_tokens"
         );
         assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
         assert_eq!(

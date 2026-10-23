@@ -114,6 +114,7 @@ enum FailureReason {
     InvalidRequest,
     UnsupportedCapability,
     Cancelled,
+    MaxTokens,
     Protocol,
     ProtocolDiagnostic(Box<ProtocolDiagnosticDetails>),
     ProviderUnknown,
@@ -151,6 +152,7 @@ impl FailureReason {
             Self::InvalidRequest => "invalid_request".to_owned(),
             Self::UnsupportedCapability => "unsupported_capability".to_owned(),
             Self::Cancelled => "cancelled".to_owned(),
+            Self::MaxTokens => "max_tokens".to_owned(),
             Self::Protocol => "protocol".to_owned(),
             Self::ProtocolDiagnostic(details) => {
                 let ProtocolDiagnosticDetails {
@@ -206,6 +208,7 @@ fn provider_failure_reason(error: &ProviderError) -> FailureReason {
         ProviderError::InvalidRequest => FailureReason::InvalidRequest,
         ProviderError::UnsupportedCapability => FailureReason::UnsupportedCapability,
         ProviderError::Cancelled => FailureReason::Cancelled,
+        ProviderError::MaxTokens => FailureReason::MaxTokens,
         ProviderError::Protocol => FailureReason::Protocol,
         ProviderError::ProtocolDiagnostic {
             http_status,
@@ -753,7 +756,7 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             ],
             route_source,
             messages,
-            max_output_tokens: Some(128),
+            max_output_tokens: Some(2048),
         }
     } else {
         RuntimeCommand::Generate {
@@ -766,7 +769,7 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             route: route_id,
             route_source,
             messages,
-            max_output_tokens: Some(128),
+            max_output_tokens: Some(2048),
         }
     };
     let generated = runtime.submit(command).await;
@@ -937,6 +940,7 @@ mod tests {
                 "unsupported_capability",
             ),
             (ProviderError::Cancelled, "cancelled"),
+            (ProviderError::MaxTokens, "max_tokens"),
             (ProviderError::Protocol, "protocol"),
         ];
         for (error, expected) in cases {

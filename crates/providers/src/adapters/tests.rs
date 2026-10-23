@@ -459,6 +459,98 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
 }
 
 #[tokio::test]
+async fn open_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_truncated_open","name":"lookup","input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":128}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    assert!(matches!(events.last(), Some(Err(ProviderError::MaxTokens))));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Ok(ProviderEvent::Usage(usage)) if usage.input == 5 && usage.output == 128
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        Ok(ProviderEvent::ToolCallComplete { .. } | ProviderEvent::Completed)
+    )));
+}
+
+#[tokio::test]
+async fn complete_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_truncated_complete","name":"lookup","input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"wake\"}"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":128}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    assert!(matches!(events.last(), Some(Err(ProviderError::MaxTokens))));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Ok(ProviderEvent::Usage(usage)) if usage.input == 5 && usage.output == 128
+    )));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Ok(ProviderEvent::Completed)))
+    );
+}
+
+#[tokio::test]
 async fn max_tokens_stop_reason_emits_incomplete_after_usage() {
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
