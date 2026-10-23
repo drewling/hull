@@ -9,8 +9,8 @@ mod theme;
 
 use about::AboutWindow;
 use gpui::{
-    App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType,
-    TitlebarOptions, WindowBounds, WindowOptions, actions, point, px, size,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions,
+    WindowBounds, WindowOptions, actions, point, px, size,
 };
 use launch::{AppLaunch, usage};
 use shell::AppShell;
@@ -30,9 +30,10 @@ fn main() {
             std::process::exit(2);
         }
     };
-    Application::new()
+    gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
+            gpui_kit::init(cx);
             cx.on_action(show_about);
             cx.on_action(quit);
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
@@ -45,8 +46,9 @@ fn main() {
                     MenuItem::separator(),
                     MenuItem::action("Quit Hull", Quit),
                 ],
+                disabled: false,
             }]);
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _window_id| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }

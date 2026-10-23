@@ -1,7 +1,7 @@
 use gpui::{
     Context, FocusHandle, FontFeatures, FontWeight, HighlightStyle, MouseButton, Render,
-    ScrollHandle, StyledText, Subscription, Task, Timer, Window, WindowAppearance, div, prelude::*,
-    px, svg, uniform_list,
+    ScrollHandle, StyledText, Subscription, Task, Window, WindowAppearance, div, prelude::*, px,
+    svg, uniform_list,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -315,7 +315,7 @@ impl AppShell {
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = cx.spawn(async move |this, cx| {
             loop {
-                Timer::after(Duration::from_secs(1)).await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let next = fixture_increase_contrast(system_increase_contrast_enabled());
                 if this
                     .read_with(cx, |shell, _| shell.ui.increase_contrast)
@@ -337,7 +337,7 @@ impl AppShell {
         });
         let focus_handle = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
-        focus_handle.focus(window);
+        focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(&snapshot, None));
         let mut shell = Self {
             snapshot,
@@ -512,27 +512,32 @@ impl AppShell {
         });
     }
 
-    fn restore_palette_focus(&mut self, window: &mut Window) {
+    fn restore_palette_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus_handle) = self.palette_return_focus.take() {
-            focus_handle.focus(window);
+            focus_handle.focus(window, cx);
         } else {
-            self.focus_handle.focus(window);
+            self.focus_handle.focus(window, cx);
         }
     }
 
-    fn close_palette(&mut self, window: &mut Window) {
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette.close();
-        self.restore_palette_focus(window);
+        self.restore_palette_focus(window, cx);
     }
 
-    fn toggle_sidebar_overlay(&mut self, window: &mut Window, keyboard_navigation: bool) {
+    fn toggle_sidebar_overlay(
+        &mut self,
+        window: &mut Window,
+        keyboard_navigation: bool,
+        cx: &mut Context<Self>,
+    ) {
         let narrow = window.bounds().size.width < px(960.);
         let focus_target = toggle_sidebar_state(&mut self.ui.roster, keyboard_navigation, narrow);
         self.palette.close();
         self.palette_return_focus = None;
         match focus_target {
-            PaletteFocusTarget::Shell => self.focus_handle.focus(window),
-            PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window),
+            PaletteFocusTarget::Shell => self.focus_handle.focus(window, cx),
+            PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window, cx),
         }
     }
 
@@ -553,7 +558,7 @@ impl AppShell {
             return;
         };
         match effect {
-            PaletteEffect::Close => self.close_palette(window),
+            PaletteEffect::Close => self.close_palette(window, cx),
             PaletteEffect::Unavailable(reason) => self.palette_notice = Some(reason),
             PaletteEffect::Execute(id) => match id {
                 PaletteResultId::Seat(seat_id) => {
@@ -568,21 +573,21 @@ impl AppShell {
                     } else if let Some(index) = self.selected_index {
                         self.rail_index = index;
                     }
-                    self.close_palette(window);
+                    self.close_palette(window, cx);
                 }
                 PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
-                    self.close_palette(window);
+                    self.close_palette(window, cx);
                     if keyboard_navigation {
                         set_keyboard_navigation_active(&mut self.ui.roster, true);
                         self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
                     }
-                    self.focus_handle.focus(window);
+                    self.focus_handle.focus(window, cx);
                 }
                 PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
-                    self.toggle_sidebar_overlay(window, keyboard_navigation);
+                    self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
                 }
                 PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
-                    self.close_palette(window);
+                    self.close_palette(window, cx);
                 }
                 PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
                     self.palette.set_query("");
@@ -607,7 +612,7 @@ impl AppShell {
                             }
                         }
                     }
-                    self.close_palette(window);
+                    self.close_palette(window, cx);
                 }
                 PaletteResultId::Command(_) => {
                     self.palette_notice = Some("This action is not available yet.".to_owned());
@@ -656,7 +661,7 @@ impl AppShell {
         }
         if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
             if self.palette.is_open() {
-                self.close_palette(window);
+                self.close_palette(window, cx);
             } else {
                 self.palette_notice = None;
                 self.remember_palette_focus();
@@ -667,7 +672,7 @@ impl AppShell {
                 self.palette
                     .replace_items(app_palette_results(&self.snapshot, selected_id));
                 self.palette.open();
-                self.focus_handle.focus(window);
+                self.focus_handle.focus(window, cx);
             }
             cx.notify();
             return;
@@ -713,7 +718,7 @@ impl AppShell {
         let key = event.keystroke.key.as_str();
         if event.keystroke.modifiers.platform && key == TOGGLE_SIDEBAR_SHORTCUT.key {
             if !event.is_held {
-                self.toggle_sidebar_overlay(window, true);
+                self.toggle_sidebar_overlay(window, true, cx);
                 cx.notify();
             }
             return;
@@ -787,7 +792,7 @@ impl AppShell {
                     self.palette.handle_key(PaletteKey::Escape),
                     Some(PaletteEffect::Close)
                 ) {
-                    self.restore_palette_focus(window);
+                    self.restore_palette_focus(window, cx);
                     self.palette_notice = None;
                     cx.notify();
                 }
@@ -806,8 +811,8 @@ impl AppShell {
         let narrow = window.bounds().size.width < px(960.);
         let focus_target = toggle_sidebar_state(&mut self.ui.roster, true, narrow);
         match focus_target {
-            PaletteFocusTarget::Shell => self.focus_handle.focus(window),
-            PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window),
+            PaletteFocusTarget::Shell => self.focus_handle.focus(window, cx),
+            PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window, cx),
         }
         cx.notify();
     }
@@ -826,7 +831,7 @@ impl AppShell {
             self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
         }
         if self.ui.roster.sidebar_overlay {
-            self.overlay_focus_handle.focus(window);
+            self.overlay_focus_handle.focus(window, cx);
         }
         cx.notify();
     }
@@ -863,7 +868,7 @@ impl AppShell {
                         !event.keystroke.modifiers.shift,
                     );
                     set_keyboard_navigation_active(&mut self.ui.roster, true);
-                    self.overlay_focus_handle.focus(window);
+                    self.overlay_focus_handle.focus(window, cx);
                     cx.notify();
                 }
             }
@@ -873,7 +878,7 @@ impl AppShell {
                     event.keystroke.modifiers.shift,
                     self.selected_index.is_some(),
                 ) {
-                    self.focus_handle.focus(window);
+                    self.focus_handle.focus(window, cx);
                     cx.notify();
                 }
             }
@@ -891,7 +896,7 @@ impl AppShell {
                         && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible,
                 ));
                 set_keyboard_navigation_active(&mut self.ui.roster, true);
-                self.focus_handle.focus(window);
+                self.focus_handle.focus(window, cx);
                 cx.notify();
             }
             "enter" if !self.snapshot.seats.is_empty() => {
@@ -910,15 +915,15 @@ impl AppShell {
                 }
                 if self.ui.roster.sidebar_overlay {
                     self.ui.roster.sidebar_overlay = false;
-                    self.focus_handle.focus(window);
+                    self.focus_handle.focus(window, cx);
                 } else if !wide_mode {
-                    self.focus_handle.focus(window);
+                    self.focus_handle.focus(window, cx);
                 }
                 cx.notify();
             }
             "escape" if self.ui.roster.sidebar_overlay => {
                 self.ui.roster.sidebar_overlay = false;
-                self.focus_handle.focus(window);
+                self.focus_handle.focus(window, cx);
                 cx.notify();
             }
             _ => {}
@@ -1307,7 +1312,7 @@ fn command_palette_overlay(
         .occlude()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             let _ = outside_shell.update(cx, |shell, cx| {
-                shell.close_palette(window);
+                shell.close_palette(window, cx);
                 shell.palette_notice = None;
                 cx.notify();
             });
@@ -1991,16 +1996,13 @@ fn seat_row(
     let row_theme = *theme;
     let status_color = row_theme.status_mark_color(status, row_theme.increase_contrast);
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
-    let mut age_column = div()
+    let age_column = div()
         .w(px(40.))
         .text_size(px(META_SIZE))
         .text_color(theme.text_faint)
         .flex_shrink_0()
-        .text_right();
-    age_column
-        .text_style()
-        .get_or_insert_with(Default::default)
-        .font_features = Some(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
+        .text_right()
+        .font_features(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
 
     let mut row = div()
         .h(px(SEAT_ROW_HEIGHT))
