@@ -22,6 +22,25 @@ The sidebar holds Inbox at the top, then **projects**. Pods are not a nav level.
 | Onboarding | "Get from nothing to a running team" | Add a project (folder picker), then pick or generate seats, then connect a provider, then first work. Each step can be skipped. | Add project, Skip | The Conductor add-repository flow. The Zed welcome screen. |
 | Palette and menus | "Do anything from the keyboard" | Cmd-K palette with every action, each with a reason when it can't run. Native menus mirror it: File (New project, New work), View (Inbox, sidebar), Seat (Take control, Hand back). | Cmd-K, the menu bar | Zed's command palette. The Linear Cmd-K. |
 
+## Project home layout
+
+Single column, max width 880 px, centered in the main area, 24 px side padding. This is Linear's overview body without its right rail, because progress charts and activity feeds do not answer "what's stuck". The page scrolls as one, with no nested scroll areas.
+
+1. **Header.** Row 1: the project name (title size, inline rename on double-click), then on the right the New work button (primary, Cmd-N). Row 2, a property line in muted text: the folder path (click opens Finder), "N seats", and the cost to date. Cost comes from summing `SeatView.usage.costs` per currency. When any seat's `cost_coverage` is Partial, show "at least $X". When it is Unknown, show "Cost unknown". Never show $0 for unknown. With more than one currency, list each.
+2. **Needs you.** Rows match the Inbox rows: who asks, what's blocked, the proposed answer, and the waiting time in words. Enter opens the question in the Inbox. Hidden when empty.
+3. **Active work.** One row per mission or ad-hoc thread: status mark, title, one-line state ("Running, seat Builder", "Blocked on you", "Failed: tests"), and on the right the seats working it. Up to 8 rows, then "Show all N".
+4. **Seats.** A compact strip of wrapping chips, each with a status dot, the current task title (truncated) and the role in muted text. Click opens the seat view. When the task is unknown it says "No current task". Shift-click or "Take over" in the chip menu takes control.
+5. **Recently done.** The last 5 finished items, each with its title, the outcome in words and when it finished ("Merged 2h ago", "Answered for you yesterday"). Collapsed under a header by default when Needs you is non-empty.
+6. **Routines.** Name, schedule in words, and next run. Hidden until slice 07 lands routines. No placeholder card.
+
+Section headers use small-caps muted labels with a count, the same as the sidebar. 32 px between sections, 36 px rows, with the hover state from kit `ListItem`.
+
+States: loading shows skeleton rows in each section, with the header name real and the counts as skeletons. Error shows an inline "Couldn't load this project" with Retry, in place of the sections, and the header stays. A project with no seats and no work shows a single empty block, "Nothing running here yet", with New work and Add seats. Partial data renders what is known and marks unknown counts as loading, never as 0.
+
+Data today: the header, Seats and cost come from `seat_view_snapshot` (once `current_task` is carried through). Needs you comes from the Inbox load filtered by project. Active work and Recently done need a mission and thread projection by project, which does not exist yet. Until it does, build the header, Needs you and Seats, and hide the other sections. Do not fake them.
+
+Keyboard: J and K move across all rows in page order, Enter opens, Cmd-N opens New work for this project, Escape returns focus to the sidebar.
+
 ## Cut
 
 - Pods as the top level of the sidebar. Pods become a filter or a small label on seats.
