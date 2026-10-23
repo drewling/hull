@@ -1,5 +1,5 @@
 {
-  "main_hash": "61a6977c8ab6a9b6936ef5a327607df1ef2f1d0c",
+  "main_hash": "70d012ac27ab8e9114b9336e4efd3b5db15ff5c6",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -3693,6 +3693,13 @@
       ]
     },
     {
+      "merge_commit": "5c0b516a3aefc56e22675de43076af0b44f7bb7f",
+      "merged_at": "2026-10-23T19:28:11Z",
+      "number": 331,
+      "plan_items": [],
+      "slices": []
+    },
+    {
       "merge_commit": "aa9be5ac797e1f51383de85ff6c153ddd4fdd3f2",
       "merged_at": "2026-10-23T18:24:27Z",
       "number": 332,
@@ -3707,6 +3714,22 @@
       "slices": [
         "05-doing-the-work"
       ]
+    },
+    {
+      "merge_commit": "70d012ac27ab8e9114b9336e4efd3b5db15ff5c6",
+      "merged_at": "2026-10-23T19:33:16Z",
+      "number": 334,
+      "plan_items": [],
+      "slices": [
+        "07-autonomy"
+      ]
+    },
+    {
+      "merge_commit": "96ce501aa936e5e1135a7fb09d488eddbc60b24b",
+      "merged_at": "2026-10-23T19:20:05Z",
+      "number": 335,
+      "plan_items": [],
+      "slices": []
     }
   ],
   "mission": "hull:hull-v1",
@@ -3927,6 +3950,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T19:09:32Z",
+  "updated_at": "2026-10-23T19:41:48Z",
   "version": 1
 }
