@@ -60,7 +60,7 @@ All slice 01 inputs are now merged and reconciled: toolkit PR #1, UX PR #2 at `0
 
 Terminal ownership is explicit: runtime owns PTY/process and trusted input, store owns durable output references, app owns emulator/rendering/focus. See [terminal contract](domain.md#terminal-pty-and-transcript-ownership). No tmux transport or separate terminal runtime is imported.
 
-The existing project decision log permits thin native inference FFI behind a trait and a fallback path, while Hull's own code stays Rust. It also makes Omnigel/Crews/Instant-SME concept-only until reuse rights are established. These are project constraints, not new permissions to copy dependencies or incur costs. [DECISIONS.md](../../DECISIONS.md), [PROVENANCE.md](../PROVENANCE.md).
+The project decision commits to thin native inference FFI behind a trait while Hull's own code stays Rust. Fix the selected implementation rather than carrying an alternative escape path. It also makes Omnigel/Crews/Instant-SME concept-only until reuse rights are established. These are project constraints, not new permissions to copy dependencies or incur costs. [DECISIONS.md](../../DECISIONS.md), [PROVENANCE.md](../PROVENANCE.md).
 
 ## Non-goals
 

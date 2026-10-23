@@ -33,6 +33,7 @@ CI runs the full workspace on every PR. Seats do not repeat that locally for eve
 
 - `python3 docs/scripts/cargo-gate cargo fmt --all -- --check`
 - `python3 docs/scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings` and `python3 docs/scripts/cargo-gate cargo test -p <crate> --all-targets` for each touched crate, plus any crate that depends on a changed public API
+- Use the repository's single Rust 1.99 toolchain for touched-crate checks. There is no second 1.88 gate or lower-version support promise.
 
 The workspace declares Rust 1.99 in the root manifest and pins Rust 1.99.1 in `rust-toolchain.toml`. There is no separate MSRV toolchain gate. The full workspace run (`--workspace` fmt, Clippy, tests and doctests) is the lead's pre-merge check and CI's job. A seat runs it only for a change that touches shared manifests, the lockfile or a crate most of the workspace depends on. The build-load rules below still apply.
 
@@ -81,7 +82,7 @@ When judging a slice item with `rig proof judge`, cite only files under `proof/`
 
 
 ## Obvious defaults
-Obvious defaults: when a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records it in `DECISIONS.md` and `docs/PROVENANCE.md`, and proceeds. Do not wait for the owner. Escalate only for paid or irreversible choices, or ones that change product direction.
+Obvious defaults: when a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records the decision in `DECISIONS.md`, preserves required legal notices once, and proceeds. There is no per-item PROVENANCE or per-PR learned-from step. Do not wait for the owner. Escalate only for paid or irreversible choices, or ones that change product direction.
 
 
 ## Reference repos are study-only

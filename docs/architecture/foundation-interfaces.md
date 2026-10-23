@@ -412,7 +412,7 @@ On launch, hold the coordinator lock, migrate/check linked SQLite, reconcile fil
 
 ## Source and port boundaries
 
-The implementation source baseline is owner fork jcode `9aad73a2ce973c0c9e3be575b6e77cad317b5055`, not its dirty worktree. The following are adaptation candidates, not assertions of copied code. Record actual source-to-Hull paths and notices in `docs/PROVENANCE.md` in each port PR through the designated integration owner.
+The implementation source baseline is owner fork jcode `9aad73a2ce973c0c9e3be575b6e77cad317b5055`, not its dirty worktree. The following are adaptation candidates, not assertions of copied code. Preserve required legal notices once with copied code under `docs/CONVENTIONS.md`. No per-PR source ledger or per-item PROVENANCE update is required.
 
 | Hull owner | Pinned jcode source paths | Adaptation boundary |
 |---|---|---|
