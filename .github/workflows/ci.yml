@@ -45,7 +45,6 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run tests
-        run: cargo test --locked --workspace --all-targets
-
-      - name: Run doctests
-        run: cargo test --locked --workspace --doc
+        run: |
+          cargo test --locked --workspace --all-targets
+          cargo test --locked --workspace --doc
