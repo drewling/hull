@@ -955,8 +955,8 @@ fn disconnected_banner_visible(snapshot: &FixtureSnapshot) -> bool {
     matches!(snapshot.screen, FixtureScreen::Disconnected)
 }
 
-fn disconnected_banner_leading_inset(rail_mode: bool) -> f32 {
-    if rail_mode { 80.0 } else { 12.0 }
+fn traffic_light_safe_leading_padding(rail_mode: bool, default: f32) -> f32 {
+    if rail_mode { 80.0 } else { default }
 }
 
 fn app_shell_palette_overlay(
@@ -2068,7 +2068,10 @@ fn detail_header(seat: &SeatFixture, layout: DetailLayout, theme: &Theme) -> imp
     div()
         .h(px(48.))
         .w_full()
-        .pl(px(if layout.rail_mode { 48. } else { 16. }))
+        .pl(px(traffic_light_safe_leading_padding(
+            layout.rail_mode,
+            16.,
+        )))
         .pr(px(16.))
         .flex()
         .items_center()
@@ -2339,7 +2342,7 @@ fn disconnected_banner(theme: &Theme, rail_mode: bool) -> impl IntoElement {
     div()
         .h(px(28.))
         .w_full()
-        .pl(px(disconnected_banner_leading_inset(rail_mode)))
+        .pl(px(traffic_light_safe_leading_padding(rail_mode, 12.)))
         .pr(px(12.))
         .border_l_2()
         .border_color(theme.status_waiting)
@@ -2380,14 +2383,13 @@ mod tests {
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         WideSidebarVisibility, appearance_override, consume_palette_enter_key_up,
         detail_empty_copy, detail_focus_is_visible, detail_tab_shortcut,
-        disconnected_banner_leading_inset, disconnected_banner_visible, focus_narrow_detail,
-        focus_ring_visibility, focus_roster_seat, increase_contrast_override,
-        move_narrow_focus_for_tab, palette_row_child_index, roster_status_label,
-        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
-        set_keyboard_navigation_active, sidebar_entries, sidebar_is_visible,
-        status_glyph_font_size, step_wide_focus_target, swallow_held_palette_enter,
-        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-        wide_focus_target_is_visible,
+        disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
+        increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
+        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
+        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
+        sidebar_is_visible, status_glyph_font_size, step_wide_focus_target,
+        swallow_held_palette_enter, toggle_sidebar_state, traffic_light_safe_leading_padding,
+        truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
@@ -2781,9 +2783,11 @@ mod tests {
     }
 
     #[test]
-    fn disconnected_banner_leaves_traffic_light_clearance_only_in_rail_mode() {
-        assert!((disconnected_banner_leading_inset(false) - 12.0).abs() < f32::EPSILON);
-        assert!((disconnected_banner_leading_inset(true) - 80.0).abs() < f32::EPSILON);
+    fn all_rail_headers_share_traffic_light_clearance() {
+        assert!((traffic_light_safe_leading_padding(false, 12.0) - 12.0).abs() < f32::EPSILON);
+        assert!((traffic_light_safe_leading_padding(false, 16.0) - 16.0).abs() < f32::EPSILON);
+        assert!((traffic_light_safe_leading_padding(true, 12.0) - 80.0).abs() < f32::EPSILON);
+        assert!((traffic_light_safe_leading_padding(true, 16.0) - 80.0).abs() < f32::EPSILON);
     }
 
     #[test]
