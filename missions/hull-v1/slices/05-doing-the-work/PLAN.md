@@ -13,7 +13,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | W2b | done | #262 |
 | W2c | done | #309 |
 | W3a | done | #242, #247, #248 |
-| W3b | done | #313 |
+| W3b | done | #313, #318 |
 | W3c | done | #309 |
 | W4 | done | #311, #314 |
 | W5a | open | none recorded |

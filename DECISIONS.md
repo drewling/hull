@@ -317,3 +317,7 @@ REVISIT: small usable holdout may fail the 06 minimum-size bar. If so the 06 acc
 - A1 Core merged with its gate evidence taken from the pre-merge head, because the later main changes touched no Rust in its crates.
 - U2b (#293) merged on the reviewer's and architect's exact-head OK and the designer's source-level verdict. The Mac screen was locked, so the native ellipsis capture is pending on unlock. If it fails then, it becomes a small fix PR. REVISIT: native confirm of the #293 roster ellipsis.
 - mission-status plan ids may now carry a hyphenated suffix such as U3-W1, so PR #300 and later wave rows resolve. The sync script rejected them before.
+- A2 scope follows the architect freeze: bounded eligibility and broker classification only, fail closed for Away non-ordinary effects, no evaluator trait or fake accepted evaluator until the slice 06 consumer and pins exist. This supersedes the earlier suggestion to build against a fake evaluator.
+- A2 policy-revocation race and the W3b same-wake hold share one atomic Store admission seam, owned by core-impl after M1, frozen by the architect.
+- Rust merges to main were held briefly while M1 (#321) published, so its exact-head gate was not invalidated by moving main.
+- U3 wave 2 (#316) merged on reviewer and designer source verdicts. Native matrix and dark half are pending screen unlock, Increase Contrast is owner-present. A failed native row becomes a small fix PR.
