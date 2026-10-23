@@ -9,6 +9,7 @@ pub mod scope;
 pub mod seat_view;
 pub mod usage;
 pub mod user_model;
+pub mod voice;
 pub mod workflows;
 
 pub use away::{
@@ -55,6 +56,10 @@ pub use user_model::{
     EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension, ModelRevision,
     ModelScope, ModelSource, ModelStateRevision, SourcePermissions, SourceStatus, UserModelChange,
     UserModelEvent, UserModelRevision, UserModelRevisionInput, UserModelValueError,
+};
+pub use voice::{
+    DraftRevision, InvalidTranscriptText, TranscriptText, VoiceCapability, VoiceFailure,
+    VoiceSession, VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUnavailable, VoiceUpdate,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
