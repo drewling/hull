@@ -1,0 +1,111 @@
+{
+  "features" : [
+    "refractivity"
+  ],
+  "fill" : {
+    "automatic-gradient" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
+  },
+  "groups" : [
+    {
+      "blur-material" : null,
+      "layers" : [
+        {
+          "blend-mode" : "normal",
+          "fill" : {
+            "automatic-gradient" : "display-p3:0.95528,1.00000,0.99869,0.98687"
+          },
+          "glass" : true,
+          "image-name" : "icon.svg",
+          "name" : "icon",
+          "opacity-specializations" : [
+            {
+              "value" : 0.8
+            },
+            {
+              "appearance" : "dark",
+              "value" : 0.8
+            }
+          ],
+          "position" : {
+            "scale" : 0.95,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "blend-mode" : "soft-light",
+          "image-name" : "overlay.png",
+          "name" : "overlay",
+          "opacity" : 0.1,
+          "position" : {
+            "scale" : 1.0300000000000002,
+            "translation-in-points" : [
+              0,
+              -718
+            ]
+          }
+        },
+        {
+          "blend-mode" : "soft-light",
+          "image-name" : "overlay-sub 2.png",
+          "name" : "overlay-sub 2",
+          "opacity" : 0.1,
+          "position" : {
+            "scale" : 1.0899999999999999,
+            "translation-in-points" : [
+              0,
+              -437
+            ]
+          }
+        },
+        {
+          "blend-mode" : "soft-light",
+          "image-name" : "overlay.png",
+          "name" : "overlay",
+          "opacity" : 0.1,
+          "position" : {
+            "scale" : 1.0300000000000002,
+            "translation-in-points" : [
+              0,
+              -97
+            ]
+          }
+        },
+        {
+          "image-name" : "bg-image.png",
+          "name" : "bg-image",
+          "opacity" : 1,
+          "position" : {
+            "scale" : 0.53,
+            "translation-in-points" : [
+              0,
+              -13
+            ]
+          }
+        }
+      ],
+      "lighting" : "individual",
+      "refractivity" : {
+        "depth" : 0.62953125,
+        "enabled" : true,
+        "strength" : -0.0099609375
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.15
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}
