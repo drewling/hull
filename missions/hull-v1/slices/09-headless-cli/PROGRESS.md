@@ -21,4 +21,4 @@
 1. Wire `projects` after the project-list facade lands.
 2. Verify transcript reads after the Generate sequence fix lands.
 3. Add configured route/provider bootstrapping and wake dispatch when the Runtime exposes the required host configuration and command APIs.
-4. Add a process-level kill -9/restart acceptance test.
+4. Add a process-level kill -9/restart acceptance test. Tayo: the end-to-end test with kill -9 and resume runs against a real provider (the fake-provider test stays as the fast one).
