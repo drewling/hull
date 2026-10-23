@@ -1,6 +1,6 @@
 # Toolkit and dependency migration
 
-2026-10-23. Source for owner ACK. Plan item: 04-ui-and-seat-view/U0. Owners: core-impl owns manifests and Cargo.lock after F7. ui-impl owns application adaptation. design-architect gates public boundaries, review-reviewer reviews each exact head, core-qa verifies the native acceptance path. main-lead merges.
+2026-10-23. Source for owner ACK. Plan item: 03-foundation/T1a. Owners: core-impl owns manifests and Cargo.lock after F7. ui-impl owns application adaptation. design-architect gates public boundaries, review-reviewer reviews each exact head, core-qa verifies the native acceptance path. main-lead merges.
 
 ## Committed destination
 
