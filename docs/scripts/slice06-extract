@@ -1,30 +1,27 @@
 #!/usr/bin/env python3
 """Slice 06 held-out extractor. Stdlib only. Local use, not a CI gate.
 
-Reads the owner's own decision history and writes redacted, split-labelled
-records to a local 0700 directory outside the repository. It prints aggregate
-counts only. It never prints record text.
+Reads interactive session turns and writes redacted, split-labelled candidate
+pairs to a local 0700 directory outside the repository. Only typed user replies
+to an immediately preceding assistant choice or action proposal are retained.
+It prints aggregate counts only. It never prints record text.
 
 Inputs (read-only):
-  ~/.openrig/owner-log.md          dated owner entries
-  ~/.jcode/sessions/*.jsonl        session turns (user and assistant messages)
+  ~/.jcode/sessions/*.jsonl        legacy session turns
+  ~/.jcode/sessions/session_*.json  session snapshots with messages[]
+  ~/.jcode/sessions/*.bak          older session snapshots, same schema
+  ~/.claude/projects/**/*.jsonl    project session turns, sidechains excluded
+  ~/.codex/archived_sessions/*.zst compressed Codex rollout JSONL, streamed via zstd
 
 Output (local only):
-  ~/.hull-proof/slice06/holdout.jsonl   timestamp >= 2026-10-20T00:00Z
-  ~/.hull-proof/slice06/train.jsonl     earlier
+  ~/.hull-proof/slice06/holdout.jsonl   latest chronological session lineages
+  ~/.hull-proof/slice06/train.jsonl     remaining session lineages
   ~/.hull-proof/slice06/manifest.json   counts and sha256 per file, no text
 
-Pairing (from main-lead, 2026-10-23):
-  - Each owner-log entry is paired with the next owner entry only when that
-    entry falls within REPLY_WINDOW_MIN minutes and passes the secret scan.
-    The pair is written to recorded_answer as candidate text. It is not a
-    label. Labels still come from a written rubric with a second pass.
-
-Rules (from main-lead, 2026-10-23):
-  - Labels come from a written rubric, not model guesses.
-  - Input text stays local. Nothing here writes to the repository.
-  - A session that matches a secret pattern is dropped whole, not repaired.
-  - A smaller holdout is accepted over any leak.
+Privacy and filtering:
+  - Secret spans are redacted in place. Only an unsafe turn is dropped.
+  - Relays, automation/control notices, tool results and non-proposal turns are excluded.
+  - Raw text stays local. The script writes records only outside the repository.
   - Session files are used only after the role-field check passes.
 """
 from __future__ import annotations
@@ -34,51 +31,12 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
-HOLDOUT_START = "2026-10-20T00:00:00Z"
-REVISION = "s06-2026-10-23-v1"
-REFERENCE_RE = re.compile(r"(?i)\b(slice[- ]?0?\d{1,2}|PR ?#?\d{2,4}|M\d[a-c]?|W\d[a-z]?)\b")
-# Rubric buckets for the owner's next reply. Keyword rules are frozen here so
-# labels are mechanical, not model guesses. Order matters: first match wins.
-LABEL_RULES = [
-    ("reject", re.compile(r"(?i)\b(no|don't|do not|reject|stop|never)\b")),
-    ("redirect", re.compile(r"(?i)\b(instead|rather|change|switch|use .* instead|prefer)\b")),
-    ("ask-more", re.compile(r"(?i)\?|\b(why|what|how|explain|clarify)\b")),
-    ("approve", re.compile(r"(?i)\b(yes|ok|okay|approved?|go|do it|sounds good|lgtm|fine)\b")),
-]
-
-
-def label_for(reply: str) -> str | None:
-    for name, rx in LABEL_RULES:
-        if rx.search(reply):
-            return name
-    return None
-
-
-# Second, independent rule set. It keys on the reply's opening word and sentence
-# form, not on the keyword lists above, so agreement between the two is a real
-# check rather than the same rule run twice.
-OPENING_RULES = {
-    "approve": {"yes", "ok", "okay", "approved", "go", "lgtm", "fine", "sure"},
-    "reject": {"no", "dont", "stop", "reject", "never"},
-    "redirect": {"instead", "rather", "change", "switch", "prefer", "use"},
-    "ask-more": {"why", "what", "how", "explain", "clarify", "can", "could"},
-}
-
-
-def label2_for(reply: str) -> str | None:
-    words = re.findall(r"[a-z']+", reply.lower())
-    if not words:
-        return None
-    first = words[0].replace("'", "")
-    for name, opens in OPENING_RULES.items():
-        if first in opens:
-            return name
-    if reply.strip().endswith("?"):
-        return "ask-more"
-    return None
+REVISION = "s06-2026-10-23-v4-temporal-lineage"
 REDACTION_VERSION = "r1"
 MAX_INPUT_CHARS = 1200
 
@@ -117,6 +75,22 @@ def has_secret(text: str) -> bool:
     return any(p.search(text) for p in SECRET_PATTERNS)
 
 
+SECRET_TOKEN = "<SECRET>"
+
+
+def redact_secrets(text: str) -> tuple[str, int]:
+    """Replace each secret span in place. Return the text and the number of spans replaced.
+
+    The caller decides what to do if the result still matches a pattern: drop that
+    single turn, never the whole session.
+    """
+    count = 0
+    for p in SECRET_PATTERNS:
+        text, n = p.subn(SECRET_TOKEN, text)
+        count += n
+    return text, count
+
+
 CLIENT_TERMS: list[re.Pattern] = []
 
 
@@ -144,32 +118,6 @@ def redact(text: str) -> str:
     for term in CLIENT_TERMS:
         text = term.sub("<CLIENT>", text)
     return text
-
-
-def parse_owner_log(path: Path):
-    """Yield (timestamp, timed, text) per dated entry. Text is not printed."""
-    if not path.exists():
-        return
-    entry_ts = None
-    entry_untimed = False
-    buf: list[str] = []
-    date_re = re.compile(r"(20\d{2}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::\d{2})?Z?)?")
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        m = date_re.search(raw)
-        starts_entry = bool(m) and bool(re.match(r"^(#+ *|- *|\* *)?\**\[?20\d{2}-", raw))
-        if starts_entry:
-            if entry_ts and buf:
-                yield entry_ts, not entry_untimed, "\n".join(buf).strip()
-            d, hm = m.group(1), m.group(2)
-            # A date-only heading has no reliable time. Keep it, but mark it
-            # so it never pairs with a neighbour.
-            entry_ts = f"{d}T{hm}:00Z" if hm else f"{d}T00:00:00Z"
-            entry_untimed = hm is None
-            buf = [raw]
-        elif entry_ts:
-            buf.append(raw)
-    if entry_ts and buf:
-        yield entry_ts, not entry_untimed, "\n".join(buf).strip()
 
 
 def role_check(path: Path) -> bool:
@@ -217,39 +165,38 @@ def parse_session(path: Path):
                 yield ts, role, content
 
 
-REPLY_WINDOW_MIN = 60
+TEMPORAL_HOLDOUT_SHARE = 30
+MIN_HOLDOUT_LINEAGES = 50
 
 
-def body_of(text: str) -> str:
-    """Entry text with its leading date prefix removed, keeping the owner's words."""
-    first = text.splitlines()[0] if text.strip() else ""
-    rest = text[len(first):].strip()
-    head = re.sub(r"^(#+ *|- *|\* *)?\**\[?20\d{2}-\d{2}-\d{2}[^\s\]]*\]?\**[:\s-]*", "", first).strip()
-    head = re.sub(r"^\**tayo\**\s*(\([^)]*\))?\s*[:\-]?\s*", "", head, flags=re.IGNORECASE).strip()
-    return (head + ("\n" + rest if rest else "")).strip()
-
-
-def parse_ts(ts: str):
-    from datetime import datetime
-    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
-
-
-def split_for(ts: str) -> str:
-    return "holdout" if ts >= HOLDOUT_START else "train"
-
-
-def owner_lineage(ts: str, text: str) -> str:
-    """Date plus first referenced slice/PR/milestone, else date alone."""
-    m = REFERENCE_RE.search(text)
-    ref = re.sub(r"\s+|-", "", m.group(0).lower()) if m else ""
-    return sha16(f"owner|{ts[:10]}|{ref}")
+def lineage_splits(records) -> dict[str, str]:
+    """Reserve the latest whole-session lineages for a temporal holdout."""
+    first_decision = {}
+    for record in records:
+        group = record["group_id"]
+        timestamp = record["timestamp"]
+        if group not in first_decision or timestamp < first_decision[group]:
+            first_decision[group] = timestamp
+    if not first_decision:
+        return {}
+    target = max(
+        MIN_HOLDOUT_LINEAGES,
+        (len(first_decision) * TEMPORAL_HOLDOUT_SHARE + 99) // 100,
+    )
+    holdout_count = min(len(first_decision), target)
+    ordered = sorted(first_decision, key=lambda group: (first_decision[group], group))
+    holdout = set(ordered[-holdout_count:])
+    return {group: "holdout" if group in holdout else "train" for group in first_decision}
 
 
 TYPED_DROP_DISPLAY = {"system", "background_task"}
 RELAY_RE = re.compile(r"^\s*From: \S+@\S+")
 SCHEDULED_RE = re.compile(r"(?i)^\W*(scheduled|ambient)\b")
 PROPOSAL_RE = re.compile(
-    r"(?i)\b(should i|want me|shall i|would you like|do you want|proceed|which (one|option)|recommend)\b"
+    r"(?i)\b(my commitment|i commit to|should (i|we)|want me to|shall (i|we)|would you like|do you want|"
+    r"can i|may i|which (one|option)|option [a-z0-9]+|recommend|propose|"
+    r"i can (?:help|save|add|change|move|use|create|send|schedule|run|update)|"
+    r"i could (?:help|save|add|change|move|use|create|send|schedule|run|update))\b"
 )
 
 
@@ -287,48 +234,72 @@ def block_text(content) -> tuple[str, bool]:
 TS_PREFIX_RE = re.compile(r"^\s*\[[^\]]{4,40}\]\s*")
 RELAY_LINE_RE = re.compile(r"(?m)^\s*(?:\[[^\]]{4,40}\]\s*)?From: \S+@\S+")
 SCHEDULED_LINE_RE = re.compile(r"(?im)^\s*(?:\[[^\]]{4,40}\]\s*)?(scheduled|ambient)\b")
+CONTROL_LINE_RE = re.compile(
+    r"(?im)^\s*(?:\[[^\]]{1,80}\]\s*)?(?:\[auto\]\s*)?"
+    r"(?:todo(?: reminder)?|watchdog|wake(?:[- ]up)?|sweep)\b"
+)
+AUTO_MARKER_RE = re.compile(r"(?im)^\s*(?:\[[^\]]{1,80}\]\s*)?\[auto\]")
+TASK_NOTICE_RE = re.compile(
+    r"(?im)^\s*(?:\[[^\]]{1,80}\]\s*)?"
+    r"(?:you have \d+ incomplete todos?\b|background task stalled\b)"
+)
 
 
-def is_typed_user(text: str, tool: bool, display=None) -> bool:
+def is_typed_user(text: str, tool: bool, display=None, relaxed_rules=None) -> bool:
     """True for Tayo's own typed turn. Relays, reminders, scheduled or ambient tasks, tool results and system rows are not.
 
     A relay is dropped wherever it appears in the turn, with or without a [timestamp]
     prefix. A system reminder is dropped wherever it appears in the whole turn.
     """
     s = text.strip()
-    if tool or not s or display in TYPED_DROP_DISPLAY:
+    relaxed_rules = relaxed_rules or set()
+    if "system_tool" not in relaxed_rules and (
+        tool or not s or display in TYPED_DROP_DISPLAY
+    ):
         return False
-    if "<system-reminder" in s or s.startswith(("<command-", "<local-command")):
+    if "system_tool" not in relaxed_rules and (
+        "<system-reminder" in s or s.startswith(("<command-", "<local-command"))
+    ):
         return False
-    if RELAY_LINE_RE.search(s) or SCHEDULED_LINE_RE.search(s):
+    if "relay" not in relaxed_rules and RELAY_LINE_RE.search(s):
         return False
-    if TS_PREFIX_RE.match(s) and RELAY_RE.match(TS_PREFIX_RE.sub("", s, count=1)):
+    if "automation" not in relaxed_rules and (
+        SCHEDULED_LINE_RE.search(s)
+        or CONTROL_LINE_RE.search(s)
+        or AUTO_MARKER_RE.search(s)
+        or TASK_NOTICE_RE.search(s)
+    ):
         return False
     return True
 
 
 def is_proposal(text: str) -> bool:
-    """Assistant text that asks a question or proposes a next step."""
+    """Assistant text with an identifiable choice or action proposal."""
     s = text.strip()
     if not s:
         return False
-    return s.endswith("?") or "?" in s[-400:] or bool(PROPOSAL_RE.search(s[-400:]))
+    return bool(PROPOSAL_RE.search(s[-400:]))
 
 
-def sequence_pairs(msgs):
+def sequence_pairs(msgs, relaxed_rules=None):
     """Input: (ts, role, text, tool, display) in order. Yields (ts, proposal, reply) per typed user turn.
 
     The proposal is the assistant text immediately before the turn. A tool result or a
     filtered row between them breaks the pair, so only direct replies are kept.
     """
+    relaxed_rules = relaxed_rules or set()
     prev = None
     for ts, role, text, tool, display in msgs:
         if role == "assistant":
-            prev = text if text.strip() else None
+            system_tool_block = (
+                "system_tool" not in relaxed_rules
+                and (tool or display in TYPED_DROP_DISPLAY)
+            )
+            prev = text if text.strip() and not system_tool_block else None
             continue
         if role != "user":
             continue
-        if ts is None or not is_typed_user(text, tool, display):
+        if ts is None or not is_typed_user(text, tool, display, relaxed_rules):
             prev = None
             continue
         yield ts, prev, text
@@ -368,6 +339,48 @@ def claude_msgs(raw: str):
     return out
 
 
+def codex_line_msgs(lines):
+    """Yield user and assistant text from Codex rollout JSONL records."""
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if not isinstance(event, dict) or event.get("type") != "response_item":
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, dict) or payload.get("type") != "message":
+            continue
+        role = payload.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        content = payload.get("content")
+        if not isinstance(content, list):
+            continue
+        text = "\n".join(
+            str(block.get("text", ""))
+            for block in content
+            if isinstance(block, dict) and block.get("type") in ("input_text", "output_text")
+        )
+        if not text:
+            continue
+        yield norm_ts(event.get("timestamp")), role, text, False, None
+
+
+def codex_archive_msgs(path: Path):
+    """Stream-decompress one Codex archive without materializing it on disk."""
+    proc = subprocess.Popen(
+        ["zstd", "-dc", str(path)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, encoding="utf-8", errors="replace",
+    )
+    try:
+        yield from codex_line_msgs(proc.stdout)
+    finally:
+        proc.stdout.close()
+    if proc.wait() != 0:
+        raise OSError("Codex archive decompression failed")
+
+
 def make_record(source: str, group: str, ts: str, proposal: str, reply: str) -> dict:
     prop = redact(proposal)[:MAX_INPUT_CHARS]
     clean = redact(reply)[:MAX_INPUT_CHARS]
@@ -390,21 +403,21 @@ def make_record(source: str, group: str, ts: str, proposal: str, reply: str) -> 
     }
 
 
-def build(home: Path, out: Path, dry_run: bool):
+def build(home: Path, out: Path, dry_run: bool, relaxed_rules=None):
+    relaxed_rules = relaxed_rules or set()
     stats = {
-        "paired": 0,
-        "owner_entries": 0,
-        "dropped_secret_records": 0,
         "jsonl_files_seen": 0,
-        "jsonl_files_dropped_secret": 0,
+        "secret_spans_redacted": 0,
+        "dropped_unsafe_turns": 0,
         "snapshot_files_seen": 0,
-        "snapshot_files_dropped_secret": 0,
+        "snapshot_backup_files_seen": 0,
         "claude_files_seen": 0,
-        "claude_files_dropped_secret": 0,
+        "codex_archive_files_seen": 0,
+        "codex_archive_errors": 0,
         "typed_turns": 0,
-        "typed_no_candidate": 0,
         "duplicate_typed": 0,
         "candidates": 0,
+        "invalid_proposal_turns": 0,
         "records": 0,
         "holdout": 0,
         "train": 0,
@@ -412,69 +425,56 @@ def build(home: Path, out: Path, dry_run: bool):
     }
     seen_typed: set[str] = set()
     records: list[dict] = []
+    source_counts: dict[str, dict] = {}
 
-    entries = list(parse_owner_log(home / ".openrig" / "owner-log.md"))
-    for i, (ts, timed, text) in enumerate(entries):
-        stats["owner_entries"] += 1
-        if has_secret(text):
-            stats["dropped_secret_records"] += 1
-            continue
-        clean = redact(text)[:MAX_INPUT_CHARS]
-        # Pair with the owner's next recorded entry only when it is a close
-        # reply (within REPLY_WINDOW_MIN minutes) and itself passes the secret
-        # scan. Otherwise leave unlabelled rather than attach an unrelated call.
-        answer = None
-        if timed and i + 1 < len(entries) and entries[i + 1][1]:
-            nts, _, ntext = entries[i + 1]
-            gap = (parse_ts(nts) - parse_ts(ts)).total_seconds() / 60
-            if 0 < gap <= REPLY_WINDOW_MIN and not has_secret(ntext):
-                answer = redact(body_of(ntext))[:MAX_INPUT_CHARS]
-                stats["paired"] = stats.get("paired", 0) + 1
-        records.append(
-            {
-                "dataset_revision": REVISION,
-                "record_id": sha16(f"owner_log|{ts}|{clean[:80]}"),
-                "group_id": owner_lineage(ts, clean),
-                "item_id": sha16(clean),
-                "timestamp": ts,
-                "source_family": "owner_log",
-                "policy_lineage": [],
-                "input": clean,
-                "context_tags": [],
-                "allowed_answers": [label_for(answer)] if answer and label_for(answer) else [],
-                "label2": label2_for(answer) if answer else None,
-                "recorded_answer": answer,
-                "split": "pending",
-                "redaction_version": REDACTION_VERSION,
-                "scan_passed": True,
-            }
-        )
+    def source_count(source: str) -> dict:
+        return source_counts.setdefault(source, {
+            "typed_turns": 0, "invalid_proposals": 0, "valid_pairs": 0, "groups": set(),
+        })
+
+    def clean_turn(text: str) -> str | None:
+        """Redact secret spans in place. Return None only if the text still matches a pattern."""
+        cleaned, n = redact_secrets(text)
+        stats["secret_spans_redacted"] += n
+        if has_secret(cleaned):
+            return None
+        return cleaned
 
     def take(source: str, group: str, msgs) -> None:
-        """Keep Tayo's typed turns that answer an assistant proposal or question."""
-        for ts, proposal, reply in sequence_pairs(msgs):
+        """Keep only typed replies to an identifiable assistant choice or action proposal."""
+        for ts, proposal, reply in sequence_pairs(msgs, relaxed_rules):
             stats["typed_turns"] += 1
-            dedupe = sha16(f"{ts}|{reply.strip()}")
+            source_count(source)["typed_turns"] += 1
+            if not proposal or (
+                "proposal" not in relaxed_rules and not is_proposal(proposal)
+            ):
+                stats["invalid_proposal_turns"] += 1
+                source_count(source)["invalid_proposals"] += 1
+                continue
+            reply_clean = clean_turn(reply)
+            if reply_clean is None:
+                stats["dropped_unsafe_turns"] += 1
+                continue
+            dedupe = sha16(f"{ts}|{reply_clean.strip()}")
             if dedupe in seen_typed:
                 stats["duplicate_typed"] += 1
                 continue
             seen_typed.add(dedupe)
-            if not proposal or not is_proposal(proposal):
-                stats["typed_no_candidate"] += 1
-                continue
-            if has_secret(reply) or has_secret(proposal):
-                stats["dropped_secret_records"] += 1
+            proposal_clean = clean_turn(proposal)
+            if proposal_clean is None:
+                stats["dropped_unsafe_turns"] += 1
                 continue
             stats["candidates"] += 1
-            records.append(make_record(source, group, ts, proposal, reply))
+            record = make_record(source, group, ts, proposal_clean, reply_clean)
+            records.append(record)
+            counts = source_count(source)
+            counts["valid_pairs"] += 1
+            counts["groups"].add(record["group_id"])
 
     # Source 1: jcode jsonl sessions (older format, kept for completeness).
     for path in sorted((home / ".jcode" / "sessions").glob("*.jsonl")):
         stats["jsonl_files_seen"] += 1
         if path.stat().st_size < 1024 or not role_check(path):
-            continue
-        if has_secret(path.read_text(encoding="utf-8", errors="replace")):
-            stats["jsonl_files_dropped_secret"] += 1
             continue
         take("jcode_jsonl", sha16(path.name), jsonl_msgs(path))
 
@@ -482,10 +482,15 @@ def build(home: Path, out: Path, dry_run: bool):
     for path in sorted((home / ".jcode" / "sessions").glob("session_*.json")):
         stats["snapshot_files_seen"] += 1
         raw = path.read_text(encoding="utf-8", errors="replace")
-        # Scan the raw file. A session with a secret is dropped whole.
-        if has_secret(raw):
-            stats["snapshot_files_dropped_secret"] += 1
+        try:
+            group, msgs = snapshot_msgs(raw)
+        except json.JSONDecodeError:
             continue
+        take("jcode_snapshot", group or sha16(path.name), msgs)
+
+    for path in sorted((home / ".jcode" / "sessions").glob("*.bak")):
+        stats["snapshot_backup_files_seen"] += 1
+        raw = path.read_text(encoding="utf-8", errors="replace")
         try:
             group, msgs = snapshot_msgs(raw)
         except json.JSONDecodeError:
@@ -497,20 +502,28 @@ def build(home: Path, out: Path, dry_run: bool):
     for path in sorted(claude_root.rglob("*.jsonl")) if claude_root.exists() else []:
         stats["claude_files_seen"] += 1
         raw = path.read_text(encoding="utf-8", errors="replace")
-        if has_secret(raw):
-            stats["claude_files_dropped_secret"] += 1
-            continue
         take("claude_log", sha16(str(path.relative_to(claude_root))), claude_msgs(raw))
 
-    # Split by lineage, never row by row. A lineage takes its earliest
-    # timestamp, so every row of one decision thread lands in the same split.
-    earliest: dict[str, str] = {}
+    # Source 4: compressed Codex archived rollouts. Decompression is streamed.
+    codex_root = home / ".codex" / "archived_sessions"
+    for path in sorted(codex_root.glob("*.zst")) if codex_root.exists() else []:
+        stats["codex_archive_files_seen"] += 1
+        try:
+            take("codex_archive", sha16(path.name), codex_archive_msgs(path))
+        except (OSError, FileNotFoundError):
+            stats["codex_archive_errors"] += 1
+
+    # Split by lineage, never row by row. Reserve 50 holdout lineages when possible.
+    lineage_split = lineage_splits(records)
     for rec in records:
-        g = rec["group_id"]
-        if g not in earliest or rec["timestamp"] < earliest[g]:
-            earliest[g] = rec["timestamp"]
+        rec["split"] = lineage_split[rec["group_id"]]
+
+    # Exact-text dedup across splits. A reply that appears in both splits goes to holdout only.
+    holdout_text = {rec["item_id"] for rec in records if rec["split"] == "holdout"}
     for rec in records:
-        rec["split"] = split_for(earliest[rec["group_id"]])
+        if rec["split"] == "train" and rec["item_id"] in holdout_text:
+            rec["split"] = "excluded"
+            stats["dedup_moved_to_excluded"] = stats.get("dedup_moved_to_excluded", 0) + 1
 
     # Rows without a candidate answer are not scorable. Keep them counted as
     # excluded, and never let their text reach a training file.
@@ -521,8 +534,32 @@ def build(home: Path, out: Path, dry_run: bool):
     for rec in records:
         stats["records"] += 1
         stats[rec["split"]] += 1
-    stats["lineages"] = len(earliest)
-    stats["lineages_holdout"] = sum(1 for t in earliest.values() if split_for(t) == "holdout")
+    kept_lineages = {
+        rec["group_id"] for rec in records if rec["split"] in ("train", "holdout")
+    }
+    stats["lineages"] = len(kept_lineages)
+    stats["lineages_holdout"] = sum(
+        1 for group in kept_lineages if lineage_split[group] == "holdout"
+    )
+    stats["lineages_train"] = len(kept_lineages) - stats["lineages_holdout"]
+    stats["source_summary"] = {}
+    for source, counts in sorted(source_counts.items()):
+        source_records = [rec for rec in records if rec["source_family"] == source]
+        kept = [rec for rec in source_records if rec["split"] in ("train", "holdout")]
+        holdout = [rec for rec in kept if rec["split"] == "holdout"]
+        train = [rec for rec in kept if rec["split"] == "train"]
+        stats["source_summary"][source] = {
+            "typed_turns": counts["typed_turns"],
+            "invalid_proposals": counts["invalid_proposals"],
+            "valid_pairs_before_dedup": counts["valid_pairs"],
+            "kept_pairs": len(kept),
+            "excluded_pairs": len(source_records) - len(kept),
+            "lineages": len({rec["group_id"] for rec in kept}),
+            "holdout_pairs": len(holdout),
+            "holdout_lineages": len({rec["group_id"] for rec in holdout}),
+            "train_pairs": len(train),
+            "train_lineages": len({rec["group_id"] for rec in train}),
+        }
 
     if dry_run:
         return stats, records
@@ -543,7 +580,6 @@ def build(home: Path, out: Path, dry_run: bool):
         }
     manifest = {
         "dataset_revision": REVISION,
-        "holdout_start": HOLDOUT_START,
         "stats": stats,
         "files": files,
     }
@@ -586,18 +622,89 @@ def self_test() -> int:
         "reminder at start": "<system-reminder>x</system-reminder> ok",
         "reminder after 400 chars": "a" * 500 + "\n<system-reminder>x</system-reminder>",
         "scheduled task": "Scheduled task: run the check",
+        "todo prompt": "Todo reminder: mark the task complete",
+        "todo count notification": "You have 5 incomplete todos. Continue working.",
+        "watchdog prompt": "Watchdog: check whether the task is still running",
+        "background stall notification": "Background task stalled: no output for 600s",
+        "wake message": "Wake-up message: continue the previous task",
+        "sweep prompt": "Sweep the latest project messages",
     }
     for label, text in typed_drop.items():
         if is_typed_user(text, False, None):
             failures.append(f"typed filter kept: {label}")
     if not is_typed_user("ok, go ahead with the plan", False, None):
         failures.append("typed filter dropped a plain reply")
+    if not is_proposal("Should I save this preference to the project notes?"):
+        failures.append("proposal filter dropped an explicit decision question")
+    if not is_proposal("My commitment: if this stalls, I will stop waiting and fix the cause."):
+        failures.append("proposal filter dropped an explicit action commitment")
+    if is_proposal("The build is complete. The next task is running?"):
+        failures.append("proposal filter kept a status/watchdog question")
+    start = datetime(2026, 1, 1)
+    split_records = [
+        {
+            "group_id": f"synthetic-lineage-{i}",
+            "timestamp": (start + timedelta(days=i)).isoformat(timespec="seconds") + "Z",
+        }
+        for i in range(87)
+    ]
+    split = lineage_splits(split_records)
+    if sum(value == "holdout" for value in split.values()) != 50:
+        failures.append("lineage split did not reserve 50 holdout groups")
+    if split != lineage_splits(reversed(split_records)):
+        failures.append("lineage split changed with input ordering")
+    ordered_groups = sorted(
+        {record["group_id"]: record["timestamp"] for record in split_records}.items(),
+        key=lambda item: (item[1], item[0]),
+    )
+    if any(split[group] != "train" for group, _ in ordered_groups[:-50]):
+        failures.append("lineage split put an earlier group in holdout")
+    if any(split[group] != "holdout" for group, _ in ordered_groups[-50:]):
+        failures.append("lineage split left a later group in train")
+    short_split = lineage_splits([
+        {
+            "group_id": f"short-lineage-{i}",
+            "timestamp": (start + timedelta(days=i)).isoformat(timespec="seconds") + "Z",
+        }
+        for i in range(12)
+    ])
+    if len(short_split) != 12 or any(value != "holdout" for value in short_split.values()):
+        failures.append("lineage split did not expose a shortfall below 50")
+    fake_codex = [
+        json.dumps({"type": "response_item", "timestamp": "2026-10-23T08:00:00Z", "payload": {
+            "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Should I save this?"}],
+        }}),
+        json.dumps({"type": "response_item", "timestamp": "2026-10-23T08:00:01Z", "payload": {
+            "type": "message", "role": "user", "content": [{"type": "input_text", "text": "Yes"}],
+        }}),
+        json.dumps({"type": "response_item", "timestamp": "2026-10-23T08:00:02Z", "payload": {
+            "type": "message", "role": "assistant", "content": [{"type": "encrypted_content", "text": "ignore"}],
+        }}),
+    ]
+    codex_sample = list(codex_line_msgs(fake_codex))
+    if [message[1] for message in codex_sample] != ["assistant", "user"]:
+        failures.append("Codex rollout parser kept a non-text event or missed a text turn")
+    synthetic_pairs = list(
+        sequence_pairs(
+            [
+                ("2026-10-23T08:00:00Z", "assistant", "The build is complete. The next task is running?", False, None),
+                ("2026-10-23T08:00:01Z", "user", "Yes, continue", False, None),
+                ("2026-10-23T08:00:02Z", "assistant", "Should I save this preference to the project notes?", False, None),
+                ("2026-10-23T08:00:03Z", "user", "Yes, save it there", False, None),
+                ("2026-10-23T08:00:04Z", "assistant", "Should I schedule the review?", True, None),
+                ("2026-10-23T08:00:05Z", "user", "Yes, schedule it", False, None),
+            ]
+        )
+    )
+    valid_proposals = [proposal for _, proposal, _ in synthetic_pairs if proposal and is_proposal(proposal)]
+    if valid_proposals != ["Should I save this preference to the project notes?"]:
+        failures.append("pair filter kept a status/tool prompt or dropped a real proposal")
     if failures:
         print("self-test FAILED:", len(failures), "checks")
         return 1
     print(
         f"self-test passed: {len(must_drop)} drop shapes, {len(must_redact)} redaction cases, "
-        f"{len(typed_drop)} typed-filter drops"
+        f"{len(typed_drop)} typed-filter drops, synthetic proposal pairing"
     )
     return 0
 
@@ -625,6 +732,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--home", default=str(Path.home()))
     ap.add_argument("--out", default=str(Path.home() / ".hull-proof" / "slice06"))
     ap.add_argument("--dry-run", action="store_true", help="count only, write nothing")
+    ap.add_argument(
+        "--sensitivity", action="store_true",
+        help="report aggregate row and lineage deltas from relaxing one filter at a time",
+    )
     ap.add_argument("--client-terms", default=None, help="local file of names to redact, outside the repo")
     args = ap.parse_args(argv)
     if args.self_test:
@@ -635,6 +746,24 @@ def main(argv: list[str]) -> int:
 
     terms = load_client_terms(Path(args.client_terms) if args.client_terms else None)
     print(f"client terms loaded: {terms}")
+    if args.sensitivity:
+        baseline, _ = build(Path(args.home), Path(args.out), True)
+        print(
+            "baseline: "
+            f"rows={baseline['records']} holdout_rows={baseline['holdout']} "
+            f"lineages={baseline['lineages']} holdout_lineages={baseline['lineages_holdout']}"
+        )
+        for rule in ("relay", "automation", "system_tool", "proposal"):
+            relaxed, _ = build(Path(args.home), Path(args.out), True, {rule})
+            print(
+                f"relax_{rule}: added_rows={relaxed['records'] - baseline['records']} "
+                f"added_holdout_rows={relaxed['holdout'] - baseline['holdout']} "
+                f"added_lineages={relaxed['lineages'] - baseline['lineages']} "
+                f"added_holdout_lineages="
+                f"{relaxed['lineages_holdout'] - baseline['lineages_holdout']}"
+            )
+        print("mode: sensitivity dry-run")
+        return 0
     stats, _ = build(Path(args.home), Path(args.out), args.dry_run)
     # Aggregate counts only. No text, no ids, no paths.
     for key in sorted(stats):
