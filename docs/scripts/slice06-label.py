@@ -8,7 +8,7 @@ prints record text, prompts or model output, and it never writes record text
 anywhere except the proof dir.
 
 Primary labeller: the local Codex login (ChatGPT backend, Responses API).
-Second labeller: the local Anthropic team login, when it is not rate-limited.
+Second labeller: Gemini Pro through the existing local OpenRouter login.
 Both logins are read at run time. Token values are never printed or written.
 
 Rubric (the only label source; the model applies it, it does not invent labels):
@@ -43,6 +43,7 @@ RUBRIC = {
 }
 LABELS = tuple(RUBRIC)
 SCORABLE = ("approve", "reject", "redirect", "ask-more")
+UNPARSABLE: list[str] = []
 BATCH = 10
 TRAIN_SAMPLE = 600
 SECOND_SHARE = 0.10
@@ -51,7 +52,7 @@ SEED = 606
 CODEX_URL = "https://chatgpt.com/backend-api/codex/responses"
 CODEX_MODEL = "gpt-6.1-sol"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-SECOND_MODEL = "google/gemini-2.5-flash"
+SECOND_MODEL = "google/gemini-2.5-pro"
 
 INSTRUCTIONS = (
     "You label one decision per item. For each numbered item, read the PROPOSAL and the "
@@ -209,7 +210,11 @@ def label_items(items: list[dict], caller, tag: str, on_batch) -> dict[str, str]
             for it in chunk:
                 raw = caller(build_prompt([it]))
                 one = parse_batch(raw, 1)
-                batch_labels[it["record_id"]] = one[0] if one else "not-a-decision"
+                if one:
+                    batch_labels[it["record_id"]] = one[0]
+                else:
+                    # Unparsable after retry. Never guess a label. Count it and report it.
+                    UNPARSABLE.append(it["record_id"])
         else:
             for idx, label in result.items():
                 batch_labels[chunk[idx]["record_id"]] = label
@@ -262,12 +267,48 @@ def redaction_gate(rows: list[dict]) -> list[dict]:
     return ok
 
 
+def self_test() -> int:
+    """Exercise parsing and unparsable handling with synthetic data and no network."""
+    failures = []
+    if parse_batch('{"0":"approve"}', 1) != {0: "approve"}:
+        failures.append("valid synthetic label did not parse")
+
+    UNPARSABLE.clear()
+    persisted = []
+
+    def invalid_response(_prompt: str) -> str:
+        return "not a label response"
+
+    labels = label_items(
+        [{"record_id": "synthetic-id", "input": "synthetic proposal", "recorded_answer": "synthetic reply"}],
+        invalid_response,
+        "synthetic test",
+        lambda rows, batch: persisted.append((rows, batch)),
+    )
+    if labels:
+        failures.append("unparsable synthetic response was assigned a label")
+    if UNPARSABLE != ["synthetic-id"]:
+        failures.append("unparsable synthetic item was not counted")
+    if len(persisted) != 1 or persisted[0][1]:
+        failures.append("unparsable synthetic item was incorrectly persisted as labelled")
+    if failures:
+        print("self-test FAILED:", len(failures), "checks")
+        return 1
+    print("self-test passed: valid parse and unparsable item accounting, no network")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    ap.add_argument("--self-test", action="store_true", help="run synthetic checks without network access")
     ap.add_argument("--proof", default=str(Path.home() / ".hull-proof" / "slice06"))
-    ap.add_argument("--phase", choices=["holdout", "train", "second"], required=True)
+    ap.add_argument("--phase", choices=["holdout", "train", "second"])
     ap.add_argument("--limit", type=int, default=0, help="label only the first N rows (testing)")
     args = ap.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if args.phase is None:
+        ap.error("--phase is required unless --self-test is used")
 
     proof = Path(args.proof)
     labels_dir = proof / "labels"
@@ -328,6 +369,7 @@ def main(argv: list[str]) -> int:
     for k in LABELS:
         print(f"label {k}: {counts[k]}")
     print(f"labelled total in file: {len(final)}")
+    print(f"unparsable after retry (not labelled, not written): {len(UNPARSABLE)}")
     print(f"mode: wrote {out_path.name} to proof dir")
     return 0
 
