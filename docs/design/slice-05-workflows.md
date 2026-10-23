@@ -4,9 +4,9 @@ Owner: design.designer. Date: 2026-10-23. Status: proposed for lead acceptance. 
 
 Authority:
 - The [slice 05 plan](../../missions/hull-v1/slices/05-doing-the-work/PLAN.md) and the W0 entries in [DECISIONS.md](../../DECISIONS.md) own behavior. [GOAL](../../GOAL.md) is product authority.
-- The accepted [workbench brief](slice-04-workbench.md) (U2a), the [palette brief](slice-04-palette.md) (U3) and polish waves [1](polish-wave1-titlebar.md) to [4](polish-wave4-roster.md) are the visual authority. Every color, type size and radius here is a token name from U2a. The only new values are the four layout values in section 7 and the work vocabulary in 3.1.
+- The accepted [workbench brief](slice-04-workbench.md) (U2a) and [palette brief](slice-04-palette.md) (U3) are the visual authority. Every color, type size and radius here is a token name from U2a. The only new values are the four layout values in section 7 and the work vocabulary in 3.1.
 - The [slice 06 brief](slice-06-user-model.md) (M4) extends the inbox detail with confidence words and the Answered for you filter. This brief leaves room for both and draws neither.
-- Native grades go in `missions/hull-v1/slices/05-doing-the-work/proof/visual-review.md`.
+- Native visual grades stay with the relevant PR and reviewer verdict.
 
 ## 1. Design read
 
@@ -382,7 +382,7 @@ Gap: no inspected screen shows a routed question with its hop chain, a recorded-
 
 ## 11. Acceptance checklist (W4, graded in W5 and W6b)
 
-These rows apply U2a C1 to C14 to the slice 05 surfaces, plus the checks specific to this slice. Capture method, as for slice 04: `docs/scripts/ui-capture`, light and dark, 1280 x 800 and 760 x 480, 2 runs with identical hashes. A failing row is a finding in the slice `proof/visual-review.md`.
+These rows apply U2a C1 to C14 to the slice 05 surfaces, plus the checks specific to this slice. Capture method, as for slice 04: `docs/scripts/ui-capture`, light and dark, 1280 x 800 and 760 x 480, 2 runs with identical hashes. A failing row is recorded with the relevant PR review.
 
 | # | Check | Pass rule |
 | --- | --- | --- |
