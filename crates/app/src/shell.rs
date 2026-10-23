@@ -2144,6 +2144,7 @@ fn seat_row(
     let AppSeat {
         id: _,
         name,
+        current_task,
         status,
         age,
         activity_detail,
@@ -2153,6 +2154,11 @@ fn seat_row(
     let status_color = theme.status_mark_color(status, theme.increase_contrast);
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let status_word = roster_status_label(status);
+    let display_title = format!(
+        "{} · {}",
+        current_task.unwrap_or_else(|| "No current task".to_owned()),
+        name
+    );
     let held = held.filter(|count| *count > 0);
     let muted = theme.text_muted;
     let faint = theme.text_faint;
@@ -2193,7 +2199,7 @@ fn seat_row(
                         .w(px(name_width))
                         .flex_shrink_0()
                         .truncate()
-                        .child(name),
+                        .child(display_title),
                 ),
         )
         .suffix(move |_, _| {
