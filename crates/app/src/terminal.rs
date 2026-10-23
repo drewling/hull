@@ -4,7 +4,7 @@
 //! owns a PTY. Until the Runtime terminal facade is available, the adapter
 //! distinguishes that unavailable capability from an empty live session.
 
-use gpui::{IntoElement, div, px};
+use gpui::{IntoElement, ParentElement, Styled, div, px};
 
 use crate::theme::Theme;
 

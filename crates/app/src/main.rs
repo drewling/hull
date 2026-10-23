@@ -1,14 +1,23 @@
 mod about;
 mod assets;
+// ui-impl owns shell composition and mounts these after the module APIs land.
+#[allow(dead_code)]
+mod control_bar;
 mod decisions;
 mod decisions_view;
 mod fixtures;
 mod launch;
 mod notices;
 mod palette;
+#[allow(dead_code)]
+mod seat_view;
 mod shell;
 mod sidebar;
+#[allow(dead_code)]
+mod terminal;
 mod theme;
+#[allow(dead_code)]
+mod transcript;
 
 use about::AboutWindow;
 use gpui::{

@@ -71,6 +71,8 @@ impl RuntimeProjectData {
                         request.project,
                         request.seat,
                         request.generation,
+                        // request_seat_control advances the durable revision exactly once before
+                        // acquisition; acquire validates against that protected revision.
                         request.control_revision + 1,
                         Actor::User,
                         request.holder,

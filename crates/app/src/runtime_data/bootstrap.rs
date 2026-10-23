@@ -1,6 +1,14 @@
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "seat_control.rs"]
+mod seat_control;
+#[path = "terminal.rs"]
+mod terminal;
+#[path = "transcript.rs"]
+mod transcript;
 pub(crate) use decisions::AnswerSubmissionError;
+pub(crate) use seat_control::SeatControlRequest;
+pub(crate) use terminal::TerminalReadAvailability;
 
 use hull_core::{CommandId, ProjectId, SeatViewSnapshot};
 use hull_runtime::{Runtime, RuntimeCommand, RuntimeError, ShutdownMode};

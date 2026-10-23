@@ -1,6 +1,9 @@
-//! Control-state presentation. Actions are wired by the owning SeatView entity.
+//! Control-state presentation. Actions are wired by the owning `SeatView` entity.
 
-use gpui::{ClickEvent, IntoElement, Window, div, px};
+use gpui::{
+    ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, px,
+};
 
 use crate::{
     seat_view::ControlPresentation,
@@ -18,9 +21,10 @@ pub(crate) fn render(
         ControlPresentation::ControlReady => {
             ("Seat stopped · confirm takeover", Some("Take control"))
         }
-        ControlPresentation::YouHaveControl => {
-            ("You have control · typing guard on", Some("Hand back"))
-        }
+        ControlPresentation::YouHaveControl => (
+            "You have control · automatic delivery paused",
+            Some("Hand back"),
+        ),
         ControlPresentation::HandingBack => ("Handing back...", None),
         ControlPresentation::Blocked => (
             "Control is protected · waiting for the seat to stop",
@@ -47,6 +51,7 @@ pub(crate) fn render(
     if let Some(label) = action {
         bar = bar.child(
             div()
+                .id(label)
                 .h(px(28.))
                 .px(px(10.))
                 .flex()

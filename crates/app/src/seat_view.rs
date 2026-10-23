@@ -46,7 +46,7 @@ struct PendingControlRequest {
 }
 
 pub(crate) struct SeatView {
-    _data: RuntimeProjectData,
+    data: RuntimeProjectData,
     target: SeatViewTarget,
     seat: RuntimeSeatView,
     tab: SeatViewTab,
@@ -64,9 +64,9 @@ impl SeatView {
         data: RuntimeProjectData,
         target: SeatViewTarget,
         seat: RuntimeSeatView,
-        theme: Theme,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Self {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
@@ -75,12 +75,12 @@ impl SeatView {
                 transcript_data,
                 target,
                 transcript_seat,
-                _window,
+                window,
                 cx,
             )
         });
         Self {
-            _data: data,
+            data,
             target,
             seat,
             tab: SeatViewTab::Transcript,
@@ -90,7 +90,7 @@ impl SeatView {
             handback_command: None,
             control_task: None,
             transcript,
-            theme,
+            theme: *theme,
         }
     }
 
@@ -99,13 +99,13 @@ impl SeatView {
         data: RuntimeProjectData,
         target: SeatViewTarget,
         seat: RuntimeSeatView,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
         self.transcript.update(cx, |transcript, cx| {
-            transcript.set_target(transcript_data, target, transcript_seat, _window, cx);
+            transcript.set_target(transcript_data, target, transcript_seat, window, cx);
         });
         if self.target != target {
             self.target = target;
@@ -115,7 +115,7 @@ impl SeatView {
             self.handback_command = None;
             self.control_task = None;
         }
-        self._data = data;
+        self.data = data;
         self.seat = seat;
         if self.control_lease.is_some() {
             self.control = ControlPresentation::YouHaveControl;
@@ -154,7 +154,7 @@ impl SeatView {
     }
 
     fn send_control_request(&mut self, pending: PendingControlRequest, cx: &mut Context<Self>) {
-        let data = self._data.clone();
+        let data = self.data.clone();
         let target = self.target;
         self.control = ControlPresentation::TakingControl;
         self.control_task = Some(cx.spawn(async move |this, cx| {
@@ -184,7 +184,7 @@ impl SeatView {
         let Some(lease) = self.control_lease.take() else {
             return;
         };
-        let data = self._data.clone();
+        let data = self.data.clone();
         let target = self.target;
         self.control = ControlPresentation::HandingBack;
         let command = self.handback_command.unwrap_or_else(CommandId::new);
@@ -195,17 +195,14 @@ impl SeatView {
                 if this.target != target {
                     return;
                 }
-                match result {
-                    Ok(()) => {
-                        this.control_lease = None;
-                        this.control_request = None;
-                        this.handback_command = None;
-                        this.control = ControlPresentation::Observing;
-                    }
-                    Err(_) => {
-                        this.control_lease = Some(lease);
-                        this.control = ControlPresentation::YouHaveControl;
-                    }
+                if result.is_ok() {
+                    this.control_lease = None;
+                    this.control_request = None;
+                    this.handback_command = None;
+                    this.control = ControlPresentation::Observing;
+                } else {
+                    this.control_lease = Some(lease);
+                    this.control = ControlPresentation::YouHaveControl;
                 }
                 cx.notify();
             });
@@ -242,7 +239,7 @@ impl SeatView {
         request: crate::shell::runtime_data::SeatControlRequest,
         cx: &mut Context<Self>,
     ) {
-        let data = self._data.clone();
+        let data = self.data.clone();
         let target = self.target;
         self.control = ControlPresentation::TakingControl;
         self.control_task = Some(cx.spawn(async move |this, cx| {
@@ -345,7 +342,7 @@ impl SeatView {
                 "Transcript",
                 SeatViewTab::Transcript,
                 self.tab,
-                self.theme,
+                &self.theme,
                 cx.listener(|this, _, _, cx| {
                     this.tab = SeatViewTab::Transcript;
                     cx.notify();
@@ -355,7 +352,7 @@ impl SeatView {
                 "Terminal",
                 SeatViewTab::Terminal,
                 self.tab,
-                self.theme,
+                &self.theme,
                 cx.listener(|this, _, _, cx| {
                     this.tab = SeatViewTab::Terminal;
                     cx.notify();
@@ -387,7 +384,7 @@ impl Render for SeatView {
                             .child(format!(
                                 "{} · {} · {}",
                                 self.seat.display_name,
-                                self._data.project_name(),
+                                self.data.project_name(),
                                 self.status_label()
                             )),
                     )
@@ -400,7 +397,7 @@ impl Render for SeatView {
             )
             .child(self.render_tabs(cx))
             .child(if self.tab == SeatViewTab::Terminal {
-                let state = match self._data.terminal_read_availability() {
+                let state = match self.data.terminal_read_availability() {
                     crate::shell::runtime_data::TerminalReadAvailability::Unavailable => {
                         crate::terminal::TerminalAvailability::Unavailable
                     }
@@ -424,7 +421,7 @@ fn tab_button(
     label: &'static str,
     tab: SeatViewTab,
     active: SeatViewTab,
-    theme: Theme,
+    theme: &Theme,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     div()
