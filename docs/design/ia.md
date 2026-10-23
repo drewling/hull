@@ -11,7 +11,7 @@ The sidebar holds Inbox at the top, then **projects**. Pods are not a nav level.
 | Screen | User job | What it shows | Key actions | Reference |
 |---|---|---|---|---|
 | Launch | "Pick up where I left off" | The last project open in the main area, with the sidebar. The Inbox count is visible. With no projects, Onboarding. | Cmd-K, Cmd-N | Linear opens the last view. Zed restores the workspace. |
-| Projects sidebar | "Go to any project and see what needs me" | Inbox with an unanswered count. Projects, each with a needs-you count. Expanded: Needs you (the questions), Active work (missions and ad-hoc threads, each with a status mark and a one-line state), Seats (task title, role, status). Collapsed: the name plus its count. Footer: away switch and settings. | + New project. Inline rename (double-click or Enter). Hover "..." menu: Rename, Archive, Settings, Open in Finder. Drag to reorder. Arrow keys, Left and Right to collapse and expand. States: empty, loading (skeleton rows, not zero), error (inline retry). | Linear's sidebar (teams expand with a hover menu). Zed's threads sidebar (threads grouped by project, + on the header). Conductor (workspaces per repo). |
+| Projects sidebar | "Go to any project and see what needs me" | Inbox with an unanswered count. Projects, each with a needs-you count. Expanded: Needs you (the questions), Active work (missions and ad-hoc threads, each with a status mark and a one-line state), Seats (task title, role, status). Collapsed: the name plus its count. Footer: away switch and settings. | + New project. Enter opens. Rename inline by double-clicking the name or from the menu. Hover "..." menu: Rename, Archive (no confirm, Undo toast, "Archived" at the list end), Settings, Open in Finder. Drag to reorder, or Cmd-Opt-Up/Down. Empty sections are hidden. Each section shows at most 5 rows, then "Show all N" opens the project home. Arrow keys, Left and Right to collapse and expand. States: empty, loading (skeleton rows, not zero), error (inline retry). | Linear's sidebar (teams expand with a hover menu). Zed's threads sidebar (threads grouped by project, + on the header). Conductor (workspaces per repo). |
 | Project home | "What is this project doing and what's stuck?" | Header with the name, the cost to date, and New work. Sections: Needs you, Active work, Recently done, Routines. Seats in a compact strip. | New work, open an item, take over a seat | The Linear project overview. The Cursor Agents Window. |
 | Seat view | "Watch a seat, take over, hand back" | Header: task title, role, project, model, status, cost. Tabs: Transcript, Terminal. Control bar: Observing, then "Taking control..." (pending, the seat has not stopped yet), then "You have control" (acquired), plus the typing guard state. Inbox answers to this seat queue while you have control. | Take control (Cmd-Shift-T), Hand back, Pause delivery, Open task | Zed's agent panel thread. Conductor's workspace chat with a terminal. |
 | Inbox | "Answer what's blocking the team, fast" | A list grouped by project. Each row: who asks, what's blocked, the proposed answer. Detail: the question, context and source, the proposed answer, then Accept or edit. It keeps the draft and status for each question, and on an unknown commit it offers a Retry instead of claiming failure. Answered-for-you items show as Review. | Accept (Enter), Edit, Snooze, J and K to move, G then I to open | Linear Inbox (Priority tab, J/K, snooze) |
@@ -31,6 +31,15 @@ The sidebar holds Inbox at the top, then **projects**. Pods are not a nav level.
 - Fixture seats in any real build.
 - The Inbox without a count.
 - Attention states hidden inside pods. Needs you sits at the top of each project and the counts roll up.
+
+## Reference shots
+
+All are in-app screenshots, not docs pages. Mobbin shots are public curated captures.
+
+- [sidebar.png](ia/sidebar.png): Linear. Teams expand like a dropdown into their contents. Hull projects copy this, with Needs you, Active work and Seats as the children.
+- [inbox.png](ia/inbox.png): Linear Inbox. Count in the sidebar, list and detail side by side, title plus a one-line reason plus age on each row.
+- [project-home.png](ia/project-home.png): Linear project overview. Header properties, latest update, progress and activity.
+- [new-work.png](ia/new-work.png): Cursor agents. The composer sits on top, then recent agents with status, model and repo. The sidebar has New Agent and Automations.
 
 ## Data gaps (from design.architect)
 
