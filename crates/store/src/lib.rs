@@ -5,10 +5,10 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
     ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
-    FileWriteConflictReason, FileWriteStatus, Generation, MissionId, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
-    SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord,
-    UsageStatus, WakeId,
+    FileWriteConflictReason, FileWriteStatus, Generation, JournalScope, MissionId, OwnerFence,
+    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState,
+    Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -5346,7 +5346,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 14 {
+    if version > 15 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -5718,6 +5718,71 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              PRAGMA user_version=14;",
         )?;
         transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 14 {
+        let prior_event_sequence: Option<i64> = connection
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name='events'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        connection.pragma_update(None, "foreign_keys", "OFF")?;
+        let migration_result = (|| -> Result<(), StoreError> {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            transaction.execute_batch(
+                "CREATE TABLE events_with_global_scope(
+                     cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+                     event_id TEXT NOT NULL UNIQUE,
+                     project_id TEXT REFERENCES projects(id),
+                     payload TEXT NOT NULL,
+                     CHECK(
+                         (project_id IS NULL
+                             AND json_type(payload,'$.scope')='object'
+                             AND json_extract(payload,'$.scope.kind')='owner_global')
+                         OR
+                         (project_id IS NOT NULL
+                             AND json_type(payload,'$.scope')='object'
+                             AND json_type(payload,'$.scope.kind') IS NULL
+                             AND json_extract(payload,'$.scope.project')=project_id)
+                     )
+                 );
+                 INSERT INTO events_with_global_scope(cursor,event_id,project_id,payload)
+                     SELECT cursor,event_id,project_id,payload FROM events ORDER BY cursor;
+                 DROP TABLE events;
+                 ALTER TABLE events_with_global_scope RENAME TO events;",
+            )?;
+            let maximum_cursor: i64 = transaction.query_row(
+                "SELECT COALESCE(MAX(cursor),0) FROM events",
+                [],
+                |row| row.get(0),
+            )?;
+            let event_sequence = prior_event_sequence
+                .unwrap_or_default()
+                .max(maximum_cursor);
+            transaction.execute("DELETE FROM sqlite_sequence WHERE name='events'", [])?;
+            if prior_event_sequence.is_some() || maximum_cursor > 0 {
+                transaction.execute(
+                    "INSERT INTO sqlite_sequence(name,seq) VALUES('events',?1)",
+                    [event_sequence],
+                )?;
+            }
+            transaction.execute_batch("PRAGMA user_version=15;")?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        migration_result?;
+        let has_foreign_key_violations: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_foreign_key_violations {
+            return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
+        }
     }
     Ok(())
 }
@@ -6569,12 +6634,32 @@ fn append_event(
     actor: Actor,
     event: DomainEvent,
 ) -> Result<EventCursor, StoreError> {
+    append_event_with_scope(
+        transaction,
+        JournalScope::Project(scope.clone()),
+        aggregate,
+        aggregate_version,
+        command_id,
+        actor,
+        event,
+    )
+}
+
+fn append_event_with_scope(
+    transaction: &Transaction<'_>,
+    scope: JournalScope,
+    aggregate: AggregateId,
+    aggregate_version: u64,
+    command_id: CommandId,
+    actor: Actor,
+    event: DomainEvent,
+) -> Result<EventCursor, StoreError> {
     let event_id = EventId::new();
     let event = EventEnvelope {
         id: event_id,
         cursor: EventCursor::ZERO,
         schema_version: 1,
-        scope: scope.clone(),
+        scope,
         aggregate,
         aggregate_version,
         correlation: command_id,
@@ -6583,18 +6668,53 @@ fn append_event(
         occurred_at: Timestamp::now(),
         event,
     };
+    match &event.scope {
+        JournalScope::Project(scope) => {
+            append_project_event(transaction, &event, scope.project())
+        }
+        JournalScope::OwnerGlobal => append_owner_global_event(transaction, &event),
+    }
+}
+
+fn append_project_event(
+    transaction: &Transaction<'_>,
+    event: &EventEnvelope,
+    project: ProjectId,
+) -> Result<EventCursor, StoreError> {
+    if event.scope.project() != Some(project) {
+        return Err(StoreError::MalformedRecord);
+    }
+    append_event_envelope(transaction, event, Some(project))
+}
+
+fn append_owner_global_event(
+    transaction: &Transaction<'_>,
+    event: &EventEnvelope,
+) -> Result<EventCursor, StoreError> {
+    if event.scope != JournalScope::OwnerGlobal || event.actor != Actor::User {
+        return Err(StoreError::MalformedRecord);
+    }
+    append_event_envelope(transaction, event, None)
+}
+
+fn append_event_envelope(
+    transaction: &Transaction<'_>,
+    event: &EventEnvelope,
+    project: Option<ProjectId>,
+) -> Result<EventCursor, StoreError> {
+    let event_id = event.id;
     transaction.execute(
         "INSERT INTO events(event_id,project_id,payload) VALUES(?1,?2,?3)",
         params![
             event_id.to_string(),
-            scope.project().to_string(),
-            serde_json::to_string(&event)?
+            project.map(|project| project.to_string()),
+            serde_json::to_string(event)?
         ],
     )?;
     let cursor = EventCursor::new(
         u64::try_from(transaction.last_insert_rowid()).map_err(|_| StoreError::MalformedRecord)?,
     );
-    let mut event = event;
+    let mut event = event.clone();
     event.cursor = cursor;
     transaction.execute(
         "UPDATE events SET payload=?2 WHERE cursor=?1",
