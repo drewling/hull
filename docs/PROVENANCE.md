@@ -2,6 +2,8 @@
 
 Every source Hull ports or studies, with its licence. Update when code is ported.
 
+The generated macOS Samantha WAVs under `docs/qa/fixtures/voice-v0/` are private-repository test fixtures; redistribution rights have not been reviewed.
+
 | Source | Licence | Use |
 |---|---|---|
 | jcode (upstream `1jehuang/jcode`, MIT; study checkout `tayoonabule/jcode`) | MIT | Study only for protocol and design ideas. Hull may implement compatible public protocols independently, but has no runtime dependency on jcode files, environment, binaries, branding, or tool identity. |
