@@ -25,14 +25,16 @@ Owner: design.designer. Date: 2026-10-23. This is the capture list for the [miss
 | 9 | Overlay | narrow sidebar overlay | Zeron sidebar at narrow width | n/a | yes |
 | 10 | Empty, loading, no project | each | Zeron `projectless/` | yes | yes |
 | 11 | Focus ring | Tab path through each pane | Zed keyboard focus | yes | yes |
-| 12 | Increase Contrast | `HULL_INCREASE_CONTRAST=1` | system controls | yes | no |
+| 12 | Increase Contrast | macOS Increase Contrast turned on in System Settings, light and dark. Release builds ignore `HULL_INCREASE_CONTRAST` and `HULL_APPEARANCE` (both read only under `cfg!(debug_assertions)`), so this row needs an on-screen pass with a lead GO and the setting restored afterwards | system controls with Increase Contrast on | yes | no |
 | 13 | About and Dock | About window, Dock icon | macOS standard About panel, Zed About | About only | n/a |
 | 14 | Work, inbox, routines (slices 05 and 06) | each list and detail present at mission end | Zeron `todo-panel/` and sidebar sections | yes | yes |
 | 15 | User model (slice 06) | each surface present | Zed settings density | yes | yes |
 | 16 | Autonomy (slice 07) | each surface present | Zeron session and subagent views | yes | yes |
 | 17 | Voice (slice 08) | idle, recording, transcribing | Zeron `appshots/appshots-settings-recording.png` | yes | yes |
 
-Rows 14 to 17 cover only what exists at mission end. Rows for surfaces that don't exist get Not graded with the reason.
+Rows 14 to 17 cover only what exists at mission end. Not graded is allowed only for a surface that genuinely does not exist at mission end or that the SPEC puts out of scope, and the lead records the reason in the proof. It never waives a surface the SPEC requires. A required surface that cannot be captured is a Fail with the blocker named, not Not graded.
+
+Theme on the release app follows the macOS appearance setting, because `HULL_APPEARANCE` is read only in debug builds. Dark captures of the release app therefore need the system set to Dark for the run (lead GO, restored afterwards). Debug-build captures through `docs/scripts/ui-capture` are preparation only (PR before and after, layout checks). They are never U7b or mission-close evidence, which must come from the release app built at the exact accepted or candidate SHA.
 
 ## Fixed comparisons per pair
 
@@ -46,6 +48,8 @@ Each surface is graded against these checks, as well as by eye:
 6. Long names truncate with the full value reachable.
 7. Text contrast 4.5:1 and state or focus indicators 3:1, in both themes.
 8. Keyboard focus visible only after keyboard use.
+
+The numbers behind checks 1, 4, 5 and the roster pitch are in the polish wave notes: [wave 1 title row](polish-wave1-titlebar.md), [wave 2 status marks](polish-wave2-status.md), [wave 3 one chip](polish-wave3-chip.md), [wave 4 roster rows](polish-wave4-roster.md).
 
 ## Output
 
