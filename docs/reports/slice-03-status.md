@@ -9,7 +9,7 @@ Status report, not the slice close report. Slice 03 is not accepted. `main` is a
 | Design, plan, interfaces | #14, #16 | `foundation-interfaces.md`, `03-foundation/PLAN.md` |
 | GOAL 13 footprint protocol | #19 | row 13 in `validation.md`, 1/5/20 seat protocol, 20% trigger (provisional) |
 | QA scaffold and fixtures | #20, #24, #29, #34, #36 | 7 support-contract tests, fixture-only, labelled as such |
-| F1 `hull-core` | #21 | 14 public contract tests, MSRV 1.88, shared pins |
+| F1 `hull-core` | #21 | 14 public contract tests, historical Rust 1.88 validation, shared pins |
 | F2a `hull-store` | #31 | 9 real SQLite acceptance tests, sync Store, 13 signatures |
 | F3a providers (partial) | #23, #30, #32, #35, #42 | SSE framing, route fallback, `decide()`, provider trait, 24 tests |
 | F4 `hull-mcp` | #27, #40, #43 | stdio and Streamable HTTP, negotiated 2026-07-28 and 2025-11-25, broker denial gives zero server calls, cancel after commit is Uncertain |
