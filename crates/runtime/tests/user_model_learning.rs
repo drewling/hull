@@ -29,7 +29,7 @@ struct HoldoutRecord {
     input: String,
     context_tags: Vec<String>,
     allowed_answers: Vec<String>,
-    recorded_answer: String,
+    recorded_answer: Option<String>,
     split: String,
     redaction_version: String,
     scan_passed: bool,
@@ -37,11 +37,14 @@ struct HoldoutRecord {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Aggregate {
-    records: usize,
-    groups: usize,
-    items: usize,
+    candidates: usize,
+    labelled_records: usize,
+    skipped_unlabelled: usize,
+    labelled_groups: usize,
+    labelled_items: usize,
     source_families: usize,
     policy_lineages: usize,
+    minimum_labelled_items_met: bool,
 }
 
 fn validate_records(records: &[HoldoutRecord]) -> Result<Aggregate, &'static str> {
@@ -74,31 +77,38 @@ fn validate_records(records: &[HoldoutRecord]) -> Result<Aggregate, &'static str
             || row.redaction_version.is_empty()
             || row.input.is_empty()
             || row.allowed_answers.is_empty()
-            || row.recorded_answer.is_empty()
         {
             return Err("dataset record is missing a required field");
         }
         if !record_ids.insert(row.record_id.as_str()) {
             return Err("dataset contains duplicate record identifiers");
         }
-        groups.insert(row.group_id.as_str());
-        items.insert(row.item_id.as_str());
-        source_families.insert(row.source_family.as_str());
-        policy_lineages.insert(row.policy_lineage.as_str());
+        if let Some(answer) = row.recorded_answer.as_ref() {
+            if answer.trim().is_empty() {
+                return Err("dataset contains an empty label; use null while labeling is pending");
+            }
+            groups.insert(row.group_id.as_str());
+            items.insert(row.item_id.as_str());
+            source_families.insert(row.source_family.as_str());
+            policy_lineages.insert(row.policy_lineage.as_str());
+        }
         // context_tags and all answer/input text are deliberately not emitted.
         let _ = &row.context_tags;
     }
 
-    if items.len() < MIN_HOLDOUT_ITEMS {
-        return Err("holdout contains fewer than 50 distinct items");
-    }
-
+    let labelled_records = records
+        .iter()
+        .filter(|row| row.recorded_answer.is_some())
+        .count();
     Ok(Aggregate {
-        records: records.len(),
-        groups: groups.len(),
-        items: items.len(),
+        candidates: records.len(),
+        labelled_records,
+        skipped_unlabelled: records.len() - labelled_records,
+        labelled_groups: groups.len(),
+        labelled_items: items.len(),
         source_families: source_families.len(),
         policy_lineages: policy_lineages.len(),
+        minimum_labelled_items_met: items.len() >= MIN_HOLDOUT_ITEMS,
     })
 }
 
@@ -134,10 +144,13 @@ fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
     let aggregate = validate_records(&records)
         .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
     println!(
-        "SLICE06_HELDOUT_MECHANICS records={} groups={} items={} source_families={} policy_lineages={} accuracy=NOT_RUN",
-        aggregate.records,
-        aggregate.groups,
-        aggregate.items,
+        "SLICE06_HELDOUT_MECHANICS candidates={} labelled={} skipped_unlabelled={} labelled_groups={} labelled_items={} minimum_50_labelled_items_met={} source_families={} policy_lineages={} accuracy=NOT_RUN",
+        aggregate.candidates,
+        aggregate.labelled_records,
+        aggregate.skipped_unlabelled,
+        aggregate.labelled_groups,
+        aggregate.labelled_items,
+        aggregate.minimum_labelled_items_met,
         aggregate.source_families,
         aggregate.policy_lineages
     );
@@ -163,7 +176,7 @@ mod mechanics_tests {
             input: "synthetic fixture, not owner data".into(),
             context_tags: vec!["synthetic".into()],
             allowed_answers: vec!["synthetic-answer".into()],
-            recorded_answer: "synthetic-answer".into(),
+            recorded_answer: Some("synthetic-answer".into()),
             split: "holdout".into(),
             redaction_version: "synthetic-scan-v1".into(),
             scan_passed: true,
@@ -193,6 +206,18 @@ mod mechanics_tests {
         let loaded = load_jsonl(valid_file.path()).unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].record_id, "synthetic-record");
+
+        let unlabelled_file = tempfile::NamedTempFile::new().unwrap();
+        let mut unlabelled = row;
+        unlabelled["record_id"] = serde_json::json!("synthetic-unlabelled");
+        unlabelled["recorded_answer"] = serde_json::Value::Null;
+        serde_json::to_writer(unlabelled_file.as_file(), &unlabelled).unwrap();
+        let loaded = load_jsonl(unlabelled_file.path()).unwrap();
+        let aggregate = validate_records(&loaded).unwrap();
+        assert_eq!(aggregate.candidates, 1);
+        assert_eq!(aggregate.labelled_records, 0);
+        assert_eq!(aggregate.skipped_unlabelled, 1);
+        assert!(!aggregate.minimum_labelled_items_met);
 
         let invalid_file = tempfile::NamedTempFile::new().unwrap();
         writeln!(
@@ -247,7 +272,7 @@ mod mechanics_tests {
     }
 
     #[test]
-    fn requires_fifty_distinct_holdout_items_and_emits_only_aggregate_shape() {
+    fn reports_fifty_distinct_labelled_items_threshold_without_scoring() {
         let too_few: Vec<_> = (0..49)
             .map(|n| {
                 synthetic_record(
@@ -257,10 +282,11 @@ mod mechanics_tests {
                 )
             })
             .collect();
-        assert_eq!(
-            validate_records(&too_few).unwrap_err(),
-            "holdout contains fewer than 50 distinct items"
-        );
+        let below_threshold = validate_records(&too_few).unwrap();
+        assert_eq!(below_threshold.candidates, 49);
+        assert_eq!(below_threshold.labelled_records, 49);
+        assert_eq!(below_threshold.labelled_items, 49);
+        assert!(!below_threshold.minimum_labelled_items_met);
 
         let enough: Vec<_> = (0..50)
             .map(|n| {
@@ -274,12 +300,52 @@ mod mechanics_tests {
         assert_eq!(
             validate_records(&enough).unwrap(),
             Aggregate {
-                records: 50,
-                groups: 50,
-                items: 50,
+                candidates: 50,
+                labelled_records: 50,
+                skipped_unlabelled: 0,
+                labelled_groups: 50,
+                labelled_items: 50,
                 source_families: 1,
                 policy_lineages: 1,
+                minimum_labelled_items_met: true,
             }
+        );
+    }
+
+    #[test]
+    fn pending_labels_do_not_contribute_to_minimum_labelled_item_count() {
+        let mut records: Vec<_> = (0..50)
+            .map(|n| {
+                synthetic_record(
+                    format!("record-{n}"),
+                    format!("group-{n}"),
+                    "2026-10-20T00:00:00Z",
+                )
+            })
+            .collect();
+        for record in records.iter_mut().take(2) {
+            record.recorded_answer = None;
+        }
+
+        let aggregate = validate_records(&records).unwrap();
+        assert_eq!(aggregate.candidates, 50);
+        assert_eq!(aggregate.labelled_records, 48);
+        assert_eq!(aggregate.skipped_unlabelled, 2);
+        assert_eq!(aggregate.labelled_items, 48);
+        assert!(!aggregate.minimum_labelled_items_met);
+    }
+
+    #[test]
+    fn rejects_empty_string_labels_instead_of_treating_them_as_pending() {
+        let mut record = synthetic_record(
+            "record-empty-label".into(),
+            "group-empty-label".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        record.recorded_answer = Some("  ".into());
+        assert_eq!(
+            validate_records(&[record]).unwrap_err(),
+            "dataset contains an empty label; use null while labeling is pending"
         );
     }
 }
