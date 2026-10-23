@@ -245,19 +245,172 @@ def owner_lineage(ts: str, text: str) -> str:
     return sha16(f"owner|{ts[:10]}|{ref}")
 
 
+TYPED_DROP_DISPLAY = {"system", "background_task"}
+RELAY_RE = re.compile(r"^\s*From: \S+@\S+")
+SCHEDULED_RE = re.compile(r"(?i)^\W*(scheduled|ambient)\b")
+PROPOSAL_RE = re.compile(
+    r"(?i)\b(should i|want me|shall i|would you like|do you want|proceed|which (one|option)|recommend)\b"
+)
+
+
+def norm_ts(raw) -> str | None:
+    """Normalise any ISO timestamp to the YYYY-MM-DDTHH:MM:SSZ form used by the split."""
+    from datetime import datetime, timezone
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def block_text(content) -> tuple[str, bool]:
+    """Join text blocks. Flag content that carries a tool result."""
+    if isinstance(content, str):
+        return content, False
+    parts: list[str] = []
+    tool = False
+    if isinstance(content, list):
+        for b in content:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_result":
+                tool = True
+            elif b.get("type") == "text":
+                parts.append(str(b.get("text", "")))
+    return "\n".join(parts), tool
+
+
+TS_PREFIX_RE = re.compile(r"^\s*\[[^\]]{4,40}\]\s*")
+RELAY_LINE_RE = re.compile(r"(?m)^\s*(?:\[[^\]]{4,40}\]\s*)?From: \S+@\S+")
+SCHEDULED_LINE_RE = re.compile(r"(?im)^\s*(?:\[[^\]]{4,40}\]\s*)?(scheduled|ambient)\b")
+
+
+def is_typed_user(text: str, tool: bool, display=None) -> bool:
+    """True for Tayo's own typed turn. Relays, reminders, scheduled or ambient tasks, tool results and system rows are not.
+
+    A relay is dropped wherever it appears in the turn, with or without a [timestamp]
+    prefix. A system reminder is dropped wherever it appears in the whole turn.
+    """
+    s = text.strip()
+    if tool or not s or display in TYPED_DROP_DISPLAY:
+        return False
+    if "<system-reminder" in s or s.startswith(("<command-", "<local-command")):
+        return False
+    if RELAY_LINE_RE.search(s) or SCHEDULED_LINE_RE.search(s):
+        return False
+    if TS_PREFIX_RE.match(s) and RELAY_RE.match(TS_PREFIX_RE.sub("", s, count=1)):
+        return False
+    return True
+
+
+def is_proposal(text: str) -> bool:
+    """Assistant text that asks a question or proposes a next step."""
+    s = text.strip()
+    if not s:
+        return False
+    return s.endswith("?") or "?" in s[-400:] or bool(PROPOSAL_RE.search(s[-400:]))
+
+
+def sequence_pairs(msgs):
+    """Input: (ts, role, text, tool, display) in order. Yields (ts, proposal, reply) per typed user turn.
+
+    The proposal is the assistant text immediately before the turn. A tool result or a
+    filtered row between them breaks the pair, so only direct replies are kept.
+    """
+    prev = None
+    for ts, role, text, tool, display in msgs:
+        if role == "assistant":
+            prev = text if text.strip() else None
+            continue
+        if role != "user":
+            continue
+        if ts is None or not is_typed_user(text, tool, display):
+            prev = None
+            continue
+        yield ts, prev, text
+        prev = None
+
+
+def jsonl_msgs(path: Path):
+    for ts, role, content in parse_session(path):
+        yield norm_ts(ts), role, content, False, None
+
+
+def snapshot_msgs(raw: str):
+    obj = json.loads(raw)
+    if not isinstance(obj, dict):
+        return "", []
+    group = str(obj.get("id") or "")
+    out = []
+    for x in obj.get("messages") or []:
+        if not isinstance(x, dict) or x.get("role") not in ("user", "assistant"):
+            continue
+        text, tool = block_text(x.get("content"))
+        out.append((norm_ts(x.get("timestamp")), x["role"], text, tool, x.get("display_role")))
+    return group, out
+
+
+def claude_msgs(raw: str):
+    out = []
+    for line in raw.splitlines():
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(o, dict) or o.get("isSidechain") or o.get("type") not in ("user", "assistant"):
+            continue
+        text, tool = block_text((o.get("message") or {}).get("content"))
+        out.append((norm_ts(o.get("timestamp")), o["type"], text, tool, None))
+    return out
+
+
+def make_record(source: str, group: str, ts: str, proposal: str, reply: str) -> dict:
+    prop = redact(proposal)[:MAX_INPUT_CHARS]
+    clean = redact(reply)[:MAX_INPUT_CHARS]
+    return {
+        "dataset_revision": REVISION,
+        "record_id": sha16(f"{source}|{group}|{ts}|{clean[:80]}"),
+        "group_id": sha16(f"{source}|{group}"),
+        "item_id": sha16(clean),
+        "timestamp": ts,
+        "source_family": source,
+        "policy_lineage": [],
+        "input": prop,
+        "context_tags": [],
+        "allowed_answers": [],
+        "label2": None,
+        "recorded_answer": clean,
+        "split": "pending",
+        "redaction_version": REDACTION_VERSION,
+        "scan_passed": True,
+    }
+
+
 def build(home: Path, out: Path, dry_run: bool):
     stats = {
         "paired": 0,
         "owner_entries": 0,
-        "session_files_seen": 0,
-        "session_files_role_ok": 0,
-        "session_files_dropped_secret": 0,
+        "dropped_secret_records": 0,
+        "jsonl_files_seen": 0,
+        "jsonl_files_dropped_secret": 0,
+        "snapshot_files_seen": 0,
+        "snapshot_files_dropped_secret": 0,
+        "claude_files_seen": 0,
+        "claude_files_dropped_secret": 0,
+        "typed_turns": 0,
+        "typed_no_candidate": 0,
+        "duplicate_typed": 0,
+        "candidates": 0,
         "records": 0,
         "holdout": 0,
         "train": 0,
         "excluded": 0,
-        "dropped_secret_records": 0,
     }
+    seen_typed: set[str] = set()
     records: list[dict] = []
 
     entries = list(parse_owner_log(home / ".openrig" / "owner-log.md"))
@@ -297,45 +450,57 @@ def build(home: Path, out: Path, dry_run: bool):
             }
         )
 
-    sessions = sorted((home / ".jcode" / "sessions").glob("*.jsonl"))
-    for path in sessions:
-        stats["session_files_seen"] += 1
-        if path.stat().st_size < 1024:
+    def take(source: str, group: str, msgs) -> None:
+        """Keep Tayo's typed turns that answer an assistant proposal or question."""
+        for ts, proposal, reply in sequence_pairs(msgs):
+            stats["typed_turns"] += 1
+            dedupe = sha16(f"{ts}|{reply.strip()}")
+            if dedupe in seen_typed:
+                stats["duplicate_typed"] += 1
+                continue
+            seen_typed.add(dedupe)
+            if not proposal or not is_proposal(proposal):
+                stats["typed_no_candidate"] += 1
+                continue
+            if has_secret(reply) or has_secret(proposal):
+                stats["dropped_secret_records"] += 1
+                continue
+            stats["candidates"] += 1
+            records.append(make_record(source, group, ts, proposal, reply))
+
+    # Source 1: jcode jsonl sessions (older format, kept for completeness).
+    for path in sorted((home / ".jcode" / "sessions").glob("*.jsonl")):
+        stats["jsonl_files_seen"] += 1
+        if path.stat().st_size < 1024 or not role_check(path):
             continue
-        if not role_check(path):
-            continue
-        stats["session_files_role_ok"] += 1
-        # Scan the raw file, not only message text. Secrets have been seen in
-        # session metadata, which the message parser never reads.
         if has_secret(path.read_text(encoding="utf-8", errors="replace")):
-            stats["session_files_dropped_secret"] += 1
+            stats["jsonl_files_dropped_secret"] += 1
             continue
-        msgs = list(parse_session(path))
-        group = sha16(path.name)
-        for ts, role, content in msgs:
-            if role != "user":
-                continue
-            clean = redact(content)[:MAX_INPUT_CHARS]
-            if not clean.strip():
-                continue
-            records.append(
-                {
-                    "dataset_revision": REVISION,
-                    "record_id": sha16(f"jcode_session|{group}|{ts}"),
-                    "group_id": group,
-                    "item_id": sha16(clean),
-                    "timestamp": ts,
-                    "source_family": "jcode_session",
-                    "policy_lineage": [],
-                    "input": clean,
-                    "context_tags": [],
-                    "allowed_answers": [],
-                    "recorded_answer": None,
-                    "split": "pending",
-                    "redaction_version": REDACTION_VERSION,
-                    "scan_passed": True,
-                }
-            )
+        take("jcode_jsonl", sha16(path.name), jsonl_msgs(path))
+
+    # Source 2: jcode snapshots, session_*.json with messages[]. Lineage is the session id.
+    for path in sorted((home / ".jcode" / "sessions").glob("session_*.json")):
+        stats["snapshot_files_seen"] += 1
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        # Scan the raw file. A session with a secret is dropped whole.
+        if has_secret(raw):
+            stats["snapshot_files_dropped_secret"] += 1
+            continue
+        try:
+            group, msgs = snapshot_msgs(raw)
+        except json.JSONDecodeError:
+            continue
+        take("jcode_snapshot", group or sha16(path.name), msgs)
+
+    # Source 3: Claude project logs, including subagent files. Sidechain lines are skipped.
+    claude_root = home / ".claude" / "projects"
+    for path in sorted(claude_root.rglob("*.jsonl")) if claude_root.exists() else []:
+        stats["claude_files_seen"] += 1
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        if has_secret(raw):
+            stats["claude_files_dropped_secret"] += 1
+            continue
+        take("claude_log", sha16(str(path.relative_to(claude_root))), claude_msgs(raw))
 
     # Split by lineage, never row by row. A lineage takes its earliest
     # timestamp, so every row of one decision thread lands in the same split.
@@ -412,10 +577,28 @@ def self_test() -> int:
         for leak in ("someone", "Documents", "advisor-lead", "design-researcher"):
             if leak in out:
                 failures.append(f"leaked fragment {leak}")
+    # Typed-turn filter. Synthetic strings only. A relay or reminder must drop the whole turn
+    # wherever it sits. A plain typed reply must still pass.
+    typed_drop = {
+        "bare relay": "From: sender@kernel\nhello",
+        "timestamp-prefixed relay": "[2026-10-23T08:00:00Z] From: sender@kernel\nhello",
+        "relay appended after text": "some words\nFrom: sender@kernel\nhello",
+        "reminder at start": "<system-reminder>x</system-reminder> ok",
+        "reminder after 400 chars": "a" * 500 + "\n<system-reminder>x</system-reminder>",
+        "scheduled task": "Scheduled task: run the check",
+    }
+    for label, text in typed_drop.items():
+        if is_typed_user(text, False, None):
+            failures.append(f"typed filter kept: {label}")
+    if not is_typed_user("ok, go ahead with the plan", False, None):
+        failures.append("typed filter dropped a plain reply")
     if failures:
         print("self-test FAILED:", len(failures), "checks")
         return 1
-    print(f"self-test passed: {len(must_drop)} drop shapes, {len(must_redact)} redaction cases")
+    print(
+        f"self-test passed: {len(must_drop)} drop shapes, {len(must_redact)} redaction cases, "
+        f"{len(typed_drop)} typed-filter drops"
+    )
     return 0
 
 
