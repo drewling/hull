@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "b46beb90794ff4e80851dea2380c754ba3dc415c"
+      "hash": "441988ea1784dfffceb00a427a3d6de635a78a35"
     }
   },
   "slices": [
@@ -168,7 +168,8 @@ generated_status: {
         234,
         235,
         237,
-        241
+        241,
+        249
       ],
       "plan": [
         {
@@ -332,7 +333,8 @@ generated_status: {
             233,
             235,
             237,
-            241
+            241,
+            249
           ],
           "state": "done"
         },
@@ -408,7 +410,12 @@ generated_status: {
         232,
         236,
         243,
-        245
+        245,
+        246,
+        250,
+        251,
+        254,
+        259
       ],
       "plan": [
         {
@@ -477,7 +484,12 @@ generated_status: {
             229,
             232,
             243,
-            245
+            245,
+            246,
+            250,
+            251,
+            254,
+            259
           ],
           "state": "done"
         },
@@ -542,7 +554,9 @@ generated_status: {
         242,
         244,
         247,
-        248
+        248,
+        253,
+        262
       ],
       "plan": [
         {
@@ -554,7 +568,8 @@ generated_status: {
             180,
             199,
             218,
-            230
+            230,
+            253
           ],
           "state": "done"
         },
@@ -575,8 +590,10 @@ generated_status: {
         },
         {
           "id": "W2b",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            262
+          ],
+          "state": "done"
         },
         {
           "id": "W2c",
@@ -649,7 +666,8 @@ generated_status: {
         198,
         201,
         206,
-        210
+        210,
+        255
       ],
       "plan": [
         {
@@ -657,7 +675,8 @@ generated_status: {
           "prs": [
             198,
             201,
-            210
+            210,
+            255
           ],
           "state": "done"
         },
@@ -839,9 +858,10 @@ generated_status: {
     90,
     125,
     238,
-    239
+    239,
+    252
   ],
-  "updated_at": "2026-10-23T03:49:55Z"
+  "updated_at": "2026-10-23T07:34:06Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
