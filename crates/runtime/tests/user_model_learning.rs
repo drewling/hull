@@ -1,0 +1,249 @@
+//! Slice 06 M6a held-out dataset mechanics only.
+//!
+//! The local owner dataset is never checked into the repository. Set
+//! `HULL_SLICE06_EVAL_DATASET` to an authorized local `holdout.jsonl` to run
+//! structural validation and emit aggregate counts. This is not a user-model
+//! evaluator: production proposal APIs and the accepted labeler call are not
+//! available yet, so no accuracy or baseline score is computed.
+
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+
+const HOLDOUT_START: &str = "2026-10-20T00:00:00Z";
+const MIN_HOLDOUT_ITEMS: usize = 50;
+
+#[derive(Debug, Deserialize)]
+struct HoldoutRecord {
+    dataset_revision: String,
+    record_id: String,
+    group_id: String,
+    item_id: String,
+    timestamp: DateTime<Utc>,
+    source_family: String,
+    policy_lineage: String,
+    input: String,
+    context_tags: Vec<String>,
+    allowed_answers: Vec<String>,
+    recorded_answer: String,
+    split: String,
+    redaction_version: String,
+    scan_passed: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Aggregate {
+    records: usize,
+    groups: usize,
+    items: usize,
+    source_families: usize,
+    policy_lineages: usize,
+}
+
+fn validate_records(records: &[HoldoutRecord]) -> Result<Aggregate, &'static str> {
+    if records.is_empty() {
+        return Err("dataset has no records");
+    }
+
+    let cutoff = DateTime::parse_from_rfc3339(HOLDOUT_START)
+        .expect("fixed cutoff is valid")
+        .with_timezone(&Utc);
+    let mut record_ids = HashSet::new();
+    let mut groups = HashSet::new();
+    let mut items = HashSet::new();
+    let mut source_families = HashSet::new();
+    let mut policy_lineages = HashSet::new();
+
+    for row in records {
+        if row.split != "holdout" || row.timestamp < cutoff {
+            return Err("record is outside the declared temporal holdout");
+        }
+        if !row.scan_passed {
+            return Err("dataset contains a record without a passing privacy scan");
+        }
+        if row.dataset_revision.is_empty()
+            || row.record_id.is_empty()
+            || row.group_id.is_empty()
+            || row.item_id.is_empty()
+            || row.source_family.is_empty()
+            || row.policy_lineage.is_empty()
+            || row.redaction_version.is_empty()
+            || row.input.is_empty()
+            || row.allowed_answers.is_empty()
+            || row.recorded_answer.is_empty()
+        {
+            return Err("dataset record is missing a required field");
+        }
+        if !record_ids.insert(row.record_id.as_str()) {
+            return Err("dataset contains duplicate record identifiers");
+        }
+        groups.insert(row.group_id.as_str());
+        items.insert(row.item_id.as_str());
+        source_families.insert(row.source_family.as_str());
+        policy_lineages.insert(row.policy_lineage.as_str());
+        // context_tags and all answer/input text are deliberately not emitted.
+        let _ = &row.context_tags;
+    }
+
+    if items.len() < MIN_HOLDOUT_ITEMS {
+        return Err("holdout contains fewer than 50 distinct items");
+    }
+
+    Ok(Aggregate {
+        records: records.len(),
+        groups: groups.len(),
+        items: items.len(),
+        source_families: source_families.len(),
+        policy_lineages: policy_lineages.len(),
+    })
+}
+
+fn load_jsonl(path: &Path) -> Result<Vec<HoldoutRecord>, &'static str> {
+    if !path.is_file() {
+        return Err("configured dataset is not a regular file");
+    }
+    let file = File::open(path).map_err(|_| "configured dataset could not be opened")?;
+    let mut records = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = line.map_err(|_| "configured dataset could not be read")?;
+        if line.trim().is_empty() {
+            return Err("dataset contains a blank line");
+        }
+        let record = serde_json::from_str(&line)
+            .map_err(|_| "dataset row does not match the required schema")?;
+        records.push(record);
+    }
+    Ok(records)
+}
+
+#[test]
+fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
+    let Some(path) = std::env::var_os("HULL_SLICE06_EVAL_DATASET") else {
+        eprintln!(
+            "SKIP: HULL_SLICE06_EVAL_DATASET is unset; local-only held-out evaluation data was not read"
+        );
+        return;
+    };
+
+    let records = load_jsonl(Path::new(&path))
+        .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
+    let aggregate = validate_records(&records)
+        .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
+    println!(
+        "SLICE06_HELDOUT_MECHANICS records={} groups={} items={} source_families={} policy_lineages={} accuracy=NOT_RUN",
+        aggregate.records,
+        aggregate.groups,
+        aggregate.items,
+        aggregate.source_families,
+        aggregate.policy_lineages
+    );
+}
+
+#[cfg(test)]
+mod mechanics_tests {
+    use super::*;
+
+    fn synthetic_record(record_id: String, group_id: String, timestamp: &str) -> HoldoutRecord {
+        let item_id = format!("synthetic-item-{record_id}");
+        HoldoutRecord {
+            dataset_revision: "synthetic-mechanics-only".into(),
+            record_id,
+            group_id,
+            item_id,
+            timestamp: DateTime::parse_from_rfc3339(timestamp)
+                .unwrap()
+                .with_timezone(&Utc),
+            source_family: "synthetic-source".into(),
+            policy_lineage: "synthetic-policy".into(),
+            input: "synthetic fixture, not owner data".into(),
+            context_tags: vec!["synthetic".into()],
+            allowed_answers: vec!["synthetic-answer".into()],
+            recorded_answer: "synthetic-answer".into(),
+            split: "holdout".into(),
+            redaction_version: "synthetic-scan-v1".into(),
+            scan_passed: true,
+        }
+    }
+
+    #[test]
+    fn rejects_pre_cutoff_records_and_duplicate_ids() {
+        let old = synthetic_record("r1".into(), "g1".into(), "2026-10-19T23:59:59Z");
+        assert_eq!(
+            validate_records(&[old]).unwrap_err(),
+            "record is outside the declared temporal holdout"
+        );
+
+        let duplicate_a = synthetic_record("same".into(), "g1".into(), "2026-10-20T00:00:00Z");
+        let duplicate_b = synthetic_record("same".into(), "g2".into(), "2026-10-21T00:00:00Z");
+        assert_eq!(
+            validate_records(&[duplicate_a, duplicate_b]).unwrap_err(),
+            "dataset contains duplicate record identifiers"
+        );
+    }
+
+    #[test]
+    fn rejects_unscanned_and_mislabelled_rows() {
+        let mut unscanned = synthetic_record(
+            "record-unscanned".into(),
+            "group-unscanned".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        unscanned.scan_passed = false;
+        assert_eq!(
+            validate_records(&[unscanned]).unwrap_err(),
+            "dataset contains a record without a passing privacy scan"
+        );
+
+        let mut calibration = synthetic_record(
+            "record-calibration".into(),
+            "group-calibration".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        calibration.split = "calibration".into();
+        assert_eq!(
+            validate_records(&[calibration]).unwrap_err(),
+            "record is outside the declared temporal holdout"
+        );
+    }
+
+    #[test]
+    fn requires_fifty_distinct_holdout_items_and_emits_only_aggregate_shape() {
+        let too_few: Vec<_> = (0..49)
+            .map(|n| {
+                synthetic_record(
+                    format!("record-{n}"),
+                    format!("group-{n}"),
+                    "2026-10-20T00:00:00Z",
+                )
+            })
+            .collect();
+        assert_eq!(
+            validate_records(&too_few).unwrap_err(),
+            "holdout contains fewer than 50 distinct items"
+        );
+
+        let enough: Vec<_> = (0..50)
+            .map(|n| {
+                synthetic_record(
+                    format!("record-{n}"),
+                    format!("group-{n}"),
+                    "2026-10-20T00:00:00Z",
+                )
+            })
+            .collect();
+        assert_eq!(
+            validate_records(&enough).unwrap(),
+            Aggregate {
+                records: 50,
+                groups: 50,
+                items: 50,
+                source_families: 1,
+                policy_lineages: 1,
+            }
+        );
+    }
+}
