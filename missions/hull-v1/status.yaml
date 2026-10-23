@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "5bf3ee98a7f132acc412be3c96338ec9cf38549e"
+      "hash": "a24efd0b42d2ba732aa67aa80ad95dd4cbdc7806"
     }
   },
   "slices": [
@@ -171,7 +171,8 @@ generated_status: {
         241,
         249,
         263,
-        274
+        274,
+        278
       ],
       "plan": [
         {
@@ -338,7 +339,8 @@ generated_status: {
             241,
             249,
             263,
-            274
+            274,
+            278
           ],
           "state": "done"
         },
@@ -419,11 +421,15 @@ generated_status: {
         250,
         251,
         254,
+        258,
         259,
         265,
         266,
         270,
-        275
+        275,
+        279,
+        283,
+        284
       ],
       "plan": [
         {
@@ -500,8 +506,12 @@ generated_status: {
             250,
             251,
             254,
+            258,
             259,
-            275
+            275,
+            279,
+            283,
+            284
           ],
           "state": "done"
         },
@@ -682,7 +692,9 @@ generated_status: {
         255,
         257,
         260,
-        271
+        271,
+        276,
+        277
       ],
       "plan": [
         {
@@ -747,7 +759,9 @@ generated_status: {
           "prs": [
             257,
             260,
-            271
+            271,
+            276,
+            277
           ],
           "state": "done"
         },
@@ -766,7 +780,9 @@ generated_status: {
       "merged_prs": [
         169,
         202,
-        203
+        203,
+        281,
+        282
       ],
       "plan": [
         {
@@ -778,8 +794,11 @@ generated_status: {
         },
         {
           "id": "A1",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            281,
+            282
+          ],
+          "state": "done"
         },
         {
           "id": "A2",
@@ -822,7 +841,8 @@ generated_status: {
         204,
         215,
         256,
-        261
+        261,
+        280
       ],
       "plan": [
         {
@@ -831,7 +851,8 @@ generated_status: {
             170,
             195,
             256,
-            261
+            261,
+            280
           ],
           "state": "done"
         },
@@ -885,7 +906,7 @@ generated_status: {
     252,
     267
   ],
-  "updated_at": "2026-10-23T08:43:11Z"
+  "updated_at": "2026-10-23T09:22:24Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.

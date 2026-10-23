@@ -301,3 +301,11 @@ Tayo cleared use of his real history for the 06 held-out set. Decisions for the 
 - Split: holdout is 2026-10-20 onward, the rest is train or prompt material. Owner-log pairs after the dated cut fall in holdout, so a minimum-size check applies, see the 06 plan bar.
 - Slice 08 uses public CC BY 4.0 OpenSLR speech (LibriSpeech test-clean and test-other, small fixed subset with hashes in a manifest) plus TTS speech. Common Voice stays out until its terms are confirmed. No Tayo voice. Downloads allowed for the small fixed subset only, into the local proof directory, not git.
 REVISIT: small usable holdout may fail the 06 minimum-size bar. If so the 06 acceptance report must say so, not weaken the bar.
+
+## 2026-10-23 Slice 06 source correction, labeller rules, polish wave 1 scope, cargo flock (main.lead)
+
+- Slice 06 source: the advisor ruled that the first INSUFFICIENT result was a source bug, since the extractor read only journals and skipped session snapshots and Claude Code history. Those are now read, seat relays, system reminders, scheduled tasks and tool results are filtered, and secrets are redacted in place instead of dropping whole sessions. The 50 lineage bar is unchanged. Superseded metrics PRs were closed.
+- Slice 06 labelling: a Codex model labels the holdout from the written rubric. The 10 percent agreement check must use a different model family (Claude after its rate limit clears, else Gemini). One model never checks its own labels. Nothing is marked provisional. Derived text stays local under the 0700 proof directory.
+- Polish wave 1 scope: acceptance is the numeric targets graded natively on the current toolkit. Native drag and zoom is a named acceptance row of the toolkit migration (T2, gpui-pre 0.3.9), not a blocker for wave 1.
+- Cargo slot: the cargo-gate flock itself serializes builds. A free flock with load under 60 is enough to start. Explicit release messages are courtesy only. Non-Hull builds do not count against the one-heavy-Cargo rule.
+- A1 Core merged with its gate evidence taken from the pre-merge head, because the later main changes touched no Rust in its crates.
