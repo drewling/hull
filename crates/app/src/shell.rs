@@ -31,9 +31,15 @@ use runtime_data::{
     RuntimeProjectData,
 };
 
+#[derive(Clone, Copy, PartialEq)]
+enum AppDestination {
+    Seats,
+    Inbox,
+}
+
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
-    inbox_open: bool,
+    destination: AppDestination,
     snapshot: AppSnapshot,
     capture_mode: bool,
     runtime_data_dir: Option<std::path::PathBuf>,
@@ -343,7 +349,7 @@ impl AppShell {
         let palette = PaletteState::new(app_palette_results(&snapshot, None));
         let mut shell = Self {
             inbox: None,
-            inbox_open: false,
+            destination: AppDestination::Seats,
             snapshot,
             capture_mode,
             runtime_data_dir: launch.data_dir,
@@ -683,6 +689,9 @@ impl AppShell {
         }
         if self.palette.is_open() {
             self.handle_palette_key_down(event, window, cx);
+            return;
+        }
+        if self.destination == AppDestination::Inbox {
             return;
         }
         let narrow = window.bounds().size.width < px(960.);
@@ -1081,12 +1090,7 @@ impl Render for AppShell {
             &theme,
         );
 
-        if self.inbox_open && self.inbox.is_none() {
-            if let Some(data) = self.runtime_data.clone() {
-                self.inbox =
-                    Some(cx.new(|cx| crate::decisions_view::DecisionsView::new(data, window, cx)));
-            }
-        }
+        self.initialize_inbox(window, cx);
         let body = self.render_body(layout, focus, &theme, cx);
 
         let mut root = div()
@@ -1095,20 +1099,7 @@ impl Render for AppShell {
             .flex_col()
             .bg(theme.bg)
             .child(titlebar)
-            .child(
-                div().h(px(32.)).flex().items_center().px_3().child(
-                    gpui_component::button::Button::new("inbox-navigation")
-                        .label(if self.inbox_open {
-                            "Back to seats"
-                        } else {
-                            "Inbox"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.inbox_open = !this.inbox_open;
-                            cx.notify();
-                        })),
-                ),
-            )
+            .child(self.render_inbox_navigation(cx))
             .child(body);
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
@@ -1122,7 +1113,7 @@ impl Render for AppShell {
         }
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
-                this.inbox_open = true;
+                this.destination = AppDestination::Inbox;
                 cx.notify();
             }),
         )
@@ -1140,6 +1131,35 @@ impl Render for AppShell {
 }
 
 impl AppShell {
+    fn initialize_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination == AppDestination::Inbox
+            && self.inbox.is_none()
+            && let Some(data) = self.runtime_data.clone()
+        {
+            self.inbox =
+                Some(cx.new(|cx| crate::decisions_view::DecisionsView::new(data, window, cx)));
+        }
+    }
+
+    fn render_inbox_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().h(px(32.)).flex().items_center().px_3().child(
+            gpui_component::button::Button::new("inbox-navigation")
+                .label(if self.destination == AppDestination::Inbox {
+                    "Back to seats"
+                } else {
+                    "Inbox"
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.destination = if this.destination == AppDestination::Inbox {
+                        AppDestination::Seats
+                    } else {
+                        AppDestination::Inbox
+                    };
+                    cx.notify();
+                })),
+        )
+    }
+
     fn render_body(
         &mut self,
         layout: ShellLayout,
@@ -1205,7 +1225,7 @@ impl AppShell {
         detail_focused: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if self.inbox_open {
+        if self.destination == AppDestination::Inbox {
             if let Some(inbox) = &self.inbox {
                 return div()
                     .flex_1()

@@ -34,6 +34,7 @@ pub(crate) struct DecisionsView {
     history_task: Option<Task<()>>,
     notices: Notices,
     confirmation: Option<AnswerDecisionInput>,
+    detail_open: bool,
     _editor_subscription: Subscription,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
@@ -83,6 +84,7 @@ impl DecisionsView {
             history_task: None,
             notices: Notices::default(),
             confirmation: None,
+            detail_open: false,
             _editor_subscription: subscription,
             load_task: None,
             answer_task: None,
@@ -129,6 +131,7 @@ impl DecisionsView {
 
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.select(Some(id)) {
+            self.detail_open = true;
             self.editor_decision = Some(id);
             self.confirmation = None;
             let draft = self.state.draft.clone();
@@ -141,7 +144,6 @@ impl DecisionsView {
 
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
         self.history.clear();
-        self.notices.error = None;
         let Some(selected) = self.state.selected() else {
             return;
         };
@@ -162,6 +164,7 @@ impl DecisionsView {
                 }
                 match history {
                     Ok(page) => {
+                        this.notices.error = None;
                         this.history = page
                             .events
                             .iter()
@@ -181,24 +184,27 @@ impl DecisionsView {
                                     }
                                     _ => return None,
                                 };
-                                Some(format!("{label} · {:?}", event.occurred_at))
+                                Some(format!(
+                                    "{label} · {}",
+                                    event.occurred_at.as_utc().format("%b %e, %H:%M UTC")
+                                ))
                             })
                             .collect();
                     }
                     Err(error) => {
                         this.notices.error =
-                            Some(format!("Couldn't load history. {}", read_error(&error)))
+                            Some(format!("Couldn't load history. {}", read_error(&error)));
                     }
                 }
-                if let Ok(page) = outbox {
-                    if page.notifications.iter().any(|notification| {
+                if let Ok(page) = outbox
+                    && page.notifications.iter().any(|notification| {
                         notification.decision == id
                             && notification.eligibility
                                 == hull_store::DecisionNotificationEligibility::HeldByHumanControl
-                    }) {
-                        this.history
-                            .push("Notification held by human control".into());
-                    }
+                    })
+                {
+                    this.history
+                        .push("Notification held by human control".into());
                 }
                 cx.notify();
             });
@@ -304,15 +310,8 @@ fn read_error(error: &ProjectLoadError) -> &'static str {
     }
 }
 
-impl Render for DecisionsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.editor_decision != self.state.selected {
-            self.editor_decision = self.state.selected;
-            let draft = self.state.draft.clone();
-            self.editor
-                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
-        }
-        let theme = Theme::for_appearance(window.appearance(), false);
+impl DecisionsView {
+    fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut tabs = div()
             .h(px(32.))
             .flex()
@@ -322,12 +321,12 @@ impl Render for DecisionsView {
             .border_b_1()
             .border_color(theme.border);
         for (index, label, filter) in [
-            (0, "Waiting on you", DecisionInboxFilter::WaitingOnYou),
+            (0usize, "Waiting on you", DecisionInboxFilter::WaitingOnYou),
             (1, "Elsewhere", DecisionInboxFilter::InProgressElsewhere),
             (2, "Answered", DecisionInboxFilter::Answered),
         ] {
             tabs = tabs.child(
-                Button::new(("inbox-tab", index as usize))
+                Button::new(("inbox-tab", index))
                     .label(label)
                     .small()
                     .ghost()
@@ -346,6 +345,11 @@ impl Render for DecisionsView {
                 .ghost()
                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
         );
+        tabs
+    }
+
+    fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = *theme;
         let mut list = div()
             .w(px(330.))
             .h_full()
@@ -380,7 +384,7 @@ impl Render for DecisionsView {
                             .map(|index| {
                                 let request = &this.state.rows[index].request;
                                 let id = request.id;
-                                let row = div()
+                                div()
                                     .id(("decision", index))
                                     .h(px(45.))
                                     .px_3()
@@ -412,9 +416,8 @@ impl Render for DecisionsView {
                                             )),
                                     )
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.select(id, window, cx)
-                                    }));
-                                row
+                                        this.select(id, window, cx);
+                                    }))
                             })
                             .collect::<Vec<_>>()
                     }),
@@ -431,6 +434,10 @@ impl Render for DecisionsView {
                     .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
             );
         }
+        list
+    }
+
+    fn render_detail(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let mut detail = div()
             .id("decision-detail")
             .flex_1()
@@ -486,12 +493,9 @@ impl Render for DecisionsView {
                 detail = detail.child(div().text_size(px(12.)).child(item.summary.clone()));
             }
             for evidence in &request.evidence {
-                detail = detail.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme.text_muted)
-                        .child(format!("Evidence: {evidence:?}")),
-                );
+                detail = detail.child(div().text_size(px(11.)).text_color(theme.text_muted).child(
+                    format!("Evidence: {} · {}", evidence.path, evidence.content_hash),
+                ));
             }
             detail = detail.child(div().text_size(px(11.)).text_color(theme.text_muted).child(
                 if request.proposal.is_some() {
@@ -511,68 +515,89 @@ impl Render for DecisionsView {
                         .child(status.clone()),
                 );
             }
-            if self.state.can_answer() {
-                detail = detail
-                    .child(div().text_size(px(12.)).child("Your answer"))
-                    .child(Textarea::new(&self.editor).h(px(76.)));
-                for (index, option) in request.response_options.iter().enumerate() {
-                    if let Some(action) = &option.action {
-                        detail = detail.child(
-                            div()
-                                .p_3()
-                                .bg(theme.surface)
-                                .text_size(px(12.))
-                                .child(format!("Exact action: {action:?}")),
-                        );
-                    }
-                    let payloads = option_payloads(option, &self.state.draft);
-                    for (value_index, payload) in payloads.into_iter().enumerate() {
-                        let option_id = option.id;
-                        let label = if let DecisionResponsePayload::Choose { value } = &payload {
-                            format!("{}: {}", option.label, value_label(value))
-                        } else {
-                            option.label.clone()
-                        };
-                        detail = detail.child(
-                            Button::new(gpui::SharedString::from(format!(
-                                "answer-{index}-{value_index}"
-                            )))
-                            .label(label)
-                            .small()
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.choose(option_id, payload.clone(), false, cx)
-                                },
-                            )),
-                        );
-                    }
+            detail = self.render_answers(detail, &request, theme, cx);
+        }
+        self.render_detail_status(detail, theme, cx)
+    }
+
+    fn render_answers(
+        &self,
+        mut detail: gpui::Stateful<gpui::Div>,
+        request: &hull_core::DecisionRequest,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if self.state.can_answer() {
+            detail = detail
+                .child(div().text_size(px(12.)).child("Your answer"))
+                .child(Textarea::new(&self.editor).h(px(76.)));
+            for (index, option) in request.response_options.iter().enumerate() {
+                if let Some(action) = &option.action {
+                    detail = detail.child(div().p_3().bg(theme.surface).text_size(px(12.)).child(
+                        format!(
+                            "Exact action: {}\nArtifact: {}\nSource: {}\nRevision: {}",
+                            action.artifact.path,
+                            action.artifact.content_hash,
+                            action.source_revision.path,
+                            action.source_revision.content_hash
+                        ),
+                    ));
+                }
+                let payloads = option_payloads(option, &self.state.draft);
+                for (value_index, payload) in payloads.into_iter().enumerate() {
+                    let option_id = option.id;
+                    let label = if let DecisionResponsePayload::Choose { value } = &payload {
+                        format!("{}: {}", option.label, value_label(value))
+                    } else {
+                        option.label.clone()
+                    };
+                    detail = detail.child(
+                        Button::new(gpui::SharedString::from(format!(
+                            "answer-{index}-{value_index}"
+                        )))
+                        .label(label)
+                        .small()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose(option_id, payload.clone(), false, cx);
+                        })),
+                    );
                 }
             }
-            if let Some(input) = self.confirmation.clone() {
-                detail =
-                    detail
-                        .child(div().text_size(px(12.)).child(
-                            "Approve this exact action? This permits the action shown above.",
-                        ))
-                        .child(
-                            Button::new("cancel-approval")
-                                .label("Cancel")
-                                .small()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirmation = None;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("confirm-approval")
-                                .label("Approve exact action")
-                                .small()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.begin_submission(input.clone(), cx)
-                                })),
-                        );
-            }
         }
+        if let Some(input) = self.confirmation.clone() {
+            detail = detail
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .child("Approve this exact action? This permits the action shown above."),
+                )
+                .child(
+                    Button::new("cancel-approval")
+                        .label("Cancel")
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirmation = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-approval")
+                        .label("Approve exact action")
+                        .small()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.begin_submission(input.clone(), cx);
+                        })),
+                );
+        }
+        detail
+    }
+
+    fn render_detail_status(
+        &self,
+        mut detail: gpui::Stateful<gpui::Div>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         for event in &self.history {
             detail = detail.child(
                 div()
@@ -597,6 +622,45 @@ impl Render for DecisionsView {
                         .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                 );
         }
+        detail
+    }
+}
+
+impl Render for DecisionsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.editor_decision != self.state.selected {
+            self.editor_decision = self.state.selected;
+            let draft = self.state.draft.clone();
+            self.editor
+                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
+        }
+        let theme = Theme::for_appearance(window.appearance(), false);
+        let tabs = self.render_tabs(&theme, cx);
+        let list = self.render_list(&theme, cx);
+        let detail = self.render_detail(&theme, cx);
+        let narrow = window.bounds().size.width < px(1100.);
+        let content = if narrow && self.detail_open {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(
+                    Button::new("inbox-back")
+                        .label("Back to questions")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.detail_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(detail)
+        } else if narrow {
+            div().flex_1().min_h_0().flex().child(list.w_full())
+        } else {
+            div().flex_1().min_h_0().flex().child(list).child(detail)
+        };
         let mut root = div()
             .size_full()
             .flex()
@@ -605,7 +669,7 @@ impl Render for DecisionsView {
             .text_color(theme.text)
             .text_size(px(13.))
             .child(tabs)
-            .child(div().flex_1().min_h_0().flex().child(list).child(detail));
+            .child(content);
         if let Some(toast) = &self.notices.toast {
             root = root.child(
                 div()
