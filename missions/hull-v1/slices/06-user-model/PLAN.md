@@ -33,7 +33,7 @@ In scope: one owner model with permission-scoped evidence, bounded refinement, c
 
 ## Evidence and design authority
 
-Use [merged user-model research](../../../../docs/research/user-model.md). Dates below are inspection dates, not claims of latest releases or proven judgment quality. Re-read the two primary sources below and queried Mobbin anew on 2026-10-21.
+Use [merged user-model research](../../../../docs/architecture/user-model.md). Dates below are inspection dates, not claims of latest releases or proven judgment quality. Re-read the two primary sources below and queried Mobbin anew on 2026-10-21.
 
 | Source | Applicable evidence and limits |
 |---|---|
