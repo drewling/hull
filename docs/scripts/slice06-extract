@@ -107,10 +107,11 @@ def redact(text: str) -> str:
 
 
 def parse_owner_log(path: Path):
-    """Yield (timestamp, text) per dated entry. Text is not printed."""
+    """Yield (timestamp, timed, text) per dated entry. Text is not printed."""
     if not path.exists():
         return
     entry_ts = None
+    entry_untimed = False
     buf: list[str] = []
     date_re = re.compile(r"(20\d{2}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::\d{2})?Z?)?")
     for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -118,14 +119,17 @@ def parse_owner_log(path: Path):
         starts_entry = bool(m) and bool(re.match(r"^(#+ *|- *|\* *)?\**\[?20\d{2}-", raw))
         if starts_entry:
             if entry_ts and buf:
-                yield entry_ts, "\n".join(buf).strip()
-            d, hm = m.group(1), m.group(2) or "00:00"
-            entry_ts = f"{d}T{hm}:00Z"
+                yield entry_ts, not entry_untimed, "\n".join(buf).strip()
+            d, hm = m.group(1), m.group(2)
+            # A date-only heading has no reliable time. Keep it, but mark it
+            # so it never pairs with a neighbour.
+            entry_ts = f"{d}T{hm}:00Z" if hm else f"{d}T00:00:00Z"
+            entry_untimed = hm is None
             buf = [raw]
         elif entry_ts:
             buf.append(raw)
     if entry_ts and buf:
-        yield entry_ts, "\n".join(buf).strip()
+        yield entry_ts, not entry_untimed, "\n".join(buf).strip()
 
 
 def role_check(path: Path) -> bool:
@@ -200,7 +204,7 @@ def build(home: Path, out: Path, dry_run: bool):
     records: list[dict] = []
 
     entries = list(parse_owner_log(home / ".openrig" / "owner-log.md"))
-    for i, (ts, text) in enumerate(entries):
+    for i, (ts, timed, text) in enumerate(entries):
         stats["owner_entries"] += 1
         if has_secret(text):
             stats["dropped_secret_records"] += 1
@@ -210,8 +214,8 @@ def build(home: Path, out: Path, dry_run: bool):
         # reply (within REPLY_WINDOW_MIN minutes) and itself passes the secret
         # scan. Otherwise leave unlabelled rather than attach an unrelated call.
         answer = None
-        if i + 1 < len(entries):
-            nts, ntext = entries[i + 1]
+        if timed and i + 1 < len(entries) and entries[i + 1][1]:
+            nts, _, ntext = entries[i + 1]
             gap = (parse_ts(nts) - parse_ts(ts)).total_seconds() / 60
             if 0 < gap <= REPLY_WINDOW_MIN and not has_secret(ntext):
                 answer = redact(ntext)[:MAX_INPUT_CHARS]
