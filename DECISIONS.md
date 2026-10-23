@@ -315,3 +315,5 @@ REVISIT: small usable holdout may fail the 06 minimum-size bar. If so the 06 acc
 - Polish wave 1 scope: acceptance is the numeric targets graded natively on the current toolkit. Native drag and zoom is a named acceptance row of the toolkit migration (T2, gpui-pre 0.3.9), not a blocker for wave 1.
 - Cargo slot: the cargo-gate flock itself serializes builds. A free flock with load under 60 is enough to start. Explicit release messages are courtesy only. Non-Hull builds do not count against the one-heavy-Cargo rule.
 - A1 Core merged with its gate evidence taken from the pre-merge head, because the later main changes touched no Rust in its crates.
+- U2b (#293) merged on the reviewer's and architect's exact-head OK and the designer's source-level verdict. The Mac screen was locked, so the native ellipsis capture is pending on unlock. If it fails then, it becomes a small fix PR. REVISIT: native confirm of the #293 roster ellipsis.
+- mission-status plan ids may now carry a hyphenated suffix such as U3-W1, so PR #300 and later wave rows resolve. The sync script rejected them before.
