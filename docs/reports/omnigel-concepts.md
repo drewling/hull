@@ -48,7 +48,7 @@ Patterns in the package:
 - Before dispatch, each crew gets a role and authority map: the reporting lead, the decision owner, the priority adviser for each domain, and the rule for how a lead may override advice.
 - Each work item has one owner and one set of writable paths. Conflicting code edits use separate workspaces or run in series.
 - Consequential work gets an independent check when practical.
-- A summary alone is not acceptance. Leads review the actual artifact.
+- A report about the work does not count as the work. Leads read the artifact itself.
 - The coordinator asks only for information that changes authority or the result, and keeps independent work moving while it waits.
 
 Hull ideas:
@@ -79,15 +79,15 @@ These are ideas only. The user model and its schema belong to the architect's do
 Patterns in the package:
 
 - The plan, the success contract and the review inputs are frozen as immutable versions before review.
-- Each review uses a fresh independent reviewer, and the earlier scores and reviewer identities are hidden from it.
-- The caller accepts, partly accepts, rejects or defers each piece of advice, with a reason.
-- The loop stops on a pass, a pause, a limit, a blocker, or infeasibility, and returns the exact reviewed version.
+- Each new review goes to a fresh reviewer, kept apart from earlier scores and from the reviewers who gave them.
+- For each piece of advice, the caller records its decision and the reason for it, including deferral.
+- The loop ends once the threshold is met, the run is paused, a limit is hit, or the work proves infeasible. The reviewed version is what gets handed back.
 
 Hull ideas: Hull already uses an independent reviewer seat for code. The new parts are freezing the plan as a versioned input and hiding prior scores from the next reviewer. Apply these to slice PLAN.md changes that need review.
 
 ## Do not port
 
-- Probability thresholds. The package says a probability estimate is simulated judgment unless it is calibrated. Hull should not treat a number as evidence.
+- Probability thresholds. Without calibration, a stated probability is an opinion dressed as a number. Hull should not treat it as evidence.
 - The Codex plugin manifests, the skill loader, and the separate-agent tool calls. These are host-specific.
 - The Python helpers and the SQLite control kernel. Hull keeps engine and tool dependencies small and pure Rust where it can.
 - Any prompt text. The formation prompt and the reference wording are not copied.
