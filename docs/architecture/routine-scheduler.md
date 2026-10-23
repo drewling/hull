@@ -14,7 +14,7 @@ pub trait SchedulerClock: Send + Sync {
 }
 ```
 
-The production implementation uses Tokio waits with wall-time rechecks after wake. Clock changes, system resume, routine edits and shutdown signal the same scheduler task to recompute its earliest deadline. Use a single bounded resynchronization wake at most once per minute to detect wall-clock shifts when the host gives no clock-change event. This is one shared timer, not per-routine polling. All queries and due batches are bounded. Test clock controls both now and wait readiness. Stop closes admission, cancels timer waiting and drains actual admitted work under existing Runtime shutdown rules.
+The production implementation converts each wall deadline into a monotonic Tokio delay and rechecks wall time after wake. Clock changes, system resume, routine edits and shutdown signal the same scheduler task to recompute its earliest deadline. Use a single bounded resynchronization wake at most once per minute to detect wall-clock shifts when the host gives no clock-change event. Disable that resynchronization timer while no routine is enabled. This is one shared polling timer, not per-routine polling. All queries and due batches are bounded. Test clock controls both now and wait readiness. Stop closes admission, cancels timer waiting and drains actual admitted work under existing Runtime shutdown rules.
 
 ## Civil resolution
 
@@ -36,7 +36,7 @@ Before W2c code, freeze concrete DTO names with Store owner using these existing
 
 Coordinator execution is awake-only. On launch/resume recompute against persisted next-due and one captured now. For missed eligible nominal occurrences, admit only the latest within the accepted inclusive 24-hour lookback. Earlier missed keys are represented by a bounded coalesced range with exact count and endpoints, not silently discarded. Enumerate/count calendar days arithmetically or in bounded chunks, never an unbounded per-missed-day transaction. A batch that exceeds the explicit work budget yields a continuation cursor and schedules the next bounded turn rather than monopolizing the executor.
 
-One active occurrence per routine. Due work while active is coalesced, not a second run. Completion triggers a fresh due calculation under the accepted latest-one/24-hour rule, not automatic replay of every missed tick. Persist coalesced range/count so the UI and briefing explain what happened.
+One active occurrence per routine. A due occurrence while the previous run remains active is recorded as Held with its nominal key and the reason previous run active, matching W0 gate 1 and the W4 history row. Keep at most one such held admission candidate per routine. Later missed keys retain exact coalesced range/count history, with the latest eligible key becoming the held candidate and the superseded key represented in that range rather than silently lost. On completion, the held candidate is considered under the accepted latest-one/inclusive-24-hour rule with fresh admission checks, not replayed as a burst. An aged-out candidate remains explained in history and is not dispatched. Active-run holding is distinct from HumanControl holding, which always requires explicit selected release.
 
 Paused ranges are skipped and recorded, including an open paused interval. Resume does not convert paused ticks into catch-up work. Human-control protection is different: a due occurrence may be Held with its existing work/wake links and typed HumanControl reason. Restart or handback never flushes held delivery. Explicit fresh selected release validates current generation/control/authority through the existing guard. Scheduler cannot bypass this by issuing a new nominal key.
 
@@ -51,7 +51,7 @@ Store occurrence state follows actual admission/delivery/run events, never elaps
 | DST | Named New York fold/gap plus a second DST zone and a non-hour transition zone. Earlier fold once, gap history with zero work, invalid zone/data visible. |
 | Shared clock | Deterministic clock advance/backward shift, resume and edit signal drive the real scheduler facade. One shared wait, no busy loop. |
 | Atomic production | Competing real SQLite connections, rollback injection, reopen, same-key/RunNow replay and altered-payload conflict prove one occurrence/task/wake. |
-| Catch-up | Exactly 24h boundary and just outside, long downtime, overlap completion and paused interval: latest admitted once, exact coalesced/skipped ranges. |
+| Catch-up | Exactly 24h boundary and just outside, including a DST-change day, long downtime, active-run Held history and overlap completion, and paused interval: latest admitted once, exact coalesced/skipped ranges. |
 | Guard | Takeover races due admission, held restart/handback remains held, explicit selected release only. |
 | History | Revision/zone/data edit and deletion preserve prior instants, result refs and uncertain effects. Real subprocess relaunch restores next-due without duplicate work. |
 
