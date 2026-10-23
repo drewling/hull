@@ -221,6 +221,7 @@ impl DecisionsView {
         let Some(selected) = self.state.selected() else {
             return;
         };
+        let continuation_wake = continuation_wake(&payload);
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: selected.request.id,
@@ -234,7 +235,7 @@ impl DecisionsView {
                 note: None,
             },
             fence: None,
-            continuation_wake: Some(WakeId::new()),
+            continuation_wake,
         };
         if matches!(input.answer.payload, DecisionResponsePayload::Approve) && !confirmed {
             self.confirmation = Some(input);
@@ -695,6 +696,10 @@ impl Render for DecisionsView {
     }
 }
 
+fn continuation_wake(payload: &DecisionResponsePayload) -> Option<WakeId> {
+    matches!(payload, DecisionResponsePayload::ResolveBlock { .. }).then(WakeId::new)
+}
+
 fn value_label(value: &DecisionValue) -> String {
     match value {
         DecisionValue::Text(text) => text.clone(),
@@ -735,6 +740,26 @@ fn option_payloads(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_block_resolution_creates_a_continuation_wake() {
+        for payload in [
+            DecisionResponsePayload::Choose {
+                value: DecisionValue::Count(1),
+            },
+            DecisionResponsePayload::Approve,
+            DecisionResponsePayload::Reject { reason: None },
+            DecisionResponsePayload::Defer { until: None },
+        ] {
+            assert!(continuation_wake(&payload).is_none());
+        }
+        assert!(
+            continuation_wake(&DecisionResponsePayload::ResolveBlock {
+                answer: "Continue".into(),
+            })
+            .is_some()
+        );
+    }
 
     #[test]
     fn choose_controls_preserve_allowed_types_and_request_order() {
