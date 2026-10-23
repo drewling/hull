@@ -38,7 +38,7 @@ Runs: About dark 2 runs, hash-identical. Dock 2 runs per style, hash-identical f
 | Dock, tinted light and dark | the system tints the icon, H and bands stay readable. It uses the owner's blue accent, so the hue is different from ictool's default purple tint. That is expected | Pass |
 | Dock, clear light and dark | matches the ictool ClearLight and ClearDark renditions, H readable | Pass |
 
-Boards: [Dock in six styles vs ictool](u312/u312c-dock-styles.png) (top row: Dock capture upscaled from 2x, so softer than on screen; bottom row: ictool), [About light and dark](u312/u312c-about-light-dark.png).
+Boards: [Dock in six styles vs ictool](u312/u312c-dock-styles.png) (top row: Dock capture cropped square around the whole tile, above the running dot, and upscaled from 2x, so softer than on screen. Bottom row: ictool. The first board cut the tile's bottom edge in the crop, the raw captures were whole), [About light and dark](u312/u312c-about-light-dark.png).
 
 ## U3-12 re-grade, About, PR #258 at a346406, native grade, 2026-10-23
 
