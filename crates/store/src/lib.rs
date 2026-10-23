@@ -1151,6 +1151,32 @@ impl Store {
         })
     }
 
+    /// Looks up an existing exact attach-evidence receipt without checking current work state.
+    ///
+    /// This is a read-only replay preflight, not authorization to attach evidence. The writer's
+    /// transaction remains authoritative and repeats the receipt check before mutation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CommandPayloadConflict`] if the command ID is bound to another
+    /// operation or payload, or a database/serialization error occurs.
+    pub fn attach_work_evidence_receipt(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        artifact: &ArtifactRef,
+    ) -> Result<Option<CommitReceipt>, StoreError> {
+        let payload_hash =
+            attach_work_evidence_payload_hash(task, item, expected_work_revision, fence, artifact)?;
+        self.with_connection(|connection| {
+            let connection: &Connection = connection;
+            replay_receipt(connection, command_id, &payload_hash)
+        })
+    }
+
     /// Attaches a verified immutable artifact reference before its obligation is closed.
     ///
     /// # Errors
@@ -1166,9 +1192,12 @@ impl Store {
         fence: OwnerFence,
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "attach_work_evidence",
-            &(task, item, expected_work_revision, fence, &artifact),
+        let payload_hash = attach_work_evidence_payload_hash(
+            task,
+            item,
+            expected_work_revision,
+            fence,
+            &artifact,
         )?;
         self.with_connection(|connection| {
             let transaction =
@@ -1203,6 +1232,37 @@ impl Store {
         })
     }
 
+    /// Looks up an existing exact work-completion receipt without checking current work state.
+    ///
+    /// This is a read-only replay preflight, not authorization to complete work. The writer's
+    /// transaction remains authoritative and repeats the receipt check before mutation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CommandPayloadConflict`] if the command ID is bound to another
+    /// operation or payload, or a database/serialization error occurs.
+    pub fn work_completion_receipt(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        evidence: &[ArtifactRef],
+    ) -> Result<Option<CommitReceipt>, StoreError> {
+        let payload_hash = complete_work_with_evidence_payload_hash(
+            task,
+            item,
+            expected_work_revision,
+            fence,
+            evidence,
+        )?;
+        self.with_connection(|connection| {
+            let connection: &Connection = connection;
+            replay_receipt(connection, command_id, &payload_hash)
+        })
+    }
+
     /// Attaches final evidence and completes its active obligation in one transaction.
     ///
     /// # Errors
@@ -1218,9 +1278,12 @@ impl Store {
         fence: OwnerFence,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "complete_work_with_evidence",
-            &(task, item, expected_work_revision, fence, &evidence),
+        let payload_hash = complete_work_with_evidence_payload_hash(
+            task,
+            item,
+            expected_work_revision,
+            fence,
+            &evidence,
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -5907,12 +5970,38 @@ fn payload_hash<T: Serialize>(kind: &'static str, data: &T) -> Result<ContentHas
     Ok(ContentHash::sha256(&encoded))
 }
 
+fn attach_work_evidence_payload_hash(
+    task: TaskId,
+    item: QueueItemId,
+    expected_work_revision: u64,
+    fence: OwnerFence,
+    artifact: &ArtifactRef,
+) -> Result<ContentHash, StoreError> {
+    payload_hash(
+        "attach_work_evidence",
+        &(task, item, expected_work_revision, fence, artifact),
+    )
+}
+
+fn complete_work_with_evidence_payload_hash(
+    task: TaskId,
+    item: QueueItemId,
+    expected_work_revision: u64,
+    fence: OwnerFence,
+    evidence: &[ArtifactRef],
+) -> Result<ContentHash, StoreError> {
+    payload_hash(
+        "complete_work_with_evidence",
+        &(task, item, expected_work_revision, fence, evidence),
+    )
+}
+
 fn replay_receipt<T: DeserializeOwned>(
-    transaction: &Transaction<'_>,
+    connection: &Connection,
     command_id: CommandId,
     payload_hash: &ContentHash,
 ) -> Result<Option<T>, StoreError> {
-    let stored: Option<(String, String)> = transaction
+    let stored: Option<(String, String)> = connection
         .query_row(
             "SELECT payload_hash,receipt_json FROM receipts WHERE command_id=?1",
             [command_id.to_string()],
@@ -6802,4 +6891,42 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
     Ok(serde_json::from_value(serde_json::Value::String(
         value.to_owned(),
     ))?)
+}
+
+#[cfg(test)]
+mod receipt_preflight_hash_tests {
+    use super::*;
+
+    #[test]
+    fn preflight_helpers_preserve_existing_writer_hash_encoding() {
+        let task = TaskId::new();
+        let item = QueueItemId::new();
+        let fence = OwnerFence::new(SeatId::new(), Generation::FIRST);
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"verified"),
+            media_type: Some("text/plain".to_owned()),
+        };
+
+        let existing_attach_hash = payload_hash(
+            "attach_work_evidence",
+            &(task, item, 7_u64, fence, &artifact),
+        )
+        .unwrap();
+        assert_eq!(
+            attach_work_evidence_payload_hash(task, item, 7, fence, &artifact).unwrap(),
+            existing_attach_hash
+        );
+
+        let evidence = vec![artifact];
+        let existing_completion_hash = payload_hash(
+            "complete_work_with_evidence",
+            &(task, item, 7_u64, fence, &evidence),
+        )
+        .unwrap();
+        assert_eq!(
+            complete_work_with_evidence_payload_hash(task, item, 7, fence, &evidence).unwrap(),
+            existing_completion_hash
+        );
+    }
 }
