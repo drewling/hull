@@ -2318,7 +2318,7 @@ mod tests {
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
         detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_leading_inset,
         disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-        increase_contrast_override, keyboard_row_is_focused, move_narrow_focus_for_tab,
+        increase_contrast_override, move_narrow_focus_for_tab,
         palette_row_child_index, roster_status_label, seat_accessibility_label,
         seat_name_has_id_suffix, selected_seat_unavailability, set_keyboard_navigation_active,
         sidebar_entries, status_glyph_font_size, step_wide_focus_target,
