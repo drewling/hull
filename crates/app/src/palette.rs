@@ -945,7 +945,7 @@ mod tests {
             .expect("fixture seat should be searchable");
         assert_eq!(
             seat.id,
-            PaletteResultId::Seat("fixture-seat-000".to_owned())
+            PaletteResultId::Seat("seat-impl-core".to_owned())
         );
 
         let open_selected = results

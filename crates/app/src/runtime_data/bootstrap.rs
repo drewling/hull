@@ -550,11 +550,16 @@ mod tests {
         let tracker = Arc::new(ReadTracker {
             reads: std::sync::Mutex::new(Reads {
                 accepting: true,
-                active: 1,
+                active: 0,
             }),
             changed: tokio::sync::Notify::new(),
         });
-        let guard = super::ReadGuard(tracker.clone());
+        let mut guards: Vec<_> = (0..MAX_ACTIVE_READS)
+            .map(|_| match tracker.begin() {
+                ReadAdmission::Acquired(guard) => guard,
+                _ => panic!("read slot should be available"),
+            })
+            .collect();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -565,7 +570,7 @@ mod tests {
             let waiter = tokio::spawn(async move { waiting_tracker.wait_for_capacity().await });
             tokio::task::yield_now().await;
             assert!(!waiter.is_finished());
-            drop(guard);
+            drop(guards.pop());
             assert!(waiter.await.expect("capacity waiter completes"));
 
             let guard = match tracker.begin() {
@@ -578,6 +583,7 @@ mod tests {
             assert!(matches!(tracker.begin(), ReadAdmission::Closed));
             assert!(!closer.is_finished());
             drop(guard);
+            drop(guards);
             closer.await.expect("shutdown drain completes");
         });
     }
