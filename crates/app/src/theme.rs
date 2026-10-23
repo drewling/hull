@@ -4,6 +4,7 @@ use crate::fixtures::AppSeatStatus;
 
 #[derive(Clone, Copy)]
 pub struct Theme {
+    pub dark: bool,
     pub increase_contrast: bool,
     pub bg: Rgba,
     pub surface: Rgba,
@@ -33,6 +34,7 @@ impl Theme {
 
         if dark {
             Self {
+                dark,
                 increase_contrast,
                 bg: rgb(0x000f_0f10),
                 surface: rgb(0x0016_1618),
@@ -62,6 +64,7 @@ impl Theme {
             }
         } else {
             Self {
+                dark,
                 increase_contrast,
                 bg: rgb(0x00ff_ffff),
                 surface: rgb(0x00f4_f4f5),
@@ -92,6 +95,69 @@ impl Theme {
         }
     }
 
+    /// Push Hull's tokens into the global gpui-component theme so kit widgets
+    /// (list items, tooltips) draw in Hull colours and on the macOS type scale.
+    /// Learned from gpui-component `src/theme/mod.rs` (`Theme::update` keeps
+    /// colors, tokens and the Base projection in step).
+    pub fn apply_to_kit(self, cx: &mut gpui::App) {
+        use gpui_component::{Theme as KitTheme, ThemeMode};
+        // `Theme::update` refreshes every window, so only push on a change or
+        // the shell would re-render forever.
+        let key = AppliedKitTheme {
+            dark: self.dark,
+            increase_contrast: self.increase_contrast,
+        };
+        if cx.try_global::<AppliedKitTheme>() == Some(&key) {
+            return;
+        }
+        cx.set_global(key);
+        let mode = if self.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        // Switching mode reloads the registered palette, so it goes first and
+        // the colour edit lands in a second update.
+        if KitTheme::global(cx).mode != mode {
+            KitTheme::change(mode, None, cx);
+        }
+        KitTheme::update(cx, |kit| {
+            let mut selection = self.focus;
+            selection.a = 0.3;
+            let colors = &mut kit.colors;
+            colors.background = self.bg.into();
+            colors.foreground = self.text.into();
+            colors.muted = self.hover.into();
+            colors.muted_foreground = self.text_muted.into();
+            colors.border = self.border.into();
+            colors.popover = self.raised.into();
+            colors.popover_foreground = self.text.into();
+            colors.sidebar = self.surface.into();
+            colors.sidebar_foreground = self.text.into();
+            colors.sidebar_border = self.border.into();
+            colors.sidebar_accent = self.selected.into();
+            colors.sidebar_accent_foreground = self.text.into();
+            colors.list = self.surface.into();
+            colors.list_hover = self.hover.into();
+            colors.list_active = self.selected.into();
+            colors.list_active_border = self.focus.into();
+            colors.accent = self.selected.into();
+            colors.accent_foreground = self.text.into();
+            colors.primary = self.accent.into();
+            colors.primary_foreground = self.on_accent.into();
+            colors.ring = self.focus.into();
+            colors.selection = selection.into();
+            colors.skeleton = self.hover.into();
+            colors.success = self.status_running.into();
+            colors.warning = self.status_waiting.into();
+            colors.danger = self.status_error.into();
+            kit.font_size = gpui::px(BODY_SIZE);
+            kit.radius = gpui::px(CONTROL_RADIUS);
+            kit.radius_lg = gpui::px(POPOVER_RADIUS);
+            kit.list.active_highlight = true;
+        });
+    }
+
     pub fn status_mark_color(self, status: AppSeatStatus, increase_contrast: bool) -> Rgba {
         match status {
             AppSeatStatus::Running if !increase_contrast => {
@@ -108,7 +174,7 @@ impl Theme {
     }
 }
 
-// Mapping onto gpui-component / gpui-kit tokens for the T2 port. Learned from
+// Mapping onto gpui-component / gpui-kit tokens. Learned from
 // gpui-component `crates/base/src/theme_tokens.rs` and Zed `crates/ui/src/styles`
 // (read only, nothing copied):
 //
@@ -130,6 +196,16 @@ pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
+pub const POPOVER_RADIUS: f32 = 8.0;
+
+/// The Hull palette last pushed into the kit theme.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AppliedKitTheme {
+    dark: bool,
+    increase_contrast: bool,
+}
+
+impl gpui::Global for AppliedKitTheme {}
 
 /// Tokens staged for the T2 kit wiring. Promote each one when a view uses it.
 #[allow(dead_code)]
@@ -140,7 +216,6 @@ pub mod staged {
     pub const TITLE_LINE: f32 = 20.0;
     /// 4 px grid, same steps as the kit spacing tokens xxs to xxl.
     pub const SPACE: [f32; 7] = [2.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0];
-    pub const POPOVER_RADIUS: f32 = 8.0;
 }
 pub const TITLEBAR_HEIGHT: f32 = 38.0;
 pub const TITLEBAR_TOP_PAD: f32 = 4.0;
