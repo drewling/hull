@@ -1,7 +1,7 @@
 use gpui::{
     Context, FocusHandle, FontFeatures, FontWeight, HighlightStyle, MouseButton, Render,
     ScrollHandle, StyledText, Subscription, Task, Timer, Window, WindowAppearance, div, prelude::*,
-    px, uniform_list,
+    px, svg, uniform_list,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -1820,10 +1820,10 @@ fn narrow_sidebar(
 ) -> gpui::Div {
     let theme = *theme;
     let project_name = snapshot.project_name.as_deref().unwrap_or("No project");
-    let symbols = snapshot
+    let statuses = snapshot
         .seats
         .iter()
-        .map(|seat| (seat.status.glyph(), seat.name.clone()))
+        .map(|seat| (seat.status, seat.name.clone()))
         .collect::<Vec<_>>();
     div()
         .w(px(SIDEBAR_RAIL_WIDTH))
@@ -1836,14 +1836,16 @@ fn narrow_sidebar(
         .border_color(theme.border)
         .child(rail_project_initial(project_name, &theme))
         .child(
-            uniform_list("seat-rail", symbols.len(), move |range, _window, _cx| {
+            uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
                 range
                     .map(|index| {
-                        let (status_glyph, name) = &symbols[index];
+                        let (status, name) = &statuses[index];
                         let selected = selected_index == Some(index);
                         let rail_focus =
                             keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
                         let tooltip_name = name.clone();
+                        let status_color =
+                            theme.status_mark_color(*status, theme.increase_contrast);
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
                             .focusable()
@@ -1852,7 +1854,6 @@ fn narrow_sidebar(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(status_glyph_font_size(status_glyph)))
                             .bg(if selected {
                                 theme.selected
                             } else if rail_focus {
@@ -1860,8 +1861,7 @@ fn narrow_sidebar(
                             } else {
                                 theme.surface
                             })
-                            .text_color(theme.status_for_glyph(status_glyph))
-                            .child(*status_glyph);
+                            .child(status_mark(*status, status_color));
                         if rail_focus {
                             glyph_element = glyph_element.border_2().border_color(theme.focus);
                         }
@@ -1989,7 +1989,7 @@ fn seat_row(
         pod: _,
     } = seat;
     let row_theme = *theme;
-    let status_color = row_theme.status_color(status);
+    let status_color = row_theme.status_mark_color(status, row_theme.increase_contrast);
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let mut age_column = div()
         .w(px(40.))
@@ -2023,10 +2023,8 @@ fn seat_row(
                 .flex_shrink_0()
                 .flex()
                 .justify_center()
-                .text_size(px(status_glyph_font_size(status.glyph())))
-                .text_color(status_color)
                 .mr(px(6.))
-                .child(status.glyph()),
+                .child(status_mark(status, status_color)),
         )
         .child(
             div()
@@ -2098,15 +2096,6 @@ fn truncate_seat_name(name: &str, max_chars: usize) -> String {
 fn seat_name_has_id_suffix(name: &str) -> bool {
     let suffix = name.rsplit(['-', '_']).next().unwrap_or(name);
     !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
-}
-
-fn status_glyph_font_size(glyph: &str) -> f32 {
-    match glyph {
-        "×" => 16.0,
-        "■" => 11.0,
-        "◌" => 19.0,
-        _ => 10.0,
-    }
 }
 
 fn roster_status_label(status: AppSeatStatus) -> Option<&'static str> {
@@ -2355,10 +2344,31 @@ fn detail_status_pill(seat: &AppSeat, theme: &Theme) -> impl IntoElement {
         .rounded(px(CONTROL_RADIUS))
         .bg(theme.surface)
         .text_size(px(META_SIZE))
-        .text_color(theme.status_color(seat.status))
+        .text_color(theme.status_mark_color(seat.status, true))
         .flex_shrink_0()
-        .child(seat.status.glyph())
+        .child(status_mark(
+            seat.status,
+            theme.status_mark_color(seat.status, true),
+        ))
         .child(seat.status.label())
+}
+
+fn status_mark(status: AppSeatStatus, color: gpui::Rgba) -> impl IntoElement {
+    svg()
+        .path(status_mark_path(status))
+        .size(px(16.))
+        .text_color(color)
+}
+
+fn status_mark_path(status: AppSeatStatus) -> &'static str {
+    match status {
+        AppSeatStatus::Running => "status/running.svg",
+        AppSeatStatus::Waiting => "status/waiting.svg",
+        AppSeatStatus::Idle | AppSeatStatus::Unknown => "status/idle.svg",
+        AppSeatStatus::Failed => "status/failed.svg",
+        AppSeatStatus::Stale => "status/stale.svg",
+        AppSeatStatus::Human => "status/you.svg",
+    }
 }
 
 fn detail_tabs(
@@ -2562,29 +2572,6 @@ fn disconnected_banner(theme: &Theme) -> impl IntoElement {
         .child("Lost connection to the Hull runtime · showing last known state · Reconnecting…")
 }
 
-impl Theme {
-    fn status_color(self, status: crate::fixtures::AppSeatStatus) -> gpui::Rgba {
-        use crate::fixtures::AppSeatStatus;
-        match status {
-            AppSeatStatus::Running => self.status_running,
-            AppSeatStatus::Waiting | AppSeatStatus::Stale => self.status_waiting,
-            AppSeatStatus::Idle | AppSeatStatus::Unknown => self.text_faint,
-            AppSeatStatus::Failed => self.status_error,
-            AppSeatStatus::Human => self.status_human,
-        }
-    }
-
-    fn status_for_glyph(self, glyph: &str) -> gpui::Rgba {
-        match glyph {
-            "●" => self.status_running,
-            "◐" | "◌" => self.status_waiting,
-            "×" => self.status_error,
-            "■" => self.status_human,
-            _ => self.text_faint,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2595,9 +2582,9 @@ mod tests {
         increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
         roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
         selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
-        sidebar_is_visible, status_glyph_font_size, step_wide_focus_target,
-        swallow_held_palette_enter, titlebar_leading_inset, toggle_sidebar_state,
-        truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
+        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+        titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+        wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, app_palette_results};
@@ -2683,18 +2670,6 @@ mod tests {
     }
 
     #[test]
-    fn stale_status_glyph_gets_optical_size_compensation() {
-        assert!((status_glyph_font_size(AppSeatStatus::Stale.glyph()) - 19.0).abs() < f32::EPSILON);
-        assert!(
-            (status_glyph_font_size(AppSeatStatus::Running.glyph()) - 10.0).abs() < f32::EPSILON
-        );
-        assert!(
-            (status_glyph_font_size(AppSeatStatus::Failed.glyph()) - 16.0).abs() < f32::EPSILON
-        );
-        assert!((status_glyph_font_size(AppSeatStatus::Human.glyph()) - 11.0).abs() < f32::EPSILON);
-    }
-
-    #[test]
     fn accessibility_label_helper_preserves_full_name_and_status_details() {
         assert_eq!(
             seat_accessibility_label(
@@ -2719,6 +2694,23 @@ mod tests {
         assert_eq!(roster_status_label(AppSeatStatus::Failed), Some("Failed"));
         assert_eq!(roster_status_label(AppSeatStatus::Stale), Some("Stale"));
         assert_eq!(roster_status_label(AppSeatStatus::Human), Some("You"));
+    }
+
+    #[test]
+    fn every_seat_status_uses_its_dedicated_svg_asset() {
+        assert_eq!(
+            status_mark_path(AppSeatStatus::Running),
+            "status/running.svg"
+        );
+        assert_eq!(
+            status_mark_path(AppSeatStatus::Waiting),
+            "status/waiting.svg"
+        );
+        assert_eq!(status_mark_path(AppSeatStatus::Idle), "status/idle.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Unknown), "status/idle.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Failed), "status/failed.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Stale), "status/stale.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Human), "status/you.svg");
     }
 
     #[test]
