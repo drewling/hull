@@ -1,11 +1,11 @@
 # Slice 06 user-model design brief (M4)
 
-Owner: design.designer. Date: 2026-10-21. Status: designer-finalized M4 brief, proposed for lead acceptance before M5. The architect's requirements draft (PR #50) is carried into this brief in full.
+Owner: design.designer. Date: 2026-10-21, refreshed 2026-10-23 against the slice 05 W4 brief. Status: designer-finalized M4 brief, proposed for lead acceptance before M5. The architect's requirements draft (PR #50) is carried into this brief in full.
 
 Authority:
 - The [slice 06 plan](../../missions/hull-v1/slices/06-user-model/PLAN.md) owns scope and behavior. [GOAL](../../GOAL.md) is product authority.
-- [PRODUCT.md](../../PRODUCT.md) and the accepted [slice 04 workbench brief](slice-04-workbench.md) (U2a) are the visual authority. They govern until the slice 05 W4 brief is accepted, then both apply.
-- This brief adds no new tokens, sizes or colors. Every visual value below is a U2a token name.
+- [PRODUCT.md](../../PRODUCT.md), the accepted [slice 04 workbench brief](slice-04-workbench.md) (U2a), the [palette brief](slice-04-palette.md) and the [slice 05 workflows brief](slice-05-workflows.md) (W4) are the visual authority. Inbox layout, rows, the decision detail, answer states and Back come from W4. This brief only adds to them.
+- This brief adds no new tokens, sizes or colors. Every visual value below is a U2a token name or a W4 layout value.
 - Native visual review goes in the slice `proof/visual-review.md`.
 
 ## 1. Design read
@@ -25,11 +25,26 @@ No new top-level destination. There are three entry points:
 
 | Entry | Opens |
 | --- | --- |
-| Cmd-K action "What Hull understands" | Model view as a sheet over the current window, built like the palette: `raised`, radius 10, floating shadow. It fills the main region with 32 px margins (U2a spacing) and keeps the sidebar visible |
-| "Why this answer" on an inbox proposal or an Answered for you entry | Same sheet, filtered to the beliefs and sources used by that proposal |
-| Cmd-K action "Import material for Hull" | Import sheet (section 5) |
+| Palette action "What Hull understands" | Model view as a sheet over the current window, built like the palette: `raised`, radius 10, floating shadow. It fills the main region with 32 px margins (U2a spacing) and keeps the sidebar visible |
+| "Why this answer" in the W4 decision detail suggestion block, or on an Answered for you entry | Same sheet, filtered to the beliefs and sources used by that proposal |
+| Palette action "Import material for Hull…" | Import sheet (section 5) |
 
-Inside the model sheet there are three segments: Beliefs, Sources and Controls. Cmd-1, Cmd-2 and Cmd-3 switch between them while the sheet has focus, which takes precedence over the U2a Transcript/Terminal shortcuts underneath. Escape closes the sheet and returns focus to where the user was.
+Inside the model sheet there are three segments: Beliefs, Sources and Controls. Cmd-1, Cmd-2 and Cmd-3 switch between them while the sheet has focus. That takes precedence over the Transcript and Terminal keys and the W4 Work tab keys underneath. Escape closes the sheet and returns focus to where the user was. Below a 720 pt main region (W4 section 5) the sheet fills the main region with 12 pt margins.
+
+### 2.1 Palette actions
+
+These follow palette brief 7.1 and 7.1a. No new shortcuts.
+
+| ID | Label | Group | Binding | Unavailable when |
+| --- | --- | --- | --- | --- |
+| `model.open` | What Hull understands | Go to | none | never |
+| `model.import` | Import material for Hull… | Go to | none | never |
+| `decision.why` | Why this answer | Inbox | none | "No suggestion yet" |
+| `settings.learning.toggle` | Learn from my answers | Settings | none | never. Context "Settings, now On" or "now Off" |
+| `settings.use_model.toggle` | Use Hull's understanding | Settings | none | never. Context as above |
+| `settings.self_answer.toggle` | Let the lead answer for me | Settings | none | "Needs Use Hull's understanding", "Not available yet: Hull hasn't been tested enough" |
+
+The Settings rows change the same state as the Controls segment (section 6). Turning a control on from the palette is allowed. The palette never turns on Let the lead answer for me when the Controls segment would show it disabled.
 
 ## 3. Belief rows
 
@@ -74,6 +89,28 @@ Rules:
 - The confidence words sit in `type_meta` `text_muted` before the proposal's reason, never as a colored badge. Status colors are not used for confidence, because confidence is not a status.
 - Abstention never blocks manual answering. The answer field and options stay fully usable.
 - No proposal at all reads "No suggestion yet", the same words slice 05 uses.
+- The typed state `Unevaluated` (architecture `ConfidenceAssessment`, D8 "Manual suggestions say Unevaluated") is shown with the Abstain: no evaluation words. "Unevaluated" is the record name, never screen copy.
+
+### 4.1 Where it sits in the W4 decision detail
+
+Slice 06 changes only the Suggestion block of W4 4.2. Everything above and below it (header, route, blocks, context, Your answer, answer states) is W4 unchanged.
+
+```text
+Suggested by Hull                                  Why this answer
+  Likely what you'd choose
+  Use Anthropic with the same model tier.
+  Because: you chose Anthropic the last 3 times OpenAI failed.
+  [Use this answer ⌘↵]  [Edit]
+Also suggested by lead
+  Use Gemini.                                         [Use this]
+```
+
+- **Label**: "Suggested by Hull" for a model proposal. A suggestion the asking seat or a lead supplied keeps the W4 label "Suggested by {seat}" and has no confidence words, because Hull did not evaluate it.
+- **Both present**: Hull's proposal comes first and owns ⌘↵. The seat's suggestion follows as "Also suggested by {seat}" with a plain Use this button and no shortcut. If they are the same answer, show one block with both labels: "Suggested by Hull and lead".
+- **Abstain**: the block shows "Suggested by Hull", the abstention words and no proposed answer. A seat suggestion, if any, still shows below it.
+- **Why this answer** is a compact text button at the right of the label row. Its tooltip and label: "Why this answer, {n} beliefs, {m} sources".
+- **Stale**: "Out of date, refreshing" replaces the proposal. Use this answer is disabled until the refresh lands, and manual answering stays usable. A refresh never changes a draft the user is editing.
+- **Use this answer** and **Edit** send through the W4 answer flow, so every W4 4.3 state applies unchanged. The record keeps which proposal and revision was used.
 
 ## 5. Import
 
@@ -109,18 +146,21 @@ These are three separate controls on the Controls segment. Each is a row with a 
 | Use Hull's understanding | "Suggest answers in the inbox based on what Hull understands." | Off also turns off the next control and invalidates pending suggestions. The next row shows disabled with "Needs Use Hull's understanding". |
 | Let the lead answer for me | "Within tested topics, the lead may answer for you and log it for review." | Disabled unless the previous control is on and an evaluation has been accepted. Otherwise shows "Not available yet: Hull hasn't been tested enough." Turning it off only stops answering for you. Suggestions in the inbox keep working. |
 
-- **App-wide indicator**: when learning is paused, a quiet line "Learning paused" in `type_meta` `text_muted` appears in the inbox header. No banner, since this is not an error.
+- **App-wide indicator**: when learning is paused, a quiet line "Learning paused" in `type_meta` `text_muted` sits at the right of the W4 inbox filter row, before the project chip. When suggestions are off, it reads "Suggestions off" instead. No banner, since neither is an error.
 - **Order**: switch order and Tab order follow the dependency, from top to bottom.
 
 ## 7. Answered for you
 
-This extends the existing Answered history view from slice 05. It adds no new destination.
+This extends the W4 Answered filter. It adds no new destination.
 
-- **Filter chip**: "Answered for you · {n} to review". The count is the unreviewed count, and the inbox header shows it too.
-- **Entry**: the question, the answer given, the confidence words (section 4), "Why this answer" and the time. Unreviewed entries have an 8 px hollow circle glyph in `text_muted` (the U2a glyph size) plus the text "Not reviewed". They do not use `status_*` colors: amber means "needs input" in U2a, and an unreviewed log entry does not block anything.
+- **Filter**: a fourth segment in the W4 filter row, "Answered for you {n}", after Answered. {n} is the unreviewed count, hidden at 0. It is not added to the Waiting on you count, the sidebar Inbox count or the Dock badge, because an automatic answer does not wait on you. Answered still lists these entries too, marked "by lead for you".
+- **Row**: a W4 two-line inbox row. Line 1: the glyph (below), the question, and the age. Line 2: "{project} · lead answered for you · {answer}", truncating at the end.
+- **Entry**: the W4 decision detail with the answer area replaced by: the answer given, the confidence words (section 4), "Why this answer" and the time. Unreviewed entries have an 8 px hollow circle glyph in `text_muted` (the U2a glyph size) plus the text "Not reviewed". They do not use `status_*` colors: amber means "needs input" in U2a, and an unreviewed log entry does not block anything.
+- **Delivery**: the W4 4.3 status line still shows, with the actor "lead, for you". For example "Delivered to impl · 09:12".
+- **Notifications**: none. An automatic answer is not in the W4 6.1 list.
 - **Actions**:
   - **Mark reviewed** turns into "Reviewed by you · {time}". It is idempotent.
-  - **Correct** opens the normal answer flow pre-labeled "Correction". The entry then shows "Corrected · {time}".
+  - **Correct** uses the W4 "Send a correction" path, pre-labeled "Correction". The entry then shows "Corrected · {time}".
 - **Copy rules**:
   - Never "Approved". The text near Mark reviewed reads "Reviewed means you've seen it. It doesn't approve any action or accept the task."
   - After correcting, if the original answer already caused an effect, say "Your correction is recorded. Anything already done because of the earlier answer was not undone."
@@ -169,5 +209,6 @@ These rows apply the U2a checklist (C1-C14 in [slice-04-workbench.md](slice-04-w
 | M4-9 | Copy | Section 4 words only, and no "Approved" for review. Plain sentences, sentence case, no em dashes (C13). |
 | M4-10 | States | Every state in sections 3 to 8 is screenshotted on fixture data in both themes: empty model ("Hull hasn't learned anything yet. It learns from your answers, or you can import material."), insufficient evidence, conflicting beliefs, import progress, partial failure, nothing found, encoding error, cancelled, permission denied, removal pending, learning paused, stale proposal refreshed, provider failure with manual answering usable, no evaluated confidence, pending and reviewed automatic answers, and correction after an effect. |
 | M4-11 | Privacy | No screenshot, log line or diagnostic shows imported private text outside the preview itself. Error states name files, not contents. |
+| M4-12 | W4 fit | The suggestion block (4.1) sits inside an otherwise unchanged W4 decision detail at 1280 x 800 and at 760 x 480 single pane. The answer area stays visible. ⌘↵ acts on Hull's proposal only when one is shown. Answered for you does not change the Waiting on you count or the Dock badge. W4-5 and W4-6 still pass with suggestions on. |
 
-Unverified: no slice 06 UI exists. This brief is checked against the plan and U2a only. Native screenshots, VoiceOver and IME runs happen in M5 and M6c.
+Unverified: no slice 06 UI exists, and the W4 brief is itself unbuilt. This brief is checked against the plan, U2a, the palette brief and W4 only. Native screenshots, VoiceOver and IME runs happen in M5 and M6c.

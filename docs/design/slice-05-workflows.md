@@ -146,7 +146,7 @@ Row, one line:
 **Routine detail** has four parts, top to bottom:
 
 1. **Summary.** Outcome in `type_title`. A plain sentence in `type_body`: "Every Monday at 09:00 in Europe/London, core · impl does this." Then "Next run: Mon 27 Oct, 09:00 GMT (UTC+0)".
-2. **Awake notice,** directly under the next run, `type_meta` `text_muted`, with Lucide `clock`: "Runs only while Hull is open and this Mac is awake. If runs are missed, Hull runs the latest one once when it can, within 24 hours, and records the rest as skipped." It is never hidden or dismissible (ADR0002, REVISIT in DECISIONS).
+2. **Awake notice,** directly under the next run, `type_meta` `text_muted`, with Lucide `clock`: "Runs only while Hull is running and this Mac is awake. Closing the window doesn't stop runs. Quitting Hull does. If runs are missed, Hull runs the latest one once when it can, within 24 hours, and records the rest as skipped." It is never hidden or dismissible (ADR0002, REVISIT in DECISIONS).
 3. **Actions** in the detail footer bar: Run now (Lucide `play`), Pause or Resume (`pause`, `play`), Edit (`pencil`), Delete… (`trash`). Run now while a run is active says "A run is already going. Run another after it?" with Cancel (default) and Run after. Delete… confirms: "Delete {routine}? Future runs stop. Past runs and their results stay in history. A run already going is not stopped." Stopping a run in progress is a separate action on that occurrence ("Stop this run…"), never part of Pause or Delete.
 4. **History,** newest first, one line per occurrence: scheduled time, then the result word, then a link to the task when one exists.
 
@@ -308,6 +308,8 @@ Generic by default, on the lock screen too. No question, project or seat name.
 
 A richer preview is a later, explicit opt-in setting (palette `Settings` group). It is not in W5.
 
+No user-visible field of a notification carries a decision ID, task ID, project or seat name. That includes the subtitle, thread identifier and summary argument. The ID needed to open the right item lives only in the private userInfo payload.
+
 ### 6.3 Opening one
 
 Clicking a notification brings Hull forward, selects Inbox and the decision, and re-reads it first. If it was answered or changed meanwhile, the detail shows that state (4.3), never a stale question with live buttons.
@@ -345,10 +347,11 @@ New actions follow palette brief 7.1 (stable ID, group, reason wording). The sho
 | `routine.pause` / `routine.resume` | Pause routine / Resume routine | Work | none | "Already paused" / "Not paused" |
 | `view.back` | Back | View | ⌘[ | "Nothing to go back to" |
 
-- Icons: `inbox`, `list-todo`, `repeat`, `calendar-clock`, `plus`, `circle-check`, `play`, `pause`, `pencil`, `trash`, `arrow-left`, `check-check`, `clock`. Each returns its SVG at Lucide tag 1.61.0 (checked 2026-10-23). Add them to the U2a 3.4 table in the W5 PR that first uses them.
-- Seat and Run actions keep needing a selected seat. From Inbox or Work they show "No seat selected".
+- Icons: `inbox`, `list-todo`, `repeat`, `calendar-clock`, `plus`, `circle-check`, `play`, `pause`, `pencil`, `trash`, `arrow-left`, `chevron-right`, `check-check`, `clock`. Each returns its SVG at Lucide tag 1.61.0 (checked 2026-10-23). Add them to the U2a 3.4 table in the W5 PR that first uses them.
+- Seat and Run actions keep needing a selected seat. From Inbox or Work they show "No seat selected", the existing palette brief 7.1 reason.
 - The empty-query palette adds "Go to inbox" to its Actions when Waiting on you is above 0.
 - ⌘⇧I, ⌘N and ⌘[ are not bound in Hull today (checked in `crates/app/src` on main 2b152b9). They go through the app, so a focused terminal never sees them.
+- ⌘N is New window in many Mac apps. Hull opens one main window today (plus About) and has no New window command, so ⌘N means New work. If a New window command is ever added, it takes ⌥⌘N and ⌘N stays New work. The binding shows as a keycap on the palette row and in the Work plus button tooltip, so it is discoverable.
 
 ## 9. Accessibility, motion and themes
 
@@ -388,7 +391,7 @@ These rows apply U2a C1 to C14 to the slice 05 surfaces, plus the checks specifi
 | W4-3 | Not color-only | Every task state, decision state and occurrence result is readable in grayscale by word or glyph shape (C10). The rail Inbox dot has its count in tooltip and label. |
 | W4-4 | Keyboard | Keyboard only: open Inbox (⌘⇧I and sidebar), answer by option, by suggestion and by reply, create work with and without scope, accept a result, create, edit, pause, resume and run a routine, and go Back at 760 x 480. Focus is visible throughout (C4), and every sheet's Escape returns focus to its origin. |
 | W4-5 | No answer from a row | No key or click on an inbox row records an answer. Return on a freshly opened detail records nothing. |
-| W4-6 | One answer | Double click, held ⌘↵ and two windows each record one answer. The second window shows "Already answered" (4.3). |
+| W4-6 | One answer | Double click and held ⌘↵ each record one answer. When another actor answers first (a second client or the lead), the open detail shows "Already answered" (4.3). |
 | W4-7 | Honest states | Each 4.3 state and each 3.1 state appears with its exact words. "Unblocked" and "Approved" for review never appear. Accept appears only on Needs review. |
 | W4-8 | Composer | Default target names the lead. No-lead blocks Create with the reason. Invalid scope shows its error on Create. Cancel creates nothing. |
 | W4-9 | Routine editor | Preview shows zone, offset and next three runs. Awake notice is next to the preview. Fold, gap, past one-off, repeated one-off and every zone error show their 3.6 words. |
