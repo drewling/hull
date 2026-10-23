@@ -25,21 +25,27 @@ pub const MAX_WIDTH: f32 = 400.0;
 /// Status rail width when collapsed. Same as gpui-component's icon rail.
 pub const RAIL_WIDTH: f32 = 48.0;
 
-/// Seat rows and group labels share one 28 px rhythm so keyboard paging
-/// moves by whole rows.
-pub const ROW_HEIGHT: f32 = 28.0;
-pub const GROUP_HEIGHT: f32 = 28.0;
+/// Seat rows and group labels share one 32 px rhythm so keyboard paging
+/// moves by whole rows. Zed's sidebar thread rows are 24 px of content plus
+/// 4 px above and below, and its project headers are one tab height.
+pub const ROW_HEIGHT: f32 = 32.0;
+pub const GROUP_HEIGHT: f32 = 32.0;
 
-/// List inset plus row padding gives the 12 px edge gpui-component uses.
-pub const LIST_INSET_X: f32 = 4.0;
-pub const ROW_PAD_X: f32 = 8.0;
+/// Rows run edge to edge like Zed's sidebar. The selected fill spans the full
+/// width and the text sits 12 px in, level with the group labels.
+pub const LIST_INSET_X: f32 = 0.0;
+pub const ROW_PAD_X: f32 = 12.0;
 pub const GROUP_PAD_X: f32 = 12.0;
+/// Space above a group label so pods read as separate blocks.
+pub const GROUP_GAP_TOP: f32 = 8.0;
+/// Rail buttons are square, centered in the 48 px rail.
+pub const RAIL_BUTTON: f32 = 32.0;
 pub const STATUS_SLOT: f32 = 16.0;
 pub const STATUS_GAP: f32 = 6.0;
 pub const TRAILING_GAP: f32 = 8.0;
 /// Fits "59m", "23h" and "12d" in tabular figures at 12 px.
 pub const AGE_COLUMN: f32 = 40.0;
-pub const ROW_RADIUS: f32 = 6.0;
+pub const RAIL_RADIUS: f32 = 6.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SidebarRow {

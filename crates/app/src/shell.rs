@@ -3,7 +3,7 @@ use gpui::{
     ScrollHandle, StyledText, Subscription, Task, Window, WindowAppearance, div, prelude::*, px,
     svg, uniform_list,
 };
-use gpui_component::{h_flex, list::ListItem, tooltip::Tooltip};
+use gpui_component::{Icon, IconName, h_flex, list::ListItem, tooltip::Tooltip};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -994,6 +994,7 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
+    inbox_active: bool,
 }
 
 fn render_titlebar(
@@ -1107,7 +1108,6 @@ impl Render for AppShell {
             .flex_col()
             .bg(theme.bg)
             .child(titlebar)
-            .child(self.render_inbox_navigation(cx))
             .child(body);
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
@@ -1149,25 +1149,6 @@ impl AppShell {
         }
     }
 
-    fn render_inbox_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div().h(px(32.)).flex().items_center().px_3().child(
-            gpui_component::button::Button::new("inbox-navigation")
-                .label(if self.destination == AppDestination::Inbox {
-                    "Back to seats"
-                } else {
-                    "Inbox"
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.destination = if this.destination == AppDestination::Inbox {
-                        AppDestination::Seats
-                    } else {
-                        AppDestination::Inbox
-                    };
-                    cx.notify();
-                })),
-        )
-    }
-
     fn render_body(
         &mut self,
         layout: ShellLayout,
@@ -1204,6 +1185,7 @@ impl AppShell {
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
                     overlay_focus: None,
+                    inbox_active: self.destination == AppDestination::Inbox,
                 },
                 cx.entity().downgrade(),
             ));
@@ -1220,6 +1202,7 @@ impl AppShell {
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
+                    inbox_active: self.destination == AppDestination::Inbox,
                 },
                 cx.entity().downgrade(),
             ));
@@ -1804,100 +1787,164 @@ fn sidebar(
         .border_color(theme.border);
 
     if narrow {
-        return narrow_sidebar(
-            snapshot,
-            theme,
-            selection.rail_index,
-            selection.keyboard_navigation_active,
-            selection.selected_index,
-            shell,
-        );
+        return narrow_sidebar(snapshot, theme, &selection, shell);
     }
 
     if snapshot.screen == AppScreen::Loading {
-        sidebar = sidebar.child(loading_sidebar(theme));
+        sidebar = sidebar
+            .child(inbox_row(theme, selection.inbox_active))
+            .child(loading_sidebar(theme));
     } else if snapshot.screen == AppScreen::NoSeats {
-        sidebar = sidebar.child(
-            div()
-                .px(px(16.))
-                .py(px(12.))
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("No seats yet"),
-        );
+        sidebar = sidebar
+            .child(inbox_row(theme, selection.inbox_active))
+            .child(
+                div()
+                    .px(px(16.))
+                    .py(px(12.))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("No seats yet"),
+            );
     } else {
         let entries = sidebar_entries(&snapshot.seats);
         let length = entries.len();
         let theme = *theme;
         let weak_shell = shell.clone();
-        sidebar = sidebar.child(
-            uniform_list("seat-roster", length, move |range, _window, _cx| {
-                range
-                    .map(|index| match &entries[index] {
-                        SidebarEntry::Group { name, count } => div()
-                            .id(("pod-group", index))
-                            .h(px(GROUP_LABEL_HEIGHT))
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .text_size(px(LABEL_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(format!("{name} · {count}"))
-                            .into_any_element(),
-                        SidebarEntry::Seat {
-                            fixture_index,
-                            seat,
-                        } => {
-                            let seat_index = *fixture_index;
-                            let weak_shell = weak_shell.clone();
-                            let focus_handle = selection
-                                .overlay_focus
-                                .as_ref()
-                                .filter(|(focused_index, _)| *focused_index == seat_index)
-                                .map(|(_, handle)| handle);
-                            seat_row(
-                                seat_index,
-                                seat.clone(),
-                                width,
-                                &theme,
-                                RowState {
-                                    selected: selection.selected_index == Some(seat_index),
-                                    keyboard_focused: keyboard_row_is_focused(
-                                        selection.keyboard_navigation_active,
-                                        selection.rail_index,
-                                        seat_index,
-                                    ),
-                                },
-                                focus_handle,
-                                move |_, _, cx| {
-                                    let _ = weak_shell.update(cx, |shell, cx| {
-                                        shell.selected_index = Some(seat_index);
-                                        shell.rail_index = seat_index;
-                                        cx.notify();
-                                    });
-                                },
-                            )
-                            .into_any_element()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .flex_1()
-            .w_full()
-            .px(px(4.)),
-        );
+        sidebar = sidebar
+            .child(inbox_row(&theme, selection.inbox_active))
+            .child(
+                uniform_list("seat-roster", length, move |range, _window, _cx| {
+                    range
+                        .map(|index| match &entries[index] {
+                            SidebarEntry::Group { name, count } => {
+                                group_header(index, name, *count, &theme).into_any_element()
+                            }
+                            SidebarEntry::Seat {
+                                fixture_index,
+                                seat,
+                            } => {
+                                let seat_index = *fixture_index;
+                                let weak_shell = weak_shell.clone();
+                                let focus_handle = selection
+                                    .overlay_focus
+                                    .as_ref()
+                                    .filter(|(focused_index, _)| *focused_index == seat_index)
+                                    .map(|(_, handle)| handle);
+                                seat_row(
+                                    seat_index,
+                                    seat.clone(),
+                                    width,
+                                    &theme,
+                                    RowState {
+                                        selected: !selection.inbox_active
+                                            && selection.selected_index == Some(seat_index),
+                                        keyboard_focused: keyboard_row_is_focused(
+                                            selection.keyboard_navigation_active,
+                                            selection.rail_index,
+                                            seat_index,
+                                        ),
+                                    },
+                                    focus_handle,
+                                    move |_, _, cx| {
+                                        let _ = weak_shell.update(cx, |shell, cx| {
+                                            shell.selected_index = Some(seat_index);
+                                            shell.rail_index = seat_index;
+                                            shell.destination = AppDestination::Seats;
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                                .into_any_element()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .flex_1()
+                .w_full()
+                .px(px(crate::sidebar::LIST_INSET_X)),
+            );
     }
     sidebar
+}
+
+/// Fixed Inbox entry above the seat list. Dispatches the same action as the
+/// palette so every path into the Inbox shares one handler.
+fn inbox_row(theme: &Theme, active: bool) -> impl IntoElement {
+    let muted = theme.text_muted;
+    ListItem::new("sidebar-inbox")
+        .h(px(SEAT_ROW_HEIGHT))
+        .w_full()
+        .px(px(crate::sidebar::ROW_PAD_X))
+        .py_0()
+        .rounded(px(0.))
+        .text_size(px(BODY_SIZE))
+        .selected(active)
+        .accessibility_label("Inbox")
+        .child(
+            h_flex()
+                .gap(px(crate::sidebar::STATUS_GAP))
+                .child(
+                    div()
+                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .flex()
+                        .justify_center()
+                        .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted)),
+                )
+                .child("Inbox"),
+        )
+        .on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+        })
+}
+
+/// Pod header in Zed's sidebar style: the pod name in medium weight and the
+/// muted color, the count in the faint color with tabular figures, and a small
+/// gap above so each pod reads as its own block. No chevron until pods can
+/// collapse, so nothing looks clickable that is not.
+fn group_header(index: usize, name: &str, count: usize, theme: &Theme) -> impl IntoElement {
+    let gap = if index == 0 {
+        0.0
+    } else {
+        crate::sidebar::GROUP_GAP_TOP
+    };
+    h_flex()
+        .id(("pod-group", index))
+        .h(px(GROUP_LABEL_HEIGHT))
+        .w_full()
+        .pt(px(gap))
+        .pl(px(crate::sidebar::GROUP_PAD_X))
+        .pr(px(crate::sidebar::GROUP_PAD_X))
+        .gap(px(6.))
+        .text_size(px(META_SIZE))
+        .font_weight(FontWeight::MEDIUM)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme.text_muted)
+                .child(name.to_owned()),
+        )
+        .child(
+            div()
+                .text_color(theme.text_faint)
+                .font_features(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
+                .child(count.to_string()),
+        )
 }
 
 fn narrow_sidebar(
     snapshot: &AppSnapshot,
     theme: &Theme,
-    rail_index: usize,
-    keyboard_navigation_active: bool,
-    selected_index: Option<usize>,
+    selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
+    let SidebarSelection {
+        rail_index,
+        keyboard_navigation_active,
+        selected_index,
+        inbox_active,
+        ..
+    } = *selection;
     let theme = *theme;
     let project_name = snapshot.project_name.as_deref().unwrap_or("No project");
     let statuses = snapshot
@@ -1915,12 +1962,13 @@ fn narrow_sidebar(
         .border_r_1()
         .border_color(theme.border)
         .child(rail_project_initial(project_name, &theme))
+        .child(rail_inbox_button(&theme, inbox_active))
         .child(
             uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
                 range
                     .map(|index| {
                         let (status, name) = &statuses[index];
-                        let selected = selected_index == Some(index);
+                        let selected = !inbox_active && selected_index == Some(index);
                         let rail_focus =
                             keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
                         let tooltip_name = name.clone();
@@ -1929,39 +1977,69 @@ fn narrow_sidebar(
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
                             .focusable()
-                            .h(px(SEAT_ROW_HEIGHT))
-                            .w(px(SIDEBAR_RAIL_WIDTH))
+                            .size(px(crate::sidebar::RAIL_BUTTON))
+                            .rounded(px(crate::sidebar::RAIL_RADIUS))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(if selected {
-                                theme.selected
-                            } else if rail_focus {
-                                theme.hover
-                            } else {
-                                theme.surface
-                            })
+                            .when(selected, |this| this.bg(theme.selected))
+                            .when(!selected, |this| this.hover(|style| style.bg(theme.hover)))
                             .child(status_mark(*status, status_color));
                         if rail_focus {
                             glyph_element = glyph_element.border_2().border_color(theme.focus);
                         }
                         let weak_shell = shell.clone();
-                        glyph_element
+                        let button = glyph_element
                             .on_click(move |_, _, cx| {
                                 let _ = weak_shell.update(cx, |shell, cx| {
                                     shell.selected_index = Some(index);
                                     shell.rail_index = index;
+                                    shell.destination = AppDestination::Seats;
                                     cx.notify();
                                 });
                             })
-                            .tooltip(move |_window, cx| {
-                                cx.new(|_| TooltipText(tooltip_name.clone(), theme)).into()
-                            })
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tooltip_name.clone()).build(window, cx)
+                            });
+                        div()
+                            .h(px(SEAT_ROW_HEIGHT))
+                            .w(px(SIDEBAR_RAIL_WIDTH))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(button)
                     })
                     .collect::<Vec<_>>()
             })
             .flex_1()
             .w_full(),
+        )
+}
+
+fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
+    let muted = theme.text_muted;
+    div()
+        .h(px(SEAT_ROW_HEIGHT))
+        .w(px(SIDEBAR_RAIL_WIDTH))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id("rail-inbox")
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .rounded(px(crate::sidebar::RAIL_RADIUS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(active, |this| this.bg(theme.selected))
+                .when(!active, |this| this.hover(|style| style.bg(theme.hover)))
+                .child(Icon::new(IconName::Inbox).size(px(16.)).text_color(muted))
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+                })
+                .tooltip(|window, cx| Tooltip::new("Inbox").build(window, cx)),
         )
 }
 
@@ -2090,10 +2168,10 @@ fn seat_row(
     let mut row = ListItem::new(("seat-row", index))
         .h(px(SEAT_ROW_HEIGHT))
         .w_full()
-        .px(px(8.))
+        .px(px(crate::sidebar::ROW_PAD_X))
         .py_0()
         .gap_x(px(8.))
-        .rounded(px(6.))
+        .rounded(px(0.))
         .text_size(px(BODY_SIZE))
         .selected(selected)
         .accessibility_label(tooltip_text.clone())
@@ -2101,10 +2179,10 @@ fn seat_row(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .gap(px(6.))
+                .gap(px(crate::sidebar::STATUS_GAP))
                 .child(
                     div()
-                        .w(px(16.))
+                        .w(px(crate::sidebar::STATUS_SLOT))
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
@@ -2706,7 +2784,7 @@ mod tests {
     #[test]
     fn uniform_roster_entries_share_the_same_height() {
         assert!((GROUP_LABEL_HEIGHT - SEAT_ROW_HEIGHT).abs() < f32::EPSILON);
-        assert!((SEAT_ROW_HEIGHT - 28.0).abs() < f32::EPSILON);
+        assert!((SEAT_ROW_HEIGHT - 32.0).abs() < f32::EPSILON);
     }
 
     #[test]
