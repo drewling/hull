@@ -1,6 +1,6 @@
 use gpui::{Rgba, WindowAppearance, rgb};
 
-use crate::fixtures::SeatStatus;
+use crate::fixtures::AppSeatStatus;
 
 #[derive(Clone, Copy)]
 pub struct Theme {
@@ -92,18 +92,18 @@ impl Theme {
         }
     }
 
-    pub fn status_mark_color(self, status: SeatStatus, increase_contrast: bool) -> Rgba {
+    pub fn status_mark_color(self, status: AppSeatStatus, increase_contrast: bool) -> Rgba {
         match status {
-            SeatStatus::Running if !increase_contrast => {
+            AppSeatStatus::Running if !increase_contrast => {
                 let mut color = self.status_running;
                 color.a *= 0.7;
                 color
             }
-            SeatStatus::Running => self.status_running,
-            SeatStatus::Waiting | SeatStatus::Stale => self.status_waiting,
-            SeatStatus::Idle => self.text_faint,
-            SeatStatus::Failed => self.status_error,
-            SeatStatus::Human => self.status_human,
+            AppSeatStatus::Running => self.status_running,
+            AppSeatStatus::Waiting | AppSeatStatus::Stale => self.status_waiting,
+            AppSeatStatus::Idle | AppSeatStatus::Unknown => self.text_faint,
+            AppSeatStatus::Failed => self.status_error,
+            AppSeatStatus::Human => self.status_human,
         }
     }
 }
@@ -127,7 +127,7 @@ pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 #[cfg(test)]
 mod tests {
     use super::Theme;
-    use crate::fixtures::SeatStatus;
+    use crate::fixtures::AppSeatStatus;
     use gpui::WindowAppearance;
 
     #[test]
@@ -154,7 +154,7 @@ mod tests {
     fn status_mark_colors_hold_back_running_and_keep_attention_states_full_strength() {
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
             let theme = Theme::for_appearance(appearance, false);
-            let running = theme.status_mark_color(SeatStatus::Running, false);
+            let running = theme.status_mark_color(AppSeatStatus::Running, false);
             assert_eq!(running.r, theme.status_running.r);
             assert_eq!(running.g, theme.status_running.g);
             assert_eq!(running.b, theme.status_running.b);
@@ -162,33 +162,34 @@ mod tests {
 
             let increased = Theme::for_appearance(appearance, true);
             for (status, expected) in [
-                (SeatStatus::Running, increased.status_running),
-                (SeatStatus::Waiting, increased.status_waiting),
-                (SeatStatus::Stale, increased.status_waiting),
-                (SeatStatus::Failed, increased.status_error),
-                (SeatStatus::Human, increased.status_human),
-                (SeatStatus::Idle, increased.text_faint),
+                (AppSeatStatus::Running, increased.status_running),
+                (AppSeatStatus::Waiting, increased.status_waiting),
+                (AppSeatStatus::Stale, increased.status_waiting),
+                (AppSeatStatus::Failed, increased.status_error),
+                (AppSeatStatus::Human, increased.status_human),
+                (AppSeatStatus::Idle, increased.text_faint),
+                (AppSeatStatus::Unknown, increased.text_faint),
             ] {
                 assert_eq!(increased.status_mark_color(status, true), expected);
             }
             assert_eq!(
-                theme.status_mark_color(SeatStatus::Waiting, false),
+                theme.status_mark_color(AppSeatStatus::Waiting, false),
                 theme.status_waiting
             );
             assert_eq!(
-                theme.status_mark_color(SeatStatus::Stale, false),
+                theme.status_mark_color(AppSeatStatus::Stale, false),
                 theme.status_waiting
             );
             assert_eq!(
-                theme.status_mark_color(SeatStatus::Failed, false),
+                theme.status_mark_color(AppSeatStatus::Failed, false),
                 theme.status_error
             );
             assert_eq!(
-                theme.status_mark_color(SeatStatus::Human, false),
+                theme.status_mark_color(AppSeatStatus::Human, false),
                 theme.status_human
             );
             assert_eq!(
-                theme.status_mark_color(SeatStatus::Idle, false),
+                theme.status_mark_color(AppSeatStatus::Idle, false),
                 theme.text_faint
             );
         }
@@ -200,12 +201,13 @@ mod tests {
             for increase_contrast in [false, true] {
                 let theme = Theme::for_appearance(appearance, increase_contrast);
                 for status in [
-                    SeatStatus::Running,
-                    SeatStatus::Waiting,
-                    SeatStatus::Idle,
-                    SeatStatus::Failed,
-                    SeatStatus::Stale,
-                    SeatStatus::Human,
+                    AppSeatStatus::Running,
+                    AppSeatStatus::Waiting,
+                    AppSeatStatus::Idle,
+                    AppSeatStatus::Unknown,
+                    AppSeatStatus::Failed,
+                    AppSeatStatus::Stale,
+                    AppSeatStatus::Human,
                 ] {
                     let color = theme.status_mark_color(status, increase_contrast);
                     for background in [theme.surface, theme.hover, theme.selected] {

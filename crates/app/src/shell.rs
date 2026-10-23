@@ -10,13 +10,11 @@ use std::time::Duration;
 use objc2_app_kit::NSWorkspace;
 
 use crate::{
-    fixtures::{
-        FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture,
-        SeatStatus,
-    },
+    fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
+    launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        TOGGLE_SIDEBAR_SHORTCUT, fixture_palette_results, label_match_ranges,
+        TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
@@ -26,8 +24,25 @@ use crate::{
     },
 };
 
+#[path = "runtime_data/mod.rs"]
+mod runtime_data;
+use runtime_data::{
+    ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
+    RuntimeProjectData,
+};
+
 pub struct AppShell {
-    snapshot: FixtureSnapshot,
+    snapshot: AppSnapshot,
+    capture_mode: bool,
+    runtime_data_dir: Option<std::path::PathBuf>,
+    runtime_host: Option<Arc<RuntimeHost>>,
+    runtime_data: Option<RuntimeProjectData>,
+    runtime_bootstrap_task: Option<Task<()>>,
+    selection_epochs: ProjectSelectionEpoch,
+    load_in_flight: bool,
+    load_pending: bool,
+    project_load_task: Option<Task<()>>,
+    capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
@@ -289,9 +304,12 @@ fn detail_tab_shortcut(
 }
 
 impl AppShell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let runtime = LocalFixtureRuntime;
-        let snapshot = runtime.snapshot();
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
+        let capture_mode = launch.fixture.is_some();
+        let snapshot = launch
+            .fixture
+            .clone()
+            .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
@@ -320,9 +338,19 @@ impl AppShell {
         let focus_handle = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window);
-        let palette = PaletteState::new(fixture_palette_results(&snapshot, None));
-        Self {
+        let palette = PaletteState::new(app_palette_results(&snapshot, None));
+        let mut shell = Self {
             snapshot,
+            capture_mode,
+            runtime_data_dir: launch.data_dir,
+            runtime_host: None,
+            runtime_data: None,
+            runtime_bootstrap_task: None,
+            selection_epochs: ProjectSelectionEpoch::default(),
+            load_in_flight: false,
+            load_pending: false,
+            project_load_task: None,
+            capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
@@ -337,7 +365,143 @@ impl AppShell {
             selected_index: None,
             palette,
             palette_notice: None,
+        };
+        if !shell.capture_mode {
+            shell.start_runtime_host(cx);
         }
+        shell
+    }
+
+    fn start_runtime_host(&mut self, cx: &mut Context<Self>) {
+        if self.capture_mode || self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some()
+        {
+            return;
+        }
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let data_dir = self.runtime_data_dir.clone();
+        let worker = std::thread::Builder::new()
+            .name("hull-runtime-bootstrap".to_owned())
+            .spawn(move || {
+                let host = data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at);
+                let _ = ready_tx.send(host);
+            });
+        if worker.is_err() {
+            self.snapshot = AppSnapshot::load_error("Hull".to_owned());
+            cx.notify();
+            return;
+        }
+        self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
+            let result = ready_rx
+                .await
+                .unwrap_or_else(|_| Err("Runtime bootstrap worker stopped".to_owned()));
+            let _ = this.update(cx, |shell, cx| {
+                shell.runtime_bootstrap_task = None;
+                if let Ok(host) = result {
+                    shell.runtime_data = Some(host.data());
+                    shell.runtime_host = Some(host);
+                    shell.request_project_load(cx);
+                } else {
+                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn request_project_load(&mut self, cx: &mut Context<Self>) {
+        if self.capture_mode {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            self.snapshot = AppSnapshot::loading("Hull".to_owned());
+            self.start_runtime_host(cx);
+            return;
+        };
+        let selection = self.selection_epochs.select(data.project());
+        drop(self.capacity_wait_task.take());
+        if self.load_in_flight {
+            self.load_pending = true;
+            return;
+        }
+        self.start_project_load(selection, cx);
+    }
+
+    fn start_project_load(&mut self, selection: ProjectSelection, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        self.load_in_flight = true;
+        self.snapshot = AppSnapshot::loading(data.project_name().to_owned());
+        let task = cx.spawn(async move |this, cx| {
+            let outcome = data.load_project(selection).await;
+            let _ = this.update(cx, |shell, cx| shell.finish_project_load(outcome, cx));
+        });
+        self.project_load_task = Some(task);
+        cx.notify();
+    }
+
+    fn finish_project_load(&mut self, outcome: ProjectLoadOutcome, cx: &mut Context<Self>) {
+        self.load_in_flight = false;
+        if self.selection_epochs.is_current(outcome.selection) {
+            if matches!(outcome.result, Err(ProjectLoadError::Busy)) {
+                self.wait_for_read_capacity(outcome.selection, cx);
+            } else {
+                let selected_seat = self
+                    .selected_index
+                    .and_then(|index| self.snapshot.seats.get(index))
+                    .map(|seat| seat.id.clone());
+                self.snapshot =
+                    match outcome.result {
+                        Ok(snapshot) => AppSnapshot::from_runtime(
+                            self.runtime_data.as_ref().map_or_else(
+                                || "Hull".to_owned(),
+                                |data| data.project_name().to_owned(),
+                            ),
+                            snapshot,
+                        ),
+                        Err(_) => AppSnapshot::load_error(self.runtime_data.as_ref().map_or_else(
+                            || "Hull".to_owned(),
+                            |data| data.project_name().to_owned(),
+                        )),
+                    };
+                self.selected_index = selected_seat
+                    .and_then(|id| self.snapshot.seats.iter().position(|seat| seat.id == id));
+                self.rail_index = self
+                    .selected_index
+                    .unwrap_or(0)
+                    .min(self.snapshot.seats.len().saturating_sub(1));
+            }
+        }
+        drop(self.project_load_task.take());
+        cx.notify();
+        if self.load_pending {
+            self.load_pending = false;
+            self.request_project_load(cx);
+        }
+    }
+
+    fn wait_for_read_capacity(&mut self, selection: ProjectSelection, cx: &mut Context<Self>) {
+        if self.capacity_wait_task.is_some() {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        self.capacity_wait_task = Some(cx.spawn(async move |this, cx| {
+            let available = data.wait_for_read_capacity().await;
+            let _ = this.update(cx, |shell, cx| {
+                drop(shell.capacity_wait_task.take());
+                if !shell.selection_epochs.is_current(selection) {
+                    return;
+                }
+                if available {
+                    shell.start_project_load(selection, cx);
+                } else {
+                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn remember_palette_focus(&mut self) {
@@ -431,8 +595,8 @@ impl AppShell {
                             let index = (self.rail_index + *offset) % count;
                             matches!(
                                 self.snapshot.seats[index].status,
-                                crate::fixtures::SeatStatus::Waiting
-                                    | crate::fixtures::SeatStatus::Failed
+                                crate::fixtures::AppSeatStatus::Waiting
+                                    | crate::fixtures::AppSeatStatus::Failed
                             )
                         }) {
                             let index = (self.rail_index + offset) % count;
@@ -446,21 +610,10 @@ impl AppShell {
                     self.close_palette(window);
                 }
                 PaletteResultId::Command(_) => {
-                    self.palette_notice =
-                        Some("This action is not implemented in the fixture.".to_owned());
+                    self.palette_notice = Some("This action is not available yet.".to_owned());
                 }
             },
         }
-        cx.notify();
-    }
-
-    fn show_project(&mut self, cx: &mut Context<Self>) {
-        self.snapshot = crate::fixtures::fixture_snapshot(FixtureScreen::Populated);
-        cx.notify();
-    }
-
-    fn show_no_project(&mut self, cx: &mut Context<Self>) {
-        self.snapshot = crate::fixtures::fixture_snapshot(FixtureScreen::NoProject);
         cx.notify();
     }
 
@@ -512,7 +665,7 @@ impl AppShell {
                     .and_then(|index| self.snapshot.seats.get(index))
                     .map(|seat| seat.id.as_str());
                 self.palette
-                    .replace_items(fixture_palette_results(&self.snapshot, selected_id));
+                    .replace_items(app_palette_results(&self.snapshot, selected_id));
                 self.palette.open();
                 self.focus_handle.focus(window);
             }
@@ -773,7 +926,7 @@ impl AppShell {
     }
 }
 
-fn selected_seat_unavailability(snapshot: &FixtureSnapshot, seat_id: &str) -> Option<&'static str> {
+fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {
     (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }
 
@@ -807,14 +960,8 @@ fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
 
 #[derive(Clone)]
 enum SidebarEntry {
-    Group {
-        name: &'static str,
-        count: usize,
-    },
-    Seat {
-        fixture_index: usize,
-        seat: SeatFixture,
-    },
+    Group { name: String, count: usize },
+    Seat { fixture_index: usize, seat: AppSeat },
 }
 
 struct SidebarSelection {
@@ -828,7 +975,7 @@ fn render_titlebar(
     layout: ShellLayout,
     project_name: &str,
     focus: FocusVisibility,
-    selected_seat: Option<&SeatFixture>,
+    selected_seat: Option<&AppSeat>,
     detail_layout: DetailLayout,
     theme: &Theme,
 ) -> gpui::AnyElement {
@@ -914,7 +1061,10 @@ impl Render for AppShell {
 
         let titlebar = render_titlebar(
             layout,
-            self.snapshot.project_name.unwrap_or("No project"),
+            self.snapshot
+                .project_name
+                .as_deref()
+                .unwrap_or("No project"),
             focus,
             self.selected_index
                 .and_then(|index| self.snapshot.seats.get(index)),
@@ -972,7 +1122,7 @@ impl AppShell {
             .text_size(px(BODY_SIZE))
             .font_family(".AppleSystemUIFont");
 
-        if self.snapshot.screen == FixtureScreen::NoProject {
+        if self.snapshot.screen == AppScreen::NoProject {
             if layout.sidebar_visible {
                 body = body.child(project_switcher_only(
                     layout.sidebar_width,
@@ -1050,8 +1200,8 @@ impl AppShell {
     }
 }
 
-fn disconnected_banner_visible(snapshot: &FixtureSnapshot) -> bool {
-    matches!(snapshot.screen, FixtureScreen::Disconnected)
+fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
+    matches!(snapshot.screen, AppScreen::Disconnected)
 }
 
 fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
@@ -1092,7 +1242,7 @@ fn app_shell_palette_overlay(
 }
 
 fn sidebar_overlay(
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -1561,7 +1711,7 @@ fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -> bool {
 fn sidebar(
     width: f32,
     narrow: bool,
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -1587,9 +1737,9 @@ fn sidebar(
         );
     }
 
-    if snapshot.screen == FixtureScreen::Loading {
+    if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar.child(loading_sidebar(theme));
-    } else if snapshot.screen == FixtureScreen::NoSeats {
+    } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar.child(
             div()
                 .px(px(16.))
@@ -1661,7 +1811,7 @@ fn sidebar(
 }
 
 fn narrow_sidebar(
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     rail_index: usize,
     keyboard_navigation_active: bool,
@@ -1669,7 +1819,7 @@ fn narrow_sidebar(
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
     let theme = *theme;
-    let project_name = snapshot.project_name.unwrap_or("No project");
+    let project_name = snapshot.project_name.as_deref().unwrap_or("No project");
     let statuses = snapshot
         .seats
         .iter()
@@ -1735,8 +1885,9 @@ fn narrow_sidebar(
         )
 }
 
-fn rail_project_initial(project_name: &'static str, theme: &Theme) -> impl IntoElement {
+fn rail_project_initial(project_name: &str, theme: &Theme) -> impl IntoElement {
     let theme = *theme;
+    let project_name = project_name.to_owned();
     let initial = project_name
         .chars()
         .next()
@@ -1754,8 +1905,8 @@ fn rail_project_initial(project_name: &'static str, theme: &Theme) -> impl IntoE
         .font_weight(FontWeight::SEMIBOLD)
         .child(initial.to_string())
         .tooltip(move |_window, cx| {
-            cx.new(|_| TooltipText(project_name.to_owned(), theme))
-                .into()
+            let project_name = project_name.clone();
+            cx.new(move |_| TooltipText(project_name, theme)).into()
         })
 }
 
@@ -1787,18 +1938,22 @@ fn project_header(
     header
 }
 
-fn sidebar_entries(seats: &[SeatFixture]) -> Vec<SidebarEntry> {
+fn sidebar_entries(seats: &[AppSeat]) -> Vec<SidebarEntry> {
     let mut entries = Vec::with_capacity(seats.len() + 5);
-    for pod in [Some("core"), Some("ui"), Some("runtime"), Some("qa"), None] {
+    let pods = seats
+        .iter()
+        .filter_map(|seat| seat.pod.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
+    for pod in pods.into_iter().map(Some).chain([None]) {
         let group = seats
             .iter()
             .enumerate()
-            .filter(|(_, seat)| seat.pod == pod)
+            .filter(|(_, seat)| seat.pod.as_deref() == pod)
             .collect::<Vec<_>>();
         if group.is_empty() {
             continue;
         }
-        let name = pod.unwrap_or("Ungrouped");
+        let name = pod.map_or_else(|| "Ungrouped".to_owned(), str::to_owned);
         entries.push(SidebarEntry::Group {
             name,
             count: group.len(),
@@ -1817,27 +1972,27 @@ fn sidebar_entries(seats: &[SeatFixture]) -> Vec<SidebarEntry> {
 
 fn seat_row(
     index: usize,
-    seat: SeatFixture,
+    seat: AppSeat,
     theme: &Theme,
     selected: bool,
     keyboard_focused: bool,
     focus_handle: Option<&FocusHandle>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let SeatFixture {
+    let AppSeat {
         id: _,
         name,
         status,
         age,
+        activity_detail,
         held,
         pod: _,
     } = seat;
     let row_theme = *theme;
     let status_color = row_theme.status_mark_color(status, row_theme.increase_contrast);
-    let visible_name = truncate_seat_name(&name, 18);
-    let tooltip_text = seat_accessibility_label(&name, status.label(), usize::from(held), age);
+    let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let mut age_column = div()
-        .w(px(28.))
+        .w(px(40.))
         .text_size(px(META_SIZE))
         .text_color(theme.text_faint)
         .flex_shrink_0()
@@ -1876,9 +2031,11 @@ fn seat_row(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .mr(px(8.))
                 .text_size(px(BODY_SIZE))
-                .child(visible_name),
+                .child(name),
         );
     if let Some(status_label) = roster_status_label(status) {
         row = row.child(
@@ -1890,7 +2047,7 @@ fn seat_row(
                 .child(status_label),
         );
     }
-    if held > 0 {
+    if let Some(held) = held.filter(|count| *count > 0) {
         row = row.child(
             div()
                 .text_size(px(META_SIZE))
@@ -1941,20 +2098,26 @@ fn seat_name_has_id_suffix(name: &str) -> bool {
     !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
 }
 
-fn roster_status_label(status: SeatStatus) -> Option<&'static str> {
+fn roster_status_label(status: AppSeatStatus) -> Option<&'static str> {
     match status {
-        SeatStatus::Waiting | SeatStatus::Failed | SeatStatus::Stale | SeatStatus::Human => {
-            Some(status.label())
-        }
-        SeatStatus::Running | SeatStatus::Idle => None,
+        AppSeatStatus::Waiting
+        | AppSeatStatus::Failed
+        | AppSeatStatus::Stale
+        | AppSeatStatus::Human => Some(status.label()),
+        AppSeatStatus::Running | AppSeatStatus::Idle | AppSeatStatus::Unknown => None,
     }
 }
 
-fn seat_accessibility_label(name: &str, primary_status: &str, held: usize, age: &str) -> String {
-    if held > 0 {
-        format!("{name}, {primary_status}, {held} held, last active {age}")
+fn seat_accessibility_label(
+    name: &str,
+    primary_status: &str,
+    held: Option<u64>,
+    activity_detail: &str,
+) -> String {
+    if let Some(held) = held.filter(|count| *count > 0) {
+        format!("{name}, {primary_status}, {held} held, {activity_detail}")
     } else {
-        format!("{name}, {primary_status}, last active {age}")
+        format!("{name}, {primary_status}, {activity_detail}")
     }
 }
 
@@ -1970,11 +2133,7 @@ fn step_roster_index(index: usize, count: usize, forward: bool) -> usize {
     }
 }
 
-fn project_switcher_only(
-    width: f32,
-    snapshot: &FixtureSnapshot,
-    theme: &Theme,
-) -> impl IntoElement {
+fn project_switcher_only(width: f32, snapshot: &AppSnapshot, theme: &Theme) -> impl IntoElement {
     div()
         .w(px(width))
         .h_full()
@@ -1998,7 +2157,7 @@ fn project_switcher_only(
                 .px(px(16.))
                 .flex()
                 .items_center()
-                .child(*project)
+                .child(project.clone())
         }))
 }
 
@@ -2023,25 +2182,17 @@ fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
 }
 
 fn main_region(
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     focused: bool,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let content = match snapshot.screen {
-        FixtureScreen::NoProject => {
-            empty_state("No project open", "Open a folder to see its seats.", theme).child(
-                action_button(
-                    "Open project…  ⌘O",
-                    theme,
-                    cx.listener(|this, _, _, cx| {
-                        this.show_project(cx);
-                    }),
-                ),
-            )
+        AppScreen::NoProject => {
+            empty_state("No project open", "Open a folder to see its seats.", theme)
         }
-        FixtureScreen::Loading => div().size_full(),
-        FixtureScreen::LoadError => div()
+        AppScreen::Loading => div().size_full(),
+        AppScreen::LoadError => div()
             .flex_1()
             .w_full()
             .flex()
@@ -2065,35 +2216,24 @@ fn main_region(
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("The project directory is unavailable."),
+                    .child("Hull couldn't read the local workspace."),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(8.))
-                    .child(action_button(
-                        "Retry",
-                        theme,
-                        cx.listener(|this, _, _, cx| this.show_project(cx)),
-                    ))
-                    .child(secondary_action_button(
-                        "Choose another project",
-                        theme,
-                        cx.listener(|this, _, _, cx| this.show_no_project(cx)),
-                    )),
-            ),
-        FixtureScreen::NoSeats => empty_state(
+            .child(div().flex().flex_row().gap(px(8.)).child(action_button(
+                "Retry",
+                theme,
+                cx.listener(|this, _, _, cx| this.request_project_load(cx)),
+            ))),
+        AppScreen::NoSeats => empty_state(
             "No seats yet",
             "Seats appear here after they join this project.",
             theme,
         ),
-        FixtureScreen::Disconnected => div().size_full().flex().flex_col().child(empty_state(
+        AppScreen::Disconnected => div().size_full().flex().flex_col().child(empty_state(
             "Select a seat",
             "Choose a seat from the sidebar.",
             theme,
         )),
-        FixtureScreen::Populated => empty_state(
+        AppScreen::Populated => empty_state(
             "Select a seat",
             "Choose a seat from the sidebar to view its activity.",
             theme,
@@ -2113,7 +2253,7 @@ fn main_region(
 }
 
 fn selected_seat_detail(
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     index: usize,
     theme: &Theme,
     focused: bool,
@@ -2139,12 +2279,12 @@ fn selected_seat_detail(
 }
 
 fn detail_header(
-    seat: &SeatFixture,
+    seat: &AppSeat,
     layout: DetailLayout,
     theme: &Theme,
     fullscreen: bool,
 ) -> impl IntoElement {
-    let pod = seat.pod.unwrap_or("Ungrouped");
+    let pod = seat.pod.as_deref().unwrap_or("Ungrouped");
     let name = truncate_seat_name(&seat.name, layout.name_limit);
     let pane_start = if layout.rail_mode {
         SIDEBAR_RAIL_WIDTH
@@ -2194,7 +2334,7 @@ fn detail_header(
         .child(disabled_detail_action("Control", theme))
 }
 
-fn detail_status_pill(seat: &SeatFixture, theme: &Theme) -> impl IntoElement {
+fn detail_status_pill(seat: &AppSeat, theme: &Theme) -> impl IntoElement {
     div()
         .h(px(24.))
         .px(px(8.))
@@ -2213,21 +2353,21 @@ fn detail_status_pill(seat: &SeatFixture, theme: &Theme) -> impl IntoElement {
         .child(seat.status.label())
 }
 
-fn status_mark(status: SeatStatus, color: gpui::Rgba) -> impl IntoElement {
+fn status_mark(status: AppSeatStatus, color: gpui::Rgba) -> impl IntoElement {
     svg()
         .path(status_mark_path(status))
         .size(px(16.))
         .text_color(color)
 }
 
-fn status_mark_path(status: SeatStatus) -> &'static str {
+fn status_mark_path(status: AppSeatStatus) -> &'static str {
     match status {
-        SeatStatus::Running => "status/running.svg",
-        SeatStatus::Waiting => "status/waiting.svg",
-        SeatStatus::Idle => "status/idle.svg",
-        SeatStatus::Failed => "status/failed.svg",
-        SeatStatus::Stale => "status/stale.svg",
-        SeatStatus::Human => "status/you.svg",
+        AppSeatStatus::Running => "status/running.svg",
+        AppSeatStatus::Waiting => "status/waiting.svg",
+        AppSeatStatus::Idle | AppSeatStatus::Unknown => "status/idle.svg",
+        AppSeatStatus::Failed => "status/failed.svg",
+        AppSeatStatus::Stale => "status/stale.svg",
+        AppSeatStatus::Human => "status/you.svg",
     }
 }
 
@@ -2319,14 +2459,8 @@ fn detail_content(active_tab: DetailTab, theme: &Theme) -> impl IntoElement {
 
 fn detail_empty_copy(active_tab: DetailTab) -> (&'static str, &'static str) {
     match active_tab {
-        DetailTab::Transcript => (
-            "No transcript entries",
-            "This fixture has no recorded seat activity.",
-        ),
-        DetailTab::Terminal => (
-            "No terminal output",
-            "This fixture has no recorded process output.",
-        ),
+        DetailTab::Transcript => ("No transcript entries", "No seat activity is recorded yet."),
+        DetailTab::Terminal => ("No terminal output", "No process output is recorded yet."),
     }
 }
 
@@ -2422,27 +2556,6 @@ fn action_button(
         .child(label)
 }
 
-fn secondary_action_button(
-    label: &'static str,
-    theme: &Theme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(label)
-        .focusable()
-        .on_click(on_click)
-        .h(px(28.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .bg(theme.surface)
-        .border_1()
-        .border_color(theme.border_strong)
-        .text_color(theme.text)
-        .child(label)
-}
-
 fn disconnected_banner(theme: &Theme) -> impl IntoElement {
     div()
         .h(px(28.))
@@ -2473,8 +2586,8 @@ mod tests {
         titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
-    use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
-    use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
+    use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
+    use crate::palette::{PaletteResultId, PaletteState, app_palette_results};
     use crate::theme::{
         GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
         TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
@@ -2483,9 +2596,9 @@ mod tests {
 
     #[test]
     fn grouped_sidebar_rows_keep_their_fixture_seat_indices() {
-        let snapshot = fixture_snapshot(FixtureScreen::Populated);
+        let snapshot = fixture_snapshot(AppScreen::Populated);
         let entries = sidebar_entries(&snapshot.seats);
-        let indices = entries
+        let mut indices = entries
             .into_iter()
             .filter_map(|entry| match entry {
                 SidebarEntry::Seat { fixture_index, .. } => Some(fixture_index),
@@ -2494,6 +2607,7 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(indices.len(), snapshot.seats.len());
+        indices.sort_unstable();
         assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
     }
 
@@ -2534,6 +2648,20 @@ mod tests {
     }
 
     #[test]
+    fn longest_populated_fixture_name_remains_intact_for_cell_ellipsis() {
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let seat = snapshot
+            .seats
+            .iter()
+            .find(|seat| seat.name == "provider-smoke-20261021-a3f9")
+            .expect("populated fixture should include the long provider seat");
+
+        assert_eq!(seat.status, AppSeatStatus::Stale);
+        assert_eq!(seat.name, "provider-smoke-20261021-a3f9");
+        assert!(seat.name.chars().count() > 18);
+    }
+
+    #[test]
     fn seat_name_id_suffix_detection_requires_a_numeric_final_segment() {
         assert!(seat_name_has_id_suffix("worker-123"));
         assert!(seat_name_has_id_suffix("worker_123"));
@@ -2544,33 +2672,45 @@ mod tests {
     #[test]
     fn accessibility_label_helper_preserves_full_name_and_status_details() {
         assert_eq!(
-            seat_accessibility_label("helper-123456", "Waiting", 2, "12s"),
-            "helper-123456, Waiting, 2 held, last active 12s"
+            seat_accessibility_label(
+                "helper-123456",
+                "Waiting",
+                Some(2),
+                "Last active 2026-10-23 11:20 UTC"
+            ),
+            "helper-123456, Waiting, 2 held, Last active 2026-10-23 11:20 UTC"
         );
         assert_eq!(
-            seat_accessibility_label("worker", "Idle", 0, "3m"),
-            "worker, Idle, last active 3m"
+            seat_accessibility_label("worker", "Idle", None, "Never active"),
+            "worker, Idle, Never active"
         );
     }
 
     #[test]
     fn roster_status_words_are_limited_to_attention_states() {
-        assert_eq!(roster_status_label(SeatStatus::Running), None);
-        assert_eq!(roster_status_label(SeatStatus::Idle), None);
-        assert_eq!(roster_status_label(SeatStatus::Waiting), Some("Waiting"));
-        assert_eq!(roster_status_label(SeatStatus::Failed), Some("Failed"));
-        assert_eq!(roster_status_label(SeatStatus::Stale), Some("Stale"));
-        assert_eq!(roster_status_label(SeatStatus::Human), Some("You"));
+        assert_eq!(roster_status_label(AppSeatStatus::Running), None);
+        assert_eq!(roster_status_label(AppSeatStatus::Idle), None);
+        assert_eq!(roster_status_label(AppSeatStatus::Waiting), Some("Waiting"));
+        assert_eq!(roster_status_label(AppSeatStatus::Failed), Some("Failed"));
+        assert_eq!(roster_status_label(AppSeatStatus::Stale), Some("Stale"));
+        assert_eq!(roster_status_label(AppSeatStatus::Human), Some("You"));
     }
 
     #[test]
     fn every_seat_status_uses_its_dedicated_svg_asset() {
-        assert_eq!(status_mark_path(SeatStatus::Running), "status/running.svg");
-        assert_eq!(status_mark_path(SeatStatus::Waiting), "status/waiting.svg");
-        assert_eq!(status_mark_path(SeatStatus::Idle), "status/idle.svg");
-        assert_eq!(status_mark_path(SeatStatus::Failed), "status/failed.svg");
-        assert_eq!(status_mark_path(SeatStatus::Stale), "status/stale.svg");
-        assert_eq!(status_mark_path(SeatStatus::Human), "status/you.svg");
+        assert_eq!(
+            status_mark_path(AppSeatStatus::Running),
+            "status/running.svg"
+        );
+        assert_eq!(
+            status_mark_path(AppSeatStatus::Waiting),
+            "status/waiting.svg"
+        );
+        assert_eq!(status_mark_path(AppSeatStatus::Idle), "status/idle.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Unknown), "status/idle.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Failed), "status/failed.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Stale), "status/stale.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Human), "status/you.svg");
     }
 
     #[test]
@@ -2786,17 +2926,11 @@ mod tests {
     fn detail_tabs_have_explicit_fixture_empty_states() {
         assert_eq!(
             detail_empty_copy(DetailTab::Transcript),
-            (
-                "No transcript entries",
-                "This fixture has no recorded seat activity."
-            )
+            ("No transcript entries", "No seat activity is recorded yet.")
         );
         assert_eq!(
             detail_empty_copy(DetailTab::Terminal),
-            (
-                "No terminal output",
-                "This fixture has no recorded process output."
-            )
+            ("No terminal output", "No process output is recorded yet.")
         );
     }
 
@@ -2850,7 +2984,7 @@ mod tests {
 
     #[test]
     fn disconnected_roster_marks_every_seat_stale() {
-        let snapshot = fixture_snapshot(FixtureScreen::Disconnected);
+        let snapshot = fixture_snapshot(AppScreen::Disconnected);
         assert!(!snapshot.seats.is_empty());
         assert!(
             snapshot
@@ -2863,10 +2997,10 @@ mod tests {
     #[test]
     fn disconnected_banner_visibility_follows_runtime_state() {
         assert!(disconnected_banner_visible(&fixture_snapshot(
-            FixtureScreen::Disconnected
+            AppScreen::Disconnected
         )));
         assert!(!disconnected_banner_visible(&fixture_snapshot(
-            FixtureScreen::Populated
+            AppScreen::Populated
         )));
     }
 
@@ -2895,8 +3029,8 @@ mod tests {
 
     #[test]
     fn palette_selected_row_scroll_index_counts_section_headers() {
-        let snapshot = fixture_snapshot(FixtureScreen::Populated);
-        let mut palette = PaletteState::new(fixture_palette_results(&snapshot, None));
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let mut palette = PaletteState::new(app_palette_results(&snapshot, None));
         palette.set_query("waiting");
         let selected = palette.selected_id().expect("matching row selected");
 
@@ -2909,8 +3043,8 @@ mod tests {
 
     #[test]
     fn no_match_scroll_index_skips_the_unrendered_section_header() {
-        let snapshot = fixture_snapshot(FixtureScreen::Populated);
-        let mut palette = PaletteState::new(fixture_palette_results(&snapshot, None));
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let mut palette = PaletteState::new(app_palette_results(&snapshot, None));
         palette.set_query("no-such-command");
         let selected = palette.selected_id().expect("clear-search row selected");
 
@@ -3034,7 +3168,7 @@ mod tests {
 
     #[test]
     fn stale_seat_remains_openable_but_removed_seat_is_unavailable() {
-        let populated = fixture_snapshot(FixtureScreen::Populated);
+        let populated = fixture_snapshot(AppScreen::Populated);
         let seat_id = populated.seats[0].id.as_str();
         assert_eq!(selected_seat_unavailability(&populated, seat_id), None);
         assert_eq!(
@@ -3042,7 +3176,7 @@ mod tests {
             Some("Seat was removed")
         );
 
-        let disconnected = fixture_snapshot(FixtureScreen::Disconnected);
+        let disconnected = fixture_snapshot(AppScreen::Disconnected);
         let stale_seat_id = disconnected.seats[0].id.as_str();
         assert_eq!(
             selected_seat_unavailability(&disconnected, stale_seat_id),
