@@ -203,11 +203,17 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         .decision_history_page(Actor::User, &[project], project, decision, None, 20)
         .unwrap();
     assert_eq!(history.events.len(), 3);
-    assert!(
-        history
-            .events
-            .iter()
-            .any(|event| matches!(event.event, hull_core::DomainEvent::DecisionAnswered { .. }))
+    let answered_event_snapshot = history.events.iter().find_map(|event| {
+        if let hull_core::DomainEvent::DecisionAnswered { snapshot, .. } = &event.event {
+            Some(snapshot)
+        } else {
+            None
+        }
+    });
+    let answered_event_snapshot = answered_event_snapshot.unwrap();
+    assert_eq!(
+        serde_json::to_value(answered_event_snapshot).unwrap(),
+        serde_json::to_value(answered_event_snapshot.as_ref()).unwrap()
     );
     let outbox = reopened
         .decision_outbox_page(Actor::User, &[project], None, 20)

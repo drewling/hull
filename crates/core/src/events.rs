@@ -230,7 +230,7 @@ pub enum DomainEvent {
         user_override_reason: Option<String>,
     },
     DecisionAnswered {
-        snapshot: DecisionSnapshot,
+        snapshot: Box<DecisionSnapshot>,
         answer: DecisionAnswer,
     },
     DecisionCancelled {

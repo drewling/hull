@@ -445,7 +445,7 @@ impl Store {
                 answer.command,
                 answer.actor,
                 DomainEvent::DecisionAnswered {
-                    snapshot: snapshot.clone(),
+                    snapshot: Box::new(snapshot.clone()),
                     answer: answer.clone(),
                 },
             )?;
@@ -1350,7 +1350,7 @@ fn notification_for_event(
             Some(*to),
         ),
         DomainEvent::DecisionAnswered { snapshot, .. } => (
-            snapshot.clone(),
+            (**snapshot).clone(),
             DecisionNotificationKind::Answered,
             Some(Actor::Seat(snapshot.request.origin.requester)),
         ),
