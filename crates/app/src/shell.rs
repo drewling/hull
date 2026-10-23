@@ -1990,7 +1990,6 @@ fn seat_row(
     } = seat;
     let row_theme = *theme;
     let status_color = row_theme.status_color(status);
-    let visible_name = truncate_seat_name(&name, 18);
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let mut age_column = div()
         .w(px(40.))
@@ -2038,7 +2037,7 @@ fn seat_row(
                 .text_ellipsis()
                 .mr(px(8.))
                 .text_size(px(BODY_SIZE))
-                .child(visible_name),
+                .child(name),
         );
     if let Some(status_label) = roster_status_label(status) {
         row = row.child(
@@ -2662,7 +2661,7 @@ mod tests {
     }
 
     #[test]
-    fn longest_populated_fixture_name_is_ellipsized_for_a_single_line_roster_row() {
+    fn longest_populated_fixture_name_remains_intact_for_cell_ellipsis() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
         let seat = snapshot
             .seats
@@ -2671,7 +2670,8 @@ mod tests {
             .expect("populated fixture should include the long provider seat");
 
         assert_eq!(seat.status, AppSeatStatus::Stale);
-        assert_eq!(truncate_seat_name(&seat.name, 18), "provider-smoke-20…");
+        assert_eq!(seat.name, "provider-smoke-20261021-a3f9");
+        assert!(seat.name.chars().count() > 18);
     }
 
     #[test]
