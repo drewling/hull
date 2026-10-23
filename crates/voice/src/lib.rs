@@ -84,6 +84,12 @@ impl ParakeetTranscriber {
     ///
     /// No model is downloaded by this method. Missing or invalid files produce a typed
     /// availability error without including their filesystem paths in the error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TranscribeError::LimitExceeded`] for a non-positive thread count,
+    /// [`TranscribeError::Unavailable`] for missing or invalid model files or an unavailable
+    /// engine, or [`TranscribeError::InferenceFailed`] if the blocking task cannot be joined.
     pub async fn load(
         files: ParakeetModelFiles,
         num_threads: i32,
@@ -229,7 +235,7 @@ impl TranscriptionSession for ParakeetSession {
                     .map(|sample| f32::from(sample) / 32_768.0)
                     .collect::<Vec<_>>();
                 let stream = recognizer.create_stream();
-                stream.accept_waveform(MODEL_SAMPLE_RATE_HZ as i32, &waveform);
+                stream.accept_waveform(MODEL_SAMPLE_RATE_HZ.cast_signed(), &waveform);
                 recognizer.decode(&stream);
                 if cancellation.is_cancelled() {
                     return Err(TranscribeError::Cancelled);
@@ -267,8 +273,8 @@ mod tests {
     use std::path::PathBuf;
 
     use hull_core::{
-        AudioDisclosure, PcmFormat, TranscribeError, TranscriptionRequest,
-        VoiceCancellation, VoiceLimits, VoiceSessionId, VoiceUnavailable,
+        AudioDisclosure, PcmFormat, TranscribeError, TranscriptionRequest, VoiceCancellation,
+        VoiceLimits, VoiceSessionId, VoiceUnavailable,
     };
 
     use super::{ParakeetModelFiles, ParakeetTranscriber};
