@@ -1,7 +1,6 @@
 use hull_core::{
     Actor, AggregateId, AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicy, AwayPolicyEvent,
-    AwayPolicyRevision, DomainEvent, EventCursor, EventEnvelope, JournalScope, PresenceMode,
-    SetPresenceInput,
+    DomainEvent, EventCursor, EventEnvelope, JournalScope, PresenceMode, SetPresenceInput,
 };
 use rusqlite::{Transaction, TransactionBehavior};
 
@@ -15,6 +14,9 @@ const MAX_PRESENCE_SCAN_BYTES: usize = 32 * 1024 * 1024;
 
 impl Store {
     /// Returns the current app-wide presence policy reconstructed from the durable owner journal.
+    ///
+    /// # Errors
+    /// Returns an error if the owner journal is malformed or exceeds its scan bounds.
     pub fn away_policy(&self) -> Result<AwayPolicy, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -26,6 +28,9 @@ impl Store {
     }
 
     /// Sets app-wide presence with replay-safe command identity and optimistic revision checking.
+    ///
+    /// # Errors
+    /// Returns an error if authorization, replay, revision, interval, or journal validation fails.
     #[allow(clippy::needless_pass_by_value)]
     pub fn set_presence(&self, input: SetPresenceInput) -> Result<CommitReceipt, StoreError> {
         let hash = payload_hash(
@@ -122,6 +127,9 @@ impl Store {
     }
 
     /// Returns an interval reconstructed from its start and optional return events.
+    ///
+    /// # Errors
+    /// Returns an error if the owner journal is malformed or exceeds its scan bounds.
     pub fn away_interval(&self, id: AwayIntervalId) -> Result<Option<AwayInterval>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -133,6 +141,7 @@ impl Store {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn load_presence(
     transaction: &Transaction<'_>,
 ) -> Result<(AwayPolicy, Vec<AwayInterval>), StoreError> {
@@ -259,7 +268,7 @@ pub(super) fn load_presence(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{AwayIntervalId, CommandId};
+    use hull_core::{AwayIntervalId, AwayPolicyRevision, CommandId};
 
     #[test]
     fn presence_transitions_replay_exactly_and_survive_reopen() {

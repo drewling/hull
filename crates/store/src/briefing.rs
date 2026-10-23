@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, ArtifactRef, BriefingCursor, BriefingItem, BriefingKind, BriefingPage,
     BriefingPageInput, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope,
-    JournalScope, QueueItemCloseReason, RunId, RunState, TaskId,
+    QueueItemCloseReason, RunId, RunState, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeMap;
@@ -45,6 +45,10 @@ impl Store {
     /// Evidence values identify durable references linked to the represented work or decision.
     /// They do not prove that the referenced file is still available or unchanged. Artifact
     /// consumers must perform their normal authorization and content-hash checks when opening it.
+    ///
+    /// # Errors
+    /// Returns an error when authorization, cursor validation, journal integrity, or bounds fail.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn briefing_page(&self, input: BriefingPageInput) -> Result<BriefingPage, StoreError> {
         if input.actor != Actor::User {
             return Err(StoreError::BriefingNotAuthorized);
@@ -132,7 +136,6 @@ impl Store {
                     if u64::try_from(stored_cursor).map_err(|_| StoreError::MalformedRecord)?
                         != envelope.cursor.get()
                         || envelope.scope.project() != Some(*project)
-                        || envelope.project() != Some(*project)
                     {
                         return Err(StoreError::MalformedRecord);
                     }
@@ -189,6 +192,7 @@ impl Store {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn project_events(
     transaction: &rusqlite::Transaction<'_>,
     events: Vec<EventEnvelope>,
@@ -220,7 +224,8 @@ fn project_events(
                 ));
                 blocked.remove(&(*task, *item));
             }
-            DomainEvent::QueueItemClosed { task, item, .. } => {
+            DomainEvent::QueueItemClosed { task, item, .. }
+            | DomainEvent::ObligationUnblocked { task, item } => {
                 blocked.remove(&(*task, *item));
             }
             DomainEvent::ObligationBlocked { task, item, .. } => {
@@ -236,29 +241,8 @@ fn project_events(
                     ),
                 );
             }
-            DomainEvent::ObligationUnblocked { task, item } => {
-                blocked.remove(&(*task, *item));
-            }
-            DomainEvent::DecisionCreated { snapshot } => {
-                let request = &snapshot.request;
-                if request.scope.project() != project {
-                    return Err(StoreError::MalformedRecord);
-                }
-                if request.state == DecisionState::Open {
-                    decisions.insert(
-                        request.id,
-                        candidate(
-                            envelope,
-                            BriefingKind::Waiting,
-                            request.origin.task,
-                            Some(request.id),
-                            None,
-                            decision_evidence(transaction, project, request.id, &request.evidence)?,
-                        ),
-                    );
-                }
-            }
-            DomainEvent::DecisionRouteAdvanced { snapshot, .. } => {
+            DomainEvent::DecisionCreated { snapshot }
+            | DomainEvent::DecisionRouteAdvanced { snapshot, .. } => {
                 let request = &snapshot.request;
                 if request.scope.project() != project {
                     return Err(StoreError::MalformedRecord);
@@ -846,13 +830,13 @@ mod tests {
             cursor: None,
             limit: 10,
         };
-        assert!(store.briefing_page(input.clone()).unwrap().items.is_empty());
+        assert_eq!(store.briefing_page(input.clone()).unwrap().items, []);
         drop(store);
 
         // The authorized project already has one committed project-created event.
         append_duplicate_project_events(&database, authorized, 9_999);
         let store = Store::open(&database).unwrap();
-        assert!(store.briefing_page(input.clone()).unwrap().items.is_empty());
+        assert_eq!(store.briefing_page(input.clone()).unwrap().items, []);
         drop(store);
 
         append_duplicate_project_events(&database, authorized, 1);
