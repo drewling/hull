@@ -22,7 +22,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | U3-9 | open | none recorded |
 | U3-W1 | done | #300 |
 | U3-W2 | done | #316 |
-| U4 | open | none recorded |
+| U4 | done | #327 |
 | U5 | open | none recorded |
 | U6a | done | #310 |
 | U6b | open | none recorded |
@@ -40,7 +40,7 @@ Planning can proceed during slice 03. Product implementation starts only after l
 
 ### Toolkit gate, with bounded evidence
 
-The 2026-10-21 spike in [PR #15](https://github.com/tayoonabule/hull/pull/15), final head `49cacd4dc070f35b6ed5055f815649034f39ecbb`, merged as `0c7f2c5fd0a8d071d2f6bf82911f1e089b16a45c`, reports exact `gpui = "=0.2.2"`, native Apple Silicon release build, a 10,000-row fixed-height `uniform_list` with timer-refreshed visible rows every 100 ms, and a visually confirmed Cmd-K palette. Read the merged [spike report](../../../../docs/research/gpui-spike.md). This synthetic timer update is not a provider/runtime streaming integration. The 92 ms first-Render proxy is not process-to-visible startup, and the 85.97 s clean build is not startup latency. The report explicitly leaves variable-height content, IME, VoiceOver, focus return, lifecycle and detailed performance unproven.
+The 2026-10-21 spike in [PR #15](https://github.com/tayoonabule/hull/pull/15), final head `49cacd4dc070f35b6ed5055f815649034f39ecbb`, merged as `0c7f2c5fd0a8d071d2f6bf82911f1e089b16a45c`, reports exact `gpui = "=0.2.2"`, native Apple Silicon release build, a 10,000-row fixed-height `uniform_list` with timer-refreshed visible rows every 100 ms, and a visually confirmed Cmd-K palette. Read the merged [spike report](../../../../docs/architecture/toolkit-migration.md). This synthetic timer update is not a provider/runtime streaming integration. The 92 ms first-Render proxy is not process-to-visible startup, and the 85.97 s clean build is not startup latency. The report explicitly leaves variable-height content, IME, VoiceOver, focus return, lifecycle and detailed performance unproven.
 
 U0 uses the owner-selected `gpui-pre` and `gpui-kit` 0.8.0 family with the single Rust 1.99 toolchain (current pin 1.99.1), as updated in ADR0004. ADR0007's numeric thresholds remain frozen before measurements. Fix required capabilities in this selected path, with no alternative-toolkit escape clause. Integrating the manifest and lockfile and proving native acceptance are implementation work, not results claimed by this plan.
 
@@ -156,12 +156,12 @@ Store review notes in this slice's `proof/` and durable build/test reports in `d
 
 ### UI merge gate (added 2026-10-22)
 
-The [UI quality audit](../../../../docs/reports/ui-quality-audit.md) found nine UI PRs merged with no formal review and no pre-merge pixel check, and grades written after the code they graded. From now on, a PR that changes anything visible in `crates/app` merges only when all of these hold:
+The [UI quality audit](../../../../DECISIONS.md) found nine UI PRs merged with no formal review and no pre-merge pixel check, and grades written after the code they graded. From now on, a PR that changes anything visible in `crates/app` merges only when all of these hold:
 
 1. **Before and after captures inline in the PR body.** The implementer runs [`docs/scripts/ui-capture`](../../../../docs/scripts/ui-capture/README.md) on the PR head and on its `origin/main` base. It needs no idle time and takes no focus, so there is no reason to skip it. Light and dark at 1280 x 800, plus 760 x 480 when layout changed, embedded as images in the PR body (not only linked), each shown as before, after and its pinned reference from the brief board (Zeron `911ec56e` or a cited Mobbin screen). Captures explicitly pass `--capture-fixture populated` with an existing scratch `--data-dir` (workbench brief 10, item 3). The stress fixture adds `--seat-count N` only when density or overflow is in scope.
 2. **Designer native grade before merge.** design.designer builds the PR head and grades the running app, not only the PR images, against the brief checklist and the reference, then leaves a GitHub review: approve or request changes. Every checklist row is Pass, Fail, or Not graded. A row read from code is Not graded, never Pass. There is no Partial and no "Pass, minor": if any part of a row fails, the row is Fail and the part that failed is named.
 3. **Taste pass.** The same review runs /impeccable (critique) and /hallmark (audit) and answers one question in a sentence: would this screen look finished next to the reference? A no is a finding even when every measured row passes.
-4. **Fail blocks.** A Fail row, or an open finding the PR touches, blocks merge unless the lead logs an accepted limit in `DECISIONS.md`. A Not graded row that the PR changes also blocks until it is graded or the lead logs the limit. Earlier open findings are tracked in `proof/visual-review.md` and are fixed before new visual surface is added on top of them.
+4. **Fail blocks.** A Fail row, or an open finding the PR touches, blocks merge unless the lead logs an accepted limit in `DECISIONS.md`. A Not graded row that the PR changes also blocks until it is graded or the lead logs the limit. Earlier open findings remain tracked as plan items and are fixed before new visual surface is added on top of them.
 5. **No placeholder product copy.** No visible text describes the development process ("coming in the next increment"). Unbuilt regions use the brief's empty or skeleton state.
 6. **Brief changes are proven in pixels.** When the designer changes a token, a layout or a row rule, the brief PR includes a capture or a mock next to the reference before ui.impl builds it.
 

@@ -6,9 +6,14 @@
 
 use futures_util::StreamExt;
 pub mod lifecycle;
+mod presence;
 mod seat_view;
 mod user_model;
 mod workflows;
+pub use hull_core::{
+    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
+    SetPresenceInput,
+};
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
     TranscriptMessageBlock,
