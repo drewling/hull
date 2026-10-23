@@ -33,9 +33,9 @@ Exact head 9ec3d48, `crates/app` tree 31076fe, debug build. Before is main tree 
 | Wide, sidebar hidden: title clears the traffic lights | not reachable (overlay mode) | the three traffic lights sit on top of the "qa" seat title in light and dark. The detail header keeps its 12 pt inset when the sidebar is gone | **Fail** |
 | Narrow Cmd-\ overlay opens and closes | overlay over the rail, ring on the selected row | hash-identical to main | Pass |
 | Tab, Tab x2, Shift-Tab show the ring, the next click clears it | ring shown, click clears | hash-identical to main in all 4 configs | Pass |
-| Palette open, Esc, open then click: no stray ring after close | no ring | no ring. Only change is the Lucide search glyph in the palette field (U3-9 second half) | Pass |
-| Palette search icon | small magnifier | heavier Lucide magnifier, aligned with the placeholder | Pass |
-| Cmd-2, Cmd-1 | frame identical to the start frame on main and head | same | Not graded. The Terminal tab never showed on either build, so the key path in the capture tool is unproven |
+| Palette open, Esc, open then click: no stray ring after close | no ring | no ring. Only change is the new search glyph in the palette field (U3-9 second half) | Pass |
+| Palette search icon | small magnifier | larger unicode "⌕" glyph at 16 px (not Lucide), aligned with the placeholder | Pass |
+| Cmd-2, Cmd-1 | frame identical to the start frame on main and head | same | Not graded. The capture pressed them after a click on the detail, and the shortcut only fires when the detail has keyboard focus (`detail_tab_shortcut`, shell.rs). A dry run on 9ec3d48 with the detail focused by Tab switches tabs in wide and rail. Graded with the fix head |
 
 Fix for the Fail: when the sidebar is hidden in wide, start the detail header after the traffic-light inset (about 72 pt), the same rule U3-7 used for the rail banner. Boards: [traffic-light overlap](u39/u39-defect-trafficlights.png), [palette icon](u39/u39-palette-icon.png), full paths [light wide](u39/u39-fv-light-1280x800.png), [dark wide](u39/u39-fv-dark-1280x800.png), [light narrow](u39/u39-fv-light-760x480.png), [dark narrow](u39/u39-fv-dark-760x480.png). The main dark 760 run is noisy (hover tooltip, a different seat picked by a click) and was not used for comparison. Its other 3 configs match head on every path frame.
 
