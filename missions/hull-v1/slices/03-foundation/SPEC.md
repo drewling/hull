@@ -23,6 +23,7 @@ Phase 1: Foundation from GOAL.md, working end to end and verified before the nex
 3. Latest MCP spec support (stdio and streamable HTTP), verified against a real MCP server.
 4. Core domain model and file-based persistence. Kill -9 mid-task and restart: the seat resumes where it was.
 5. Configurable idle shutdown of seats and rigs, and wake with state intact.
+6. Reopened: the foundation UI (window, titlebar, shell chrome) matches Zed and Zeron quality, judged by design.designer. Slice 03 is not ready until that Pass.
 
 ## Proof contract
 

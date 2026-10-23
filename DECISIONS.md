@@ -321,3 +321,4 @@ REVISIT: small usable holdout may fail the 06 minimum-size bar. If so the 06 acc
 - A2 policy-revocation race and the W3b same-wake hold share one atomic Store admission seam, owned by core-impl after M1, frozen by the architect.
 - Rust merges to main were held briefly while M1 (#321) published, so its exact-head gate was not invalidated by moving main.
 - U3 wave 2 (#316) merged on reviewer and designer source verdicts. Native matrix and dark half are pending screen unlock, Increase Contrast is owner-present. A failed native row becomes a small fix PR.
+- Quality bar lives in the mission: slices 04 to 08 each gain a mini-requirement that every screen and flow they touch matches Zed and Zeron quality, judged by the designer running the signed build. Slice 03 is reopened for its UI. Designer gaps become plan items in the owning slice.
