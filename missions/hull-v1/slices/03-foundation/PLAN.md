@@ -20,8 +20,9 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | F5b | done | #93, #96, #105 |
 | F5c | done | #116, #119, #122, #133 |
 | F6 | done | #109, #112, #114, #115 |
-| F7 | done | #120, #135, #137, #139, #140, #141, #143, #144, #146, #152, #155, #157, #159, #162, #172, #178, #182, #186, #191, #219, #225, #233, #235, #237, #241, #249 |
+| F7 | done | #120, #135, #137, #139, #140, #141, #143, #144, #146, #152, #155, #157, #159, #162, #172, #178, #182, #186, #191, #219, #225, #233, #235, #237, #241, #249, #263, #274, #278, #285, #287 |
 | F8 | done | #145 |
+| T1a | done | #301 |
 <!-- mission-status:end -->
 
 Design owner: design.architect. Implementation routing owner: main.lead. Date: 2026-10-21. [SPEC](SPEC.md) is acceptance authority. [Foundation interfaces](../../../../docs/architecture/foundation-interfaces.md) defines proposed shared contracts. Root workspace PR #12 is merged with the six approved crate directories. This plan does not declare foundation complete or authorize the next phase.
@@ -53,6 +54,7 @@ Design owner: design.architect. Implementation routing owner: main.lead. Date: 2
 | F5c / follow-up | core.impl: `crates/core/**`, `crates/store/**`, `crates/runtime/src/**`; QA: runtime integration tests | Interrupted-turn recovery after abrupt termination, durable transcript retention, explicit new-attempt retry without blind redispatch. Delivery PRs #116, #119 and #122. | Real SQLite migration/reopen and killed-child public Runtime acceptance; unsettled effects remain recovery-required, retry has its own receipt and fresh owner fence, previous transcripts and usage remain retained. |
 | F6 / 4 | core.qa: `crates/runtime/tests/**`, `docs/qa/foundation-acceptance.md`, `docs/qa/footprint-baseline.md` | Public-facade integration tests and manual/credentialed proof script. Draft matrix during wave 1, API-dependent code after F1 contract acknowledgment. Depends F5a3/F5b and complete coverage matrix for final verdict. | All proof rows below observed on merged candidate. Fault fixtures remain separately labeled from live evidence. No copied loop or synthetic harness as final acceptance. |
 | F7 / maintenance | design.architect: `docs/scripts/mission-status*`, CI/template and mission status projections | Reproducible proof and plan status from rig readiness and merged PR metadata, with committed offline snapshot and idempotent generated blocks. | Fresh-clone offline drift check; actual refresh ticks only accepted items, preserves narrative, rejects missing post-rule plan IDs, and stays byte-idempotent. |
+| T1a / maintenance | core-impl: root `Cargo.toml`, `Cargo.lock`, dependency inventory and migration records | Refresh eligible non-app direct dependency pins to current stable releases after F7; preserve the app toolkit boundary for T2 and avoid source/API-breaking major upgrades. Depends on F7 and the accepted toolkit migration plan. | Inventory every direct dependency and target-specific/dev dependency; record version/MSRV/source evidence; locked Rust 1.99.1 workspace check, fmt, strict all-target Clippy, all-target tests and doctests; preserve existing public Store/provider/MCP/Runtime tests. |
 
 F5a1/F5a2/F5a3 replace the former F5a row, are three sequential reviewable PRs with unchanged ownership, and do not defer any final proof. Runtime owner confirmed this split on 2026-10-21. F3b and that runtime sequence share an owner, so the lead orders them rather than pretending they run concurrently. F2a/F3a/F4 are the main parallel wave. F2b can overlap F5a1 after its recovery method contract is fixed, but merges before F5a2's durable tools. Need a changed shared type? Ask core.impl for its small core PR instead of editing the same file from two seats.
 
@@ -76,6 +78,7 @@ This authored mapping records delivery, not satisfaction of every acceptance che
 | F5c | #116, #119, #122 |
 | F6 | #109, #112, #114, #115 |
 | F7 | none recorded |
+| T1a | none recorded |
 
 ## Acceptance matrix, including failure paths
 

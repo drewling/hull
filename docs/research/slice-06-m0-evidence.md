@@ -27,7 +27,7 @@ Pitfalls to carry into the plan:
 - Verbalized LLM confidence can be miscalibrated in either direction for a given model. One graph-based calibration paper reports that, for its verbalized baseline, the 80 to 90 percent bins sat below their empirical accuracy, which it reads as overestimation. Source: https://arxiv.org/abs/2411.02454 (checked from the search snippet and abstract, not the full paper. Treat the bin figure as unverified until the full text is read.)
 - Calibrate on decisions the user did not see when the model proposed them, not only on decisions it already learned from. Temporal holdouts are needed to avoid leakage (already in the baseline).
 
-Unresolved: the go/no-go threshold for automatic answers. No primary source gives a number. This needs an owner decision with the evaluation data available.
+Go/no-go threshold for automatic answers is set by the accepted decision D8 (DECISIONS.md, 2026-10-22): the holdout must show the model right on at least 95 percent of at-or-above-threshold items, it must beat both baselines, and the owner must turn it on. No external primary source gives this number. It is a Hull decision, not a research finding.
 
 ## 3. Conservative request counting
 
@@ -53,7 +53,7 @@ Unresolved: whether to support Slack JSON first, given its export scope limits, 
 
 ## Gaps and not verified
 
-- No primary source gives a numeric calibration or holdout threshold for Hull.
+- The Hull holdout threshold is the accepted D8 value (95 percent at or above threshold, beat both baselines). No external primary source supplies it.
 - The ChatGPT export format is not verified (403).
 - The Claude export file format is not named on its help page.
 - The Letta memory page content was confirmed only by its redirect and HTTP 200. Its text was not read in this pass.

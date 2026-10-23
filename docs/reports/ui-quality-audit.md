@@ -80,7 +80,7 @@ The following are not gaps. These held up in today's captures: token colors matc
   - realistic plus stress fixtures
   - no developer placeholder copy
   - code-read rows are recorded as "Not graded"
-- **[test plan](../qa/test-plan.md):** the screenshot gate and the per-PR local gate (R8). Seats check only the crates they touch, on the pinned toolchain plus MSRV 1.88 Clippy, and leave the full workspace to CI and the lead's pre-merge check.
+- **[test plan](../qa/test-plan.md):** the screenshot gate and the per-PR local gate (R8). Seats check only the crates they touch on the pinned Rust 1.99.1 toolchain, and leave the full workspace to CI and the lead's pre-merge check.
 - **[PR template](../../.github/pull_request_template.md):** a UI section that makes the gate concrete.
 
 ## Fix items for ui.impl

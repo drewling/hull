@@ -31,3 +31,9 @@ The return briefing should be generated from the durable event log, not a new mo
 ## Proof targets and unresolved boundaries
 
 Test that auto-expiry restores the prior policy; sleeping across expiry does not retain expanded access. Enumerate every irreversible action route, including MCP and routine tools. Inject ambiguous user intent, duplicate dispatch, unavailable source transcript and incorrect cost, then prove no unauthorized effect and truthful uncertainty in the brief. Slice 02 needs to decide whether away policy is app-wide or scoped per project, without weakening the hard limits. No inference here proves Goose/OpenHands systems prevent every unsafe model action.
+
+## Store briefing evidence boundary (2026-10-23)
+
+The Store briefing links work evidence only through the exact task and obligation relation, with its source-event cursor no later than the represented completion. Decision evidence is intersected with the latest persisted decision metadata and the evidence pins in the represented event. Returned `ArtifactRef` values establish a durable reference, not that a file still exists or still matches its content hash. The Store currently has no artifact removal/redaction registry, so it cannot distinguish an unavailable reference from one that was never attached, and it does not invent an `Unavailable` marker. Consumers must re-authorize and verify the reference and hash when opening it.
+
+Briefing project-event reads are authorized-project keyset scans with a 10,000-event and 32 MiB projection ceiling. Owner-global policy reconstruction has the same ceilings. Exceeding either returns `LimitExceeded`; the Store does not silently truncate semantic history. The event index added for these scans is additive and does not rebuild the shared event table.
