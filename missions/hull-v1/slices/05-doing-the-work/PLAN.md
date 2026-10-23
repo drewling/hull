@@ -19,7 +19,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | W5a | open | none recorded |
 | W5b | open | none recorded |
 | W5c | open | none recorded |
-| W6a | open | none recorded |
+| W6a | done | #304 |
 | W6b | open | none recorded |
 <!-- mission-status:end -->
 
