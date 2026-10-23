@@ -431,6 +431,7 @@ fn parse_task(value: &str) -> Result<TaskId, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CURRENT_SCHEMA_VERSION;
     use hull_core::{
         AnswerOrigin, AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, DecisionAnswer,
         DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
@@ -1043,7 +1044,7 @@ mod tests {
         };
         before
             .execute_batch(
-                "ALTER TABLE work_evidence DROP COLUMN event_cursor; PRAGMA user_version=16;",
+                "DROP TABLE user_model_revisions; DROP TABLE user_model_episodes; DROP TABLE user_model_sources; DROP TABLE user_model_aggregates; ALTER TABLE work_evidence DROP COLUMN event_cursor; PRAGMA user_version=16;",
             )
             .unwrap();
         drop(before);
@@ -1101,7 +1102,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_17_opens_and_future_schema_is_rejected_without_mutation() {
+    fn schema_18_opens_and_future_schema_is_rejected_without_mutation() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("schema-version.sqlite3");
         let store = Store::open(&database).unwrap();
@@ -1123,7 +1124,9 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        connection.pragma_update(None, "user_version", 18).unwrap();
+        connection
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)
+            .unwrap();
         drop(connection);
 
         assert!(matches!(
@@ -1142,10 +1145,10 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!(before_version, 17);
+        assert_eq!(before_version, CURRENT_SCHEMA_VERSION);
         assert!(before_counts.0 > 0);
         assert!(before_counts.1 > 0);
-        assert_eq!(after_version, 18);
+        assert_eq!(after_version, CURRENT_SCHEMA_VERSION + 1);
         assert_eq!(after_counts, before_counts);
     }
 
