@@ -1,6 +1,6 @@
-#[cfg(test)]
 #[path = "decisions.rs"]
 mod decisions;
+pub(crate) use decisions::AnswerSubmissionError;
 
 use hull_core::{CommandId, ProjectId, SeatViewSnapshot};
 use hull_runtime::{Runtime, RuntimeCommand, RuntimeError, ShutdownMode};

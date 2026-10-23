@@ -13,6 +13,9 @@ impl AssetSource for AppAssets {
             "status/stale.svg" => include_bytes!("../assets/status/stale.svg").as_slice(),
             "status/waiting.svg" => include_bytes!("../assets/status/waiting.svg").as_slice(),
             "status/you.svg" => include_bytes!("../assets/status/you.svg").as_slice(),
+            // gpui-component widgets ask for their Lucide icons under
+            // `icons/`. Serve the kit's default set so Inbox and chevrons draw.
+            path if path.starts_with("icons/") => return gpui_kit::assets::Assets.load(path),
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(asset)))
@@ -31,6 +34,8 @@ impl AssetSource for AppAssets {
             .into_iter()
             .map(SharedString::from)
             .collect())
+        } else if path.starts_with("icons") {
+            gpui_kit::assets::Assets.list(path)
         } else {
             Ok(Vec::new())
         }
@@ -57,5 +62,13 @@ mod tests {
             assert!(svg.contains("currentColor"), "{path}");
         }
         assert!(assets.load("status/missing.svg").unwrap().is_none());
+    }
+
+    #[test]
+    fn kit_icons_used_by_the_sidebar_are_served() {
+        let assets = AppAssets;
+        for path in ["icons/inbox.svg", "icons/chevron-down.svg"] {
+            assert!(assets.load(path).unwrap().is_some(), "{path}");
+        }
     }
 }
