@@ -9,6 +9,26 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AnswerRejection {
+    QuestionChanged,
+    QuestionUnavailable,
+    NotAuthorized,
+    BlockerChanged,
+    InvalidAnswer,
+}
+impl AnswerRejection {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::QuestionChanged => "The question changed",
+            Self::QuestionUnavailable => "The question is no longer available",
+            Self::NotAuthorized => "You are no longer the current answerer",
+            Self::BlockerChanged => "The blocked work changed",
+            Self::InvalidAnswer => "The answer does not match the question",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InboxStatus {
     Loading,
     Ready,
@@ -202,7 +222,7 @@ impl InboxState {
     }
     /// Complete only a definitive Runtime rejection that guarantees no answer was committed.
     /// Transport failures and unknown outcomes must use `finish_answer` and exact-command retry.
-    pub fn finish_rejected_answer(&mut self, command: CommandId, reason: &str) -> bool {
+    pub fn finish_rejected_answer(&mut self, command: CommandId, reason: AnswerRejection) -> bool {
         if self
             .pending_answer
             .as_ref()
@@ -215,7 +235,8 @@ impl InboxState {
         self.status = InboxStatus::Loading;
         self.loading_since = Instant::now();
         self.answer_status = Some(format!(
-            "Answer rejected: {reason}. Refresh the question before trying again. Your draft is kept."
+            "Answer rejected: {}. Refresh the question before trying again. Your draft is kept.",
+            reason.message()
         ));
         true
     }
@@ -374,9 +395,9 @@ pub(crate) mod tests {
         s.finish_load(request, Ok(page(vec![snapshot.clone()])), false);
         s.draft = "Keep this draft".into();
         assert!(s.begin_answer(input.clone()));
-        assert!(!s.finish_rejected_answer(CommandId::new(), "stale revision"));
+        assert!(!s.finish_rejected_answer(CommandId::new(), AnswerRejection::QuestionChanged));
         assert!(s.answer_in_flight);
-        assert!(s.finish_rejected_answer(input.answer.command, "stale revision"));
+        assert!(s.finish_rejected_answer(input.answer.command, AnswerRejection::QuestionChanged));
         assert!(s.pending_answer.is_none());
         assert!(!s.answer_in_flight);
         assert!(s.retry_answer().is_none());
