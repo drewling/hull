@@ -6,7 +6,7 @@ kind: adr
 
 # ADR 0007: UI performance budgets and U0 measurement contract
 
-Disposition: accepted 2026-10-21 as a provisional engineering decision in [PR #26](https://github.com/tayoonabule/hull/pull/26), recorded by lead in commit `cf39a2fdb963ba6d2bfe109dde67ef69898b0894` ([decision log](../../DECISIONS.md)). Numeric acceptance thresholds frozen 2026-10-22 by the lead's U0 direction, before new U0/product timing runs. Engineering provenance remains provisional and unmeasured: acceptance of a target is not evidence of achieving it, nor an owner-imposed resource cap. Relates to [ADR 0004](0004-gpui-viewport.md), slice 04 [SPEC](../../missions/hull-v1/slices/04-ui-and-seat-view/SPEC.md) item 4, [U0/U7 plan](../../missions/hull-v1/slices/04-ui-and-seat-view/PLAN.md#measurement-protocol-and-budget-decision), and [GOAL](../../GOAL.md) items 4 and 13.
+Disposition: accepted 2026-10-21 as a provisional engineering decision in [PR #26](https://github.com/tayoonabule/hull/pull/26), recorded by lead in commit `cf39a2fdb963ba6d2bfe109dde67ef69898b0894` ([decision log](../../DECISIONS.md)). Numeric acceptance thresholds frozen 2026-10-22 by the lead's U0 direction, before new U0/product timing runs. Engineering provenance remains provisional and unmeasured: acceptance of a target is not evidence of achieving it, nor an owner-imposed resource cap. Relates to [ADR 0004](0004-gpui-viewport.md), slice 04 [SPEC](../../missions/hull-v1/slices/04-ui-and-seat-view/SPEC.md) item 4, [U0/U7 plan](../../missions/hull-v1/slices/04-ui-and-seat-view/PROGRESS.md), and [GOAL](../../GOAL.md) items 4 and 13.
 
 ## Evidence, and what it does not establish
 

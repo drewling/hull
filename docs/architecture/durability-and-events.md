@@ -6,7 +6,7 @@ kind: architecture_draft
 
 # Durability, lifecycle and event contracts
 
-Draft architecture, not a verified crash-safety claim. This chooses one authority per kind of data and defines the observable contracts that implementation must prove. See [ADR 0002](../adr/0002-file-first-durability.md) and [ADR 0003](../adr/0003-effects-and-provider-fallback.md).
+One authority per kind of data, and the contracts the code must keep.
 
 ## Sources of truth
 

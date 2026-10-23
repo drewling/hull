@@ -2,9 +2,8 @@
 id: OPR.99.0.17.8
 slice: 08-voice
 mission: hull-v1
-status: placeholder
+status: active
 stage: wip
-verified: 2026-10-21 against scaffold (rig scope create)
 created: 2026-10-21
 intent: "Built-in voice input using the best Rust speech recognition option, push-to-talk and dictation into any input, judged against Wispr Flow and Dots style UX."
 depends_on: ["OPR.99.0.17.7"]
@@ -14,7 +13,7 @@ depends_on: ["OPR.99.0.17.7"]
 
 ## Intent
 
-Phase 6: Voice from GOAL.md, working end to end and verified before the next phase starts. Research first (Mobbin and current open-source examples), cite sources in the slice.
+Phase 6: Voice from GOAL.md, working end to end and verified before the next phase starts.
 
 ## Mini-requirements
 
@@ -27,7 +26,3 @@ Phase 6: Voice from GOAL.md, working end to end and verified before the next pha
 
 - [ ] Measured latency and accuracy on a fixed test set, recorded demo, screenshots reviewed. CI green.
 - [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.
-
----
-
-> **How you work this slice (SOP):** conventions SSOT: `docs/reference/sdlc-conventions.md` (installed: `$OPENRIG_HOME/reference/sdlc-conventions.md`) — read its COMPONENT MENU first: your mission chooses the build path (the simple default flow · the wave model · the assigned rigorous overlay) and the planning rigor (the P0–P4 dial); do not assume the heavy flow unless your mission or dispatch assigns it. Full flow for the default path: the `mission-slice-sop` skill. The floor on every path: track on PROGRESS.md; evidence lands via `rig proof add` (never hand-placed); a slice is **not done** until its promised outcomes have evidence; verify with `rig scope audit`.

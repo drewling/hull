@@ -2,9 +2,8 @@
 id: OPR.99.0.17.6
 slice: 06-user-model
 mission: hull-v1
-status: placeholder
+status: active
 stage: wip
-verified: 2026-10-21 against scaffold (rig scope create)
 created: 2026-10-21
 intent: "A compact model of the user's priorities, trade-offs, risk tolerance, taste and voice that is rewritten, not appended, learned from behaviour and corrections and seeded warm from existing data; then proposed answers in the decision inbox, with self-answering above a confidence bar and a review log."
 depends_on: ["OPR.99.0.17.5"]
@@ -14,7 +13,7 @@ depends_on: ["OPR.99.0.17.5"]
 
 ## Intent
 
-Phase 4: User model from GOAL.md, working end to end and verified before the next phase starts. Research first (Mobbin and current open-source examples), cite sources in the slice.
+Phase 4: User model from GOAL.md, working end to end and verified before the next phase starts.
 
 ## Mini-requirements
 
@@ -28,7 +27,3 @@ Phase 4: User model from GOAL.md, working end to end and verified before the nex
 
 - [ ] Evaluation: on a held-out set of real past decisions, the model's proposed answers match the owner's at a measured rate, reported honestly. Model stays under its size cap after many updates. CI green.
 - [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.
-
----
-
-> **How you work this slice (SOP):** conventions SSOT: `docs/reference/sdlc-conventions.md` (installed: `$OPENRIG_HOME/reference/sdlc-conventions.md`) — read its COMPONENT MENU first: your mission chooses the build path (the simple default flow · the wave model · the assigned rigorous overlay) and the planning rigor (the P0–P4 dial); do not assume the heavy flow unless your mission or dispatch assigns it. Full flow for the default path: the `mission-slice-sop` skill. The floor on every path: track on PROGRESS.md; evidence lands via `rig proof add` (never hand-placed); a slice is **not done** until its promised outcomes have evidence; verify with `rig scope audit`.

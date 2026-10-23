@@ -1,38 +1,18 @@
-# Progress — Phase 2: UI and seat view
+# Progress: UI and seat view
 
-<!-- mission-status:start -->
-## Generated mission status
+State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../docs/design/ia.md).
 
-Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
-Updated: 2026-10-23T20:36:34Z. Observed main: `38679f639c8226dd0e37ba0f31e605d110f0d5ab`.
-State: **not-ready**. Proof: **0/3 accepted**.
-Merged PRs: #18, #26, #48, #49, #65, #67, #69, #70, #71, #72, #78, #80, #81, #82, #83, #84, #85, #87, #91, #94, #97, #102, #104, #108, #113, #121, #127, #129, #130, #131, #132, #136, #138, #163, #165, #167, #173, #181, #185, #188, #192, #209, #211, #212, #213, #214, #216, #217, #220, #221, #224, #226, #228, #229, #232, #236, #243, #245, #246, #250, #251, #254, #258, #259, #265, #266, #270, #275, #279, #283, #284, #286, #288, #289, #290, #291, #293, #300, #310, #316, #327.
-Plan: 14/21 items done (merged delivery, not slice acceptance).
-<!-- mission-status:end -->
+## Built
 
-> Current state and retained outcomes for this slice. In-process steps belong
-> in the working agent's todo tool. For current acceptance under the selected
-> proof policy, run `rig proof show <slice>`; this log is not a second checklist.
-> See the `mission-slice-sop` skill and the conventions SSOT
-> (`docs/reference/sdlc-conventions.md` in the OpenRig source repository,
-> `$OPENRIG_HOME/reference/sdlc-conventions.md` when installed).
+- App shell on gpui-pre 0.3.9 and gpui-kit 0.8, Hull theme driving the kit, light and dark.
+- Cmd-K palette, native menus, About window, new app icon.
+- Seat sidebar on kit `ListItem`, with an Inbox row.
+- Runtime seat projection (`AppSeat::from_runtime`), runtime-owned terminal PTY seam.
 
-## Current state
+## Next, in order
 
-State on 2026-10-21 18:10Z: IN PROGRESS on a fixture backend only, not accepted. The plan allows only fixture-safe UI work before the foundation gate. Real-runtime wiring and the later rows wait for slice 03.
-
-Done and merged:
-- U0 toolkit gate: GPUI chosen (ADR 0004), measurement harness #87. No performance numbers yet.
-- U2 workbench shell, roster, accessibility: #65, #70, #80, #82, with designer native grades #67, #69, #72, #78, #81, #83, #97.
-- U3 palette visual brief: #91.
-
-In review: U3 command palette code, PR #94 (reviewer found clippy and checks gaps, designer found two native blockers, ui-impl is fixing).
-
-Left to close: wide-mode Tab traversal, VoiceOver labels (blocked by GPUI 0.2.2, no AX tree), dark mode and Increase Contrast native proof, U1 seat view projections, U4 to U7 (seat list, transcript, terminal, takeover, acceptance), real-runtime wiring, U0 performance numbers.
-
-Next action: finish #94, then the Tab follow-up. Everything else waits for the slice 03 gate.
-
-## Outcomes
-
-- Fixture workbench shell is graded natively by the designer. Keyboard overlay ring PASS, wide Tab not met ([proof](../../../../docs/design/)).
-- Nothing here runs against the real Runtime yet.
+1. Projects-first sidebar per ia.md: Inbox on top, projects that expand to Needs you, Active work, Seats. Add, inline rename, hover "..." menu, drag, keyboard, empty/loading/error states.
+2. Seat rows lead with the current task title. `AppSeat::from_runtime` drops `SeatView.current_task`; carry it through.
+3. Seat view: header, Transcript tab (variable-height, follow-latest, stable scroll), Terminal tab, control bar (Take control, Hand back, typing guard).
+4. Project home per ia.md.
+5. Designer native grade against Zed and Zeron, light and dark, wide and rail. Fix fails.

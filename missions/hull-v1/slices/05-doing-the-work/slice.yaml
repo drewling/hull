@@ -5,17 +5,3 @@ composition:
   slice_markdown:
     spec: SPEC.md
     progress: PROGRESS.md
-    proof: PROOF.md
-# Optional assignment, SDLC, and evidence sections are added here.
-sdlc:
-  components:
-    - id: w1-w2-core-store
-      owner: core-impl@hull
-    - id: w3-runtime
-      owner: core-impl-2@hull
-    - id: w4-design
-      owner: design-designer@hull
-    - id: w5-ui
-      owner: ui-impl@hull
-    - id: w6-acceptance
-      owner: core-qa@hull

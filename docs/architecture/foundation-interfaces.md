@@ -379,7 +379,7 @@ Durable tool boundaries initially cover project-scoped file read/write and an ex
 
 ### 5.1 Runtime to app snapshot payloads
 
-This checklist expands [slice 04's read/control contract](../../missions/hull-v1/slices/04-ui-and-seat-view/PLAN.md) and uses [slice 05 W0's compact payload convention](../../missions/hull-v1/slices/05-doing-the-work/PLAN.md). It records ui.impl's 2026-10-21 requirements, not new Store tables or an implemented API. Names are conceptual until core.impl-2 and ui.impl acknowledge their exact shape. Existing foundation `SnapshotWithCursor` is the Store's project snapshot, not proof that it already contains seat/transcript/control data. Do not change the source-frozen initial `Runtime::snapshot` return type to the full view silently: owner review must select the later public projection type or a compatible extension and document it here.
+This checklist expands [slice 04's read/control contract](../../missions/hull-v1/slices/04-ui-and-seat-view/PROGRESS.md) and uses [slice 05 W0's compact payload convention](../../missions/hull-v1/slices/05-doing-the-work/PROGRESS.md). It records ui.impl's 2026-10-21 requirements, not new Store tables or an implemented API. Names are conceptual until core.impl-2 and ui.impl acknowledge their exact shape. Existing foundation `SnapshotWithCursor` is the Store's project snapshot, not proof that it already contains seat/transcript/control data. Do not change the source-frozen initial `Runtime::snapshot` return type to the full view silently: owner review must select the later public projection type or a compatible extension and document it here.
 
 | Proposed payload | Minimum fields and invariants | Initial boundary / owner |
 |---|---|---|
