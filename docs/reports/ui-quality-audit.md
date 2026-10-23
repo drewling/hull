@@ -88,7 +88,7 @@ The following are not gaps. These held up in today's captures: token colors matc
 Ordered by how much each one helps first sight. Each comes back through the new gate.
 
 1. Static seat header, tab strip and control bar on the fixture, with copy from brief 5 (G1, R10). Remove the "coming in the next UI increment" text.
-2. A realistic default fixture: about 12 seats in 3 pods, mostly Idle and Running, with one Waiting and one Failed. Keep the 100 and 1,000-seat fixtures behind `HULL_FIXTURE_SEAT_COUNT` (G2).
+2. A realistic default fixture: about 12 seats in 3 pods, mostly Idle and Running, with one Waiting and one Failed. Keep 100 and 1,000-seat capture rosters behind explicit `--capture-fixture populated --seat-count N --data-dir <scratch-dir>` flags (G2).
 3. An icon set, drawn or SVG, with a license recorded in `docs/PROVENANCE.md`: magnifier, chevron, folder, sidebar toggle, and status glyphs at 8 px in a 16 px slot (G3, P2-4).
 4. Palette row anatomy per the palette brief: icon or glyph slot, inline context, age in the right slot, and keycaps in the footer (G5, G6). Quiet panel edge (G10).
 5. Recent seats in the empty-query palette (G7). Group disclosure chevrons and sidebar resizing (G9).

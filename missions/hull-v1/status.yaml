@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "a24efd0b42d2ba732aa67aa80ad95dd4cbdc7806"
+      "hash": "dbf75260e96fc302ec1347062ab239a1af0a46e6"
     }
   },
   "slices": [
@@ -172,7 +172,12 @@ generated_status: {
         249,
         263,
         274,
-        278
+        278,
+        285,
+        287,
+        301,
+        305,
+        306
       ],
       "plan": [
         {
@@ -340,7 +345,11 @@ generated_status: {
             249,
             263,
             274,
-            278
+            278,
+            285,
+            287,
+            305,
+            306
           ],
           "state": "done"
         },
@@ -348,6 +357,13 @@ generated_status: {
           "id": "F8",
           "prs": [
             145
+          ],
+          "state": "done"
+        },
+        {
+          "id": "T1a",
+          "prs": [
+            301
           ],
           "state": "done"
         }
@@ -429,7 +445,15 @@ generated_status: {
         275,
         279,
         283,
-        284
+        284,
+        286,
+        288,
+        289,
+        290,
+        291,
+        293,
+        300,
+        310
       ],
       "plan": [
         {
@@ -482,8 +506,10 @@ generated_status: {
         },
         {
           "id": "U2b",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            293
+          ],
+          "state": "done"
         },
         {
           "id": "U3",
@@ -511,7 +537,43 @@ generated_status: {
             275,
             279,
             283,
-            284
+            284,
+            286,
+            288,
+            289,
+            291
+          ],
+          "state": "done"
+        },
+        {
+          "id": "U3-10",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "U3-12",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "U3-7",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "U3-8",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "U3-9",
+          "prs": [],
+          "state": "open"
+        },
+        {
+          "id": "U3-W1",
+          "prs": [
+            300
           ],
           "state": "done"
         },
@@ -527,8 +589,10 @@ generated_status: {
         },
         {
           "id": "U6a",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            310
+          ],
+          "state": "done"
         },
         {
           "id": "U6b",
@@ -548,7 +612,8 @@ generated_status: {
           "id": "U7b",
           "prs": [
             136,
-            173
+            173,
+            290
           ],
           "state": "done"
         }
@@ -578,7 +643,12 @@ generated_status: {
         247,
         248,
         253,
-        262
+        262,
+        304,
+        309,
+        311,
+        313,
+        314
       ],
       "plan": [
         {
@@ -619,8 +689,10 @@ generated_status: {
         },
         {
           "id": "W2c",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            309
+          ],
+          "state": "done"
         },
         {
           "id": "W3a",
@@ -633,18 +705,25 @@ generated_status: {
         },
         {
           "id": "W3b",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            313
+          ],
+          "state": "done"
         },
         {
           "id": "W3c",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            309
+          ],
+          "state": "done"
         },
         {
           "id": "W4",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            311,
+            314
+          ],
+          "state": "done"
         },
         {
           "id": "W5a",
@@ -663,8 +742,10 @@ generated_status: {
         },
         {
           "id": "W6a",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            304
+          ],
+          "state": "done"
         },
         {
           "id": "W6b",
@@ -694,7 +775,14 @@ generated_status: {
         260,
         271,
         276,
-        277
+        277,
+        292,
+        294,
+        295,
+        297,
+        302,
+        314,
+        315
       ],
       "plan": [
         {
@@ -709,8 +797,10 @@ generated_status: {
         },
         {
           "id": "M1",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            292
+          ],
+          "state": "done"
         },
         {
           "id": "M2a",
@@ -734,8 +824,10 @@ generated_status: {
         },
         {
           "id": "M4",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            314
+          ],
+          "state": "done"
         },
         {
           "id": "M5a",
@@ -750,7 +842,10 @@ generated_status: {
         {
           "id": "M6a",
           "prs": [
-            206
+            206,
+            294,
+            295,
+            302
           ],
           "state": "done"
         },
@@ -761,7 +856,9 @@ generated_status: {
             260,
             271,
             276,
-            277
+            277,
+            297,
+            315
           ],
           "state": "done"
         },
@@ -782,7 +879,10 @@ generated_status: {
         202,
         203,
         281,
-        282
+        282,
+        299,
+        303,
+        308
       ],
       "plan": [
         {
@@ -796,14 +896,18 @@ generated_status: {
           "id": "A1",
           "prs": [
             281,
-            282
+            282,
+            299,
+            303
           ],
           "state": "done"
         },
         {
           "id": "A2",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            308
+          ],
+          "state": "done"
         },
         {
           "id": "A3",
@@ -842,7 +946,11 @@ generated_status: {
         215,
         256,
         261,
-        280
+        280,
+        296,
+        298,
+        307,
+        312
       ],
       "plan": [
         {
@@ -852,14 +960,19 @@ generated_status: {
             195,
             256,
             261,
-            280
+            280,
+            296,
+            298,
+            312
           ],
           "state": "done"
         },
         {
           "id": "V1",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            307
+          ],
+          "state": "done"
         },
         {
           "id": "V2",
@@ -906,7 +1019,7 @@ generated_status: {
     252,
     267
   ],
-  "updated_at": "2026-10-23T09:22:24Z"
+  "updated_at": "2026-10-23T14:26:18Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.

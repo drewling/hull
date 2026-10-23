@@ -1,7 +1,7 @@
 use gpui::{
     Context, FocusHandle, FontFeatures, FontWeight, HighlightStyle, MouseButton, Render,
     ScrollHandle, StyledText, Subscription, Task, Timer, Window, WindowAppearance, div, prelude::*,
-    px, uniform_list,
+    px, svg, uniform_list,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,22 +10,39 @@ use std::time::Duration;
 use objc2_app_kit::NSWorkspace;
 
 use crate::{
-    fixtures::{
-        FixtureRuntime, FixtureScreen, FixtureSnapshot, LocalFixtureRuntime, SeatFixture,
-        SeatStatus,
-    },
+    fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
+    launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        TOGGLE_SIDEBAR_SHORTCUT, fixture_palette_results, label_match_ranges,
+        TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
-        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE, Theme,
+        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+        TITLEBAR_WINDOWED_LEADING_INSET, Theme,
     },
 };
 
+#[path = "runtime_data/mod.rs"]
+mod runtime_data;
+use runtime_data::{
+    ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
+    RuntimeProjectData,
+};
+
 pub struct AppShell {
-    snapshot: FixtureSnapshot,
+    snapshot: AppSnapshot,
+    capture_mode: bool,
+    runtime_data_dir: Option<std::path::PathBuf>,
+    runtime_host: Option<Arc<RuntimeHost>>,
+    runtime_data: Option<RuntimeProjectData>,
+    runtime_bootstrap_task: Option<Task<()>>,
+    selection_epochs: ProjectSelectionEpoch,
+    load_in_flight: bool,
+    load_pending: bool,
+    project_load_task: Option<Task<()>>,
+    capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
@@ -92,6 +109,21 @@ struct DetailLayout {
     name_limit: usize,
     rail_mode: bool,
     sidebar_visible: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ShellLayout {
+    narrow: bool,
+    sidebar_visible: bool,
+    sidebar_width: f32,
+    fullscreen: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FocusVisibility {
+    project_switcher: bool,
+    roster: bool,
+    detail: bool,
 }
 
 fn toggle_sidebar_state(
@@ -272,9 +304,12 @@ fn detail_tab_shortcut(
 }
 
 impl AppShell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let runtime = LocalFixtureRuntime;
-        let snapshot = runtime.snapshot();
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
+        let capture_mode = launch.fixture.is_some();
+        let snapshot = launch
+            .fixture
+            .clone()
+            .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
@@ -303,9 +338,19 @@ impl AppShell {
         let focus_handle = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window);
-        let palette = PaletteState::new(fixture_palette_results(&snapshot, None));
-        Self {
+        let palette = PaletteState::new(app_palette_results(&snapshot, None));
+        let mut shell = Self {
             snapshot,
+            capture_mode,
+            runtime_data_dir: launch.data_dir,
+            runtime_host: None,
+            runtime_data: None,
+            runtime_bootstrap_task: None,
+            selection_epochs: ProjectSelectionEpoch::default(),
+            load_in_flight: false,
+            load_pending: false,
+            project_load_task: None,
+            capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
@@ -320,7 +365,143 @@ impl AppShell {
             selected_index: None,
             palette,
             palette_notice: None,
+        };
+        if !shell.capture_mode {
+            shell.start_runtime_host(cx);
         }
+        shell
+    }
+
+    fn start_runtime_host(&mut self, cx: &mut Context<Self>) {
+        if self.capture_mode || self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some()
+        {
+            return;
+        }
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let data_dir = self.runtime_data_dir.clone();
+        let worker = std::thread::Builder::new()
+            .name("hull-runtime-bootstrap".to_owned())
+            .spawn(move || {
+                let host = data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at);
+                let _ = ready_tx.send(host);
+            });
+        if worker.is_err() {
+            self.snapshot = AppSnapshot::load_error("Hull".to_owned());
+            cx.notify();
+            return;
+        }
+        self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
+            let result = ready_rx
+                .await
+                .unwrap_or_else(|_| Err("Runtime bootstrap worker stopped".to_owned()));
+            let _ = this.update(cx, |shell, cx| {
+                shell.runtime_bootstrap_task = None;
+                if let Ok(host) = result {
+                    shell.runtime_data = Some(host.data());
+                    shell.runtime_host = Some(host);
+                    shell.request_project_load(cx);
+                } else {
+                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn request_project_load(&mut self, cx: &mut Context<Self>) {
+        if self.capture_mode {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            self.snapshot = AppSnapshot::loading("Hull".to_owned());
+            self.start_runtime_host(cx);
+            return;
+        };
+        let selection = self.selection_epochs.select(data.project());
+        drop(self.capacity_wait_task.take());
+        if self.load_in_flight {
+            self.load_pending = true;
+            return;
+        }
+        self.start_project_load(selection, cx);
+    }
+
+    fn start_project_load(&mut self, selection: ProjectSelection, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        self.load_in_flight = true;
+        self.snapshot = AppSnapshot::loading(data.project_name().to_owned());
+        let task = cx.spawn(async move |this, cx| {
+            let outcome = data.load_project(selection).await;
+            let _ = this.update(cx, |shell, cx| shell.finish_project_load(outcome, cx));
+        });
+        self.project_load_task = Some(task);
+        cx.notify();
+    }
+
+    fn finish_project_load(&mut self, outcome: ProjectLoadOutcome, cx: &mut Context<Self>) {
+        self.load_in_flight = false;
+        if self.selection_epochs.is_current(outcome.selection) {
+            if matches!(outcome.result, Err(ProjectLoadError::Busy)) {
+                self.wait_for_read_capacity(outcome.selection, cx);
+            } else {
+                let selected_seat = self
+                    .selected_index
+                    .and_then(|index| self.snapshot.seats.get(index))
+                    .map(|seat| seat.id.clone());
+                self.snapshot =
+                    match outcome.result {
+                        Ok(snapshot) => AppSnapshot::from_runtime(
+                            self.runtime_data.as_ref().map_or_else(
+                                || "Hull".to_owned(),
+                                |data| data.project_name().to_owned(),
+                            ),
+                            snapshot,
+                        ),
+                        Err(_) => AppSnapshot::load_error(self.runtime_data.as_ref().map_or_else(
+                            || "Hull".to_owned(),
+                            |data| data.project_name().to_owned(),
+                        )),
+                    };
+                self.selected_index = selected_seat
+                    .and_then(|id| self.snapshot.seats.iter().position(|seat| seat.id == id));
+                self.rail_index = self
+                    .selected_index
+                    .unwrap_or(0)
+                    .min(self.snapshot.seats.len().saturating_sub(1));
+            }
+        }
+        drop(self.project_load_task.take());
+        cx.notify();
+        if self.load_pending {
+            self.load_pending = false;
+            self.request_project_load(cx);
+        }
+    }
+
+    fn wait_for_read_capacity(&mut self, selection: ProjectSelection, cx: &mut Context<Self>) {
+        if self.capacity_wait_task.is_some() {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        self.capacity_wait_task = Some(cx.spawn(async move |this, cx| {
+            let available = data.wait_for_read_capacity().await;
+            let _ = this.update(cx, |shell, cx| {
+                drop(shell.capacity_wait_task.take());
+                if !shell.selection_epochs.is_current(selection) {
+                    return;
+                }
+                if available {
+                    shell.start_project_load(selection, cx);
+                } else {
+                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn remember_palette_focus(&mut self) {
@@ -414,8 +595,8 @@ impl AppShell {
                             let index = (self.rail_index + *offset) % count;
                             matches!(
                                 self.snapshot.seats[index].status,
-                                crate::fixtures::SeatStatus::Waiting
-                                    | crate::fixtures::SeatStatus::Failed
+                                crate::fixtures::AppSeatStatus::Waiting
+                                    | crate::fixtures::AppSeatStatus::Failed
                             )
                         }) {
                             let index = (self.rail_index + offset) % count;
@@ -429,21 +610,10 @@ impl AppShell {
                     self.close_palette(window);
                 }
                 PaletteResultId::Command(_) => {
-                    self.palette_notice =
-                        Some("This action is not implemented in the fixture.".to_owned());
+                    self.palette_notice = Some("This action is not available yet.".to_owned());
                 }
             },
         }
-        cx.notify();
-    }
-
-    fn show_project(&mut self, cx: &mut Context<Self>) {
-        self.snapshot = crate::fixtures::fixture_snapshot(FixtureScreen::Populated);
-        cx.notify();
-    }
-
-    fn show_no_project(&mut self, cx: &mut Context<Self>) {
-        self.snapshot = crate::fixtures::fixture_snapshot(FixtureScreen::NoProject);
         cx.notify();
     }
 
@@ -495,7 +665,7 @@ impl AppShell {
                     .and_then(|index| self.snapshot.seats.get(index))
                     .map(|seat| seat.id.as_str());
                 self.palette
-                    .replace_items(fixture_palette_results(&self.snapshot, selected_id));
+                    .replace_items(app_palette_results(&self.snapshot, selected_id));
                 self.palette.open();
                 self.focus_handle.focus(window);
             }
@@ -756,7 +926,7 @@ impl AppShell {
     }
 }
 
-fn selected_seat_unavailability(snapshot: &FixtureSnapshot, seat_id: &str) -> Option<&'static str> {
+fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {
     (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }
 
@@ -790,14 +960,8 @@ fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
 
 #[derive(Clone)]
 enum SidebarEntry {
-    Group {
-        name: &'static str,
-        count: usize,
-    },
-    Seat {
-        fixture_index: usize,
-        seat: SeatFixture,
-    },
+    Group { name: String, count: usize },
+    Seat { fixture_index: usize, seat: AppSeat },
 }
 
 struct SidebarSelection {
@@ -805,7 +969,52 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
-    project_switcher_focused: bool,
+}
+
+fn render_titlebar(
+    layout: ShellLayout,
+    project_name: &str,
+    focus: FocusVisibility,
+    selected_seat: Option<&AppSeat>,
+    detail_layout: DetailLayout,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    let mut titlebar = div()
+        .h(px(TITLEBAR_HEIGHT))
+        .w_full()
+        .flex()
+        .flex_row()
+        .flex_shrink_0()
+        .border_b_1()
+        .border_color(theme.border)
+        .text_color(theme.text)
+        .text_size(px(BODY_SIZE))
+        .font_family(".AppleSystemUIFont");
+    if layout.narrow {
+        titlebar = titlebar.child(
+            div()
+                .w(px(SIDEBAR_RAIL_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .bg(theme.surface)
+                .border_r_1()
+                .border_color(theme.border),
+        );
+    } else if layout.sidebar_visible {
+        titlebar = titlebar.child(project_header(
+            project_name,
+            theme,
+            focus.project_switcher,
+            layout.fullscreen,
+        ));
+    }
+
+    if let Some(seat) = selected_seat {
+        titlebar = titlebar.child(detail_header(seat, detail_layout, theme, layout.fullscreen));
+    } else {
+        titlebar = titlebar.child(div().flex_1().h_full().bg(theme.bg));
+    }
+    titlebar.into_any_element()
 }
 
 impl Render for AppShell {
@@ -815,8 +1024,7 @@ impl Render for AppShell {
             self.ui.increase_contrast,
         );
         let narrow = window.bounds().size.width < px(960.);
-        let (project_switcher_focused, roster_focused, detail_focused) =
-            focus_ring_visibility(&self.ui.roster, narrow);
+        let (project_switcher, roster, detail) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -829,41 +1037,6 @@ impl Render for AppShell {
             self.ui.roster.wide_sidebar_visibility,
         );
 
-        let mut root = div()
-            .size_full()
-            .flex()
-            .flex_row()
-            .bg(theme.bg)
-            .text_color(theme.text)
-            .text_size(px(BODY_SIZE))
-            .font_family(".AppleSystemUIFont");
-
-        if self.snapshot.screen == FixtureScreen::NoProject {
-            if sidebar_visible {
-                root = root.child(project_switcher_only(
-                    sidebar_width,
-                    &self.snapshot,
-                    &theme,
-                    project_switcher_focused,
-                ));
-            }
-        } else if sidebar_visible {
-            root = root.child(sidebar(
-                sidebar_width,
-                narrow,
-                &self.snapshot,
-                &theme,
-                SidebarSelection {
-                    rail_index: self.rail_index,
-                    keyboard_navigation_active: roster_focused,
-                    selected_index: self.selected_index,
-                    overlay_focus: None,
-                    project_switcher_focused,
-                },
-                cx.entity().downgrade(),
-            ));
-        }
-
         let detail_layout = DetailLayout {
             name_limit: if window.bounds().size.width < px(1_100.) {
                 18
@@ -873,22 +1046,41 @@ impl Render for AppShell {
             rail_mode: narrow,
             sidebar_visible,
         };
-        let content = self.render_main_content(&theme, detail_focused, detail_layout, cx);
-        let mut root = root.child(content);
-        if narrow && self.ui.roster.sidebar_overlay {
-            root = root.child(sidebar_overlay(
-                &self.snapshot,
-                &theme,
-                SidebarSelection {
-                    rail_index: self.rail_index,
-                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
-                    selected_index: self.selected_index,
-                    overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
-                    project_switcher_focused: false,
-                },
-                cx.entity().downgrade(),
-            ));
-        }
+        let fullscreen = window.is_fullscreen();
+        let layout = ShellLayout {
+            narrow,
+            sidebar_visible,
+            sidebar_width,
+            fullscreen,
+        };
+        let focus = FocusVisibility {
+            project_switcher,
+            roster,
+            detail,
+        };
+
+        let titlebar = render_titlebar(
+            layout,
+            self.snapshot
+                .project_name
+                .as_deref()
+                .unwrap_or("No project"),
+            focus,
+            self.selected_index
+                .and_then(|index| self.snapshot.seats.get(index)),
+            detail_layout,
+            &theme,
+        );
+
+        let body = self.render_body(layout, focus, &theme, cx);
+
+        let mut root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.bg)
+            .child(titlebar)
+            .child(body);
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
                 &self.palette,
@@ -913,11 +1105,69 @@ impl Render for AppShell {
 }
 
 impl AppShell {
+    fn render_body(
+        &mut self,
+        layout: ShellLayout,
+        focus: FocusVisibility,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut body = div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_row()
+            .bg(theme.bg)
+            .text_color(theme.text)
+            .text_size(px(BODY_SIZE))
+            .font_family(".AppleSystemUIFont");
+
+        if self.snapshot.screen == AppScreen::NoProject {
+            if layout.sidebar_visible {
+                body = body.child(project_switcher_only(
+                    layout.sidebar_width,
+                    &self.snapshot,
+                    theme,
+                ));
+            }
+        } else if layout.sidebar_visible {
+            body = body.child(sidebar(
+                layout.sidebar_width,
+                layout.narrow,
+                &self.snapshot,
+                theme,
+                SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: focus.roster,
+                    selected_index: self.selected_index,
+                    overlay_focus: None,
+                },
+                cx.entity().downgrade(),
+            ));
+        }
+
+        let content = self.render_main_content(theme, focus.detail, cx);
+        body = body.child(content);
+        if layout.narrow && self.ui.roster.sidebar_overlay {
+            body = body.child(sidebar_overlay(
+                &self.snapshot,
+                theme,
+                SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
+                    selected_index: self.selected_index,
+                    overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
+                },
+                cx.entity().downgrade(),
+            ));
+        }
+        body
+    }
+
     fn render_main_content(
         &mut self,
         theme: &Theme,
         detail_focused: bool,
-        layout: DetailLayout,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let content = if let Some(index) = self.selected_index {
@@ -927,7 +1177,6 @@ impl AppShell {
                 theme,
                 detail_focused,
                 self.ui.detail_tab,
-                layout,
                 cx.entity().downgrade(),
             )
             .into_any_element()
@@ -942,11 +1191,7 @@ impl AppShell {
                 .flex()
                 .flex_col()
                 .bg(theme.bg)
-                .child(disconnected_banner(
-                    theme,
-                    layout.rail_mode,
-                    layout.sidebar_visible,
-                ))
+                .child(disconnected_banner(theme))
                 .child(content)
                 .into_any_element()
         } else {
@@ -955,15 +1200,19 @@ impl AppShell {
     }
 }
 
-fn disconnected_banner_visible(snapshot: &FixtureSnapshot) -> bool {
-    matches!(snapshot.screen, FixtureScreen::Disconnected)
+fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
+    matches!(snapshot.screen, AppScreen::Disconnected)
 }
 
-fn traffic_light_safe_leading_padding(rail_mode: bool, sidebar_visible: bool, default: f32) -> f32 {
-    if rail_mode || !sidebar_visible {
-        80.0
+fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
+    if fullscreen {
+        if pane_start > 0.0 {
+            TITLEBAR_CONTENT_LEADING_INSET
+        } else {
+            TITLEBAR_FULLSCREEN_LEADING_INSET
+        }
     } else {
-        default
+        (TITLEBAR_WINDOWED_LEADING_INSET - pane_start).max(TITLEBAR_CONTENT_LEADING_INSET)
     }
 }
 
@@ -993,7 +1242,7 @@ fn app_shell_palette_overlay(
 }
 
 fn sidebar_overlay(
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -1462,7 +1711,7 @@ fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -> bool {
 fn sidebar(
     width: f32,
     narrow: bool,
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -1488,16 +1737,9 @@ fn sidebar(
         );
     }
 
-    let project_name = snapshot.project_name.unwrap_or("No project");
-    sidebar = sidebar.child(project_header(
-        project_name,
-        theme,
-        selection.project_switcher_focused,
-    ));
-
-    if snapshot.screen == FixtureScreen::Loading {
+    if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar.child(loading_sidebar(theme));
-    } else if snapshot.screen == FixtureScreen::NoSeats {
+    } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar.child(
             div()
                 .px(px(16.))
@@ -1569,7 +1811,7 @@ fn sidebar(
 }
 
 fn narrow_sidebar(
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     rail_index: usize,
     keyboard_navigation_active: bool,
@@ -1577,11 +1819,11 @@ fn narrow_sidebar(
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
     let theme = *theme;
-    let project_name = snapshot.project_name.unwrap_or("No project");
-    let symbols = snapshot
+    let project_name = snapshot.project_name.as_deref().unwrap_or("No project");
+    let statuses = snapshot
         .seats
         .iter()
-        .map(|seat| (seat.status.glyph(), seat.name.clone()))
+        .map(|seat| (seat.status, seat.name.clone()))
         .collect::<Vec<_>>();
     div()
         .w(px(SIDEBAR_RAIL_WIDTH))
@@ -1592,16 +1834,18 @@ fn narrow_sidebar(
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
-        .child(rail_project_switcher(project_name, &theme))
+        .child(rail_project_initial(project_name, &theme))
         .child(
-            uniform_list("seat-rail", symbols.len(), move |range, _window, _cx| {
+            uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
                 range
                     .map(|index| {
-                        let (status_glyph, name) = &symbols[index];
+                        let (status, name) = &statuses[index];
                         let selected = selected_index == Some(index);
                         let rail_focus =
                             keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
                         let tooltip_name = name.clone();
+                        let status_color =
+                            theme.status_mark_color(*status, theme.increase_contrast);
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
                             .focusable()
@@ -1610,7 +1854,6 @@ fn narrow_sidebar(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(status_glyph_font_size(status_glyph)))
                             .bg(if selected {
                                 theme.selected
                             } else if rail_focus {
@@ -1618,8 +1861,7 @@ fn narrow_sidebar(
                             } else {
                                 theme.surface
                             })
-                            .text_color(theme.status_for_glyph(status_glyph))
-                            .child(*status_glyph);
+                            .child(status_mark(*status, status_color));
                         if rail_focus {
                             glyph_element = glyph_element.border_2().border_color(theme.focus);
                         }
@@ -1643,8 +1885,9 @@ fn narrow_sidebar(
         )
 }
 
-fn rail_project_switcher(project_name: &'static str, theme: &Theme) -> impl IntoElement {
+fn rail_project_initial(project_name: &str, theme: &Theme) -> impl IntoElement {
     let theme = *theme;
+    let project_name = project_name.to_owned();
     let initial = project_name
         .chars()
         .next()
@@ -1652,33 +1895,37 @@ fn rail_project_switcher(project_name: &'static str, theme: &Theme) -> impl Into
         .to_ascii_uppercase();
     div()
         .id("rail-project-switcher")
-        .h(px(56.))
+        .h(px(SEAT_ROW_HEIGHT))
         .w(px(SIDEBAR_RAIL_WIDTH))
-        .pt(px(24.))
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .border_b_1()
-        .border_color(theme.border)
         .text_size(px(BODY_SIZE))
         .font_weight(FontWeight::SEMIBOLD)
         .child(initial.to_string())
         .tooltip(move |_window, cx| {
-            cx.new(|_| TooltipText(project_name.to_owned(), theme))
-                .into()
+            let project_name = project_name.clone();
+            cx.new(move |_| TooltipText(project_name, theme)).into()
         })
 }
 
-fn project_header(project_name: &str, theme: &Theme, focused: bool) -> impl IntoElement {
+fn project_header(
+    project_name: &str,
+    theme: &Theme,
+    focused: bool,
+    fullscreen: bool,
+) -> impl IntoElement {
     let mut header = div()
-        .h(px(56.))
-        .px(px(16.))
-        .pt(px(24.))
+        .w(px(SIDEBAR_WIDTH))
+        .h(px(TITLEBAR_HEIGHT))
+        .flex_shrink_0()
+        .pl(px(titlebar_leading_inset(0.0, fullscreen)))
+        .pr(px(16.))
+        .pt(px(TITLEBAR_TOP_PAD))
         .flex()
         .items_center()
-        .border_b_1()
-        .border_color(theme.border)
+        .bg(theme.surface)
         .child(
             div()
                 .text_size(px(BODY_SIZE))
@@ -1691,18 +1938,22 @@ fn project_header(project_name: &str, theme: &Theme, focused: bool) -> impl Into
     header
 }
 
-fn sidebar_entries(seats: &[SeatFixture]) -> Vec<SidebarEntry> {
+fn sidebar_entries(seats: &[AppSeat]) -> Vec<SidebarEntry> {
     let mut entries = Vec::with_capacity(seats.len() + 5);
-    for pod in [Some("core"), Some("ui"), Some("runtime"), Some("qa"), None] {
+    let pods = seats
+        .iter()
+        .filter_map(|seat| seat.pod.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
+    for pod in pods.into_iter().map(Some).chain([None]) {
         let group = seats
             .iter()
             .enumerate()
-            .filter(|(_, seat)| seat.pod == pod)
+            .filter(|(_, seat)| seat.pod.as_deref() == pod)
             .collect::<Vec<_>>();
         if group.is_empty() {
             continue;
         }
-        let name = pod.unwrap_or("Ungrouped");
+        let name = pod.map_or_else(|| "Ungrouped".to_owned(), str::to_owned);
         entries.push(SidebarEntry::Group {
             name,
             count: group.len(),
@@ -1721,27 +1972,27 @@ fn sidebar_entries(seats: &[SeatFixture]) -> Vec<SidebarEntry> {
 
 fn seat_row(
     index: usize,
-    seat: SeatFixture,
+    seat: AppSeat,
     theme: &Theme,
     selected: bool,
     keyboard_focused: bool,
     focus_handle: Option<&FocusHandle>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let SeatFixture {
+    let AppSeat {
         id: _,
         name,
         status,
         age,
+        activity_detail,
         held,
         pod: _,
     } = seat;
     let row_theme = *theme;
-    let status_color = row_theme.status_color(status);
-    let visible_name = truncate_seat_name(&name, 18);
-    let tooltip_text = seat_accessibility_label(&name, status.label(), usize::from(held), age);
+    let status_color = row_theme.status_mark_color(status, row_theme.increase_contrast);
+    let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let mut age_column = div()
-        .w(px(28.))
+        .w(px(40.))
         .text_size(px(META_SIZE))
         .text_color(theme.text_faint)
         .flex_shrink_0()
@@ -1772,19 +2023,19 @@ fn seat_row(
                 .flex_shrink_0()
                 .flex()
                 .justify_center()
-                .text_size(px(status_glyph_font_size(status.glyph())))
-                .text_color(status_color)
                 .mr(px(6.))
-                .child(status.glyph()),
+                .child(status_mark(status, status_color)),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .mr(px(8.))
                 .text_size(px(BODY_SIZE))
-                .child(visible_name),
+                .child(name),
         );
     if let Some(status_label) = roster_status_label(status) {
         row = row.child(
@@ -1796,7 +2047,7 @@ fn seat_row(
                 .child(status_label),
         );
     }
-    if held > 0 {
+    if let Some(held) = held.filter(|count| *count > 0) {
         row = row.child(
             div()
                 .text_size(px(META_SIZE))
@@ -1847,29 +2098,26 @@ fn seat_name_has_id_suffix(name: &str) -> bool {
     !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
 }
 
-fn status_glyph_font_size(glyph: &str) -> f32 {
-    match glyph {
-        "×" => 16.0,
-        "■" => 11.0,
-        "◌" => 19.0,
-        _ => 10.0,
-    }
-}
-
-fn roster_status_label(status: SeatStatus) -> Option<&'static str> {
+fn roster_status_label(status: AppSeatStatus) -> Option<&'static str> {
     match status {
-        SeatStatus::Waiting | SeatStatus::Failed | SeatStatus::Stale | SeatStatus::Human => {
-            Some(status.label())
-        }
-        SeatStatus::Running | SeatStatus::Idle => None,
+        AppSeatStatus::Waiting
+        | AppSeatStatus::Failed
+        | AppSeatStatus::Stale
+        | AppSeatStatus::Human => Some(status.label()),
+        AppSeatStatus::Running | AppSeatStatus::Idle | AppSeatStatus::Unknown => None,
     }
 }
 
-fn seat_accessibility_label(name: &str, primary_status: &str, held: usize, age: &str) -> String {
-    if held > 0 {
-        format!("{name}, {primary_status}, {held} held, last active {age}")
+fn seat_accessibility_label(
+    name: &str,
+    primary_status: &str,
+    held: Option<u64>,
+    activity_detail: &str,
+) -> String {
+    if let Some(held) = held.filter(|count| *count > 0) {
+        format!("{name}, {primary_status}, {held} held, {activity_detail}")
     } else {
-        format!("{name}, {primary_status}, last active {age}")
+        format!("{name}, {primary_status}, {activity_detail}")
     }
 }
 
@@ -1885,35 +2133,16 @@ fn step_roster_index(index: usize, count: usize, forward: bool) -> usize {
     }
 }
 
-fn project_switcher_only(
-    width: f32,
-    snapshot: &FixtureSnapshot,
-    theme: &Theme,
-    focused: bool,
-) -> impl IntoElement {
+fn project_switcher_only(width: f32, snapshot: &AppSnapshot, theme: &Theme) -> impl IntoElement {
     div()
         .w(px(width))
         .h_full()
         .flex()
         .flex_col()
+        .flex_shrink_0()
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
-        .child({
-            let mut header = div()
-                .h(px(56.))
-                .px(px(16.))
-                .pt(px(24.))
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(snapshot.project_name.unwrap_or("No project"));
-            if focused {
-                header = header.border_2().border_color(theme.focus);
-            }
-            header
-        })
         .child(
             div()
                 .px(px(16.))
@@ -1928,7 +2157,7 @@ fn project_switcher_only(
                 .px(px(16.))
                 .flex()
                 .items_center()
-                .child(*project)
+                .child(project.clone())
         }))
 }
 
@@ -1953,25 +2182,17 @@ fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
 }
 
 fn main_region(
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     focused: bool,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let content = match snapshot.screen {
-        FixtureScreen::NoProject => {
-            empty_state("No project open", "Open a folder to see its seats.", theme).child(
-                action_button(
-                    "Open project…  ⌘O",
-                    theme,
-                    cx.listener(|this, _, _, cx| {
-                        this.show_project(cx);
-                    }),
-                ),
-            )
+        AppScreen::NoProject => {
+            empty_state("No project open", "Open a folder to see its seats.", theme)
         }
-        FixtureScreen::Loading => div().size_full(),
-        FixtureScreen::LoadError => div()
+        AppScreen::Loading => div().size_full(),
+        AppScreen::LoadError => div()
             .flex_1()
             .w_full()
             .flex()
@@ -1995,35 +2216,24 @@ fn main_region(
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("The project directory is unavailable."),
+                    .child("Hull couldn't read the local workspace."),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(8.))
-                    .child(action_button(
-                        "Retry",
-                        theme,
-                        cx.listener(|this, _, _, cx| this.show_project(cx)),
-                    ))
-                    .child(secondary_action_button(
-                        "Choose another project",
-                        theme,
-                        cx.listener(|this, _, _, cx| this.show_no_project(cx)),
-                    )),
-            ),
-        FixtureScreen::NoSeats => empty_state(
+            .child(div().flex().flex_row().gap(px(8.)).child(action_button(
+                "Retry",
+                theme,
+                cx.listener(|this, _, _, cx| this.request_project_load(cx)),
+            ))),
+        AppScreen::NoSeats => empty_state(
             "No seats yet",
             "Seats appear here after they join this project.",
             theme,
         ),
-        FixtureScreen::Disconnected => div().size_full().flex().flex_col().child(empty_state(
+        AppScreen::Disconnected => div().size_full().flex().flex_col().child(empty_state(
             "Select a seat",
             "Choose a seat from the sidebar.",
             theme,
         )),
-        FixtureScreen::Populated => empty_state(
+        AppScreen::Populated => empty_state(
             "Select a seat",
             "Choose a seat from the sidebar to view its activity.",
             theme,
@@ -2043,24 +2253,22 @@ fn main_region(
 }
 
 fn selected_seat_detail(
-    snapshot: &FixtureSnapshot,
+    snapshot: &AppSnapshot,
     index: usize,
     theme: &Theme,
     focused: bool,
     active_tab: DetailTab,
-    layout: DetailLayout,
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
-    let Some(seat) = snapshot.seats.get(index) else {
+    if snapshot.seats.get(index).is_none() {
         return empty_state("Seat unavailable", "Select a seat from the sidebar.", theme);
-    };
+    }
     let mut detail = div()
         .flex_1()
         .w_full()
         .flex()
         .flex_col()
         .bg(theme.bg)
-        .child(detail_header(seat, layout, theme))
         .child(detail_tabs(active_tab, theme, shell))
         .child(detail_content(active_tab, theme))
         .child(detail_control_bar(theme));
@@ -2070,24 +2278,31 @@ fn selected_seat_detail(
     detail
 }
 
-fn detail_header(seat: &SeatFixture, layout: DetailLayout, theme: &Theme) -> impl IntoElement {
-    let pod = seat.pod.unwrap_or("Ungrouped");
+fn detail_header(
+    seat: &AppSeat,
+    layout: DetailLayout,
+    theme: &Theme,
+    fullscreen: bool,
+) -> impl IntoElement {
+    let pod = seat.pod.as_deref().unwrap_or("Ungrouped");
     let name = truncate_seat_name(&seat.name, layout.name_limit);
+    let pane_start = if layout.rail_mode {
+        SIDEBAR_RAIL_WIDTH
+    } else if layout.sidebar_visible {
+        SIDEBAR_WIDTH
+    } else {
+        0.0
+    };
     div()
-        .h(px(48.))
-        .w_full()
-        .pl(px(traffic_light_safe_leading_padding(
-            layout.rail_mode,
-            layout.sidebar_visible,
-            16.,
-        )))
+        .flex_1()
+        .h(px(TITLEBAR_HEIGHT))
+        .pl(px(titlebar_leading_inset(pane_start, fullscreen)))
         .pr(px(16.))
+        .pt(px(TITLEBAR_TOP_PAD))
         .flex()
         .items_center()
         .gap(px(12.))
         .bg(theme.bg)
-        .border_b_1()
-        .border_color(theme.border)
         .child(
             div()
                 .flex_1()
@@ -2119,7 +2334,7 @@ fn detail_header(seat: &SeatFixture, layout: DetailLayout, theme: &Theme) -> imp
         .child(disabled_detail_action("Control", theme))
 }
 
-fn detail_status_pill(seat: &SeatFixture, theme: &Theme) -> impl IntoElement {
+fn detail_status_pill(seat: &AppSeat, theme: &Theme) -> impl IntoElement {
     div()
         .h(px(24.))
         .px(px(8.))
@@ -2129,10 +2344,31 @@ fn detail_status_pill(seat: &SeatFixture, theme: &Theme) -> impl IntoElement {
         .rounded(px(CONTROL_RADIUS))
         .bg(theme.surface)
         .text_size(px(META_SIZE))
-        .text_color(theme.status_color(seat.status))
+        .text_color(theme.status_mark_color(seat.status, true))
         .flex_shrink_0()
-        .child(seat.status.glyph())
+        .child(status_mark(
+            seat.status,
+            theme.status_mark_color(seat.status, true),
+        ))
         .child(seat.status.label())
+}
+
+fn status_mark(status: AppSeatStatus, color: gpui::Rgba) -> impl IntoElement {
+    svg()
+        .path(status_mark_path(status))
+        .size(px(16.))
+        .text_color(color)
+}
+
+fn status_mark_path(status: AppSeatStatus) -> &'static str {
+    match status {
+        AppSeatStatus::Running => "status/running.svg",
+        AppSeatStatus::Waiting => "status/waiting.svg",
+        AppSeatStatus::Idle | AppSeatStatus::Unknown => "status/idle.svg",
+        AppSeatStatus::Failed => "status/failed.svg",
+        AppSeatStatus::Stale => "status/stale.svg",
+        AppSeatStatus::Human => "status/you.svg",
+    }
 }
 
 fn detail_tabs(
@@ -2223,14 +2459,8 @@ fn detail_content(active_tab: DetailTab, theme: &Theme) -> impl IntoElement {
 
 fn detail_empty_copy(active_tab: DetailTab) -> (&'static str, &'static str) {
     match active_tab {
-        DetailTab::Transcript => (
-            "No transcript entries",
-            "This fixture has no recorded seat activity.",
-        ),
-        DetailTab::Terminal => (
-            "No terminal output",
-            "This fixture has no recorded process output.",
-        ),
+        DetailTab::Transcript => ("No transcript entries", "No seat activity is recorded yet."),
+        DetailTab::Terminal => ("No terminal output", "No process output is recorded yet."),
     }
 }
 
@@ -2326,36 +2556,11 @@ fn action_button(
         .child(label)
 }
 
-fn secondary_action_button(
-    label: &'static str,
-    theme: &Theme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(label)
-        .focusable()
-        .on_click(on_click)
-        .h(px(28.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .bg(theme.surface)
-        .border_1()
-        .border_color(theme.border_strong)
-        .text_color(theme.text)
-        .child(label)
-}
-
-fn disconnected_banner(theme: &Theme, rail_mode: bool, sidebar_visible: bool) -> impl IntoElement {
+fn disconnected_banner(theme: &Theme) -> impl IntoElement {
     div()
         .h(px(28.))
         .w_full()
-        .pl(px(traffic_light_safe_leading_padding(
-            rail_mode,
-            sidebar_visible,
-            12.,
-        )))
+        .pl(px(10.))
         .pr(px(12.))
         .border_l_2()
         .border_color(theme.status_waiting)
@@ -2365,29 +2570,6 @@ fn disconnected_banner(theme: &Theme, rail_mode: bool, sidebar_visible: bool) ->
         .text_size(px(META_SIZE))
         .text_color(theme.status_waiting)
         .child("Lost connection to the Hull runtime · showing last known state · Reconnecting…")
-}
-
-impl Theme {
-    fn status_color(self, status: crate::fixtures::SeatStatus) -> gpui::Rgba {
-        use crate::fixtures::SeatStatus;
-        match status {
-            SeatStatus::Running => self.status_running,
-            SeatStatus::Waiting | SeatStatus::Stale => self.status_waiting,
-            SeatStatus::Idle => self.text_faint,
-            SeatStatus::Failed => self.status_error,
-            SeatStatus::Human => self.status_human,
-        }
-    }
-
-    fn status_for_glyph(self, glyph: &str) -> gpui::Rgba {
-        match glyph {
-            "●" => self.status_running,
-            "◐" | "◌" => self.status_waiting,
-            "×" => self.status_error,
-            "■" => self.status_human,
-            _ => self.text_faint,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -2400,19 +2582,23 @@ mod tests {
         increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
         roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
         selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
-        sidebar_is_visible, status_glyph_font_size, step_wide_focus_target,
-        swallow_held_palette_enter, toggle_sidebar_state, traffic_light_safe_leading_padding,
-        truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
+        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+        titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+        wide_focus_target_is_visible,
     };
-    use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
-    use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
-    use crate::theme::{GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT};
+    use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
+    use crate::palette::{PaletteResultId, PaletteState, app_palette_results};
+    use crate::theme::{
+        GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
+        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET,
+    };
 
     #[test]
     fn grouped_sidebar_rows_keep_their_fixture_seat_indices() {
-        let snapshot = fixture_snapshot(FixtureScreen::Populated);
+        let snapshot = fixture_snapshot(AppScreen::Populated);
         let entries = sidebar_entries(&snapshot.seats);
-        let indices = entries
+        let mut indices = entries
             .into_iter()
             .filter_map(|entry| match entry {
                 SidebarEntry::Seat { fixture_index, .. } => Some(fixture_index),
@@ -2421,6 +2607,7 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(indices.len(), snapshot.seats.len());
+        indices.sort_unstable();
         assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
     }
 
@@ -2461,6 +2648,20 @@ mod tests {
     }
 
     #[test]
+    fn longest_populated_fixture_name_remains_intact_for_cell_ellipsis() {
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let seat = snapshot
+            .seats
+            .iter()
+            .find(|seat| seat.name == "provider-smoke-20261021-a3f9")
+            .expect("populated fixture should include the long provider seat");
+
+        assert_eq!(seat.status, AppSeatStatus::Stale);
+        assert_eq!(seat.name, "provider-smoke-20261021-a3f9");
+        assert!(seat.name.chars().count() > 18);
+    }
+
+    #[test]
     fn seat_name_id_suffix_detection_requires_a_numeric_final_segment() {
         assert!(seat_name_has_id_suffix("worker-123"));
         assert!(seat_name_has_id_suffix("worker_123"));
@@ -2469,33 +2670,47 @@ mod tests {
     }
 
     #[test]
-    fn stale_status_glyph_gets_optical_size_compensation() {
-        assert!((status_glyph_font_size(SeatStatus::Stale.glyph()) - 19.0).abs() < f32::EPSILON);
-        assert!((status_glyph_font_size(SeatStatus::Running.glyph()) - 10.0).abs() < f32::EPSILON);
-        assert!((status_glyph_font_size(SeatStatus::Failed.glyph()) - 16.0).abs() < f32::EPSILON);
-        assert!((status_glyph_font_size(SeatStatus::Human.glyph()) - 11.0).abs() < f32::EPSILON);
-    }
-
-    #[test]
     fn accessibility_label_helper_preserves_full_name_and_status_details() {
         assert_eq!(
-            seat_accessibility_label("helper-123456", "Waiting", 2, "12s"),
-            "helper-123456, Waiting, 2 held, last active 12s"
+            seat_accessibility_label(
+                "helper-123456",
+                "Waiting",
+                Some(2),
+                "Last active 2026-10-23 11:20 UTC"
+            ),
+            "helper-123456, Waiting, 2 held, Last active 2026-10-23 11:20 UTC"
         );
         assert_eq!(
-            seat_accessibility_label("worker", "Idle", 0, "3m"),
-            "worker, Idle, last active 3m"
+            seat_accessibility_label("worker", "Idle", None, "Never active"),
+            "worker, Idle, Never active"
         );
     }
 
     #[test]
     fn roster_status_words_are_limited_to_attention_states() {
-        assert_eq!(roster_status_label(SeatStatus::Running), None);
-        assert_eq!(roster_status_label(SeatStatus::Idle), None);
-        assert_eq!(roster_status_label(SeatStatus::Waiting), Some("Waiting"));
-        assert_eq!(roster_status_label(SeatStatus::Failed), Some("Failed"));
-        assert_eq!(roster_status_label(SeatStatus::Stale), Some("Stale"));
-        assert_eq!(roster_status_label(SeatStatus::Human), Some("You"));
+        assert_eq!(roster_status_label(AppSeatStatus::Running), None);
+        assert_eq!(roster_status_label(AppSeatStatus::Idle), None);
+        assert_eq!(roster_status_label(AppSeatStatus::Waiting), Some("Waiting"));
+        assert_eq!(roster_status_label(AppSeatStatus::Failed), Some("Failed"));
+        assert_eq!(roster_status_label(AppSeatStatus::Stale), Some("Stale"));
+        assert_eq!(roster_status_label(AppSeatStatus::Human), Some("You"));
+    }
+
+    #[test]
+    fn every_seat_status_uses_its_dedicated_svg_asset() {
+        assert_eq!(
+            status_mark_path(AppSeatStatus::Running),
+            "status/running.svg"
+        );
+        assert_eq!(
+            status_mark_path(AppSeatStatus::Waiting),
+            "status/waiting.svg"
+        );
+        assert_eq!(status_mark_path(AppSeatStatus::Idle), "status/idle.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Unknown), "status/idle.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Failed), "status/failed.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Stale), "status/stale.svg");
+        assert_eq!(status_mark_path(AppSeatStatus::Human), "status/you.svg");
     }
 
     #[test]
@@ -2711,17 +2926,11 @@ mod tests {
     fn detail_tabs_have_explicit_fixture_empty_states() {
         assert_eq!(
             detail_empty_copy(DetailTab::Transcript),
-            (
-                "No transcript entries",
-                "This fixture has no recorded seat activity."
-            )
+            ("No transcript entries", "No seat activity is recorded yet.")
         );
         assert_eq!(
             detail_empty_copy(DetailTab::Terminal),
-            (
-                "No terminal output",
-                "This fixture has no recorded process output."
-            )
+            ("No terminal output", "No process output is recorded yet.")
         );
     }
 
@@ -2775,7 +2984,7 @@ mod tests {
 
     #[test]
     fn disconnected_roster_marks_every_seat_stale() {
-        let snapshot = fixture_snapshot(FixtureScreen::Disconnected);
+        let snapshot = fixture_snapshot(AppScreen::Disconnected);
         assert!(!snapshot.seats.is_empty());
         assert!(
             snapshot
@@ -2788,42 +2997,40 @@ mod tests {
     #[test]
     fn disconnected_banner_visibility_follows_runtime_state() {
         assert!(disconnected_banner_visible(&fixture_snapshot(
-            FixtureScreen::Disconnected
+            AppScreen::Disconnected
         )));
         assert!(!disconnected_banner_visible(&fixture_snapshot(
-            FixtureScreen::Populated
+            AppScreen::Populated
         )));
     }
 
     #[test]
-    fn headers_clear_traffic_lights_when_sidebar_is_hidden() {
-        let wide_sidebar_visible = sidebar_is_visible(false, false, WideSidebarVisibility::Visible);
-        let wide_sidebar_hidden = sidebar_is_visible(false, false, WideSidebarVisibility::Hidden);
+    fn titlebar_insets_match_each_pane_and_fullscreen_state() {
+        let matches = |actual: f32, expected: f32| (actual - expected).abs() < f32::EPSILON;
+        assert!(matches(TITLEBAR_HEIGHT, 38.0));
+        assert!(matches(TITLEBAR_TOP_PAD, 4.0));
+        assert!(matches!(TITLEBAR_WINDOWED_LEADING_INSET, 88.0));
+        assert!(matches!(TITLEBAR_FULLSCREEN_LEADING_INSET, 12.0));
+        assert!(matches!(TITLEBAR_CONTENT_LEADING_INSET, 16.0));
+        assert!(matches(titlebar_leading_inset(0.0, false), 88.0));
+        assert!(matches(titlebar_leading_inset(SIDEBAR_WIDTH, false), 16.0));
+        assert!(matches(
+            titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, false),
+            40.0
+        ));
 
-        assert!(
-            (traffic_light_safe_leading_padding(false, wide_sidebar_visible, 12.0) - 12.0).abs()
-                < f32::EPSILON
-        );
-        assert!(
-            (traffic_light_safe_leading_padding(false, wide_sidebar_visible, 16.0) - 16.0).abs()
-                < f32::EPSILON
-        );
-        assert!((traffic_light_safe_leading_padding(true, true, 12.0) - 80.0).abs() < f32::EPSILON);
-        assert!((traffic_light_safe_leading_padding(true, true, 16.0) - 80.0).abs() < f32::EPSILON);
-        assert!(
-            (traffic_light_safe_leading_padding(false, wide_sidebar_hidden, 12.0) - 80.0).abs()
-                < f32::EPSILON
-        );
-        assert!(
-            (traffic_light_safe_leading_padding(false, wide_sidebar_hidden, 16.0) - 80.0).abs()
-                < f32::EPSILON
-        );
+        assert!(matches(titlebar_leading_inset(0.0, true), 12.0));
+        assert!(matches(titlebar_leading_inset(SIDEBAR_WIDTH, true), 16.0));
+        assert!(matches(
+            titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, true),
+            16.0
+        ));
     }
 
     #[test]
     fn palette_selected_row_scroll_index_counts_section_headers() {
-        let snapshot = fixture_snapshot(FixtureScreen::Populated);
-        let mut palette = PaletteState::new(fixture_palette_results(&snapshot, None));
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let mut palette = PaletteState::new(app_palette_results(&snapshot, None));
         palette.set_query("waiting");
         let selected = palette.selected_id().expect("matching row selected");
 
@@ -2836,8 +3043,8 @@ mod tests {
 
     #[test]
     fn no_match_scroll_index_skips_the_unrendered_section_header() {
-        let snapshot = fixture_snapshot(FixtureScreen::Populated);
-        let mut palette = PaletteState::new(fixture_palette_results(&snapshot, None));
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let mut palette = PaletteState::new(app_palette_results(&snapshot, None));
         palette.set_query("no-such-command");
         let selected = palette.selected_id().expect("clear-search row selected");
 
@@ -2961,7 +3168,7 @@ mod tests {
 
     #[test]
     fn stale_seat_remains_openable_but_removed_seat_is_unavailable() {
-        let populated = fixture_snapshot(FixtureScreen::Populated);
+        let populated = fixture_snapshot(AppScreen::Populated);
         let seat_id = populated.seats[0].id.as_str();
         assert_eq!(selected_seat_unavailability(&populated, seat_id), None);
         assert_eq!(
@@ -2969,7 +3176,7 @@ mod tests {
             Some("Seat was removed")
         );
 
-        let disconnected = fixture_snapshot(FixtureScreen::Disconnected);
+        let disconnected = fixture_snapshot(AppScreen::Disconnected);
         let stale_seat_id = disconnected.seats[0].id.as_str();
         assert_eq!(
             selected_seat_unavailability(&disconnected, stale_seat_id),

@@ -7,8 +7,8 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 
 | Plan item | State | Delivery PRs |
 |---|---|---|
-| V0 | done | #170, #195, #256, #261, #280 |
-| V1 | open | none recorded |
+| V0 | done | #170, #195, #256, #261, #280, #296, #298, #312 |
+| V1 | done | #307 |
 | V2 | open | none recorded |
 | V3 | open | none recorded |
 | V4 | done | #204, #215 |
@@ -67,6 +67,10 @@ Proposed paths can be replaced by smaller existing modules after V0 acknowledgme
 | V4 / planning then 1 | design.designer: `docs/design/slice-08-voice.md`, slice `proof/visual-review.md` | Research Wispr Flow/Dots and Mobbin; visible recording/destination, cancel, review and insertion states in accepted shell. Draft informs V0; finish before V5. | Dated references and Mobbin URLs, keyboard/VoiceOver, both themes, minimum-size/error/privacy states and no accidental submit. Comparative UX claims tied to inspected evidence. |
 | V5 / 4 | ui.impl: `crates/app/**` excluding any explicitly delegated V2 platform path | Push-to-talk and dictation across inventoried Hull inputs including inbox, editable review, destination conflict and undo. Depends V2/V3/V4. | Real native microphone-to-draft path in each input class, keyboard-only release/cancel/focus loss, stale inbox/target, existing text preservation, no terminal injection or auto answer. |
 | V6 / 5, matrix drafted earlier | core.qa: agreed product acceptance tests, `docs/qa/slice-08-acceptance.md`, corpus manifest/benchmark results and slice proof excluding designer review | Independent fixed-corpus measurement, privacy/resource check, native demo/screenshots and release packaging. Depends integrated V1-V5. | Record exact build/model/checksum/hardware/settings and all samples, including failures. Compare against V0's frozen targets and V4's reference criteria, not a unit-test count. |
+
+## Frozen V1 implementation boundary
+
+The [shared voice types and Transcriber signatures](../../../../docs/architecture/voice.md) freeze V1's source contract. core.impl-2 owns V1 after U2b by the lead's current assignment. Backend integration and native acceptance remain V2/V3 obligations, not proof supplied by this documentation.
 
 ## Acceptance matrix
 

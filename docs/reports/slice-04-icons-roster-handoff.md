@@ -41,7 +41,7 @@ From design.designer, 2026-10-22. Source of truth: [workbench brief](../design/s
 
 ## 3. Realistic default fixture (brief 10.3)
 
-This is the default when `HULL_FIXTURE_SEAT_COUNT` is unset. The 1 to 1,000 generated roster stays behind that variable, and C14 is graded at 100. Project "Hull". Pod order: main, design, core, ui, review, then Ungrouped last.
+This is the default for `--capture-fixture populated` and `--capture-fixture disconnected`. The 1 to 1,000 generated roster requires explicit `--seat-count N` with `--capture-fixture` and an isolated scratch `--data-dir`; C14 is graded at 100. Project "Hull". Pod order: main, design, core, ui, review, then Ungrouped last.
 
 | Order | ID | Name | Pod | Status | Age | Held |
 | --- | --- | --- | --- | --- | --- | --- |

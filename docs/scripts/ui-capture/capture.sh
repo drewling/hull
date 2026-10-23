@@ -7,7 +7,7 @@
 # builds: the frontmost app stayed unchanged, Cmd-K opened the palette, and the capture was complete
 # with the window 1276 pt off screen.
 #
-# Usage: capture.sh <out-dir> <light|dark> <width>x<height> <scenario-file> [ENV=VALUE ...]
+# Usage: capture.sh <out-dir> <light|dark> <width>x<height> <scenario-file> [ENV=VALUE ...] [-- APP_ARGS ...]
 #   scenario-file: one step per line. `shot <name>` captures, any other line is passed to `keys`
 #   (cmd+k, down, tab, shift+tab, enter, esc, text:<s>, sleep:<ms>). Lines starting with # are ignored.
 # Env: HULL_APP_BIN (default target/debug/hull-app under the repo root).
@@ -19,6 +19,17 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 OUT=$1 THEME=$2 SIZE=$3 SCEN=$4
 shift 4
+ENV_ARGS=()
+APP_ARGS=()
+while (($#)); do
+  if [[ $1 == -- ]]; then
+    shift
+    APP_ARGS=("$@")
+    break
+  fi
+  ENV_ARGS+=("$1")
+  shift
+done
 W=${SIZE%x*} H=${SIZE#*x}
 BIN=${HULL_APP_BIN:-$ROOT/target/debug/hull-app}
 TOOLS=${HULL_CAPTURE_TOOLS:-$ROOT/target/ui-capture}
@@ -31,7 +42,15 @@ if lsappinfo info -only name "$(lsappinfo front)" | grep -q loginwindow; then
   echo "screen is locked: window buffers are blank until unlock" >&2; exit 3
 fi
 
-env HULL_APPEARANCE="$THEME" "$@" "$BIN" </dev/null >"$OUT/app.log" 2>&1 &
+LAUNCH_ARGS=("HULL_APPEARANCE=$THEME")
+if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
+  LAUNCH_ARGS+=("${ENV_ARGS[@]}")
+fi
+LAUNCH_ARGS+=("$BIN")
+if [ "${#APP_ARGS[@]}" -gt 0 ]; then
+  LAUNCH_ARGS+=("${APP_ARGS[@]}")
+fi
+env "${LAUNCH_ARGS[@]}" </dev/null >"$OUT/app.log" 2>&1 &
 PID=$!
 trap 'kill $PID 2>/dev/null || true' EXIT
 for _ in $(seq 50); do

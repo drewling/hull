@@ -13,14 +13,20 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | U1b | done | #185 |
 | U1c | done | #214, #217 |
 | U2a | done | #132, #138 |
-| U2b | open | none recorded |
-| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232, #243, #245, #246, #250, #251, #254, #258, #259, #275, #279, #283, #284 |
+| U2b | done | #293 |
+| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232, #243, #245, #246, #250, #251, #254, #258, #259, #275, #279, #283, #284, #286, #288, #289, #291 |
+| U3-10 | open | none recorded |
+| U3-12 | open | none recorded |
+| U3-7 | open | none recorded |
+| U3-8 | open | none recorded |
+| U3-9 | open | none recorded |
+| U3-W1 | done | #300 |
 | U4 | open | none recorded |
 | U5 | open | none recorded |
-| U6a | open | none recorded |
+| U6a | done | #310 |
 | U6b | open | none recorded |
 | U7a | done | #216, #220, #236 |
-| U7b | done | #136, #173 |
+| U7b | done | #136, #173, #290 |
 <!-- mission-status:end -->
 
 Design owner: design.architect. Routing and merge owner: main.lead. Date: 2026-10-21. Status: implementation plan, not slice acceptance. [SPEC](SPEC.md) and [GOAL](../../../../GOAL.md) are authoritative. This plan extends the [foundation contract](../../../../docs/architecture/foundation-interfaces.md), not a second harness or a second source of operational truth.
@@ -104,6 +110,8 @@ Lead assigns queue rows after slice 03 acceptance. A table row is an exclusive o
 | U3-9 / U3 | ui.impl: `crates/app/src/shell.rs` | At wide widths, Toggle sidebar and Cmd-\\ hide/show the sidebar without opening an overlay; main content fills the width. Preserve the narrow rail overlay behavior. Set the palette search icon to 16 px with the brief's 8 px spacing. Verify wide toggle by shortcut and palette, narrow overlay behavior, and native light/dark acceptance including the remaining U3-8 keyboard paths. |
 | U3-10 / U3 | design.architect: [settings scope](U3-10-SETTINGS.md). design.designer: command naming. ui.impl: later settings/palette implementation | Every supported user preference exposed through one shared setting registry and mutation/persistence owner. Explicit Light/Dark/System choices, contrast accessibility precedence, no parallel palette settings or Runtime authority bypass. Scope and naming first, no code in the scoping PR. |
 | U3-12 / U3 | ui.impl: `assets/icon/Hull.icon`, `scripts/macos/`, app About window | Compile the layered Icon Composer source with `actool` into `Assets.car` and the legacy `Hull.icns`, include the `.icon` source in a minimal `.app` bundle, set both icon plist keys to `Hull`, and expose a small About window from the macOS app menu. Verify bundle metadata and outputs, then obtain native Dock/About review in light and dark plus clear/tinted Icon Composer renders. |
+| U3-W1 / U3 | ui.impl: `crates/app/src/{main,shell,theme}.rs` | Replace the split project/detail headers with one 38 pt title row, top-pad content 4 pt, position traffic lights at (14,14), and use one shared 88 pt windowed / 12 pt fullscreen inset calculation. Remove the former U3-7 one-off and keep the disconnected banner 12 pt from its pane edge. Test token/inset mappings, run the pinned Rust 1.99.1 app gates, and obtain native numeric/layout review at 1280x800 and 760x480 in light/dark. Native drag/zoom is a separate T2 toolkit acceptance row, not a waiver here. |
+| U3-W2 / U3-W1 | ui.impl: `crates/app/{assets/status/**,src/{assets,fixtures,main,shell,theme}.rs}` | Replace font status characters in roster, rail, and detail pill with the six recolorable 16 pt SVG marks. Centralize state color/alpha: Running at 0.7, Idle neutral, attention states full strength, and all full strength with Increase Contrast. Preserve status words, selection/focus, tooltips, and accessibility labels; no animation. Verify embedded asset paths, alpha/color mapping, ≥3:1 contrast tokens, and designer native light/dark captures at 1280x800 and 760x480, default and 100-seat fixtures. Increase Contrast native check requires explicit lead GO. |
 | R10 / U3 | ui.impl: `crates/app/src/shell.rs` detail shell only. design.designer: native grade evidence under `missions/hull-v1/slices/04-ui-and-seat-view/proof/r10/` | Static seat detail shell with the rail, tabs and Cmd-1/2, fixture data only. Keyboard path to the detail at every width, including below 960 px. Designer native grade with inline before and after captures, light and dark. |
 | U4 / U1b, U3 | ui.impl: new `crates/app/src/seats.rs`, `projections.rs`, shell wiring | All-seat list/detail and live independent state axes, costs/freshness/optional task context. Snapshot+cursor reconciliation and subscription disposal. Test project switch during streaming, reorder/removal, event gap and no accidental wake. |
 | U5 / U4 | ui.impl: new `crates/app/src/transcript.rs`, tests in that module | Variable-height paged transcript with background parsing, stable anchor, copy/select, follow-latest and bounded caches. Actual 10,000-block stream/resize workload, scrollback does not jump. No terminal implementation bundled here. |
@@ -149,7 +157,7 @@ Store review notes in this slice's `proof/` and durable build/test reports in `d
 
 The [UI quality audit](../../../../docs/reports/ui-quality-audit.md) found nine UI PRs merged with no formal review and no pre-merge pixel check, and grades written after the code they graded. From now on, a PR that changes anything visible in `crates/app` merges only when all of these hold:
 
-1. **Before and after captures inline in the PR body.** The implementer runs [`docs/scripts/ui-capture`](../../../../docs/scripts/ui-capture/README.md) on the PR head and on its `origin/main` base. It needs no idle time and takes no focus, so there is no reason to skip it. Light and dark at 1280 x 800, plus 760 x 480 when layout changed, embedded as images in the PR body (not only linked), each shown as before, after and its pinned reference from the brief board (Zeron `911ec56e` or a cited Mobbin screen). Captures use the realistic default fixture (workbench brief 10, item 3). The stress fixture (`HULL_FIXTURE_SEAT_COUNT`) is added only when density or overflow is in scope.
+1. **Before and after captures inline in the PR body.** The implementer runs [`docs/scripts/ui-capture`](../../../../docs/scripts/ui-capture/README.md) on the PR head and on its `origin/main` base. It needs no idle time and takes no focus, so there is no reason to skip it. Light and dark at 1280 x 800, plus 760 x 480 when layout changed, embedded as images in the PR body (not only linked), each shown as before, after and its pinned reference from the brief board (Zeron `911ec56e` or a cited Mobbin screen). Captures explicitly pass `--capture-fixture populated` with an existing scratch `--data-dir` (workbench brief 10, item 3). The stress fixture adds `--seat-count N` only when density or overflow is in scope.
 2. **Designer native grade before merge.** design.designer builds the PR head and grades the running app, not only the PR images, against the brief checklist and the reference, then leaves a GitHub review: approve or request changes. Every checklist row is Pass, Fail, or Not graded. A row read from code is Not graded, never Pass. There is no Partial and no "Pass, minor": if any part of a row fails, the row is Fail and the part that failed is named.
 3. **Taste pass.** The same review runs /impeccable (critique) and /hallmark (audit) and answers one question in a sentence: would this screen look finished next to the reference? A no is a finding even when every measured row passes.
 4. **Fail blocks.** A Fail row, or an open finding the PR touches, blocks merge unless the lead logs an accepted limit in `DECISIONS.md`. A Not graded row that the PR changes also blocks until it is graded or the lead logs the limit. Earlier open findings are tracked in `proof/visual-review.md` and are fixed before new visual surface is added on top of them.

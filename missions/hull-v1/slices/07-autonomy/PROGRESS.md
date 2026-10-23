@@ -4,10 +4,10 @@
 ## Generated mission status
 
 Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
-Updated: 2026-10-23T09:22:24Z. Observed main: `a24efd0b42d2ba732aa67aa80ad95dd4cbdc7806`.
+Updated: 2026-10-23T14:26:18Z. Observed main: `dbf75260e96fc302ec1347062ab239a1af0a46e6`.
 State: **not-ready**. Proof: **0/2 accepted**.
-Merged PRs: #169, #202, #203, #281, #282.
-Plan: 3/7 items done (merged delivery, not slice acceptance).
+Merged PRs: #169, #202, #203, #281, #282, #299, #303, #308.
+Plan: 4/7 items done (merged delivery, not slice acceptance).
 <!-- mission-status:end -->
 
 > Current state and retained outcomes for this slice. In-process steps belong

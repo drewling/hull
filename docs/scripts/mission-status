@@ -14,7 +14,7 @@ SNAPSHOT = MISSION / "status-snapshot.json"
 CONFIG = MISSION / "status-config.json"
 START = "<!-- mission-status:start -->"
 END = "<!-- mission-status:end -->"
-ITEM = re.compile(r"[A-Z]+\d+[a-z]?\d*\Z")
+ITEM = re.compile(r"[A-Z]+\d+[a-z]?\d*(?:-[A-Z]?\d+)?\Z")
 CHECKBOX = re.compile(r"^(\s*-?\s*\[)([ xX])(\]\s+)(.+)$")
 
 

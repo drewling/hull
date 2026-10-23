@@ -898,10 +898,10 @@ fn replacement_after_dependent_source_removal_continues_lineage_after_reopen() {
         )
     };
     let reopened_store = Store::open(database).unwrap();
-    let reopened = reopened_store
-        .user_model_snapshot(model, scope)
-        .unwrap();
-    let active = reopened.active_revision.expect("replacement is active after reopen");
+    let reopened = reopened_store.user_model_snapshot(model, scope).unwrap();
+    let active = reopened
+        .active_revision
+        .expect("replacement is active after reopen");
     assert_eq!(active.id(), replacement_id);
     assert_eq!(active.previous(), Some(first_id));
     assert_eq!(active.revision().get(), 2);

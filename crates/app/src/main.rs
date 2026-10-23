@@ -1,5 +1,7 @@
 mod about;
+mod assets;
 mod fixtures;
+mod launch;
 mod palette;
 mod shell;
 mod theme;
@@ -7,50 +9,69 @@ mod theme;
 use about::AboutWindow;
 use gpui::{
     App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType,
-    TitlebarOptions, WindowBounds, WindowOptions, actions, px, size,
+    TitlebarOptions, WindowBounds, WindowOptions, actions, point, px, size,
 };
+use launch::{AppLaunch, usage};
 use shell::AppShell;
+use theme::TITLEBAR_LIGHT_POSITION;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
-        cx.on_action(show_about);
-        cx.on_action(quit);
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-        cx.set_menus(vec![Menu {
-            name: "Hull".into(),
-            items: vec![
-                MenuItem::action("About Hull", ShowAbout),
-                MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Quit Hull", Quit),
-            ],
-        }]);
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+    let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
+        Ok(launch) => launch,
+        Err(error) if error == usage() => {
+            println!("{error}");
+            return;
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    Application::new()
+        .with_assets(assets::AppAssets)
+        .run(move |cx: &mut App| {
+            cx.on_action(show_about);
+            cx.on_action(quit);
+            cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+            cx.set_menus(vec![Menu {
+                name: "Hull".into(),
+                items: vec![
+                    MenuItem::action("About Hull", ShowAbout),
+                    MenuItem::separator(),
+                    MenuItem::os_submenu("Services", SystemMenuType::Services),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Hull", Quit),
+                ],
+            }]);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
 
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Hull".into()),
-                    appears_transparent: true,
+            let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            let window_launch = launch.clone();
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Hull".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(
+                            px(TITLEBAR_LIGHT_POSITION),
+                            px(TITLEBAR_LIGHT_POSITION),
+                        )),
+                    }),
+                    window_min_size: Some(size(px(760.), px(480.))),
                     ..Default::default()
-                }),
-                window_min_size: Some(size(px(760.), px(480.))),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| AppShell::new(window, cx)),
-        )
-        .expect("open Hull window");
-    });
+                },
+                move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
+            )
+            .expect("open Hull window");
+        });
 }
 
 fn show_about(_: &ShowAbout, cx: &mut App) {

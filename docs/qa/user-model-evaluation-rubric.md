@@ -6,9 +6,9 @@
 
 ## Fixed evaluation design
 
-- Prevent leakage by assigning related records to the same split group: underlying decision lineage (including revisions, corrections, repeated captures and near-duplicates), source family, and applicable policy lineage/version. No group may straddle development and holdout. Sort groups chronologically by the original decision timestamp, using a stable group ID to break equal timestamps, and choose the boundary nearest the target 70/30 count without splitting a group. Report the target and realized lineage, group and source-row counts; if grouping makes the required split infeasible, report the deviation and block acceptance rather than weakening the grouping after seeing results.
-- The temporal holdout must contain at least **50 independently scorable decision lineages** after deduplication. If the eligible corpus cannot satisfy that minimum, report `INSUFFICIENT_HOLDOUT`; do not claim accuracy acceptance. Record timestamp/tie handling, group definitions and exact counts in the manifest.
-- Freeze the split and rubric before fitting, tuning, selecting examples, setting a confidence threshold, or reviewing holdout answers. Holdout answers, corrections and derived artifacts must not enter training, retrieval, prompt examples, baseline construction, threshold tuning or candidate selection.
+- Prevent leakage by assigning related records to the same whole-session lineage group, including revisions, corrections, repeated captures and near-duplicates. No group may straddle partitions. Sort lineages by their first decision timestamp, using the stable lineage ID to break ties. The holdout is the latest max(50, ceil(30 percent of available lineages)), capped at the available total. Train only on earlier lineages, even when this leaves less than 70 percent for development. Report target and realized lineage, group and source-row counts.
+- A chronological holdout is stronger evidence for the intended use of learning from history to predict future owner decisions because it prevents future-to-past leakage. The earlier 20 percent hash split is superseded. The final temporal holdout must contain at least **50 independently scorable decision lineages** after deduplication. If fewer than 50 lineages exist, report `INSUFFICIENT_HOLDOUT`; do not claim accuracy acceptance or weaken the bar. Record timestamp/tie handling, group definitions and exact counts in the manifest.
+- Freeze the split and rubric before any labeling or model work. All rubric, candidate-filter and threshold tuning, plus the kappa-at-least-0.6 pilot, use TRAIN rows only. Do not inspect holdout rows during tuning. Read the holdout once, at the end, for the predeclared agreement check and final scoring only. Holdout answers, corrections and derived artifacts must not enter training, retrieval, prompt examples, baseline construction, threshold calibration, candidate selection or qualitative example selection. Changes made after the final holdout read require a new, separately authorized holdout.
 - Evaluate the same holdout items with three systems: (1) the production user-model proposal path, (2) a **no-model** baseline that uses the same proposal path and request context with user-model personalization disabled, and (3) a **preference-list** baseline that uses only a compact explicit list derived from development data. The preference-list baseline cannot inspect holdout labels or later corrections. Keep model/provider, instructions, tool access, context window, and other inputs constant except for the personalization source being compared; disclose any unavoidable differences.
 - Use the production proposal path for model results. A hand-authored demo or synthetic fixture can validate mechanics, but cannot establish owner-decision quality. Do not run or publish a real-data evaluation until the owner explicitly authorizes the precise sources, processing, provider disclosure, local storage and retention.
 
@@ -81,7 +81,7 @@ Any later tuning prompted by holdout results invalidates that holdout as an unto
 
 - [ ] D7 decision reference and rubric revision recorded.
 - [ ] Owner's exact consent and retention authorization verified before access.
-- [ ] Chronological 70/30 split and at least 50 holdout decision lineages verified after deduplication.
+- [ ] Whole-session chronological split, with the latest max(50, ceil(30 percent of available lineages)) held out and at least 50 independently scorable lineages verified after deduplication.
 - [ ] No leakage into training, retrieval, prompts, baselines, tuning or selection.
 - [ ] Production proposal path and both baselines ran against identical cases, or each unavailable path is explicitly marked.
 - [ ] Every metric has numerator, denominator, counts and uncertainty; missing measurements are `NOT_MEASURED`.
@@ -89,14 +89,14 @@ Any later tuning prompted by holdout results invalidates that holdout as an unto
 - [ ] No private decision text, credentials, raw exports or unredacted predictions are committed.
 - [ ] Owner-approved threshold and confidence/coverage policy exist before any self-answer enablement claim.
 
-## Holdout label counts (descriptive, pre-M2)
+## Legacy hash-holdout counts (superseded, descriptive only)
 
-These counts describe the labelled holdout only. They are descriptive. They are not an accuracy result, no production proposal path was run, and no system was scored. The labels come from a written rubric applied by a model, not from the owner, so they are not ground truth for accuracy claims.
+These counts describe the earlier hash-split dataset before the expanded-source extraction, candidate-validity filter and chronological split. That holdout has already been examined, so it cannot be reused as an untouched final holdout. The values are retained as historical aggregates only. They are not an accuracy result, no production proposal path was run, and no system was scored. The labels come from a written rubric applied by a model, not from the owner, so they are not ground truth for accuracy claims.
 
 Scope and method (aggregate only, no record text):
 
 - Corpus: typed owner turns from local session and project logs, read from the local proof store only. Candidates are typed turns that answer an immediately preceding assistant message.
-- Split: session lineages assigned by a stable hash, about 20 percent holdout. Owner-log lineages are grouped by calendar day. Exact-text duplicates across splits are excluded from train.
+- Split: session lineages were assigned by a stable hash, about 20 percent holdout. This split is superseded by the whole-session chronological split above. Exact-text duplicates across splits were excluded from train.
 - Labeller: primary is a local Codex login. Each row gets one of approve, reject, redirect, ask-more or not-a-decision. Only the first four are scorable.
 - Second labeller: a different model family, reached through a local OpenRouter login (Gemini Flash). It labelled a seeded 10 percent sample of holdout rows. The Codex model never checked Codex.
 
@@ -130,7 +130,7 @@ Agreement, second labeller (different family):
 | Scorable-label accuracy against the owner | NOT_MEASURED | Owner labels are not available |
 | Answered-only agreement, coverage, correction or override rate, calibration | NOT_MEASURED | No system has run |
 
-Bar: D1 to D8 set a holdout bar for a system at 95 percent of at-or-above-threshold items (D8). They set no separate agreement bar for labels. Until one is set, the labels are not marked trusted. The measured 45.6 percent is well below the system bar, and it is not a pass.
+The historical 45.6 percent agreement and kappa 0.16 do not meet the separately frozen label-agreement gate of kappa at least 0.6. Labels remain untrusted. D8's 95 percent bar is a separate system-performance gate, not the label-agreement gate.
 
 Largest disagreements (count of primary to second labeller): redirect to not-a-decision 90, redirect to ask-more 49, not-a-decision to ask-more 11, not-a-decision to redirect 9.
 
@@ -148,4 +148,4 @@ What this means: the labels are not trusted. The primary and second labeller dis
 
 ## Authority and limits
 
-The 70/30 split, minimum 50 holdout items and two baselines above are the lead-provided D7 decisions. Slice 06 `PLAN.md` M6a and SPEC define the production-path evaluation, leakage, consent, reporting and self-answer safety obligations. This rubric makes those obligations scoreable; it is not evidence that the dataset, model, consent, thresholds or product behavior exist. Keep evaluation preparation before M2: persistence implementation must not see or tune against holdout labels.
+The whole-session chronological split, minimum 50 holdout lineages and train-only tuning rule are the lead-provided M6b decisions. Slice 06 `PLAN.md` M6a and SPEC define the production-path evaluation, leakage, consent, reporting and self-answer safety obligations. This rubric makes those obligations scoreable; it is not evidence that the dataset, model, consent, thresholds or product behavior exist. Keep evaluation preparation before M2: persistence implementation must not see or tune against holdout labels.

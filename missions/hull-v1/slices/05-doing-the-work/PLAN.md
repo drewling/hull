@@ -11,15 +11,15 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | W1 | done | #222 |
 | W2a | done | #240, #244 |
 | W2b | done | #262 |
-| W2c | open | none recorded |
+| W2c | done | #309 |
 | W3a | done | #242, #247, #248 |
-| W3b | open | none recorded |
-| W3c | open | none recorded |
-| W4 | open | none recorded |
+| W3b | done | #313 |
+| W3c | done | #309 |
+| W4 | done | #311, #314 |
 | W5a | open | none recorded |
 | W5b | open | none recorded |
 | W5c | open | none recorded |
-| W6a | open | none recorded |
+| W6a | done | #304 |
 | W6b | open | none recorded |
 <!-- mission-status:end -->
 
