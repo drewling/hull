@@ -20,8 +20,9 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | F5b | done | #93, #96, #105 |
 | F5c | done | #116, #119, #122, #133 |
 | F6 | done | #109, #112, #114, #115 |
-| F7 | done | #120, #135, #137, #139, #140, #141, #143, #144, #146, #152, #155, #157, #159, #162, #172, #178, #182, #186, #191, #219, #225, #233, #235, #237, #241, #249, #263, #274, #278 |
+| F7 | done | #120, #135, #137, #139, #140, #141, #143, #144, #146, #152, #155, #157, #159, #162, #172, #178, #182, #186, #191, #219, #225, #233, #235, #237, #241, #249, #263, #274, #278, #285, #287 |
 | F8 | done | #145 |
+| T1a | done | #301 |
 <!-- mission-status:end -->
 
 Design owner: design.architect. Implementation routing owner: main.lead. Date: 2026-10-21. [SPEC](SPEC.md) is acceptance authority. [Foundation interfaces](../../../../docs/architecture/foundation-interfaces.md) defines proposed shared contracts. Root workspace PR #12 is merged with the six approved crate directories. This plan does not declare foundation complete or authorize the next phase.
