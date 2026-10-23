@@ -48,6 +48,7 @@ pub(crate) struct InboxState {
     pub answer_status: Option<String>,
     pub answer_in_flight: bool,
     drafts: HashMap<DecisionId, String>,
+    answer_statuses: HashMap<DecisionId, String>,
     request: CommandId,
     loading_since: Instant,
 }
@@ -65,6 +66,7 @@ impl Default for InboxState {
             answer_status: None,
             answer_in_flight: false,
             drafts: HashMap::new(),
+            answer_statuses: HashMap::new(),
             request: CommandId::new(),
             loading_since: Instant::now(),
         }
@@ -94,8 +96,12 @@ impl InboxState {
         }
         if let Some(id) = self.selected {
             self.drafts.insert(id, std::mem::take(&mut self.draft));
+            if let Some(status) = self.answer_status.take() {
+                self.answer_statuses.insert(id, status);
+            }
         }
         self.selected = selected;
+        self.answer_status = selected.and_then(|id| self.answer_statuses.remove(&id));
         self.draft = selected
             .and_then(|id| self.drafts.remove(&id))
             .unwrap_or_default();
@@ -211,8 +217,16 @@ impl InboxState {
         self.answer_status = Some("Saving your answer…".into());
         true
     }
+    pub fn can_retry_answer(&self) -> bool {
+        !self.answer_in_flight
+            && self.status != InboxStatus::Disconnected
+            && self
+                .pending_answer
+                .as_ref()
+                .is_some_and(|input| self.selected == Some(input.answer.decision))
+    }
     pub fn retry_answer(&mut self) -> Option<AnswerDecisionInput> {
-        if self.answer_in_flight || self.status == InboxStatus::Disconnected {
+        if !self.can_retry_answer() {
             return None;
         }
         let input = self.pending_answer.clone()?;
@@ -279,6 +293,56 @@ impl InboxState {
 pub(crate) mod tests {
     use super::*;
     use hull_core::*;
+    #[test]
+    fn switching_questions_clears_the_previous_answer_status() {
+        let (first, _) = fixture();
+        let (second, _) = fixture();
+        let first_id = first.request.id;
+        let mut state = InboxState {
+            selected: Some(first_id),
+            answer_status: Some("Answer recorded · not delivered yet".into()),
+            rows: vec![first, second.clone()],
+            ..InboxState::default()
+        };
+        assert!(state.select(Some(second.request.id)));
+        assert!(state.answer_status.is_none());
+        assert!(state.select(Some(first_id)));
+        assert_eq!(
+            state.answer_status.as_deref(),
+            Some("Answer recorded · not delivered yet")
+        );
+    }
+
+    #[test]
+    fn another_question_cannot_retry_the_pending_answer() {
+        let (first, input) = fixture();
+        let (second, _) = fixture();
+        let first_id = first.request.id;
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        state.finish_load(load, Ok(page(vec![first, second.clone()])), false);
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Err("unknown outcome".into())));
+        assert!(state.select(Some(second.request.id)));
+        assert!(state.retry_answer().is_none());
+        assert_eq!(
+            state.pending_answer.as_ref().unwrap().answer.command,
+            input.answer.command
+        );
+        assert!(state.select(Some(first_id)));
+        assert!(
+            state
+                .answer_status
+                .as_ref()
+                .unwrap()
+                .contains("unknown outcome")
+        );
+        assert_eq!(
+            state.retry_answer().unwrap().answer.command,
+            input.answer.command
+        );
+    }
+
     pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
         let now = Timestamp::now();
         let id = DecisionId::new();
