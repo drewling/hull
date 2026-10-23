@@ -27,6 +27,35 @@ fn assert_answered_snapshot_serialization(events: &[hull_core::EventEnvelope]) {
     );
 }
 
+fn assert_answered_history_and_outbox(store: &Store, project: ProjectId, decision: DecisionId) {
+    let record = store
+        .get_decision(Actor::User, &[project], project, decision)
+        .unwrap();
+    assert_eq!(record.snapshot.request.state, DecisionState::Answered);
+    let history = store
+        .decision_history_page(Actor::User, &[project], project, decision, None, 20)
+        .unwrap();
+    assert_eq!(history.events.len(), 3);
+    assert_answered_snapshot_serialization(&history.events);
+    let outbox = store
+        .decision_outbox_page(Actor::User, &[project], None, 20)
+        .unwrap();
+    assert_eq!(outbox.notifications.len(), 3);
+    let answered_notification = outbox
+        .notifications
+        .iter()
+        .find(|notification| notification.kind == DecisionNotificationKind::Answered)
+        .unwrap();
+    assert_eq!(
+        answered_notification.eligibility,
+        DecisionNotificationEligibility::Current
+    );
+    assert!(outbox.notifications.iter().any(|notification| {
+        notification.kind == DecisionNotificationKind::Routed
+            && notification.eligibility == DecisionNotificationEligibility::Superseded
+    }));
+}
+
 fn setup() -> (
     TempDir,
     Store,
@@ -210,32 +239,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     assert_eq!(reopened.create_decision(create).unwrap(), created);
     assert_eq!(reopened.advance_decision_route(route).unwrap(), routed);
     assert_eq!(reopened.answer_decision(answer).unwrap(), answered);
-    let record = reopened
-        .get_decision(Actor::User, &[project], project, decision)
-        .unwrap();
-    assert_eq!(record.snapshot.request.state, DecisionState::Answered);
-    let history = reopened
-        .decision_history_page(Actor::User, &[project], project, decision, None, 20)
-        .unwrap();
-    assert_eq!(history.events.len(), 3);
-    assert_answered_snapshot_serialization(&history.events);
-    let outbox = reopened
-        .decision_outbox_page(Actor::User, &[project], None, 20)
-        .unwrap();
-    assert_eq!(outbox.notifications.len(), 3);
-    let answered_notification = outbox
-        .notifications
-        .iter()
-        .find(|notification| notification.kind == DecisionNotificationKind::Answered)
-        .unwrap();
-    assert_eq!(
-        answered_notification.eligibility,
-        DecisionNotificationEligibility::Current
-    );
-    assert!(outbox.notifications.iter().any(|notification| {
-        notification.kind == DecisionNotificationKind::Routed
-            && notification.eligibility == DecisionNotificationEligibility::Superseded
-    }));
+    assert_answered_history_and_outbox(&reopened, project, decision);
 }
 
 #[test]
