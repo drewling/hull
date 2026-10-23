@@ -62,6 +62,7 @@ opaque_id!(
     EvidenceEpisodeId,
     UserModelId,
     UserModelRevisionId,
+    AwayIntervalId,
 );
 
 /// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.

@@ -8,13 +8,13 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | Plan item | State | Delivery PRs |
 |---|---|---|
 | R10 | done | #192 |
-| U0 | done | #163, #167 |
+| U0 | done | #163, #167, #265, #266, #270 |
 | U1a | done | #181 |
 | U1b | done | #185 |
 | U1c | done | #214, #217 |
 | U2a | done | #132, #138 |
 | U2b | open | none recorded |
-| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232, #243, #245, #246, #250, #251, #254, #259 |
+| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232, #243, #245, #246, #250, #251, #254, #259, #275 |
 | U4 | open | none recorded |
 | U5 | open | none recorded |
 | U6a | open | none recorded |

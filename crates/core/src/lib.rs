@@ -1,3 +1,4 @@
+pub mod away;
 pub mod context;
 pub mod events;
 pub mod ids;
@@ -10,14 +11,19 @@ pub mod usage;
 pub mod user_model;
 pub mod workflows;
 
+pub use away::{
+    AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision, BriefingCursor,
+    BriefingItem, BriefingKind, BriefingPage, BriefingPageInput, InvalidAwayPolicyRevision,
+    PresenceMode, SetPresenceInput,
+};
 pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
 pub use events::{
     Actor, AggregateId, AttemptState, DecisionBlockerPin, DecisionSnapshot, DomainEvent,
     EventEnvelope, FileWriteConflictReason, FileWriteStatus, QueueItemCloseReason, RunState,
 };
 pub use ids::{
-    AttemptId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId, EventCursor,
-    EventId, EvidenceEpisodeId, Generation, HeldDeliveryId, InvalidGeneration,
+    AttemptId, AwayIntervalId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId,
+    EventCursor, EventId, EvidenceEpisodeId, Generation, HeldDeliveryId, InvalidGeneration,
     InvalidProviderCallId, MessageId, MissionId, ModelSourceId, OccurrenceId, PodId, ProjectId,
     ProviderCallId, QueueItemId, RigId, RoutineId, RunId, SeatId, SliceId, TaskId, Timestamp,
     ToolCallId, UserModelId, UserModelRevisionId, WakeId,
@@ -54,9 +60,9 @@ pub use workflows::{
     DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, HoldReason,
-    IANA_TZDATA_REVISION, InvalidWorkflowRevision, MissedRunPolicy, NextDue, NominalRange,
-    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceError,
-    OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
-    OccurrenceTiming, PausedRange, PinnedAction, PinnedProposal, PinnedRoutineWork, Recurrence,
-    RoutineDefinition, RoutineError, RoutineRevision, SkipReason, ValidatedZone,
+    InvalidWorkflowRevision, MissedRunPolicy, NextDue, NominalRange, NominalScheduledOccurrenceKey,
+    Occurrence, OccurrenceDisposition, OccurrenceError, OccurrenceFailureReason, OccurrenceKey,
+    OccurrenceResolution, OccurrenceResolutionError, OccurrenceTiming, PausedRange, PinnedAction,
+    PinnedProposal, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineError,
+    RoutineRevision, SkipReason, ValidatedZone, IANA_TZDATA_REVISION,
 };
