@@ -26,7 +26,7 @@ impl OAuthStore for MemoryStore {
         tokens: &StoredTokens,
     ) -> Result<(), AnthropicOAuthError> {
         if self.fail_saves.load(Ordering::SeqCst) {
-            return Err(AnthropicOAuthError);
+            return Err(AnthropicOAuthError::Other);
         }
         self.tokens
             .lock()
@@ -641,4 +641,62 @@ fn keychain_store_isolates_subscription_tokens_and_secret_debug_is_redacted() {
     store.remove(&reference).unwrap();
     store.remove(&reference).unwrap();
     assert_eq!(console_entry.get_password().unwrap(), console_tokens);
+}
+
+#[tokio::test]
+async fn valid_access_token_preserves_keychain_access_denial_without_exposing_details() {
+    let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
+    let reference = CredentialRef::from("anthropic-keychain-denial-test");
+    let entry = backend
+        .build(KEYCHAIN_SERVICE, reference.as_str(), None)
+        .unwrap();
+    entry
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .unwrap()
+        .set_error(keyring_core::error::Error::NoStorageAccess(Box::new(
+            std::io::Error::other("private platform detail"),
+        )));
+
+    let store = Arc::new(KeychainAnthropicOAuthStore::with_store(backend));
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(HULL_USER_AGENT)
+        .build()
+        .unwrap();
+    let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
+
+    let Err(error) = sessions.valid_access_token(&reference).await else {
+        panic!("Keychain denial must reach the caller");
+    };
+    assert!(error.is_keychain_denied());
+    assert_eq!(error.to_string(), "Anthropic sign-in failed");
+    assert!(!format!("{error:?}").contains("private platform detail"));
+}
+
+#[tokio::test]
+async fn valid_access_token_does_not_classify_generic_keyring_failure_as_denial() {
+    let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
+    let reference = CredentialRef::from("anthropic-keyring-failure-test");
+    let entry = backend
+        .build(KEYCHAIN_SERVICE, reference.as_str(), None)
+        .unwrap();
+    entry
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .unwrap()
+        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
+            std::io::Error::other("private platform detail"),
+        )));
+
+    let store = Arc::new(KeychainAnthropicOAuthStore::with_store(backend));
+    let client = Client::builder().build().unwrap();
+    let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
+
+    let Err(error) = sessions.valid_access_token(&reference).await else {
+        panic!("generic Keychain failure must be returned");
+    };
+    assert!(!error.is_keychain_denied());
+    assert_eq!(error.to_string(), "Anthropic sign-in failed");
+    assert!(!format!("{error:?}").contains("private platform detail"));
 }

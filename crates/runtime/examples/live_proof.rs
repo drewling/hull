@@ -27,7 +27,8 @@ use hull_providers::{
     DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
     ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
     adapters::{
-        AnthropicAdapter, AnthropicOAuthSessionManager, OpenAiAdapter, OpenAiSiwcSessionManager,
+        AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, OpenAiAdapter,
+        OpenAiSiwcError, OpenAiSiwcSessionManager,
     },
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
@@ -98,13 +99,12 @@ impl Provider for InjectedTransientThenLive {
     }
 }
 
-#[derive(Clone, Copy)]
 struct Failure {
     stage: &'static str,
     reason: FailureReason,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum FailureReason {
     SetupFailed,
     OAuthFailed,
@@ -115,12 +115,9 @@ enum FailureReason {
     InvalidRequest,
     UnsupportedCapability,
     Cancelled,
+    MaxTokens,
     Protocol,
-    ProtocolDiagnostic {
-        event_type: &'static str,
-        block_type: Option<&'static str>,
-        delta_type: Option<&'static str>,
-    },
+    ProtocolDiagnostic(Box<ProtocolDiagnosticDetails>),
     ProviderUnknown,
     RuntimeFailed,
     KeychainDenied,
@@ -131,8 +128,21 @@ enum FailureReason {
     },
 }
 
+#[derive(Clone)]
+struct ProtocolDiagnosticDetails {
+    http_status: Option<u16>,
+    error_type: Option<&'static str>,
+    event_type: &'static str,
+    block_type: Option<&'static str>,
+    delta_type: Option<&'static str>,
+    event_types: Box<[&'static str]>,
+    open_tool_blocks: usize,
+    stop_reason: Option<&'static str>,
+    stop_seen: bool,
+}
+
 impl FailureReason {
-    fn as_string(self) -> String {
+    fn render(self) -> String {
         match self {
             Self::SetupFailed => "setup_failed".to_owned(),
             Self::OAuthFailed => "oauth_failed".to_owned(),
@@ -143,17 +153,43 @@ impl FailureReason {
             Self::InvalidRequest => "invalid_request".to_owned(),
             Self::UnsupportedCapability => "unsupported_capability".to_owned(),
             Self::Cancelled => "cancelled".to_owned(),
+            Self::MaxTokens => "max_tokens".to_owned(),
             Self::Protocol => "protocol".to_owned(),
-            Self::ProtocolDiagnostic {
-                event_type,
-                block_type,
-                delta_type,
-            } => format!(
-                "protocol event_type={} block_type={} delta_type={}",
-                safe_protocol_event_type(event_type),
-                block_type.map_or("none", safe_protocol_block_type),
-                delta_type.map_or("none", safe_protocol_delta_type)
-            ),
+            Self::ProtocolDiagnostic(details) => {
+                let ProtocolDiagnosticDetails {
+                    http_status,
+                    error_type,
+                    event_type,
+                    block_type,
+                    delta_type,
+                    event_types,
+                    open_tool_blocks,
+                    stop_reason,
+                    stop_seen,
+                } = *details;
+                let event_types = event_types
+                    .iter()
+                    .take(12)
+                    .map(|event| safe_protocol_event_type(event))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!(
+                    "protocol http_status={} error_type={} event_type={} block_type={} delta_type={} event_types={} open_tool_blocks={} stop_reason={} stop_seen={}",
+                    http_status.map_or_else(|| "none".to_owned(), |status| status.to_string()),
+                    error_type.map_or("none", safe_http_error_type),
+                    safe_protocol_event_type(event_type),
+                    block_type.map_or("none", safe_protocol_block_type),
+                    delta_type.map_or("none", safe_protocol_delta_type),
+                    if event_types.is_empty() {
+                        "none"
+                    } else {
+                        &event_types
+                    },
+                    open_tool_blocks,
+                    stop_reason.map_or("none", safe_protocol_stop_reason),
+                    stop_seen,
+                )
+            }
             Self::ProviderUnknown => "provider_unknown".to_owned(),
             Self::RuntimeFailed => "runtime_failed".to_owned(),
             Self::KeychainDenied => "keychain_denied".to_owned(),
@@ -173,16 +209,29 @@ fn provider_failure_reason(error: &ProviderError) -> FailureReason {
         ProviderError::InvalidRequest => FailureReason::InvalidRequest,
         ProviderError::UnsupportedCapability => FailureReason::UnsupportedCapability,
         ProviderError::Cancelled => FailureReason::Cancelled,
+        ProviderError::MaxTokens => FailureReason::MaxTokens,
         ProviderError::Protocol => FailureReason::Protocol,
         ProviderError::ProtocolDiagnostic {
+            http_status,
+            error_type,
             event_type,
             block_type,
             delta_type,
-        } => FailureReason::ProtocolDiagnostic {
+            event_types,
+            open_tool_blocks,
+            stop_reason,
+            stop_seen,
+        } => FailureReason::ProtocolDiagnostic(Box::new(ProtocolDiagnosticDetails {
+            http_status: *http_status,
+            error_type: *error_type,
             event_type,
             block_type: *block_type,
             delta_type: *delta_type,
-        },
+            event_types: event_types.to_vec().into_boxed_slice(),
+            open_tool_blocks: *open_tool_blocks,
+            stop_reason: *stop_reason,
+            stop_seen: *stop_seen,
+        })),
         ProviderError::HttpResponse {
             status, error_type, ..
         } => FailureReason::HttpResponse {
@@ -190,6 +239,35 @@ fn provider_failure_reason(error: &ProviderError) -> FailureReason {
             error_type: safe_http_error_type(error_type),
         },
         _ => FailureReason::ProviderUnknown,
+    }
+}
+
+fn anthropic_oauth_failure_reason(error: AnthropicOAuthError) -> FailureReason {
+    if error.is_keychain_denied() {
+        FailureReason::KeychainDenied
+    } else {
+        FailureReason::OAuthFailed
+    }
+}
+
+fn openai_siwc_failure_reason(error: OpenAiSiwcError) -> FailureReason {
+    if error.is_keychain_denied() {
+        FailureReason::KeychainDenied
+    } else {
+        FailureReason::OAuthFailed
+    }
+}
+
+fn safe_protocol_stop_reason(value: &str) -> &'static str {
+    match value {
+        "end_turn" => "end_turn",
+        "max_tokens" => "max_tokens",
+        "stop_sequence" => "stop_sequence",
+        "tool_use" => "tool_use",
+        "pause_turn" => "pause_turn",
+        "refusal" => "refusal",
+        "model_context_window_exceeded" => "model_context_window_exceeded",
+        _ => "other",
     }
 }
 
@@ -202,6 +280,7 @@ fn safe_protocol_event_type(value: &str) -> &'static str {
         "message_delta" => "message_delta",
         "message_stop" => "message_stop",
         "error" => "error",
+        "ping" => "ping",
         _ => "other",
     }
 }
@@ -338,7 +417,7 @@ async fn main() -> ExitCode {
                 options.provider,
                 options.model,
                 failure.stage,
-                failure.reason.as_string()
+                failure.reason.render()
             );
             ExitCode::FAILURE
         }
@@ -417,27 +496,40 @@ fn open_browser(url: &str) -> Result<(), ()> {
     opened.success().then_some(()).ok_or(())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn sign_in(
     provider: &'static str,
 ) -> Result<(ProviderId, CredentialRef, Arc<dyn Provider>), Failure> {
     let provider_id = ProviderId::from(provider);
     match provider {
         "openai" => {
-            let sessions = Arc::new(OpenAiSiwcSessionManager::new().map_err(|_| Failure {
+            let sessions = Arc::new(OpenAiSiwcSessionManager::new().map_err(|error| Failure {
                 stage: "sign_in",
-                reason: FailureReason::KeychainDenied,
+                reason: openai_siwc_failure_reason(error),
             })?);
             let existing_reference = std::env::var(OPENAI_CREDENTIAL_REF_ENV)
                 .ok()
                 .filter(|value| !value.trim().is_empty() && value.len() <= 512)
                 .map(|value| CredentialRef::from(value.as_str()));
-            if let Some(reference) = existing_reference.as_ref()
-                && sessions.valid_access_token(reference).await.is_ok()
-            {
+            let saved_reference = if let Some(reference) = existing_reference.as_ref() {
+                match sessions.valid_access_token(reference).await {
+                    Ok(_) => Some(reference.clone()),
+                    Err(error) if error.is_keychain_denied() => {
+                        return Err(Failure {
+                            stage: "sign_in",
+                            reason: FailureReason::KeychainDenied,
+                        });
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            if let Some(reference) = saved_reference {
                 let adapter: Arc<dyn Provider> =
                     Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions));
                 println!("provider={provider} auth=reused_saved_hull_session");
-                return Ok((provider_id, reference.clone(), adapter));
+                return Ok((provider_id, reference, adapter));
             }
             println!(
                 "provider={provider} auth=consent_required reason={}",
@@ -450,9 +542,9 @@ async fn sign_in(
             let attempt = sessions
                 .begin_sign_in(existing_reference)
                 .await
-                .map_err(|_| Failure {
+                .map_err(|error| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::OAuthFailed,
+                    reason: openai_siwc_failure_reason(error),
                 })?;
             println!("provider={provider} status=waiting_for_Tayo_browser_consent");
             open_browser(attempt.authorization_url().as_str()).map_err(|()| Failure {
@@ -462,21 +554,34 @@ async fn sign_in(
             let credential = sessions
                 .complete_sign_in(attempt)
                 .await
-                .map_err(|_| Failure {
+                .map_err(|error| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::OAuthFailed,
+                    reason: openai_siwc_failure_reason(error),
                 })?;
             let adapter: Arc<dyn Provider> =
                 Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions));
             Ok((provider_id, credential, adapter))
         }
         "anthropic" => {
-            let sessions = Arc::new(AnthropicOAuthSessionManager::new().map_err(|_| Failure {
-                stage: "sign_in",
-                reason: FailureReason::KeychainDenied,
-            })?);
+            let sessions =
+                Arc::new(
+                    AnthropicOAuthSessionManager::new().map_err(|error| Failure {
+                        stage: "sign_in",
+                        reason: anthropic_oauth_failure_reason(error),
+                    })?,
+                );
             let credential = CredentialRef::from("live-auth-proof-anthropic");
-            if sessions.valid_access_token(&credential).await.is_ok() {
+            let saved_session_valid = match sessions.valid_access_token(&credential).await {
+                Ok(_) => true,
+                Err(error) if error.is_keychain_denied() => {
+                    return Err(Failure {
+                        stage: "sign_in",
+                        reason: FailureReason::KeychainDenied,
+                    });
+                }
+                Err(_) => false,
+            };
+            if saved_session_valid {
                 let adapter: Arc<dyn Provider> = Arc::new(
                     AnthropicAdapter::with_subscription_oauth(provider_id.clone(), sessions),
                 );
@@ -487,9 +592,9 @@ async fn sign_in(
             let attempt = sessions
                 .begin_sign_in(credential.clone())
                 .await
-                .map_err(|_| Failure {
+                .map_err(|error| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::OAuthFailed,
+                    reason: anthropic_oauth_failure_reason(error),
                 })?;
             println!("provider={provider} status=waiting_for_Tayo_browser_consent");
             open_browser(attempt.authorization_url().as_str()).map_err(|()| Failure {
@@ -499,9 +604,9 @@ async fn sign_in(
             sessions
                 .complete_sign_in(attempt)
                 .await
-                .map_err(|_| Failure {
+                .map_err(|error| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::OAuthFailed,
+                    reason: anthropic_oauth_failure_reason(error),
                 })?;
             let adapter: Arc<dyn Provider> = Arc::new(AnthropicAdapter::with_subscription_oauth(
                 provider_id.clone(),
@@ -694,7 +799,7 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             ],
             route_source,
             messages,
-            max_output_tokens: Some(128),
+            max_output_tokens: Some(2048),
         }
     } else {
         RuntimeCommand::Generate {
@@ -707,7 +812,7 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             route: route_id,
             route_source,
             messages,
-            max_output_tokens: Some(128),
+            max_output_tokens: Some(2048),
         }
     };
     let generated = runtime.submit(command).await;
@@ -849,8 +954,10 @@ fn persisted_tool_calls(
 #[cfg(test)]
 mod tests {
     use super::{
-        FailureReason, ProviderError, provider_failure_reason, safe_http_error_type, valid_model_id,
+        FailureReason, ProviderError, anthropic_oauth_failure_reason, openai_siwc_failure_reason,
+        provider_failure_reason, safe_http_error_type, valid_model_id,
     };
+    use hull_providers::adapters::{AnthropicOAuthError, OpenAiSiwcError};
 
     #[test]
     fn model_override_accepts_ids_and_rejects_output_injection() {
@@ -878,10 +985,11 @@ mod tests {
                 "unsupported_capability",
             ),
             (ProviderError::Cancelled, "cancelled"),
+            (ProviderError::MaxTokens, "max_tokens"),
             (ProviderError::Protocol, "protocol"),
         ];
         for (error, expected) in cases {
-            assert_eq!(provider_failure_reason(&error).as_string(), expected);
+            assert_eq!(provider_failure_reason(&error).render(), expected);
         }
         let http_error = ProviderError::HttpResponse {
             status: 402,
@@ -889,7 +997,7 @@ mod tests {
             source: Box::new(ProviderError::Protocol),
         };
         assert_eq!(
-            provider_failure_reason(&http_error).as_string(),
+            provider_failure_reason(&http_error).render(),
             "http_402_billing_error"
         );
         assert_eq!(safe_http_error_type("private body text"), "unknown");
@@ -898,32 +1006,80 @@ mod tests {
                 status: 400,
                 error_type: safe_http_error_type("private body text"),
             }
-            .as_string(),
+            .render(),
             "http_400_unknown"
+        );
+    }
+
+    #[test]
+    fn typed_keychain_denials_are_distinguished_from_other_auth_failures() {
+        assert_eq!(
+            anthropic_oauth_failure_reason(AnthropicOAuthError::KeychainDenied).render(),
+            "keychain_denied"
+        );
+        assert_eq!(
+            anthropic_oauth_failure_reason(AnthropicOAuthError::Other).render(),
+            "oauth_failed"
+        );
+        assert_eq!(
+            openai_siwc_failure_reason(OpenAiSiwcError::KeychainDenied).render(),
+            "keychain_denied"
+        );
+        assert_eq!(
+            openai_siwc_failure_reason(OpenAiSiwcError::Other).render(),
+            "oauth_failed"
         );
     }
 
     #[test]
     fn protocol_diagnostic_failure_reports_only_allowlisted_fields() {
         let known = ProviderError::ProtocolDiagnostic {
+            http_status: Some(200),
+            error_type: None,
             event_type: "content_block_delta",
             block_type: Some("thinking"),
             delta_type: Some("signature_delta"),
+            event_types: vec!["message_start", "content_block_delta", "message_stop"]
+                .into_boxed_slice(),
+            open_tool_blocks: 2,
+            stop_reason: Some("tool_use"),
+            stop_seen: true,
         };
         assert_eq!(
-            provider_failure_reason(&known).as_string(),
-            "protocol event_type=content_block_delta block_type=thinking delta_type=signature_delta"
+            provider_failure_reason(&known).render(),
+            "protocol http_status=200 error_type=none event_type=content_block_delta block_type=thinking delta_type=signature_delta event_types=message_start,content_block_delta,message_stop open_tool_blocks=2 stop_reason=tool_use stop_seen=true"
         );
 
-        let unknown = ProviderError::ProtocolDiagnostic {
+        let many_events = ProviderError::ProtocolDiagnostic {
+            http_status: None,
+            error_type: Some("private body text"),
             event_type: "private error text",
             block_type: Some("private block text"),
             delta_type: Some("private delta text"),
+            event_types: vec![
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "message_start",
+                "error",
+            ]
+            .into_boxed_slice(),
+            open_tool_blocks: 0,
+            stop_reason: Some("private stop reason"),
+            stop_seen: false,
         };
-        let rendered = provider_failure_reason(&unknown).as_string();
+        let rendered = provider_failure_reason(&many_events).render();
         assert_eq!(
             rendered,
-            "protocol event_type=other block_type=other delta_type=other"
+            "protocol http_status=none error_type=unknown event_type=other block_type=other delta_type=other event_types=message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start,message_start open_tool_blocks=0 stop_reason=other stop_seen=false"
         );
         assert!(!rendered.contains("private"));
     }

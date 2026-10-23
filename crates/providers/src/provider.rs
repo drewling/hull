@@ -117,15 +117,23 @@ pub enum ProviderError {
     UnsupportedCapability,
     #[error("provider request was cancelled")]
     Cancelled,
+    #[error("provider output truncated at max_tokens")]
+    MaxTokens,
     #[error("provider returned an invalid response")]
     Protocol,
     #[error(
-        "provider response protocol error at event={event_type}, block={block_type:?}, delta={delta_type:?}"
+        "provider response protocol error at http_status={http_status:?}, error_type={error_type:?}, event={event_type}, block={block_type:?}, delta={delta_type:?}, events={event_types:?}, open_tool_blocks={open_tool_blocks}, stop_reason={stop_reason:?}, stop_seen={stop_seen}"
     )]
     ProtocolDiagnostic {
+        http_status: Option<u16>,
+        error_type: Option<&'static str>,
         event_type: &'static str,
         block_type: Option<&'static str>,
         delta_type: Option<&'static str>,
+        event_types: Box<[&'static str]>,
+        open_tool_blocks: usize,
+        stop_reason: Option<&'static str>,
+        stop_seen: bool,
     },
     #[error("provider returned HTTP {status} ({error_type})")]
     HttpResponse {
@@ -165,7 +173,9 @@ impl ProviderError {
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
-            Self::Protocol | Self::ProtocolDiagnostic { .. } => FailureKind::Other,
+            Self::MaxTokens | Self::Protocol | Self::ProtocolDiagnostic { .. } => {
+                FailureKind::Other
+            }
             Self::HttpResponse { source, .. } => source.failure_kind(),
         }
     }
@@ -301,6 +311,11 @@ mod tests {
         assert_eq!(
             ProviderError::Cancelled.failure_kind(),
             FailureKind::Cancelled
+        );
+        assert_eq!(ProviderError::MaxTokens.failure_kind(), FailureKind::Other);
+        assert_eq!(
+            ProviderError::MaxTokens.to_string(),
+            "provider output truncated at max_tokens"
         );
         assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
         assert_eq!(

@@ -37,6 +37,7 @@ enum AnthropicCredentials {
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
 const OAUTH_BETA_HEADERS: &str = "claude-code-20250219,oauth-2025-04-20";
 const CLAUDE_AGENT_SDK_SYSTEM_IDENTITY: &str =
     "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
@@ -235,7 +236,8 @@ impl Provider for AnthropicAdapter {
                 }
             };
             let response = checked_response(response).await?;
-            let state = AnthropicStreamState::new(response, cancellation, tool_names);
+            let http_status = response.status().as_u16();
+            let state = AnthropicStreamState::new(response, cancellation, tool_names, http_status);
             let stream =
                 futures_util::stream::unfold(
                     state,
@@ -432,6 +434,10 @@ fn anthropic_error_type(body: &[u8]) -> &'static str {
     else {
         return "unknown";
     };
+    safe_anthropic_error_type(error_type)
+}
+
+fn safe_anthropic_error_type(error_type: &str) -> &'static str {
     match error_type {
         "invalid_request_error" => "invalid_request_error",
         "authentication_error" => "authentication_error",
@@ -462,6 +468,12 @@ struct ActiveTool {
     arguments: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolUseState {
+    NotSeen,
+    Seen,
+}
+
 struct AnthropicStreamState {
     body: futures_util::stream::BoxStream<'static, Result<Vec<u8>, reqwest::Error>>,
     cancellation: CancellationToken,
@@ -469,10 +481,15 @@ struct AnthropicStreamState {
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
+    tool_use_state: ToolUseState,
     tool_names: HashMap<String, String>,
+    event_types: Vec<&'static str>,
+    stop_reason: Option<&'static str>,
+    stop_seen: bool,
+    http_status: u16,
+    error_type: Option<&'static str>,
     usage: TokenUsage,
     done: bool,
-    completed: bool,
     incomplete: bool,
 }
 
@@ -481,6 +498,7 @@ impl AnthropicStreamState {
         response: Response,
         cancellation: CancellationToken,
         tool_names: HashMap<String, String>,
+        http_status: u16,
     ) -> Self {
         Self {
             body: response
@@ -492,10 +510,15 @@ impl AnthropicStreamState {
             pending: VecDeque::new(),
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
+            tool_use_state: ToolUseState::NotSeen,
             tool_names,
+            event_types: Vec::with_capacity(MAX_DIAGNOSTIC_EVENT_TYPES),
+            stop_reason: None,
+            stop_seen: false,
+            http_status,
+            error_type: None,
             usage: TokenUsage::default(),
             done: false,
-            completed: false,
             incomplete: false,
         }
     }
@@ -554,7 +577,7 @@ impl AnthropicStreamState {
                 }
                 None => {
                     self.done = true;
-                    if self.decoder.finish().is_err() || !self.completed || !self.tools.is_empty() {
+                    if self.decoder.finish().is_err() || !self.stop_seen || !self.tools.is_empty() {
                         self.pending.push_back(Err(ProviderError::Protocol));
                     }
                 }
@@ -563,38 +586,70 @@ impl AnthropicStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
-        let event: Value =
-            serde_json::from_str(data).map_err(|_| ProviderError::ProtocolDiagnostic {
-                event_type: "other",
-                block_type: None,
-                delta_type: None,
-            })?;
-        let event_type =
+        let event: Value = if let Ok(event) = serde_json::from_str(data) {
             event
-                .get("type")
-                .and_then(Value::as_str)
-                .ok_or(ProviderError::ProtocolDiagnostic {
-                    event_type: "other",
-                    block_type: None,
-                    delta_type: None,
-                })?;
+        } else {
+            self.record_event_type("other");
+            return Err(self.protocol_diagnostic("other", None, None));
+        };
+        let Some(event_type) = event.get("type").and_then(Value::as_str) else {
+            self.record_event_type("other");
+            return Err(self.protocol_diagnostic("other", None, None));
+        };
+        if event_type == "message_stop" && self.stop_seen {
+            return Ok(());
+        }
+        let safe_type = safe_event_type(event_type);
+        self.record_event_type(safe_type);
+        if event_type == "message_stop" {
+            self.stop_seen = true;
+        }
+        if event_type == "message_delta"
+            && let Some(stop_reason) = event.pointer("/delta/stop_reason").and_then(Value::as_str)
+        {
+            self.stop_reason = Some(safe_stop_reason(stop_reason));
+        }
         let result = self.consume_typed_event(event_type, &event);
         result.map_err(|error| match error {
-            ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => {
-                ProviderError::ProtocolDiagnostic {
-                    event_type: safe_event_type(event_type),
-                    block_type: event
+            ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => self
+                .protocol_diagnostic(
+                    safe_type,
+                    event
                         .pointer("/content_block/type")
                         .and_then(Value::as_str)
                         .map(safe_block_type),
-                    delta_type: event
+                    event
                         .pointer("/delta/type")
                         .and_then(Value::as_str)
                         .map(safe_delta_type),
-                }
-            }
+                ),
             other => other,
         })
+    }
+
+    fn record_event_type(&mut self, event_type: &'static str) {
+        if self.event_types.len() < MAX_DIAGNOSTIC_EVENT_TYPES {
+            self.event_types.push(event_type);
+        }
+    }
+
+    fn protocol_diagnostic(
+        &self,
+        event_type: &'static str,
+        block_type: Option<&'static str>,
+        delta_type: Option<&'static str>,
+    ) -> ProviderError {
+        ProviderError::ProtocolDiagnostic {
+            http_status: Some(self.http_status),
+            error_type: self.error_type,
+            event_type,
+            block_type,
+            delta_type,
+            event_types: self.event_types.clone().into_boxed_slice(),
+            open_tool_blocks: self.tools.len(),
+            stop_reason: self.stop_reason,
+            stop_seen: self.stop_seen,
+        }
     }
 
     fn consume_typed_event(
@@ -608,8 +663,7 @@ impl AnthropicStreamState {
             "content_block_delta" => self.content_block_delta(event)?,
             "content_block_stop" => self.stop_content_block(event)?,
             "message_delta" => {
-                if event.pointer("/delta/stop_reason").and_then(Value::as_str) == Some("max_tokens")
-                {
+                if self.stop_reason == Some("max_tokens") {
                     self.incomplete = true;
                 }
                 if let Some(input) = event.pointer("/usage/input_tokens").and_then(Value::as_u64) {
@@ -641,10 +695,35 @@ impl AnthropicStreamState {
                 }
             }
             "message_stop" => {
-                if !self.tools.is_empty() || self.completed {
-                    return Err(ProviderError::Protocol);
+                self.stop_seen = true;
+                if self.stop_reason == Some("max_tokens")
+                    && self.tool_use_state == ToolUseState::Seen
+                {
+                    self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
+                    return Err(ProviderError::MaxTokens);
                 }
-                self.completed = true;
+                let completed_tools = self
+                    .tools
+                    .iter()
+                    .map(|(index, tool)| {
+                        let arguments = if tool.arguments.trim().is_empty() {
+                            Ok(json!({}))
+                        } else {
+                            serde_json::from_str(&tool.arguments)
+                        }
+                        .map_err(|_| ProviderError::Protocol)?;
+                        Ok((*index, tool.id.clone(), tool.name.clone(), arguments))
+                    })
+                    .collect::<Result<Vec<_>, ProviderError>>()?;
+                self.tools.clear();
+                for (index, provider_call_id, name, arguments) in completed_tools {
+                    self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
+                        index,
+                        provider_call_id,
+                        name,
+                        arguments,
+                    }));
+                }
                 self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
                 self.pending.push_back(Ok(if self.incomplete {
                     ProviderEvent::Incomplete
@@ -657,6 +736,7 @@ impl AnthropicStreamState {
                     .pointer("/error/type")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                self.error_type = Some(safe_anthropic_error_type(error_type));
                 return Err(match error_type {
                     "authentication_error" | "permission_error" => ProviderError::Authentication,
                     "rate_limit_error" => ProviderError::RateLimited { retry_after: None },
@@ -695,6 +775,7 @@ impl AnthropicStreamState {
             .and_then(Value::as_str)
             .ok_or(ProviderError::Protocol)?;
         if block_type == "tool_use" {
+            self.tool_use_state = ToolUseState::Seen;
             let id = block
                 .get("id")
                 .and_then(Value::as_str)
@@ -790,6 +871,7 @@ fn safe_event_type(value: &str) -> &'static str {
         "message_delta" => "message_delta",
         "message_stop" => "message_stop",
         "error" => "error",
+        "ping" => "ping",
         _ => "other",
     }
 }
@@ -816,6 +898,19 @@ fn safe_delta_type(value: &str) -> &'static str {
         "signature_delta" => "signature_delta",
         "citations_delta" => "citations_delta",
         "text_signature" => "text_signature",
+        _ => "other",
+    }
+}
+
+fn safe_stop_reason(value: &str) -> &'static str {
+    match value {
+        "end_turn" => "end_turn",
+        "max_tokens" => "max_tokens",
+        "stop_sequence" => "stop_sequence",
+        "tool_use" => "tool_use",
+        "pause_turn" => "pause_turn",
+        "refusal" => "refusal",
+        "model_context_window_exceeded" => "model_context_window_exceeded",
         _ => "other",
     }
 }
