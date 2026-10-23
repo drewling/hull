@@ -130,9 +130,21 @@ Agreement, second labeller (different family):
 | Scorable-label accuracy against the owner | NOT_MEASURED | Owner labels are not available |
 | Answered-only agreement, coverage, correction or override rate, calibration | NOT_MEASURED | No system has run |
 
+Bar: D1 to D8 set a holdout bar for a system at 95 percent of at-or-above-threshold items (D8). They set no separate agreement bar for labels. Until one is set, the labels are not marked trusted. The measured 45.6 percent is well below the system bar, and it is not a pass.
+
 Largest disagreements (count of primary to second labeller): redirect to not-a-decision 90, redirect to ask-more 49, not-a-decision to ask-more 11, not-a-decision to redirect 9.
 
-What this means: the labels are unreliable for accuracy claims. The two labellers disagree on most scorable rows, and the scorable count is a count of labels, not verified owner decisions. The 50-lineage bar is met on the labelled holdout, but the labels are not reviewed by the owner. The holdout cannot yet support an accuracy or self-answer decision under D8.
+Pair analysis (structure only, no record text read):
+
+- Redirect to not-a-decision (90): 89 of 90 have no question mark in the reply. Median reply length is about 209 characters, and 55 are over 200 characters. The one-lineage concentration is 22 percent, so this is not only one thread.
+- Redirect to ask-more (49): 48 of 49 have no question mark in the reply, and 44 are over 200 characters. The rubric's ask-more wording is about asking or wanting detail, so a reply with no question mark is an uncertain fit.
+- Not-a-decision to ask-more (11) and to redirect (9): smaller. I did not inspect these, so no cause is given.
+
+Likely cause (hypothesis, not confirmed): the rubric has no rule for a long reply that accepts the goal and also gives a new instruction. That reply is both a redirect and a non-answer, so the two labellers split. A simple approach-change wording test did not separate them (58 of 90 disagreements contain such wording, and 10 of 11 agreed redirects do), so no wording rule is proposed as a fix yet.
+
+Spend and auth: the second check used an existing OpenRouter key from a local opencode login. The key's own usage endpoint reports about 7.6 cents for the month, with no cap set. No new signup or paid plan was used.
+
+What this means: the labels are not trusted. The primary and second labeller disagree on most scorable rows, and the scorable count is a count of labels, not verified owner decisions. The 50-lineage bar is met on the labelled holdout counts, but the labels are not reviewed by the owner. The holdout cannot yet support an accuracy or self-answer decision under D8.
 
 ## Authority and limits
 
