@@ -216,7 +216,7 @@ impl TerminalRuntime {
         command.args(program.args);
         command.cwd(program.root);
         let mut child = pair.slave.spawn_command(command).map_err(|_| ())?;
-        let process_group = pair.master.process_group_leader();
+        let process_group = safe_process_group(pair.master.process_group_leader());
         drop(pair.slave);
         let Ok(reader) = pair.master.try_clone_reader() else {
             terminate_spawned(child.as_mut(), process_group);
@@ -860,7 +860,7 @@ fn read_output(mut reader: Box<dyn Read + Send>, output: Arc<Mutex<OutputState>>
 
 fn terminate_spawned(child: &mut dyn portable_pty::Child, process_group: Option<i32>) {
     #[cfg(unix)]
-    if let Some(group) = process_group {
+    if let Some(group) = safe_process_group(process_group) {
         unsafe {
             libc::kill(-group, libc::SIGKILL);
         }
@@ -873,7 +873,7 @@ fn terminate(session: &Session) -> Result<bool, ()> {
     let group_stopped = {
         #[cfg(unix)]
         {
-            session.process_group.is_some_and(|group| {
+            safe_process_group(session.process_group).is_some_and(|group| {
                 let result = unsafe { libc::kill(-group, libc::SIGKILL) };
                 result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
             })
@@ -888,6 +888,10 @@ fn terminate(session: &Session) -> Result<bool, ()> {
     let killed = exited || child.kill().is_ok();
     let reaped = child.wait().is_ok();
     Ok(group_stopped && killed && reaped)
+}
+
+fn safe_process_group(process_group: Option<i32>) -> Option<i32> {
+    process_group.filter(|group| *group > 1)
 }
 
 fn validate_size(size: TerminalSize) -> Result<(), ()> {
@@ -937,6 +941,14 @@ mod tests {
         assert!(state.bytes <= OUTPUT_CAPACITY);
         assert!(state.chunks.front().unwrap().sequence > 1);
         assert!(state.ended);
+    }
+
+    #[test]
+    fn process_group_guard_rejects_hull_and_system_groups() {
+        assert_eq!(safe_process_group(Some(0)), None);
+        assert_eq!(safe_process_group(Some(1)), None);
+        assert_eq!(safe_process_group(Some(2)), Some(2));
+        assert_eq!(safe_process_group(None), None);
     }
 
     #[test]
