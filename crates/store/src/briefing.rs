@@ -4,7 +4,7 @@ use hull_core::{
     JournalScope, QueueItemCloseReason, RunId, RunState, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::away::load_presence;
 use crate::{Store, StoreError, current_cursor};
@@ -14,6 +14,9 @@ const MAX_AUTHORIZED_PROJECTS: usize = 128;
 const MAX_BRIEFING_PAGE_LIMIT: usize = 100;
 const MAX_BRIEFING_EVIDENCE: usize = 32;
 const MAX_BRIEFING_CURSOR_BYTES: usize = 16 * 1024;
+const MAX_BRIEFING_SCAN_EVENTS: usize = 10_000;
+const MAX_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
+const MAX_BRIEFING_SCAN_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 struct BriefingCursorClaims {
@@ -38,9 +41,13 @@ struct Candidate {
 
 impl Store {
     /// Reads a stable, bounded event-derived briefing page for the caller-authorized projects.
+    ///
+    /// Evidence values identify durable references linked to the represented work or decision.
+    /// They do not prove that the referenced file is still available or unchanged. Artifact
+    /// consumers must perform their normal authorization and content-hash checks when opening it.
     pub fn briefing_page(&self, input: BriefingPageInput) -> Result<BriefingPage, StoreError> {
         if input.actor != Actor::User {
-            return Err(StoreError::PresenceNotAuthorized);
+            return Err(StoreError::BriefingNotAuthorized);
         }
         if input.limit == 0
             || input.limit > MAX_BRIEFING_PAGE_LIMIT
@@ -66,49 +73,82 @@ impl Store {
                     if claims.schema != BRIEFING_CURSOR_SCHEMA || claims.interval != input.interval
                         || claims.actor != input.actor || claims.projects != projects
                         || claims.start_cursor != start
-                        || claims.last_cursor < start || claims.last_cursor > claims.high_water
+                        || claims.last_cursor > claims.high_water
                         || claims.high_water > committed || claims.high_water < start
-                        || interval.ended.as_ref().is_some_and(|end| claims.high_water != end.end_cursor)
+                        || interval
+                            .ended
+                            .as_ref()
+                            .is_some_and(|end| claims.high_water > end.end_cursor)
                     {
                         return Err(StoreError::InvalidBriefingCursor);
                     }
                     (claims.last_cursor, claims.high_water)
                 }
-                None => (start, high_water),
+                None => (EventCursor::ZERO, high_water),
             };
 
-            let authorized: BTreeSet<_> = projects.iter().copied().collect();
             let mut events = Vec::new();
-            {
+            let mut scanned_bytes = 0usize;
+            for project in &projects {
+                let remaining = MAX_BRIEFING_SCAN_EVENTS
+                    .checked_sub(events.len())
+                    .ok_or(StoreError::LimitExceeded)?;
                 let mut statement = transaction.prepare(
-                    "SELECT cursor,project_id,payload FROM events WHERE cursor>?1 AND cursor<=?2 ORDER BY cursor ASC",
+                    "SELECT cursor,CASE WHEN length(payload)<=?5 THEN payload END,length(payload) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC LIMIT ?4",
                 )?;
-                let rows = statement.query_map(params![to_i64(start)?, to_i64(high_water)?], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, String>(2)?))
-                })?;
+                let rows = statement.query_map(
+                    params![
+                        project.to_string(),
+                        to_i64(EventCursor::ZERO)?,
+                        to_i64(high_water)?,
+                        i64::try_from(remaining + 1).map_err(|_| StoreError::LimitExceeded)?,
+                        i64::try_from(MAX_EVENT_PAYLOAD_BYTES)
+                            .map_err(|_| StoreError::LimitExceeded)?,
+                    ],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    },
+                )?;
                 for row in rows {
-                    let (stored_cursor, project_id, payload) = row?;
+                    let (stored_cursor, payload, payload_bytes) = row?;
+                    let payload_bytes = usize::try_from(payload_bytes)
+                        .map_err(|_| StoreError::LimitExceeded)?;
+                    scanned_bytes = scanned_bytes
+                        .checked_add(payload_bytes)
+                        .ok_or(StoreError::LimitExceeded)?;
+                    if events.len() == MAX_BRIEFING_SCAN_EVENTS
+                        || payload_bytes > MAX_EVENT_PAYLOAD_BYTES
+                        || scanned_bytes > MAX_BRIEFING_SCAN_BYTES
+                    {
+                        return Err(StoreError::LimitExceeded);
+                    }
+                    let payload = payload.ok_or(StoreError::LimitExceeded)?;
                     let envelope: EventEnvelope = serde_json::from_str(&payload)
                         .map_err(|_| StoreError::MalformedRecord)?;
-                    if u64::try_from(stored_cursor).map_err(|_| StoreError::MalformedRecord)? != envelope.cursor.get() {
+                    if u64::try_from(stored_cursor).map_err(|_| StoreError::MalformedRecord)?
+                        != envelope.cursor.get()
+                        || envelope.scope.project() != Some(*project)
+                        || envelope.project() != Some(*project)
+                    {
                         return Err(StoreError::MalformedRecord);
                     }
-                    let Some(project) = envelope.scope.project() else {
-                        if project_id.is_some() { return Err(StoreError::MalformedRecord); }
-                        continue;
-                    };
-                    if project_id.as_deref() != Some(project.to_string().as_str()) {
-                        return Err(StoreError::MalformedRecord);
-                    }
-                    if authorized.contains(&project) {
-                        events.push(envelope);
-                    }
+                    events.push(envelope);
                 }
             }
+            events.sort_by_key(|envelope| envelope.cursor);
 
             let candidates = project_events(&transaction, events)?;
             let mut candidates: Vec<_> = candidates.into_iter()
-                .filter(|candidate| candidate.envelope.cursor > after && candidate.envelope.cursor <= high_water)
+                .filter(|candidate| {
+                    (candidate.kind == BriefingKind::Waiting
+                        || candidate.envelope.cursor > start)
+                        && candidate.envelope.cursor > after
+                        && candidate.envelope.cursor <= high_water
+                })
                 .collect();
             candidates.sort_by_key(|candidate| candidate.envelope.cursor);
             let has_more = candidates.len() > input.limit;
@@ -153,8 +193,6 @@ fn project_events(
     transaction: &rusqlite::Transaction<'_>,
     events: Vec<EventEnvelope>,
 ) -> Result<Vec<Candidate>, StoreError> {
-    let mut evidence: BTreeMap<(TaskId, hull_core::QueueItemId), Vec<ArtifactRef>> =
-        BTreeMap::new();
     let mut blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate> = BTreeMap::new();
     let mut decisions: BTreeMap<DecisionId, Candidate> = BTreeMap::new();
     let mut candidates = Vec::new();
@@ -165,23 +203,13 @@ fn project_events(
             .ok_or(StoreError::MalformedRecord)?;
         let event = envelope.event.clone();
         match &event {
-            DomainEvent::WorkEvidenceAttached {
-                task,
-                item,
-                artifact,
-            } => {
-                evidence
-                    .entry((*task, *item))
-                    .or_default()
-                    .push(artifact.clone());
-            }
             DomainEvent::QueueItemClosed {
                 task,
                 item,
                 reason: QueueItemCloseReason::Completed,
                 ..
             } => {
-                let refs = evidence.get(&(*task, *item)).cloned().unwrap_or_default();
+                let refs = load_work_evidence(transaction, project, *task, *item, envelope.cursor)?;
                 candidates.push(candidate(
                     envelope,
                     BriefingKind::WorkCompleted,
@@ -225,7 +253,7 @@ fn project_events(
                             request.origin.task,
                             Some(request.id),
                             None,
-                            request.evidence.clone(),
+                            decision_evidence(transaction, project, request.id, &request.evidence)?,
                         ),
                     );
                 }
@@ -244,7 +272,7 @@ fn project_events(
                             request.origin.task,
                             Some(request.id),
                             None,
-                            request.evidence.clone(),
+                            decision_evidence(transaction, project, request.id, &request.evidence)?,
                         ),
                     );
                 }
@@ -261,7 +289,7 @@ fn project_events(
                     request.origin.task,
                     Some(request.id),
                     None,
-                    request.evidence.clone(),
+                    decision_evidence(transaction, project, request.id, &request.evidence)?,
                 ));
             }
             DomainEvent::DecisionCancelled { snapshot, .. } => {
@@ -302,6 +330,77 @@ fn project_events(
     candidates.extend(blocked.into_values());
     candidates.extend(decisions.into_values());
     Ok(candidates)
+}
+
+fn load_work_evidence(
+    transaction: &rusqlite::Transaction<'_>,
+    project: hull_core::ProjectId,
+    task: TaskId,
+    item: hull_core::QueueItemId,
+    completion_cursor: EventCursor,
+) -> Result<Vec<ArtifactRef>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT CASE WHEN length(e.artifact_json)<=?6 THEN e.artifact_json END FROM work_evidence e JOIN tasks t ON t.id=e.task_id JOIN queue_items q ON q.id=e.item_id AND q.task_id=e.task_id WHERE e.task_id=?1 AND e.item_id=?2 AND t.project_id=?3 AND e.event_cursor IS NOT NULL AND e.event_cursor<=?4 ORDER BY e.artifact_json LIMIT ?5",
+    )?;
+    let rows = statement.query_map(
+        params![
+            task.to_string(),
+            item.to_string(),
+            project.to_string(),
+            to_i64(completion_cursor)?,
+            i64::try_from(MAX_BRIEFING_EVIDENCE + 1).map_err(|_| StoreError::LimitExceeded)?,
+            i64::try_from(MAX_EVENT_PAYLOAD_BYTES).map_err(|_| StoreError::LimitExceeded)?,
+        ],
+        |row| row.get::<_, Option<String>>(0),
+    )?;
+    let mut evidence = Vec::new();
+    for row in rows {
+        if evidence.len() == MAX_BRIEFING_EVIDENCE {
+            return Err(StoreError::LimitExceeded);
+        }
+        let encoded = row?.ok_or(StoreError::LimitExceeded)?;
+        if encoded.len() > MAX_EVENT_PAYLOAD_BYTES {
+            return Err(StoreError::LimitExceeded);
+        }
+        evidence.push(serde_json::from_str(&encoded).map_err(|_| StoreError::MalformedRecord)?);
+    }
+    Ok(evidence)
+}
+
+fn decision_evidence(
+    transaction: &rusqlite::Transaction<'_>,
+    project: hull_core::ProjectId,
+    decision: DecisionId,
+    pinned: &[ArtifactRef],
+) -> Result<Vec<ArtifactRef>, StoreError> {
+    if pinned.len() > MAX_BRIEFING_EVIDENCE {
+        return Err(StoreError::LimitExceeded);
+    }
+    let current: Option<String> = transaction
+        .query_row(
+            "SELECT CASE WHEN length(snapshot_json)<=?3 THEN snapshot_json END FROM decision_snapshots WHERE project_id=?1 AND decision_id=?2 ORDER BY cursor DESC LIMIT 1",
+            params![
+                project.to_string(),
+                decision.to_string(),
+                i64::try_from(MAX_EVENT_PAYLOAD_BYTES).map_err(|_| StoreError::LimitExceeded)?,
+            ],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    let Some(current) = current else {
+        return Ok(Vec::new());
+    };
+    let current = current.ok_or(StoreError::LimitExceeded)?;
+    let snapshot: hull_core::DecisionSnapshot =
+        serde_json::from_str(&current).map_err(|_| StoreError::MalformedRecord)?;
+    if snapshot.request.scope.project() != project || snapshot.request.id != decision {
+        return Err(StoreError::MalformedRecord);
+    }
+    Ok(pinned
+        .iter()
+        .filter(|artifact| snapshot.request.evidence.contains(artifact))
+        .cloned()
+        .collect())
 }
 
 fn candidate(
@@ -348,10 +447,14 @@ fn parse_task(value: &str) -> Result<TaskId, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, ProjectId, QueueItemId, Scope};
+    use hull_core::{
+        AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, OwnerFence, PresenceMode,
+        ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, Scope, SeatId,
+        Timestamp,
+    };
 
     #[test]
-    fn page_filters_projects_and_keeps_open_interval_high_water_fixed() {
+    fn public_store_cursor_survives_return_and_reopen_without_widening() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("briefing.sqlite3");
         let store = Store::open(&path).unwrap();
@@ -364,7 +467,20 @@ mod tests {
             .create_project(CommandId::new(), second_project, "second")
             .unwrap();
 
-        let interval = hull_core::AwayIntervalId::new();
+        let owner = SeatId::new();
+        let fence = store
+            .acquire_owner(
+                owner,
+                "briefing-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .unwrap()
+            .fence;
+        let first = create_work(&store, first_project, owner);
+        let second = create_work(&store, first_project, owner);
+        let irrelevant = create_work(&store, second_project, owner);
+
+        let interval = AwayIntervalId::new();
         store
             .set_presence(hull_core::SetPresenceInput {
                 command_id: CommandId::new(),
@@ -375,12 +491,9 @@ mod tests {
             })
             .unwrap();
 
-        let task = TaskId::new();
-        let item = QueueItemId::new();
-        for _ in 0..2 {
-            append_completed(&store, first_project, task, item);
-        }
-        append_completed(&store, second_project, TaskId::new(), QueueItemId::new());
+        complete_work(&store, first.0, first.1, owner, fence);
+        complete_work(&store, second.0, second.1, owner, fence);
+        complete_work(&store, irrelevant.0, irrelevant.1, owner, fence);
 
         let first = store
             .briefing_page(BriefingPageInput {
@@ -399,7 +512,26 @@ mod tests {
             .expect("second authorized completion remains");
         let pinned = first.high_water;
 
-        append_completed(&store, first_project, TaskId::new(), QueueItemId::new());
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(2).unwrap(),
+                mode: PresenceMode::Present,
+                interval: Some(interval),
+            })
+            .unwrap();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(3).unwrap(),
+                mode: PresenceMode::Away,
+                interval: Some(AwayIntervalId::new()),
+            })
+            .unwrap();
+        let later = create_work(&store, first_project, owner);
+        complete_work(&store, later.0, later.1, owner, fence);
         let second = store
             .briefing_page(BriefingPageInput {
                 interval,
@@ -415,28 +547,181 @@ mod tests {
         assert!(second.next.is_none());
     }
 
-    fn append_completed(store: &Store, project: ProjectId, task: TaskId, item: QueueItemId) {
+    #[test]
+    fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("evidence.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
         store
-            .with_connection(|connection| {
-                let transaction = connection.transaction()?;
-                let scope = Scope::new(project, None, None).unwrap();
-                crate::append_event(
-                    &transaction,
-                    &scope,
-                    hull_core::AggregateId::QueueItem(item),
-                    1,
-                    CommandId::new(),
-                    Actor::System,
-                    DomainEvent::QueueItemClosed {
-                        task,
-                        item,
-                        reason: QueueItemCloseReason::Completed,
-                        successor: None,
-                    },
-                )?;
-                transaction.commit()?;
-                Ok(())
+            .create_project(CommandId::new(), project, "evidence")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, owner, "owner", "worker")
+            .unwrap();
+        let fence = store
+            .acquire_owner(
+                owner,
+                "briefing-evidence-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .unwrap()
+            .fence;
+        let task = TaskId::new();
+        let item = QueueItemId::new();
+        store
+            .create_work(crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "evidence task".to_owned(),
+                outcome: "completed".to_owned(),
+                done_condition: "verified".to_owned(),
+                first_obligation: item,
+                owner,
+                source_revision: None,
             })
+            .unwrap();
+        let evidence = ArtifactRef {
+            path: ProjectRelativePath::new("proof/result.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"verified result"),
+            media_type: Some("text/plain".to_owned()),
+        };
+        store
+            .attach_work_evidence(CommandId::new(), task, item, 1, fence, evidence.clone())
+            .unwrap();
+
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        store
+            .close_queue_item(
+                CommandId::new(),
+                task,
+                item,
+                owner,
+                QueueItemCloseReason::Completed,
+                fence,
+            )
+            .unwrap();
+
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let completed = page
+            .items
+            .iter()
+            .find(|entry| entry.kind == BriefingKind::WorkCompleted)
+            .unwrap();
+        assert_eq!(completed.task, Some(task));
+        assert_eq!(completed.evidence, vec![evidence]);
+    }
+
+    #[test]
+    fn briefing_includes_pre_interval_waiting_from_its_source_event() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "waiting")
+            .unwrap();
+        let owner = SeatId::new();
+        let fence = store
+            .acquire_owner(
+                owner,
+                "briefing-waiting-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .unwrap()
+            .fence;
+        let task = TaskId::new();
+        let item = QueueItemId::new();
+        store
+            .create_task(CommandId::new(), project, task, "blocked task", item, owner)
+            .unwrap();
+        let blocked = store
+            .set_obligation_blocked(
+                CommandId::new(),
+                task,
+                item,
+                1,
+                fence,
+                Some("waiting".into()),
+            )
+            .unwrap();
+        let blocked_cursor = blocked.last_cursor.unwrap();
+        let interval = AwayIntervalId::new();
+        let started = store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        let start_cursor = started.last_cursor.unwrap();
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].kind, BriefingKind::Waiting);
+        assert_eq!(page.items[0].task, Some(task));
+        assert_eq!(page.items[0].cursor, blocked_cursor);
+        assert!(page.items[0].cursor < start_cursor);
+    }
+
+    fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
+        let task = TaskId::new();
+        let item = hull_core::QueueItemId::new();
+        store
+            .create_task(
+                CommandId::new(),
+                project,
+                task,
+                "briefing task",
+                item,
+                owner,
+            )
+            .unwrap();
+        (task, item)
+    }
+
+    fn complete_work(
+        store: &Store,
+        task: TaskId,
+        item: QueueItemId,
+        owner: SeatId,
+        fence: OwnerFence,
+    ) {
+        store
+            .close_queue_item(
+                CommandId::new(),
+                task,
+                item,
+                owner,
+                QueueItemCloseReason::Completed,
+                fence,
+            )
             .unwrap();
     }
 }

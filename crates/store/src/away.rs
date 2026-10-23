@@ -10,6 +10,9 @@ use crate::{
     save_receipt,
 };
 
+const MAX_PRESENCE_SCAN_EVENTS: usize = 10_000;
+const MAX_PRESENCE_SCAN_BYTES: usize = 32 * 1024 * 1024;
+
 impl Store {
     /// Returns the current app-wide presence policy reconstructed from the durable owner journal.
     pub fn away_policy(&self) -> Result<AwayPolicy, StoreError> {
@@ -134,15 +137,39 @@ pub(super) fn load_presence(
     transaction: &Transaction<'_>,
 ) -> Result<(AwayPolicy, Vec<AwayInterval>), StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT cursor,payload FROM events WHERE project_id IS NULL ORDER BY cursor ASC",
+        "SELECT cursor,CASE WHEN length(payload)<=?2 THEN payload END,length(payload) FROM events WHERE project_id IS NULL ORDER BY cursor ASC LIMIT ?1",
     )?;
-    let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })?;
+    let rows = statement.query_map(
+        [
+            i64::try_from(MAX_PRESENCE_SCAN_EVENTS + 1).map_err(|_| StoreError::LimitExceeded)?,
+            i64::try_from(MAX_PRESENCE_SCAN_BYTES).map_err(|_| StoreError::LimitExceeded)?,
+        ],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        },
+    )?;
     let mut intervals: Vec<AwayInterval> = Vec::new();
     let mut policy = AwayPolicy::default();
+    let mut scanned_events = 0usize;
+    let mut scanned_bytes = 0usize;
     for row in rows {
-        let (stored_cursor, payload) = row?;
+        let (stored_cursor, payload, payload_bytes) = row?;
+        let payload_bytes =
+            usize::try_from(payload_bytes).map_err(|_| StoreError::LimitExceeded)?;
+        scanned_events = scanned_events
+            .checked_add(1)
+            .ok_or(StoreError::LimitExceeded)?;
+        scanned_bytes = scanned_bytes
+            .checked_add(payload_bytes)
+            .ok_or(StoreError::LimitExceeded)?;
+        if scanned_events > MAX_PRESENCE_SCAN_EVENTS || scanned_bytes > MAX_PRESENCE_SCAN_BYTES {
+            return Err(StoreError::LimitExceeded);
+        }
+        let payload = payload.ok_or(StoreError::LimitExceeded)?;
         let envelope: EventEnvelope =
             serde_json::from_str(&payload).map_err(|_| StoreError::MalformedRecord)?;
         let stored_cursor =
