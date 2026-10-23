@@ -1,15 +1,40 @@
+mod about;
 mod fixtures;
 mod palette;
 mod shell;
 mod theme;
 
+use about::AboutWindow;
 use gpui::{
-    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType,
+    TitlebarOptions, WindowBounds, WindowOptions, actions, px, size,
 };
 use shell::AppShell;
 
+actions!(hull_app, [ShowAbout, Quit]);
+
 fn main() {
     Application::new().run(|cx: &mut App| {
+        cx.on_action(show_about);
+        cx.on_action(quit);
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.set_menus(vec![Menu {
+            name: "Hull".into(),
+            items: vec![
+                MenuItem::action("About Hull", ShowAbout),
+                MenuItem::separator(),
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Quit Hull", Quit),
+            ],
+        }]);
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         cx.open_window(
             WindowOptions {
@@ -26,4 +51,28 @@ fn main() {
         )
         .expect("open Hull window");
     });
+}
+
+fn show_about(_: &ShowAbout, cx: &mut App) {
+    let bounds = Bounds::centered(None, size(px(420.), px(220.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("About Hull".into()),
+                ..Default::default()
+            }),
+            window_min_size: Some(size(px(420.), px(220.))),
+            ..Default::default()
+        },
+        |window, cx| {
+            let appearance = window.appearance();
+            cx.new(|_| AboutWindow::new(appearance))
+        },
+    )
+    .expect("open About Hull window");
+}
+
+fn quit(_: &Quit, cx: &mut App) {
+    cx.quit();
 }
