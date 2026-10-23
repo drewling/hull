@@ -1,0 +1,126 @@
+# Voice shared types and Transcriber contract
+
+2026-10-23. Plan item: 08-voice/V1. Source-only consumer draft. Lead/advisor selection at 04:17: default local sherpa-onnx with Parakeet v3 after explicit consented model download, second local Apple SpeechAnalyzer behind the same trait through a thin native bridge. Owner policy at 07:33 removes the earlier timebox-and-drop clause. Both selected local backends remain implementation obligations. Opt-in cloud realtime WebSocket adapter follows the Nari reference pattern after source verification. This records product direction, not backend availability, licence clearance, benchmarks or a completed download. Shared types only, no Store audio schema and no shortcut enum in Core.
+
+```rust
+pub struct VoiceSessionId(/* existing opaque UUIDv7 convention */);
+pub struct VoiceTargetId(/* existing opaque UUIDv7 convention */);
+pub struct DraftRevision(/* checked nonnegative u64 */);
+pub enum VoiceTarget {
+    Composer {
+        project: ProjectId,
+        seat: SeatId,
+        generation: Option<Generation>,
+        target: VoiceTargetId,
+        draft_revision: DraftRevision,
+    },
+    DecisionAnswer {
+        project: ProjectId,
+        seat: SeatId,
+        generation: Option<Generation>,
+        target: VoiceTargetId,
+        draft_revision: DraftRevision,
+        decision: DecisionId,
+        request_revision: DecisionRevision,
+    },
+}
+pub struct VoiceSession {
+    pub id: VoiceSessionId,
+    pub target: VoiceTarget,
+}
+pub enum VoiceUnavailable {
+    PermissionRequired, PermissionDenied, NoInputDevice,
+    ModelMissing, ModelInvalid, EngineUnavailable, Unsupported,
+}
+pub enum VoiceFailure {
+    DeviceDisconnected, CaptureFailed, LimitExceeded,
+    TranscriptionFailed,
+}
+pub enum VoiceCapability {
+    Ready,
+    Unavailable(VoiceUnavailable),
+}
+pub enum VoiceUpdate {
+    Recording { session: VoiceSessionId },
+    Transcribing { session: VoiceSessionId },
+    Partial { session: VoiceSessionId, text: TranscriptText },
+    Draft { session: VoiceSessionId, target: VoiceTarget, text: TranscriptText },
+    Cancelled { session: VoiceSessionId },
+    Failed { session: VoiceSessionId, reason: VoiceFailure },
+}
+```
+
+`VoiceTargetId` is an ephemeral app-owned input identity, not a persisted task or authority token. Create one per field incarnation, never recycle it for another composer. Project/seat/generation pins are immutable for a session, including explicit no-occupant None. Decision variant pins the exact request in addition to field content revision. All editor context fields must be checked before insertion, and request authority checked through the ordinary answer path before any later submit. A field that cannot supply this identity/revision does not support automatic insertion yet.
+
+Core fields use validated constructors and accessors, not unchecked public writes. Actual signatures may use existing decision revision name exported by workflows without creating an alias revision type. Text-bearing values have redacted Debug and no Display or tracing of text. Error variants expose no device/account/path/provider response strings. No Serialize/Deserialize requirement for process-local session updates or PCM. Only add serde to a value with a real persistence/transport consumer.
+
+## Exact Transcriber boundary
+
+This trait belongs at the existing Runtime/platform implementation boundary, not as a new service. Core owns only values used by both app and Runtime. Engine-specific handles stay private. Rust signatures use boxed std futures to avoid a new async-trait dependency.
+
+```rust
+pub type VoiceFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+pub enum TranscriberKind { LocalParakeet, AppleSpeechAnalyzer, CloudRealtime }
+pub enum AudioDisclosure { LocalOnly, ExplicitCloudConsent }
+pub struct PcmFormat { pub sample_rate_hz: u32, pub channels: u16 }
+pub struct VoiceLimits {
+    pub max_audio_frames: u64,
+    // Max bytes derived with checked frames * channels * size_of::<i16>().
+    pub max_chunk_frames: u64,
+    pub max_transcript_bytes: u64,
+}
+pub struct TranscriptionRequest {
+    pub session: VoiceSessionId,
+    pub format: PcmFormat,
+    pub limits: VoiceLimits,
+    pub disclosure: AudioDisclosure,
+    pub cancellation: VoiceCancellation,
+}
+pub struct PcmChunk {
+    format: PcmFormat,
+    // Owned interleaved signed 16-bit PCM, redacted Debug, no sample logging.
+    samples: Vec<i16>,
+}
+pub struct TranscriptText(String); // nonempty partial/final text within byte cap, redacted Debug
+pub enum TranscribeError {
+    Unavailable(VoiceUnavailable), Cancelled, UnsupportedFormat,
+    LimitExceeded, TransportFailed, InferenceFailed, InvalidAudio,
+    ConsentRequired, ClosedSession,
+}
+pub struct VoiceCancellation(std::sync::Arc<std::sync::atomic::AtomicBool>);
+// Clone handle. new(), cancel(), is_cancelled(), fixed/redacted Debug only.
+pub trait Transcriber: Send + Sync {
+    fn kind(&self) -> TranscriberKind;
+    fn capability(&self) -> VoiceCapability;
+    fn start(&self, request: TranscriptionRequest)
+        -> VoiceFuture<'_, Result<Box<dyn TranscriptionSession>, TranscribeError>>;
+}
+pub trait TranscriptionSession: Send {
+    fn session(&self) -> VoiceSessionId;
+    fn push(&mut self, chunk: PcmChunk) -> VoiceFuture<'_, Result<(), TranscribeError>>;
+    fn finish(&mut self) -> VoiceFuture<'_, Result<TranscriptText, TranscribeError>>;
+    // Cancellation is through the cloned request cancellation handle.
+}
+```
+
+A backend checks format, limits and disclosure before admitting a session. PcmChunk::new(format, samples) validates positive sample rate/channel count, frame alignment and checked sizes. push additionally requires exact request format and enforces both per-chunk frame limit and cumulative max_audio_frames across all pushes, with derived cumulative byte limit. All maxima are positive and arithmetic checked. Limits use u64. Convert to allocation/index usize only with checked conversions, rejecting unrepresentable sizes. Suppress empty partial updates rather than constructing empty TranscriptText. Raw PCM is shared only across this necessary inference seam, never events, Debug or Store. One push in flight per session. finish closes audio input exactly once, subsequent push/finish returns ClosedSession. VoiceCancellation is allocated by the caller and cloned before start, so cancellation remains possible during initialization, push and finish. cancel is nonblocking/idempotent and invalidates any later result, implementations check before output publication and the app independently fences session IDs. Cancellation does not promise to interrupt an uncooperative native inference call, but capture stops and its stale result cannot insert.
+
+LocalParakeet and AppleSpeechAnalyzer require LocalOnly and reject ExplicitCloudConsent with ConsentRequired. CloudRealtime rejects LocalOnly with ConsentRequired and requires both selected cloud route and explicit audio disclosure consent at Runtime admission, never derives authorization from the enum alone. start/capability do not start a microphone. Model download/verification is a separate explicit operation, not hidden in capability or a missing-model start retry. Engine initialization must not start recording. Partial updates are optional coalesced VoiceUpdate display, final result is returned once by finish. A backend without true streaming may buffer only within frozen limits.
+
+Local inference and model initialization execute on a dedicated tracked worker or blocking worker, never on the async/UI executor. Dropping the session cancels and releases owned capture/buffers/transport, with uninterruptible inference worker tracked until completion and its output discarded. Backend capability cache refresh occurs after explicit permission/model installation changes, not by starting capture from capability().
+
+Error mapping: Unavailable(x) becomes VoiceCapability::Unavailable(x) before start, or the same typed unavailable state in UI if discovered during initialization. Cancelled becomes VoiceUpdate::Cancelled. LimitExceeded becomes VoiceFailure::LimitExceeded. UnsupportedFormat/InvalidAudio/ClosedSession become fixed argument/session errors without raw data. TransportFailed/InferenceFailed become VoiceFailure::TranscriptionFailed. ConsentRequired is an explicit blocked consent state, never a retry or automatic cloud fallback. Target mismatch is an app insertion-review outcome after Draft, not a voice failure.
+
+Before any download wiring, verify the sherpa-onnx engine and exact Parakeet v3 model artefact licences, redistribution and attribution requirements. Preserve required licence notices once under docs/CONVENTIONS.md. Selection alone is not that verification or consent. Nari source verification remains research-owned.
+
+Capture owner begin/stop/cancel APIs are V2-private and bind VoiceSession to a cancellation handle and bounded update channel. No backend-specific settings enter the shared session identity. Implement the selected Apple native bridge behind this same trait. Record integration findings without silently substituting a cloud backend or dropping the selected path.
+
+Only explicit begin after the user action starts capture. Capability is a side-effect-free cached readiness read and cannot request permission or activate microphone. One active session, second begin returns Busy, no overlap. Stop means stop microphone and transcribe, never submit or inject into a PTY. Cancel terminates capture immediately and invalidates all later results for that session even if engine inference cannot be interrupted. Stop/cancel races must have deterministic terminal ownership and idempotent cancellation, stale IDs cannot affect the current session. Device loss, app deactivation, lost key-up/focus and shutdown are explicit cancellation/failure paths, not continuing recording.
+
+Partial updates replace provisional display only, never accumulate edits. Draft is one final result for review. Insertion belongs to the app and checks the pinned target plus revision in one UI-state operation, preserving existing text/selection as one undoable edit. Changed target is reviewable in the original session, not inserted into whichever field now has focus. A transcript is ordinary draft text and cannot answer, accept work, change authority or dispatch by itself. Failed/cancelled sessions cannot emit a later insertable Draft.
+
+## Bounds and ownership
+
+PCM capture/resampler/model handles remain V2-private except the minimal bounded PcmChunk inference input above. No Core audio persistence, backend-specific settings, service, new crate or database. Bounded PCM duration/bytes, update channel capacity and transcript limit must be frozen by V0 before V2 integration. V1 can define these enums/identity pins now without inventing numeric performance targets or claiming audited backend integration. Updates are coalesced/backpressured, no unbounded text queue. Release capture resources on all terminal paths and discard session PCM. Native microphone/permission/latency/accuracy evidence is mandatory later, not replaced by a fixture count.
+
+Acceptance mapping: shared identity and exact target pins, redacted typed failures, no raw PCM persistence, no implicit capture/submit, stale-session result rejection. This is a source-only boundary freeze. Native input, engine quality and complete insertion acceptance remain unexercised until V2/V3.
