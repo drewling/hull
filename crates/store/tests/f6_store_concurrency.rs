@@ -466,3 +466,72 @@ fn store_open_retries_after_transient_coordinator_lock_contention() {
         "Store::open should retry until a transient coordinator lock is released"
     );
 }
+
+#[test]
+fn store_open_returns_coordinator_error_when_nonzero_lock_wait_expires() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("held-lock-timeout.sqlite3");
+    let mut lock_path = database.as_os_str().to_os_string();
+    lock_path.push(".lock");
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .unwrap();
+    let (locked_sender, locked_receiver) = mpsc::channel();
+    let (release_sender, release_receiver) = mpsc::channel();
+
+    let lock_holder = thread::spawn(move || {
+        FileExt::try_lock(&lock_file).expect("helper thread acquires coordinator lock");
+        locked_sender.send(()).unwrap();
+        release_receiver
+            .recv()
+            .expect("test releases coordinator lock after observing open result");
+        drop(lock_file);
+    });
+    locked_receiver
+        .recv()
+        .expect("helper thread signals after acquiring coordinator lock");
+
+    let lock_wait = Duration::from_millis(50);
+    let database_for_open = database.clone();
+    let (result_sender, result_receiver) = mpsc::channel();
+    let opener = thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let rejected = matches!(
+            Store::open_with_lock_wait(database_for_open, lock_wait),
+            Err(StoreError::CoordinatorAlreadyRunning)
+        );
+        result_sender.send((rejected, started.elapsed())).unwrap();
+    });
+
+    let result_before_release = result_receiver.recv_timeout(Duration::from_secs(2));
+    release_sender
+        .send(())
+        .expect("release helper lock after observing bounded open result");
+    lock_holder.join().unwrap();
+
+    let returned_while_locked = result_before_release.is_ok();
+    let (rejected, elapsed) = match result_before_release {
+        Ok(result) => result,
+        Err(_) => result_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("open thread exits after helper releases coordinator lock"),
+    };
+    opener.join().unwrap();
+
+    assert!(
+        returned_while_locked,
+        "open_with_lock_wait must stop waiting while the coordinator lock is still held"
+    );
+    assert!(
+        rejected,
+        "open_with_lock_wait should report CoordinatorAlreadyRunning when its wait expires"
+    );
+    assert!(
+        elapsed >= lock_wait,
+        "open_with_lock_wait should honor the requested wait before returning"
+    );
+}
