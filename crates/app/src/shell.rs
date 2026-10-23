@@ -970,6 +970,12 @@ enum SidebarEntry {
     Seat { fixture_index: usize, seat: AppSeat },
 }
 
+#[derive(Clone, Copy)]
+struct RowState {
+    selected: bool,
+    keyboard_focused: bool,
+}
+
 struct SidebarSelection {
     rail_index: usize,
     keyboard_navigation_active: bool,
@@ -1788,13 +1794,16 @@ fn sidebar(
                             seat_row(
                                 seat_index,
                                 seat.clone(),
+                                width,
                                 &theme,
-                                selection.selected_index == Some(seat_index),
-                                keyboard_row_is_focused(
-                                    selection.keyboard_navigation_active,
-                                    selection.rail_index,
-                                    seat_index,
-                                ),
+                                RowState {
+                                    selected: selection.selected_index == Some(seat_index),
+                                    keyboard_focused: keyboard_row_is_focused(
+                                        selection.keyboard_navigation_active,
+                                        selection.rail_index,
+                                        seat_index,
+                                    ),
+                                },
                                 focus_handle,
                                 move |_, _, cx| {
                                     let _ = weak_shell.update(cx, |shell, cx| {
@@ -1980,12 +1989,16 @@ fn sidebar_entries(seats: &[AppSeat]) -> Vec<SidebarEntry> {
 fn seat_row(
     index: usize,
     seat: AppSeat,
+    sidebar_width: f32,
     theme: &Theme,
-    selected: bool,
-    keyboard_focused: bool,
+    state: RowState,
     focus_handle: Option<&FocusHandle>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let RowState {
+        selected,
+        keyboard_focused,
+    } = state;
     let AppSeat {
         id: _,
         name,
@@ -2001,6 +2014,11 @@ fn seat_row(
     let held = held.filter(|count| *count > 0);
     let muted = theme.text_muted;
     let faint = theme.text_faint;
+    // ListItem wraps children in a full-width flex without min-w-0, so a
+    // flexible name cannot shrink and long names push the suffix out of the
+    // row. Give the name the measured budget instead.
+    let name_width = crate::sidebar::name_budget(sidebar_width)
+        - crate::sidebar::suffix_width(status_word, held);
 
     // gpui-component ListItem owns hover, the selected highlight and the
     // accessible name. Learned from gpui-component `src/list/list_item.rs` and
@@ -2028,7 +2046,13 @@ fn seat_row(
                         .justify_center()
                         .child(status_mark(status, status_color)),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(name)),
+                .child(
+                    div()
+                        .w(px(name_width))
+                        .flex_shrink_0()
+                        .truncate()
+                        .child(name),
+                ),
         )
         .suffix(move |_, _| {
             h_flex()
