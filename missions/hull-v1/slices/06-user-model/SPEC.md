@@ -22,6 +22,7 @@ Phase 4: User model from GOAL.md, working end to end and verified before the nex
 2. Learns from behaviour: decisions, inbox answers, and especially corrections and overrides.
 3. Warm start from existing data (chat exports, Slack, docs, past decisions such as an owner decision log).
 4. Proposed answers in the inbox with confidence. Above a threshold the lead answers itself and logs it for review.
+5. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality in a native side-by-side capture of the signed release build, judged by design.designer. Gaps the designer's audit files for a screen this slice owns become plan items in this slice. The slice is not accepted without a designer Pass on that comparison, recorded in proof/.
 
 ## Proof contract
 

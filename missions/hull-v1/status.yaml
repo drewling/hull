@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "4c2c46786807e49f0d7dbf0f2a18dc2c738e15d9"
+      "hash": "a482c26379278402f95c878672a1d88ea326cacc"
     }
   },
   "slices": [
@@ -178,7 +178,8 @@ generated_status: {
         301,
         305,
         306,
-        317
+        317,
+        323
       ],
       "plan": [
         {
@@ -351,7 +352,8 @@ generated_status: {
             287,
             305,
             306,
-            317
+            317,
+            323
           ],
           "state": "done"
         },
@@ -659,7 +661,8 @@ generated_status: {
         311,
         313,
         314,
-        318
+        318,
+        322
       ],
       "plan": [
         {
@@ -739,18 +742,24 @@ generated_status: {
         },
         {
           "id": "W5a",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            322
+          ],
+          "state": "done"
         },
         {
           "id": "W5b",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            322
+          ],
+          "state": "done"
         },
         {
           "id": "W5c",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            322
+          ],
+          "state": "done"
         },
         {
           "id": "W6a",
@@ -795,7 +804,8 @@ generated_status: {
         302,
         314,
         315,
-        321
+        321,
+        322
       ],
       "plan": [
         {
@@ -878,8 +888,10 @@ generated_status: {
         },
         {
           "id": "M6c",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            322
+          ],
+          "state": "done"
         }
       ],
       "proof_items": 2,
@@ -966,7 +978,9 @@ generated_status: {
         296,
         298,
         307,
-        312
+        312,
+        320,
+        322
       ],
       "plan": [
         {
@@ -986,7 +1000,9 @@ generated_status: {
         {
           "id": "V1",
           "prs": [
-            307
+            307,
+            320,
+            322
           ],
           "state": "done"
         },
@@ -1015,8 +1031,10 @@ generated_status: {
         },
         {
           "id": "V6",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            322
+          ],
+          "state": "done"
         }
       ],
       "proof_items": 2,
@@ -1035,7 +1053,7 @@ generated_status: {
     252,
     267
   ],
-  "updated_at": "2026-10-23T15:59:49Z"
+  "updated_at": "2026-10-23T16:28:56Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.

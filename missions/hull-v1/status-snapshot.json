@@ -1,5 +1,5 @@
 {
-  "main_hash": "4c2c46786807e49f0d7dbf0f2a18dc2c738e15d9",
+  "main_hash": "a482c26379278402f95c878672a1d88ea326cacc",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -3586,6 +3586,20 @@
       ]
     },
     {
+      "merge_commit": "a50ff2963cd0c87208689d7b7db2e5d8efcdaff3",
+      "merged_at": "2026-10-23T16:04:43Z",
+      "number": 320,
+      "plan_items": [
+        {
+          "item": "V1",
+          "slice": "08-voice"
+        }
+      ],
+      "slices": [
+        "08-voice"
+      ]
+    },
+    {
       "merge_commit": "4c2c46786807e49f0d7dbf0f2a18dc2c738e15d9",
       "merged_at": "2026-10-23T15:52:13Z",
       "number": 321,
@@ -3597,6 +3611,56 @@
       ],
       "slices": [
         "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "a482c26379278402f95c878672a1d88ea326cacc",
+      "merged_at": "2026-10-23T16:12:09Z",
+      "number": 322,
+      "plan_items": [
+        {
+          "item": "W5a",
+          "slice": "05-doing-the-work"
+        },
+        {
+          "item": "W5b",
+          "slice": "05-doing-the-work"
+        },
+        {
+          "item": "W5c",
+          "slice": "05-doing-the-work"
+        },
+        {
+          "item": "V1",
+          "slice": "08-voice"
+        },
+        {
+          "item": "V6",
+          "slice": "08-voice"
+        },
+        {
+          "item": "M6c",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work",
+        "06-user-model",
+        "08-voice"
+      ]
+    },
+    {
+      "merge_commit": "1bb167276c466888d9dfcff74242b7338da8191a",
+      "merged_at": "2026-10-23T16:07:59Z",
+      "number": 323,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
       ]
     }
   ],
@@ -3630,7 +3694,7 @@
     "missions/hull-v1/slices/02-architecture/proof/judgments/00000005.md": "425804e57f421bfed5b3a035404a1cc33a859ef4d29379272dcfd3ba7327eb1f",
     "missions/hull-v1/slices/02-architecture/proof/judgments/00000006.md": "82a1671b6c8105d9f2ce96059e75f86b5e0951e601a326d6b307cc35603a7ed0",
     "missions/hull-v1/slices/02-architecture/slice.yaml": "195f974c428a27a7b3ef13ca3173b89960fcff070a2bcceaf67487765bb055f6",
-    "missions/hull-v1/slices/03-foundation/SPEC.md": "6f3c4790963d87431b89e275b111c6997fb3da06fe5846446e2fa672c271291c",
+    "missions/hull-v1/slices/03-foundation/SPEC.md": "a6ab6129efaff858d4d590537474cf2bd314b590120211434dc10ec10ed2c95d",
     "missions/hull-v1/slices/03-foundation/proof/judgments/00000001.md": "9fc87157d15ad150a4f2b4bc1e48ebffbc1d2fd06a733f65e9236ae25200e179",
     "missions/hull-v1/slices/03-foundation/proof/judgments/00000002.md": "b82461da9d21261cfb2f78ca315f51df3224dc37588d68b5d9d21062f9bb94ed",
     "missions/hull-v1/slices/03-foundation/proof/judgments/00000003.md": "1a42e0fa2d7559d652c4eba57a798d17cebab2a2cbece5908837fe92757c0549",
@@ -3638,15 +3702,15 @@
     "missions/hull-v1/slices/03-foundation/proof/judgments/00000005.md": "1fb30e44b77f92457222e0cd225abc90e3b7dbe9969520cdf204750940b5cda2",
     "missions/hull-v1/slices/03-foundation/proof/judgments/00000006.md": "6d62d8e8960625b20e26527f8c3dc74587925c0df943e45876d33958e50ec09e",
     "missions/hull-v1/slices/03-foundation/slice.yaml": "bf152bdc20c24c83a05ae2db2e03b5c87f2bcce9e4f57a2ff896dd39832b67e2",
-    "missions/hull-v1/slices/04-ui-and-seat-view/SPEC.md": "d881d95ada4c13c3f2234ff10796a8c33634c85af9b75320e5ba513ba8c01f92",
+    "missions/hull-v1/slices/04-ui-and-seat-view/SPEC.md": "3a657e04cb3d3f4e1891c8144c1aa758bf11e4305fc3cb85c6e00f523bbc6428",
     "missions/hull-v1/slices/04-ui-and-seat-view/slice.yaml": "ac9dd03d420c6885756491275b5ffd6e1abea8ff26a1491165794e43b054f081",
-    "missions/hull-v1/slices/05-doing-the-work/SPEC.md": "f7fcb7d48144590c3947d6c59dc59ecd72e8a0e3df1f0de6acee1e03803a58a1",
+    "missions/hull-v1/slices/05-doing-the-work/SPEC.md": "d5f5845590e18c6126eff724c453f4d870b4b7d469931788a0b664fe2e755568",
     "missions/hull-v1/slices/05-doing-the-work/slice.yaml": "d4a4285e3488c342d6ea3993cecc9d03539e9b28ef65247c66aa7458e1c7726a",
-    "missions/hull-v1/slices/06-user-model/SPEC.md": "b35a6667858a2171aecfb916fb7548722917175ea12c37f72789d4a465d56f56",
+    "missions/hull-v1/slices/06-user-model/SPEC.md": "22bffd63dc8f590e853e627b0d8d5e19214986b1f6f9b7966edb25f475f64dd9",
     "missions/hull-v1/slices/06-user-model/slice.yaml": "d4c21bd681f93556ed7301fde3a7dc7cd11199abfb4b69db5eff04d54fd92df0",
-    "missions/hull-v1/slices/07-autonomy/SPEC.md": "5003780c8090e8d66e987f02bdc0956f464eff3931b1d725e03954c25078bda3",
+    "missions/hull-v1/slices/07-autonomy/SPEC.md": "236ae961499bd0e9cb05b0ce40ee928934d6a9ee2e4830ee638ac1a6793cf45f",
     "missions/hull-v1/slices/07-autonomy/slice.yaml": "17502c3a8e1fbf435d9f92e7a6264e780124d1f9a3b82e5415e9d5742a6d749c",
-    "missions/hull-v1/slices/08-voice/SPEC.md": "4ed7c15577d9d1ef3e2e26d341dc45e292e2fdfc7b7a7beac765ecddf0a11c48",
+    "missions/hull-v1/slices/08-voice/SPEC.md": "dc233ad9645e308cf50e164359a7ba259b8a17388fdcd3be7c2a0cbd273f32c1",
     "missions/hull-v1/slices/08-voice/slice.yaml": "17502c3a8e1fbf435d9f92e7a6264e780124d1f9a3b82e5415e9d5742a6d749c",
     "project.yaml": "2085921f070498cec38103b8fb773e522bab4aa8360dbabeed68393f6a882dd3"
   },
@@ -3818,6 +3882,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T15:59:49Z",
+  "updated_at": "2026-10-23T16:28:56Z",
   "version": 1
 }

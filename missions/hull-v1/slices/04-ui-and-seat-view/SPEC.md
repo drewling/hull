@@ -22,6 +22,7 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 2. Seat view: every seat in a project, live status, open transcript or terminal, take over and hand back.
 3. Typing guard: automatic messages never land in a seat the user is operating.
 4. Fast: cold start and frame-time budgets set in the ADR and measured.
+5. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality in a native side-by-side capture of the signed release build, judged by design.designer. Gaps the designer's audit files for a screen this slice owns become plan items in this slice. The slice is not accepted without a designer Pass on that comparison, recorded in proof/.
 
 ## Proof contract
 
