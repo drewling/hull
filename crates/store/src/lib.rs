@@ -46,8 +46,9 @@ pub use user_model::{
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
+const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 18;
+pub const CURRENT_SCHEMA_VERSION: i64 = 19;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -82,6 +83,16 @@ pub enum StoreError {
     CommandPayloadConflict,
     #[error("project does not exist")]
     ProjectNotFound,
+    #[error(
+        "project name must be non-empty, contain no control characters, and be at most 128 characters"
+    )]
+    InvalidProjectName,
+    #[error("project root must be an absolute UTF-8 path")]
+    InvalidProjectRoot,
+    #[error("project is archived")]
+    ProjectArchived,
+    #[error("reorder target must be a different active project")]
+    InvalidProjectOrderTarget,
     #[error("seat already exists")]
     SeatAlreadyExists,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
@@ -226,8 +237,30 @@ pub struct CommitReceipt {
 pub struct ProjectRecord {
     pub id: ProjectId,
     pub name: String,
+    /// Canonical root for new projects. `None` is retained for legacy project rows.
+    pub root: Option<PathBuf>,
     /// `None` only represents a project that predates the roster migration.
     pub created_at: Option<Timestamp>,
+}
+
+/// One persisted project in the user-visible project list.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectListItem {
+    pub id: ProjectId,
+    pub name: String,
+    /// Canonical workspace root, absent only for projects created before roots were persisted.
+    pub root: Option<PathBuf>,
+    pub created_at: Option<Timestamp>,
+    pub order: u64,
+    /// Archived projects remain visible at the end of the list and can be restored.
+    pub archived_at: Option<Timestamp>,
+}
+
+/// Bounded project list snapshot. `has_more` is explicit instead of silently hiding rows.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectListPage {
+    pub projects: Vec<ProjectListItem>,
+    pub next_offset: Option<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1865,7 +1898,42 @@ impl Store {
         project: ProjectId,
         name: &str,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("create_project", &(project, name))?;
+        self.create_project_inner(command_id, project, name, None)
+    }
+
+    /// Creates a project with a canonical absolute workspace root.
+    pub fn create_project_with_root(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        name: &str,
+        root: &Path,
+    ) -> Result<CommitReceipt, StoreError> {
+        if !root.is_absolute() {
+            return Err(StoreError::InvalidProjectRoot);
+        }
+        if root.to_str().is_none() {
+            return Err(StoreError::InvalidProjectRoot);
+        }
+        self.create_project_inner(command_id, project, name, Some(root))
+    }
+
+    fn create_project_inner(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        name: &str,
+        root: Option<&Path>,
+    ) -> Result<CommitReceipt, StoreError> {
+        let name = normalize_project_name(name)?;
+        let root_text = root
+            .map(|path| path.to_str().ok_or(StoreError::InvalidProjectRoot))
+            .transpose()?;
+        let payload_hash = if let Some(root) = root_text {
+            payload_hash("create_project", &(project, &name, root))?
+        } else {
+            payload_hash("create_project", &(project, &name))?
+        };
         let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
@@ -1873,26 +1941,35 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
+            let sort_order: i64 = transaction.query_row(
+                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM projects WHERE archived_at IS NULL",
+                [],
+                |row| row.get(0),
+            )?;
             transaction.execute(
-                "INSERT INTO projects(id, name, created_at) VALUES (?1, ?2, ?3)",
+                "INSERT INTO projects(id, name, created_at, root, sort_order) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     project.to_string(),
                     name,
                     created_at
                         .as_utc()
-                        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+                        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+                    root_text,
+                    sort_order
                 ],
             )?;
             let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let root = root.map(Path::to_path_buf);
             let cursor = append_event(
                 &transaction,
                 &scope,
                 AggregateId::Project(project),
-                1,
+                next_aggregate_version(&transaction, "project", &project.to_string())?,
                 command_id,
                 Actor::User,
                 DomainEvent::ProjectCreated {
                     name: name.to_owned(),
+                    root,
                 },
             )?;
             let receipt = CommitReceipt {
@@ -1902,6 +1979,259 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Reads a bounded project list in active-first, persisted order.
+    pub fn list_projects(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListPage, StoreError> {
+        if limit == 0 || limit > MAX_PROJECT_LIST_LIMIT {
+            return Err(StoreError::LimitExceeded);
+        }
+        let query_limit = i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?;
+        let query_offset = i64::try_from(offset).map_err(|_| StoreError::LimitExceeded)?;
+        let next_offset = offset.checked_add(limit).ok_or(StoreError::LimitExceeded)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let mut statement = transaction.prepare(
+                "SELECT id,name,root,created_at,sort_order,archived_at
+                   FROM projects
+                  ORDER BY (archived_at IS NOT NULL),sort_order,id
+                  LIMIT ?1 OFFSET ?2",
+            )?;
+            let mut rows = statement.query(params![query_limit, query_offset])?;
+            let mut projects = Vec::with_capacity(limit);
+            let mut has_more = false;
+            while let Some(row) = rows.next()? {
+                if projects.len() == limit {
+                    has_more = true;
+                    break;
+                }
+                let id = parse_id(&row.get::<_, String>(0)?)?;
+                let root = row.get::<_, Option<String>>(2)?.map(PathBuf::from);
+                let created_at = row
+                    .get::<_, Option<String>>(3)?
+                    .as_deref()
+                    .map(parse_timestamp)
+                    .transpose()?;
+                let order = u64::try_from(row.get::<_, i64>(4)?)
+                    .map_err(|_| StoreError::MalformedRecord)?;
+                let archived_at = row
+                    .get::<_, Option<String>>(5)?
+                    .as_deref()
+                    .map(parse_timestamp)
+                    .transpose()?;
+                projects.push(ProjectListItem {
+                    id,
+                    name: row.get(1)?,
+                    root,
+                    created_at,
+                    order,
+                    archived_at,
+                });
+            }
+            drop(rows);
+            drop(statement);
+            transaction.commit()?;
+            Ok(ProjectListPage {
+                projects,
+                next_offset: has_more.then_some(next_offset),
+            })
+        })
+    }
+
+    /// Renames a project with receipt and event committed atomically.
+    pub fn rename_project(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        name: &str,
+    ) -> Result<CommitReceipt, StoreError> {
+        let name = normalize_project_name(name)?;
+        let payload_hash = payload_hash("rename_project", &(project, &name))?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_project_exists(&transaction, project)?;
+            transaction.execute(
+                "UPDATE projects SET name=?2 WHERE id=?1",
+                params![project.to_string(), name],
+            )?;
+            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Project(project),
+                next_aggregate_version(&transaction, "project", &project.to_string())?,
+                command_id,
+                Actor::User,
+                DomainEvent::ProjectRenamed { name },
+            )?;
+            let receipt = project_receipt(command_id, Some(cursor));
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Archives or restores a project. Restoring appends it to the active list.
+    pub fn set_project_archived(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        archived: bool,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash("set_project_archived", &(project, archived))?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            let current: Option<Option<String>> = transaction
+                .query_row(
+                    "SELECT archived_at FROM projects WHERE id=?1",
+                    [project.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(current) = current else {
+                return Err(StoreError::ProjectNotFound);
+            };
+            if current.is_some() == archived {
+                let receipt = project_receipt(command_id, None);
+                save_receipt(&transaction, &payload_hash, &receipt)?;
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            let archived_at = archived.then(Timestamp::now);
+            let order = if archived {
+                None
+            } else {
+                Some(transaction.query_row(
+                    "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM projects WHERE archived_at IS NULL",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            };
+            transaction.execute(
+                "UPDATE projects SET archived_at=?2,sort_order=COALESCE(?3,sort_order) WHERE id=?1",
+                params![
+                    project.to_string(),
+                    archived_at.map(|time| timestamp_text(time)),
+                    order
+                ],
+            )?;
+            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Project(project),
+                next_aggregate_version(&transaction, "project", &project.to_string())?,
+                command_id,
+                Actor::User,
+                DomainEvent::ProjectArchived { archived_at },
+            )?;
+            let receipt = project_receipt(command_id, Some(cursor));
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Moves an active project before another active project, or to the end when `before` is None.
+    pub fn reorder_project(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        before: Option<ProjectId>,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash("reorder_project", &(project, before))?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            let mut statement = transaction.prepare(
+                "SELECT id FROM projects WHERE archived_at IS NULL ORDER BY sort_order,id",
+            )?;
+            let mut rows = statement.query([])?;
+            let mut ids = Vec::new();
+            while let Some(row) = rows.next()? {
+                ids.push(parse_id(&row.get::<_, String>(0)?)?);
+            }
+            drop(rows);
+            drop(statement);
+            if !ids.contains(&project) {
+                let exists = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                    [project.to_string()],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                return Err(if exists {
+                    StoreError::ProjectArchived
+                } else {
+                    StoreError::ProjectNotFound
+                });
+            }
+            if before == Some(project) || before.is_some_and(|target| !ids.contains(&target)) {
+                return Err(StoreError::InvalidProjectOrderTarget);
+            }
+            let old = ids
+                .iter()
+                .position(|id| *id == project)
+                .ok_or(StoreError::MalformedRecord)?;
+            ids.remove(old);
+            let new = before
+                .and_then(|target| ids.iter().position(|id| *id == target))
+                .unwrap_or(ids.len());
+            ids.insert(new, project);
+            let unchanged = ids.iter().enumerate().all(|(index, id)| {
+                transaction
+                    .query_row(
+                        "SELECT sort_order FROM projects WHERE id=?1",
+                        [id.to_string()],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .is_ok_and(|order| usize::try_from(order).ok() == Some(index))
+            });
+            if unchanged {
+                let receipt = project_receipt(command_id, None);
+                save_receipt(&transaction, &payload_hash, &receipt)?;
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            for (order, id) in ids.into_iter().enumerate() {
+                transaction.execute(
+                    "UPDATE projects SET sort_order=?2 WHERE id=?1",
+                    params![
+                        id.to_string(),
+                        i64::try_from(order).map_err(|_| StoreError::LimitExceeded)?
+                    ],
+                )?;
+            }
+            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Project(project),
+                next_aggregate_version(&transaction, "project", &project.to_string())?,
+                command_id,
+                Actor::User,
+                DomainEvent::ProjectReordered { before },
+            )?;
+            let receipt = project_receipt(command_id, Some(cursor));
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
@@ -2011,19 +2341,20 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let project_row: Option<(String, Option<String>)> = transaction
+            let project_row: Option<(String, Option<String>, Option<String>)> = transaction
                 .query_row(
-                    "SELECT name,created_at FROM projects WHERE id=?1",
+                    "SELECT name,created_at,root FROM projects WHERE id=?1",
                     [project.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            let Some((name, created_at)) = project_row else {
+            let Some((name, created_at, root)) = project_row else {
                 return Err(StoreError::ProjectNotFound);
             };
             let project_record = ProjectRecord {
                 id: project,
                 name,
+                root: root.map(PathBuf::from),
                 created_at: created_at
                     .as_deref()
                     .map(parse_timestamp)
@@ -5840,6 +6171,36 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.commit()?;
     }
     user_model::migrate(connection)?;
+    migrate_project_list(connection)?;
+    Ok(())
+}
+
+fn migrate_project_list(connection: &mut Connection) -> Result<(), StoreError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= CURRENT_SCHEMA_VERSION {
+        return Ok(());
+    }
+    if version != 18 {
+        return Err(StoreError::MalformedRecord);
+    }
+
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(
+        "ALTER TABLE projects ADD COLUMN root TEXT;
+         ALTER TABLE projects ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0);
+         ALTER TABLE projects ADD COLUMN archived_at TEXT;
+         UPDATE projects
+            SET sort_order=(
+                SELECT COUNT(*)
+                  FROM projects AS earlier
+                 WHERE (earlier.created_at IS NOT NULL
+                        AND (projects.created_at IS NULL OR earlier.created_at < projects.created_at))
+                    OR (earlier.created_at IS projects.created_at AND earlier.id < projects.id)
+            );
+         CREATE INDEX projects_by_archive_order ON projects(archived_at, sort_order, id);
+         PRAGMA user_version=19;",
+    )?;
+    transaction.commit()?;
     Ok(())
 }
 
@@ -5856,6 +6217,24 @@ fn validate_project_exists(
         Ok(())
     } else {
         Err(StoreError::ProjectNotFound)
+    }
+}
+
+fn normalize_project_name(name: &str) -> Result<String, StoreError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_control) {
+        return Err(StoreError::InvalidProjectName);
+    }
+    Ok(name.to_owned())
+}
+
+fn project_receipt(command_id: CommandId, cursor: Option<EventCursor>) -> CommitReceipt {
+    CommitReceipt {
+        command_id,
+        first_cursor: cursor,
+        last_cursor: cursor,
+        task: None,
+        queue_item: None,
     }
 }
 

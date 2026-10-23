@@ -1103,7 +1103,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_18_opens_and_future_schema_is_rejected_without_mutation() {
+    fn schema_19_opens_and_future_schema_is_rejected_without_mutation() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("schema-version.sqlite3");
         let store = Store::open(&database).unwrap();

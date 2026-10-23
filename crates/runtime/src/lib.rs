@@ -30,7 +30,8 @@ pub use hull_store::{
     DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
     DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, HeldDeliveryCursor,
-    HeldDeliveryInput, HeldDeliveryPage, RetireHeldDeliveryInput, WorkSnapshot,
+    HeldDeliveryInput, HeldDeliveryPage, ProjectListItem, ProjectListPage, RetireHeldDeliveryInput,
+    WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -184,6 +185,7 @@ mod fallback_shutdown_regression {
                 command_id: CommandId::new(),
                 project,
                 name: "shutdown-fallback-race".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -340,6 +342,10 @@ pub enum RuntimeError {
     SubscriberLagged,
     #[error("decision read context must contain 1 to 100 authorized projects")]
     InvalidDecisionReadContext,
+    #[error("project root must resolve to an existing directory")]
+    InvalidProjectRoot,
+    #[error("command is not a project-list mutation")]
+    InvalidProjectCommand,
 }
 
 /// Host-constructed read scope for local-user decision pages.
@@ -378,6 +384,22 @@ pub enum RuntimeCommand {
         command_id: CommandId,
         project: ProjectId,
         name: String,
+        root: Option<PathBuf>,
+    },
+    RenameProject {
+        command_id: CommandId,
+        project: ProjectId,
+        name: String,
+    },
+    ArchiveProject {
+        command_id: CommandId,
+        project: ProjectId,
+        archived: bool,
+    },
+    ReorderProject {
+        command_id: CommandId,
+        project: ProjectId,
+        before: Option<ProjectId>,
     },
     CreateSeat {
         command_id: CommandId,
@@ -887,6 +909,9 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         match command {
             command @ (RuntimeCommand::CreateProject { .. }
+            | RuntimeCommand::RenameProject { .. }
+            | RuntimeCommand::ArchiveProject { .. }
+            | RuntimeCommand::ReorderProject { .. }
             | RuntimeCommand::CreateSeat { .. }
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::CreateDecision(_)
@@ -961,8 +986,48 @@ impl Runtime {
                 command_id,
                 project,
                 name,
+                root,
             } => {
-                self.store_call(move |store| store.create_project(command_id, project, &name))
+                let root = root
+                    .map(|path| {
+                        let canonical =
+                            fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                        if !canonical.is_dir() || canonical.to_str().is_none() {
+                            return Err(RuntimeError::InvalidProjectRoot);
+                        }
+                        Ok(canonical)
+                    })
+                    .transpose()?;
+                self.store_call(move |store| match root {
+                    Some(root) => store.create_project_with_root(command_id, project, &name, &root),
+                    None => store.create_project(command_id, project, &name),
+                })
+                .await
+            }
+            RuntimeCommand::RenameProject {
+                command_id,
+                project,
+                name,
+            } => {
+                self.store_call(move |store| store.rename_project(command_id, project, &name))
+                    .await
+            }
+            RuntimeCommand::ArchiveProject {
+                command_id,
+                project,
+                archived,
+            } => {
+                self.store_call(move |store| {
+                    store.set_project_archived(command_id, project, archived)
+                })
+                .await
+            }
+            RuntimeCommand::ReorderProject {
+                command_id,
+                project,
+                before,
+            } => {
+                self.store_call(move |store| store.reorder_project(command_id, project, before))
                     .await
             }
             RuntimeCommand::CreateSeat {
@@ -1023,6 +1088,17 @@ impl Runtime {
     ) -> Result<ProjectRoster, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_roster(project, limit))
+            .await
+    }
+
+    /// Reads a bounded page of projects, ordered by active status and explicit order.
+    pub async fn list_projects(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.list_projects(offset, limit))
             .await
     }
 
@@ -5090,6 +5166,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "fixture".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -5121,6 +5198,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "lifecycle-fixture".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -5239,6 +5317,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "stale-idle-fence".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -5301,6 +5380,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "stale-idle-noop-fence".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -5752,6 +5832,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "interrupted-recovery".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -5883,6 +5964,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "staged-startup-recovery".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -6002,6 +6084,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "wake-fixture".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -6241,6 +6324,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "wake-idle-fixture".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();
@@ -8268,6 +8352,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "workflow-facade".into(),
+                root: Some(std::env::temp_dir()),
             })
             .await
             .unwrap();

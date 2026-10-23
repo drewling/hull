@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::fmt;
+use std::{fmt, path::PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EventEnvelope {
@@ -192,6 +192,17 @@ pub enum Actor {
 pub enum DomainEvent {
     ProjectCreated {
         name: String,
+        #[serde(default)]
+        root: Option<PathBuf>,
+    },
+    ProjectRenamed {
+        name: String,
+    },
+    ProjectArchived {
+        archived_at: Option<Timestamp>,
+    },
+    ProjectReordered {
+        before: Option<ProjectId>,
     },
     SeatCreated {
         seat: crate::SeatId,

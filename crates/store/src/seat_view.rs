@@ -1094,17 +1094,24 @@ impl Store {
             let mut records = Vec::with_capacity(limit.min(16));
             let mut serialized_bytes = 0usize;
             let mut has_more = false;
-            let mut expected_sequence = after_sequence.map_or(Ok(0), |sequence| {
-                sequence.checked_add(1).ok_or(StoreError::TranscriptGap)
-            })?;
+            let mut expected_sequence = after_sequence
+                .map(|sequence| sequence.checked_add(1).ok_or(StoreError::TranscriptGap))
+                .transpose()?;
             for row in rows {
                 let (sequence, artifact_json) = row?;
                 if records.len() == limit {
                     has_more = true;
                     break;
                 }
-                if sequence != expected_sequence {
-                    return Err(StoreError::TranscriptGap);
+                match expected_sequence {
+                    Some(expected) if sequence != expected => {
+                        return Err(StoreError::TranscriptGap);
+                    }
+                    None if !(0..=1).contains(&sequence) => {
+                        return Err(StoreError::TranscriptGap);
+                    }
+                    None => {}
+                    Some(_) => {}
                 }
                 let next_size = serialized_bytes
                     .checked_add(artifact_json.len())
@@ -1117,7 +1124,9 @@ impl Store {
                     break;
                 }
                 serialized_bytes = next_size;
-                expected_sequence = sequence.checked_add(1).ok_or(StoreError::TranscriptGap)?;
+                expected_sequence = Some(
+                    sequence.checked_add(1).ok_or(StoreError::TranscriptGap)?,
+                );
                 records.push(TranscriptRecord {
                     run,
                     sequence: u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)?,

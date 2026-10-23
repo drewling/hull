@@ -12,7 +12,7 @@ const MAX_PAGE_LIMIT: usize = 100;
 const MIN_EVIDENCE_PAGE_BYTES: usize = 1;
 const MAX_EVIDENCE_PAGE_BYTES: usize = 1024 * 1024;
 
-const USER_MODEL_SCHEMA_VERSION: i64 = super::CURRENT_SCHEMA_VERSION;
+const USER_MODEL_SCHEMA_VERSION: i64 = 18;
 
 /// Adds the owner/project-scoped user-model persistence tables after the A1 journal migration.
 ///

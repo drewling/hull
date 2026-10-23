@@ -12,6 +12,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - Seat-view UI modules: typed selection epoch, header and tab state, bounded `TranscriptView` composition, explicit control request/acquire/handback flow with lease confined to the control owner. Terminal view reports Runtime transport unavailability distinctly; session rendering awaits the Runtime facade.
 - `AppSeat::current_task` carries the available runtime task title into seat rows, ahead of the role, with a `No current task` fallback.
 - Bounded transcript adapter and virtualized variable-height view with explicit snapshot position, paged continuation, and GPUI tail-follow scroll state.
+- Durable project-list Runtime API with root-aware create, rename, archive/restore, reorder, and bounded active-first pagination. App adapter supports selected-project rebinding without a second Runtime host.
 
 ## Next, in order
 
