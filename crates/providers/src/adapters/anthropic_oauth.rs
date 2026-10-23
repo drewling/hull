@@ -59,7 +59,7 @@ impl AnthropicOAuthError {
         matches!(self, Self::KeychainDenied)
     }
 
-    fn from_keyring_error(error: keyring_core::error::Error) -> Self {
+    fn from_keyring_error(error: &keyring_core::error::Error) -> Self {
         match error {
             keyring_core::error::Error::NoStorageAccess(_) => Self::KeychainDenied,
             _ => Self::Other,
@@ -106,7 +106,7 @@ impl KeychainAnthropicOAuthStore {
         #[cfg(target_os = "macos")]
         {
             let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
-                .map_err(AnthropicOAuthError::from_keyring_error)?;
+                .map_err(|error| AnthropicOAuthError::from_keyring_error(&error))?;
             Ok(Self { store })
         }
         #[cfg(not(target_os = "macos"))]
@@ -126,7 +126,7 @@ impl KeychainAnthropicOAuthStore {
         }
         self.store
             .build(KEYCHAIN_SERVICE, reference.as_str(), None)
-            .map_err(AnthropicOAuthError::from_keyring_error)
+            .map_err(|error| AnthropicOAuthError::from_keyring_error(&error))
     }
 }
 
@@ -137,7 +137,7 @@ impl OAuthStore for KeychainAnthropicOAuthStore {
                 .map(Some)
                 .map_err(|_| AnthropicOAuthError::Other),
             Err(keyring_core::error::Error::NoEntry) => Ok(None),
-            Err(error) => Err(AnthropicOAuthError::from_keyring_error(error)),
+            Err(error) => Err(AnthropicOAuthError::from_keyring_error(&error)),
         }
     }
 
@@ -150,13 +150,13 @@ impl OAuthStore for KeychainAnthropicOAuthStore {
         let serialized = serde_json::to_string(tokens).map_err(|_| AnthropicOAuthError::Other)?;
         self.entry(reference)?
             .set_password(&serialized)
-            .map_err(AnthropicOAuthError::from_keyring_error)
+            .map_err(|error| AnthropicOAuthError::from_keyring_error(&error))
     }
 
     fn remove(&self, reference: &CredentialRef) -> Result<(), AnthropicOAuthError> {
         match self.entry(reference)?.delete_credential() {
             Ok(()) | Err(keyring_core::error::Error::NoEntry) => Ok(()),
-            Err(error) => Err(AnthropicOAuthError::from_keyring_error(error)),
+            Err(error) => Err(AnthropicOAuthError::from_keyring_error(&error)),
         }
     }
 }
