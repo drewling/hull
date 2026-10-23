@@ -1,0 +1,16 @@
+[package]
+name = "hull-voice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+description = "Local voice transcription adapter for Hull"
+
+[dependencies]
+hull-core = { path = "../core" }
+sherpa-onnx.workspace = true
+sherpa-onnx-sys.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
