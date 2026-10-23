@@ -8,7 +8,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - Cmd-K palette, native menus, About window, new app icon.
 - Seat sidebar on kit `ListItem`, with an Inbox row.
 - Runtime seat projection (`AppSeat::from_runtime`), runtime-owned terminal PTY seam specified, transport implementation still needed.
-- [Seat-view module boundaries](../../../../docs/architecture/seat-view-ui.md): transcript and terminal/control in separate child entities, ui-impl owns shell and module wiring.
+- [Seat-view module boundaries](../../../../docs/architecture/seat-view-ui.md): transcript and terminal/control in separate child entities, ui-impl owns shell and module wiring. Terminal transport ownership in terminal.md is aligned to core-impl, with app terminal UI owned by core-impl-3.
 - `AppSeat::current_task` carries the available runtime task title into seat rows, ahead of the role, with a `No current task` fallback.
 
 ## Next, in order
