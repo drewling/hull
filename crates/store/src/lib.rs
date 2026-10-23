@@ -409,7 +409,7 @@ pub struct DecisionContinuation {
     pub answer_command: CommandId,
 }
 
-/// Frozen request for explicit admission of the exact wake created by a ResolveBlock answer.
+/// Frozen request for explicit admission of the exact wake created by a `ResolveBlock` answer.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AdmitDecisionContinuationInput {
     pub command_id: CommandId,
@@ -431,7 +431,7 @@ pub struct AdmissionPolicyPin {
     pub expected_control_revision: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AdmitEffectDispatchInput {
     pub command_id: CommandId,
     pub effect: EffectId,
@@ -690,6 +690,7 @@ struct CommandPayload<T> {
 }
 
 type EffectSettlementRow = (String, Option<String>, Option<i64>, Option<String>, String);
+type ContinuationWakeRow = (String, String, String, String, String, i64, Option<String>);
 type StagedWriteIntentRow = (
     String,
     String,
@@ -2873,38 +2874,53 @@ impl Store {
     }
 
     /// Atomically admits a decision continuation or tool-effect dispatch.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the command conflicts with a prior receipt, a guard is stale, the
+    /// referenced continuation or effect is ineligible, or the transaction cannot be committed.
     pub fn admit_execution(
         &self,
         input: AdmitExecutionInput,
     ) -> Result<ExecutionAdmission, StoreError> {
         match input {
             AdmitExecutionInput::DecisionContinuation(input) => self
-                .admit_decision_continuation_inner(input)
+                .admit_decision_continuation_inner(&input)
                 .map(ExecutionAdmission::DecisionContinuation),
             AdmitExecutionInput::EffectDispatch(input) => self
-                .admit_effect_dispatch_inner(input)
+                .admit_effect_dispatch_inner(&input)
                 .map(ExecutionAdmission::EffectDispatch),
         }
     }
 
-    /// Convenience wrapper for explicit admission of a ResolveBlock continuation.
+    /// Convenience wrapper for explicit admission of a `ResolveBlock` continuation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the command conflicts with a prior receipt, the continuation or its
+    /// current guard is ineligible, or the transaction cannot be committed.
     pub fn admit_decision_continuation(
         &self,
         input: AdmitDecisionContinuationInput,
     ) -> Result<DecisionContinuationAdmission, StoreError> {
-        self.admit_decision_continuation_inner(input)
+        match self.admit_execution(AdmitExecutionInput::DecisionContinuation(input))? {
+            ExecutionAdmission::DecisionContinuation(admission) => Ok(admission),
+            ExecutionAdmission::EffectDispatch(_) => Err(StoreError::MalformedRecord),
+        }
     }
 
-    /// Holds or claims the exact wake committed by a ResolveBlock answer.
+    /// Holds or claims the exact wake committed by a `ResolveBlock` answer.
     ///
     /// Exact receipt replay precedes all current-state checks. A held wake remains excluded from
     /// every ordinary pending and claim path until this operation is called again with a fresh
     /// command and current guard snapshot.
+    // Keep receipt replay, authority checks, and wake claim in one transaction.
+    #[allow(clippy::too_many_lines)]
     fn admit_decision_continuation_inner(
         &self,
-        input: AdmitDecisionContinuationInput,
+        input: &AdmitDecisionContinuationInput,
     ) -> Result<DecisionContinuationAdmission, StoreError> {
-        let hash = payload_hash("admit_decision_continuation", &input)?;
+        let hash = payload_hash("admit_decision_continuation", input)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt::<DecisionContinuationAdmissionReceipt>(
@@ -2922,7 +2938,7 @@ impl Store {
                 return Err(StoreError::StaleFence);
             }
 
-            let linked: Option<(String, String, String, String, String, i64, Option<String>)> =
+            let linked: Option<ContinuationWakeRow> =
                 transaction
                     .query_row(
                         "SELECT task_id,target_seat,state,continuation_decision,continuation_answer_command,revision,continuation_hold_json
@@ -2978,9 +2994,8 @@ impl Store {
             {
                 return Err(StoreError::DecisionBlockerChanged);
             }
-            let (snapshot, answer) = match envelope.event {
-                DomainEvent::DecisionAnswered { snapshot, answer } => (snapshot, answer),
-                _ => return Err(StoreError::DecisionBlockerChanged),
+            let DomainEvent::DecisionAnswered { snapshot, answer } = envelope.event else {
+                return Err(StoreError::DecisionBlockerChanged);
             };
             let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
             if snapshot.request.id != input.decision
@@ -3103,7 +3118,6 @@ impl Store {
                 &input.holder,
                 input.now,
                 input.expires_at,
-                true,
             )?;
             let event_cursor = append_event(
                 &transaction,
@@ -3138,9 +3152,9 @@ impl Store {
 
     fn admit_effect_dispatch_inner(
         &self,
-        input: AdmitEffectDispatchInput,
+        input: &AdmitEffectDispatchInput,
     ) -> Result<EffectDispatchAdmission, StoreError> {
-        let hash = payload_hash("admit_effect_dispatch", &input)?;
+        let hash = payload_hash("admit_effect_dispatch", input)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt::<EffectDispatchReceipt>(&transaction, input.command_id, &hash)? {
@@ -5735,7 +5749,6 @@ fn claim_wake_in_transaction(
     holder: &str,
     now: Timestamp,
     expires_at: Timestamp,
-    allow_continuation: bool,
 ) -> Result<(WakeClaim, CommitReceipt), StoreError> {
     if expires_at.as_utc() <= now.as_utc() || holder.is_empty() {
         return Err(StoreError::StaleFence);
@@ -5744,12 +5757,10 @@ fn claim_wake_in_transaction(
         .query_row(
             "SELECT task_id,target_seat FROM wake_intents
              WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL
-               AND (continuation_decision IS NULL OR ?3=1)
-               AND (next_attempt_at IS NULL OR next_attempt_at<=?4)",
+               AND (next_attempt_at IS NULL OR next_attempt_at<=?3)",
             params![
                 wake.to_string(),
                 project.to_string(),
-                i64::from(allow_continuation),
                 now.as_utc().to_rfc3339(),
             ],
             |row| Ok((row.get(0)?, row.get(1)?)),

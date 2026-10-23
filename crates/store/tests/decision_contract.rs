@@ -715,19 +715,16 @@ fn resolve_block_wake_is_not_automatically_pending_before_explicit_admission() {
         })
         .unwrap();
 
-    assert!(store.pending_wakes(project).unwrap().is_empty());
-    assert!(
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
+    assert_eq!(
         store
             .pending_wakes_due(project, Timestamp::now(), 10)
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::new()
     );
-    assert!(
-        store
-            .startup_snapshot(project, 100)
-            .unwrap()
-            .wakes
-            .is_empty()
+    assert_eq!(
+        store.startup_snapshot(project, 100).unwrap().wakes,
+        Vec::new()
     );
 }
 
