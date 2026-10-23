@@ -7,10 +7,10 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 
 | Plan item | State | Delivery PRs |
 |---|---|---|
-| W0 | done | #168, #175, #177, #180, #199, #218, #230 |
+| W0 | done | #168, #175, #177, #180, #199, #218, #230, #253 |
 | W1 | done | #222 |
 | W2a | done | #240, #244 |
-| W2b | open | none recorded |
+| W2b | done | #262 |
 | W2c | open | none recorded |
 | W3a | done | #242, #247, #248 |
 | W3b | open | none recorded |

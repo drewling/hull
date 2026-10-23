@@ -43,6 +43,8 @@ Create a versioned manifest before scoring. Each entry should have:
 
 Use the same immutable sample set and preprocessing for each candidate where the candidate accepts the same audio format. If a candidate needs a conversion, record it and do not compare unlike inputs as if identical. Do not commit corpus audio unless rights explicitly permit redistribution. Store private corpus and recordings outside operational SQLite and ordinary logs.
 
+A small pinned mechanics-only synthetic set is available at [voice V0 fixtures](fixtures/voice-v0/README.md), with three committed en-US TTS WAVs and hashes. It is suitable as repeatable fixed-audio input when a candidate boundary becomes available, but it is not the full V0 corpus: it has no noise/accent strata, no engine result, no WER/latency/resource measurement and no candidate-selection authority. Review voice-asset redistribution rights before publishing these fixtures outside the repository.
+
 ## Measurement definitions and protocol
 
 ### Accuracy

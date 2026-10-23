@@ -17,8 +17,8 @@ pub use away::{
 };
 pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
 pub use events::{
-    Actor, AggregateId, AttemptState, DomainEvent, EventEnvelope, FileWriteConflictReason,
-    FileWriteStatus, QueueItemCloseReason, RunState,
+    Actor, AggregateId, AttemptState, DecisionBlockerPin, DecisionSnapshot, DomainEvent,
+    EventEnvelope, FileWriteConflictReason, FileWriteStatus, QueueItemCloseReason, RunState,
 };
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId,
