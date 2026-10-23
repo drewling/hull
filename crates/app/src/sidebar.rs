@@ -137,6 +137,17 @@ pub fn name_budget(sidebar_width: f32) -> f32 {
         - AGE_COLUMN
 }
 
+/// Width the trailing status word and held count take before the age column,
+/// each with its 8 px gap. Estimated at 7 px per character of 12 px system
+/// text, which errs wide so the name ellipsizes before it can collide.
+pub fn suffix_width(status_word: Option<&str>, held: Option<u64>) -> f32 {
+    let chars = |text: &str| {
+        let count = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
+        f32::from(count) * 7.0 + TRAILING_GAP
+    };
+    status_word.map_or(0.0, chars) + held.map_or(0.0, |held| chars(&format!("{held} held")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +217,15 @@ mod tests {
         assert!((ROW_HEIGHT - GROUP_HEIGHT).abs() < f32::EPSILON);
         assert!((LIST_INSET_X + ROW_PAD_X - GROUP_PAD_X).abs() < f32::EPSILON);
         assert!((MIN_WIDTH..=MAX_WIDTH).contains(&WIDTH));
+    }
+
+    #[test]
+    fn suffix_reserves_room_for_words_and_held_counts() {
+        assert!(suffix_width(None, None).abs() < f32::EPSILON);
+        assert!((suffix_width(Some("Stale"), None) - 43.0).abs() < f32::EPSILON);
+        assert!(suffix_width(Some("Waiting"), Some(2)) > suffix_width(Some("Waiting"), None));
+        // A waiting seat with held work still keeps a usable name cell.
+        assert!(name_budget(WIDTH) - suffix_width(Some("Waiting"), Some(2)) > 40.0);
     }
 
     #[test]
