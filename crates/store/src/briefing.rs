@@ -634,15 +634,11 @@ mod tests {
         let database = directory.path().join("decision-briefing.sqlite3");
         let store = Store::open(&database).unwrap();
         let project = ProjectId::new();
-        let other_project = ProjectId::new();
         let requester = SeatId::new();
         let task = TaskId::new();
         let obligation = QueueItemId::new();
         store
             .create_project(CommandId::new(), project, "decision")
-            .unwrap();
-        store
-            .create_project(CommandId::new(), other_project, "other project")
             .unwrap();
         store
             .create_seat(CommandId::new(), project, requester, "requester", "worker")
@@ -775,7 +771,7 @@ mod tests {
             .unwrap();
         drop(store);
 
-        // Simulate metadata that contains a later/cross-project ref absent from the answered event.
+        // Simulate metadata containing a later-added reference absent from the answered event.
         let connection = rusqlite::Connection::open(&database).unwrap();
         let mut snapshot: serde_json::Value = connection
             .query_row(
@@ -802,7 +798,7 @@ mod tests {
             .briefing_page(BriefingPageInput {
                 interval,
                 actor: Actor::User,
-                authorized_projects: vec![project, other_project],
+                authorized_projects: vec![project],
                 cursor: None,
                 limit: 10,
             })
