@@ -2,9 +2,9 @@
 id: OPR.99.0.17.1
 slice: 01-research-and-spec
 mission: hull-v1
-status: placeholder
+status: done
 stage: wip
-verified: 2026-10-21 against scaffold (rig scope create)
+verified: 2026-10-23 against main (research merged in PRs #1 to #5)
 created: 2026-10-21
 intent: "Capture what to take from Zeron, Zed, OpenRig, Crews, Instant-SME, Omnigel and jcode plus the best current open-source examples (web and Mobbin) into a short spec per feature area, with licence notes. No product code."
 depends_on: []

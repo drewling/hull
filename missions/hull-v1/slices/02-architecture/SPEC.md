@@ -2,9 +2,9 @@
 id: OPR.99.0.17.2
 slice: 02-architecture
 mission: hull-v1
-status: placeholder
+status: done
 stage: wip
-verified: 2026-10-21 against scaffold (rig scope create)
+verified: 2026-10-23 against main (docs/architecture and docs/adr)
 created: 2026-10-21
 intent: "Crate layout and core domain model (projects, optional missions and slices, seats, pods, queue, decisions, routines, user model), persistence and event model, clean extension points for plugins and remote delivery. ADRs in docs/adr."
 depends_on: ["OPR.99.0.17.1"]
