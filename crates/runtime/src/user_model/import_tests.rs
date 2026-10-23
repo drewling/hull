@@ -1,6 +1,6 @@
 use super::{
-    ImportCandidateState, ImportParseError, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_ITEMS,
-    parse_import_bytes, read_selected_file,
+    ImportCandidateState, ImportParseError, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_FILES,
+    MAX_IMPORT_ITEMS, parse_import_bytes, preview_selected_files, read_selected_file,
 };
 use std::fs;
 
@@ -138,4 +138,109 @@ fn selected_file_reads_only_bounded_local_content() {
     let bytes = read_selected_file(&path).unwrap();
 
     assert_eq!(bytes, b"synthetic local fixture");
+}
+
+#[test]
+fn selected_file_batch_preview_keeps_candidates_pending_and_paths_private() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("first.txt");
+    let second = directory.path().join("second.md");
+    fs::write(&first, "Synthetic first decision").unwrap();
+    fs::write(&second, "Synthetic second decision").unwrap();
+
+    let preview = preview_selected_files(&[first.clone(), second]).unwrap();
+
+    assert_eq!(preview.candidate_count(), 2);
+    assert_eq!(preview.sources().len(), 2);
+    assert_eq!(preview.sources()[0].selection_index(), 0);
+    assert_eq!(
+        preview.sources()[0].candidates()[0].situation(),
+        "Synthetic first decision"
+    );
+    assert_eq!(preview.sources()[1].selection_index(), 1);
+    assert_eq!(
+        preview.sources()[1].candidates()[0].situation(),
+        "Synthetic second decision"
+    );
+    assert!(
+        preview
+            .sources()
+            .iter()
+            .all(|source| source.error().is_none())
+    );
+    assert!(
+        preview
+            .sources()
+            .iter()
+            .flat_map(super::ImportSourcePreview::candidates)
+            .all(|candidate| candidate.state() == ImportCandidateState::Pending)
+    );
+    let debug = format!("{preview:?}");
+    assert!(!debug.contains("Synthetic first decision"));
+    assert!(!debug.contains(first.to_string_lossy().as_ref()));
+}
+
+#[test]
+fn selected_file_batch_preview_keeps_per_file_errors_inspectable() {
+    let directory = tempfile::tempdir().unwrap();
+    let valid = directory.path().join("valid.txt");
+    let unsupported = directory.path().join("ignored.pdf");
+    fs::write(&valid, "Synthetic valid decision").unwrap();
+    fs::write(&unsupported, "Synthetic unsupported payload").unwrap();
+
+    let preview = preview_selected_files(&[valid, unsupported]).unwrap();
+
+    assert_eq!(preview.candidate_count(), 1);
+    assert_eq!(preview.sources()[0].candidates().len(), 1);
+    assert!(preview.sources()[0].error().is_none());
+    assert_eq!(preview.sources()[1].candidates(), []);
+    assert_eq!(
+        preview.sources()[1].error(),
+        Some(ImportParseError::UnsupportedFormat)
+    );
+}
+
+#[test]
+fn selected_file_batch_preview_rejects_empty_and_oversized_selections() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = (0..=MAX_IMPORT_FILES)
+        .map(|index| directory.path().join(format!("{index}.txt")))
+        .collect::<Vec<_>>();
+
+    assert!(matches!(
+        preview_selected_files(&[]),
+        Err(ImportParseError::EmptySelection)
+    ));
+    assert!(matches!(
+        preview_selected_files(&paths),
+        Err(ImportParseError::TooManyFiles)
+    ));
+}
+
+#[test]
+fn selected_file_batch_preview_enforces_a_total_candidate_cap() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("first.txt");
+    let second = directory.path().join("second.txt");
+    let first_bytes = std::iter::repeat_n("first", MAX_IMPORT_ITEMS / 2)
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let second_bytes = std::iter::repeat_n("second", MAX_IMPORT_ITEMS / 2 + 1)
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    fs::write(&first, first_bytes).unwrap();
+    fs::write(&second, second_bytes).unwrap();
+
+    let preview = preview_selected_files(&[first, second]).unwrap();
+
+    assert_eq!(preview.candidate_count(), MAX_IMPORT_ITEMS / 2);
+    assert_eq!(
+        preview.sources()[0].candidates().len(),
+        MAX_IMPORT_ITEMS / 2
+    );
+    assert_eq!(
+        preview.sources()[1].error(),
+        Some(ImportParseError::TooManyCandidates)
+    );
+    assert_eq!(preview.sources()[1].candidates(), []);
 }

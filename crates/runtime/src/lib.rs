@@ -20,8 +20,8 @@ pub use seat_view::{
 };
 pub use user_model::{
     BehaviorPair, ConversationMessage, ImportCandidate, ImportCandidateState, ImportParseError,
-    MessageRole, extract_behavior_pairs, is_decision_proposal, parse_import_bytes,
-    read_selected_file,
+    ImportPreview, ImportSourcePreview, MessageRole, extract_behavior_pairs, is_decision_proposal,
+    parse_import_bytes, preview_selected_files, read_selected_file,
 };
 mod tools;
 pub use hull_store::{

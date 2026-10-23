@@ -11,6 +11,7 @@ use thiserror::Error;
 
 pub(super) const MAX_IMPORT_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_IMPORT_ITEMS: usize = 1_000;
+pub(super) const MAX_IMPORT_FILES: usize = 5;
 const MAX_TEXT_BYTES: usize = 4 * 1024;
 const MAX_OPTION_BYTES: usize = 1024;
 const MAX_OPTIONS: usize = 16;
@@ -82,6 +83,55 @@ impl fmt::Debug for ImportCandidate {
     }
 }
 
+/// A local preview of explicitly selected files. Paths are not retained.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportPreview {
+    sources: Vec<ImportSourcePreview>,
+    candidate_count: usize,
+}
+
+impl ImportPreview {
+    /// Returns the number of parsed candidates across all selected sources.
+    #[must_use]
+    pub const fn candidate_count(&self) -> usize {
+        self.candidate_count
+    }
+
+    /// Returns per-selection results in the order the files were supplied.
+    #[must_use]
+    pub fn sources(&self) -> &[ImportSourcePreview] {
+        &self.sources
+    }
+}
+
+/// The result for one explicitly selected file, identified only by selection order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportSourcePreview {
+    selection_index: usize,
+    candidates: Vec<ImportCandidate>,
+    error: Option<ImportParseError>,
+}
+
+impl ImportSourcePreview {
+    /// Returns this file's zero-based position in the selection list.
+    #[must_use]
+    pub const fn selection_index(&self) -> usize {
+        self.selection_index
+    }
+
+    /// Returns candidates parsed from this file. All remain pending.
+    #[must_use]
+    pub fn candidates(&self) -> &[ImportCandidate] {
+        &self.candidates
+    }
+
+    /// Returns a fixed-category error without exposing the file path or contents.
+    #[must_use]
+    pub const fn error(&self) -> Option<ImportParseError> {
+        self.error
+    }
+}
+
 /// Fixed import failure categories. These deliberately omit paths and selected text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
 pub enum ImportParseError {
@@ -121,6 +171,12 @@ pub enum ImportParseError {
     /// The selected source contains no usable candidates.
     #[error("import contains no candidates")]
     EmptyImport,
+    /// No files were selected for preview.
+    #[error("no import files were selected")]
+    EmptySelection,
+    /// The number of selected files exceeds the accepted batch bound.
+    #[error("import selection exceeds the file count limit")]
+    TooManyFiles,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +278,58 @@ pub fn read_selected_file(path: &Path) -> Result<Vec<u8>, ImportParseError> {
         return Err(ImportParseError::FileTooLarge);
     }
     Ok(bytes)
+}
+
+/// Reads and parses a bounded selection of local files without adopting any candidates.
+///
+/// The batch accepts at most five files, each no larger than [`MAX_IMPORT_FILE_BYTES`],
+/// and at most [`MAX_IMPORT_ITEMS`] candidates in total. A file-level failure is retained
+/// as a fixed-category error for that selection while other files continue to preview.
+/// Paths are used only for the read and format check and are not retained in the result.
+///
+/// # Errors
+/// Returns [`ImportParseError::EmptySelection`] for no files and
+/// [`ImportParseError::TooManyFiles`] when the file-count limit is exceeded.
+pub fn preview_selected_files(
+    paths: &[std::path::PathBuf],
+) -> Result<ImportPreview, ImportParseError> {
+    if paths.is_empty() {
+        return Err(ImportParseError::EmptySelection);
+    }
+    if paths.len() > MAX_IMPORT_FILES {
+        return Err(ImportParseError::TooManyFiles);
+    }
+
+    let mut candidate_count = 0usize;
+    let mut sources = Vec::with_capacity(paths.len());
+    for (selection_index, path) in paths.iter().enumerate() {
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let parsed =
+            read_selected_file(path).and_then(|bytes| parse_import_bytes(file_name, &bytes));
+        let (candidates, error) = match parsed {
+            Ok(candidates)
+                if candidate_count.saturating_add(candidates.len()) <= MAX_IMPORT_ITEMS =>
+            {
+                candidate_count += candidates.len();
+                (candidates, None)
+            }
+            Ok(_) => (Vec::new(), Some(ImportParseError::TooManyCandidates)),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        sources.push(ImportSourcePreview {
+            selection_index,
+            candidates,
+            error,
+        });
+    }
+
+    Ok(ImportPreview {
+        sources,
+        candidate_count,
+    })
 }
 
 fn parse_text(text: &str) -> Result<Vec<ImportCandidate>, ImportParseError> {
