@@ -24,6 +24,8 @@ pub struct EventEnvelope {
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum AggregateId {
     Project(crate::ProjectId),
+    Mission(crate::MissionId),
+    Slice(crate::SliceId),
     Rig(crate::RigId),
     Seat(crate::SeatId),
     Pod(crate::PodId),
@@ -86,6 +88,40 @@ pub enum DomainEvent {
     TaskCreated {
         task: crate::TaskId,
         title: String,
+    },
+    MissionCreated {
+        mission: crate::MissionId,
+        name: String,
+    },
+    SliceCreated {
+        mission: crate::MissionId,
+        slice: crate::SliceId,
+        name: String,
+    },
+    WorkIntentRecorded {
+        task: crate::TaskId,
+        outcome: String,
+        done_condition: String,
+        source_revision: Option<crate::SourceRevision>,
+    },
+    ObligationBlocked {
+        task: crate::TaskId,
+        item: crate::QueueItemId,
+        reason: String,
+    },
+    ObligationUnblocked {
+        task: crate::TaskId,
+        item: crate::QueueItemId,
+    },
+    WorkEvidenceAttached {
+        task: crate::TaskId,
+        item: crate::QueueItemId,
+        artifact: crate::ArtifactRef,
+    },
+    WorkAccepted {
+        task: crate::TaskId,
+        revision: u64,
+        evidence: Vec<crate::ArtifactRef>,
     },
     QueueItemCreated {
         task: TaskId,
