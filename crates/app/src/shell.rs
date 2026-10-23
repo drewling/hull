@@ -1736,6 +1736,7 @@ fn narrow_sidebar(
 
 fn rail_project_switcher(project_name: &str, theme: &Theme) -> impl IntoElement {
     let theme = *theme;
+    let project_name = project_name.to_owned();
     let initial = project_name
         .chars()
         .next()
@@ -1756,8 +1757,8 @@ fn rail_project_switcher(project_name: &str, theme: &Theme) -> impl IntoElement 
         .font_weight(FontWeight::SEMIBOLD)
         .child(initial.to_string())
         .tooltip(move |_window, cx| {
-            cx.new(|_| TooltipText(project_name.to_owned(), theme))
-                .into()
+            let project_name = project_name.clone();
+            cx.new(move |_| TooltipText(project_name, theme)).into()
         })
 }
 
@@ -2009,7 +2010,12 @@ fn project_switcher_only(
                 .items_center()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(snapshot.project_name.as_deref().unwrap_or("No project"));
+                .child(
+                    snapshot
+                        .project_name
+                        .clone()
+                        .unwrap_or_else(|| "No project".to_owned()),
+                );
             if focused {
                 header = header.border_2().border_color(theme.focus);
             }
@@ -2402,27 +2408,6 @@ fn action_button(
         .child(label)
 }
 
-fn secondary_action_button(
-    label: &'static str,
-    theme: &Theme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(label)
-        .focusable()
-        .on_click(on_click)
-        .h(px(28.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .bg(theme.surface)
-        .border_1()
-        .border_color(theme.border_strong)
-        .text_color(theme.text)
-        .child(label)
-}
-
 fn disconnected_banner(theme: &Theme, rail_mode: bool, sidebar_visible: bool) -> impl IntoElement {
     div()
         .h(px(28.))
@@ -2560,11 +2545,11 @@ mod tests {
     #[test]
     fn accessibility_label_helper_preserves_full_name_and_status_details() {
         assert_eq!(
-            seat_accessibility_label("helper-123456", "Waiting", 2, "12s"),
+            seat_accessibility_label("helper-123456", "Waiting", Some(2), "12s"),
             "helper-123456, Waiting, 2 held, last active 12s"
         );
         assert_eq!(
-            seat_accessibility_label("worker", "Idle", 0, "3m"),
+            seat_accessibility_label("worker", "Idle", None, "3m"),
             "worker, Idle, last active 3m"
         );
     }

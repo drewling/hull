@@ -33,9 +33,6 @@ impl ProjectSelection {
     pub const fn project(self) -> ProjectId {
         self.project
     }
-    pub const fn request_id(self) -> CommandId {
-        self.request_id
-    }
 }
 
 #[derive(Default)]
@@ -57,13 +54,13 @@ impl ProjectSelectionEpoch {
 
 #[derive(Debug)]
 pub enum ProjectLoadError {
-    Runtime(RuntimeError),
+    Runtime,
     ExecutorStopped,
 }
 
 impl From<RuntimeError> for ProjectLoadError {
-    fn from(error: RuntimeError) -> Self {
-        Self::Runtime(error)
+    fn from(_: RuntimeError) -> Self {
+        Self::Runtime
     }
 }
 
@@ -155,7 +152,7 @@ impl RuntimeProjectData {
             };
         };
         let runtime = self.runtime.clone();
-        let project = selection.project;
+        let project = selection.project();
         let task = self.executor.spawn(async move {
             let _guard = guard;
             runtime
@@ -403,7 +400,7 @@ mod tests {
         let selection = selections.select(ProjectId::new());
         let failed = ProjectLoadOutcome {
             selection,
-            result: Err(ProjectLoadError::Runtime(RuntimeError::ShuttingDown)),
+            result: Err(ProjectLoadError::Runtime),
         };
         assert_eq!(failed.selection, selection);
         assert!(failed.result.is_err());
@@ -433,7 +430,7 @@ mod tests {
 
         let missing = ProjectSelection::new(ProjectId::new(), CommandId::new());
         let failed = block_on_without_tokio(data.load_project(missing));
-        assert!(matches!(failed.result, Err(ProjectLoadError::Runtime(_))));
+        assert!(matches!(failed.result, Err(ProjectLoadError::Runtime)));
 
         drop(data);
         host.shutdown_and_join();

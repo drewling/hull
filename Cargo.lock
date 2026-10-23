@@ -2800,7 +2800,10 @@ dependencies = [
  "gpui",
  "hull-core",
  "hull-runtime",
+ "hull-store",
  "objc2-app-kit",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -1,6 +1,3 @@
 mod bootstrap;
 
-pub use bootstrap::{
-    PROJECT_SEAT_LIMIT, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
-};
+pub use bootstrap::{ProjectLoadOutcome, ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData};

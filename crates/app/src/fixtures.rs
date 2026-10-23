@@ -2,6 +2,7 @@ use hull_core::{
     AttentionReason, LastActivity, SeatAttention, SeatLifecycleState, SeatViewSnapshot,
     ViewAvailability,
 };
+#[cfg(test)]
 use std::env;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +22,10 @@ pub enum AppSeatStatus {
     Idle,
     Failed,
     Stale,
+    #[expect(
+        dead_code,
+        reason = "Runtime snapshots do not yet identify the local user as a roster seat"
+    )]
     Human,
     Unknown,
 }
@@ -159,6 +164,7 @@ impl AppSnapshot {
     }
 }
 
+#[cfg(test)]
 pub fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
     let mut seats = if matches!(screen, AppScreen::Populated | AppScreen::Disconnected) {
         fixture_seats(fixture_seat_count())
@@ -186,6 +192,7 @@ pub fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
     }
 }
 
+#[cfg(test)]
 fn fixture_seat_count() -> usize {
     env::var("HULL_FIXTURE_SEAT_COUNT")
         .ok()
@@ -194,6 +201,7 @@ fn fixture_seat_count() -> usize {
         .map_or(100, |count| count.min(1_000))
 }
 
+#[cfg(test)]
 fn fixture_seats(count: usize) -> Vec<AppSeat> {
     const PODS: [Option<&str>; 5] = [Some("core"), Some("ui"), Some("runtime"), Some("qa"), None];
     const STATUSES: [AppSeatStatus; 6] = [
