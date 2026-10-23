@@ -114,7 +114,7 @@ All ui.impl source rows are sequential PRs, not parallel work. U1b and U6a share
 
 ## Acceptance matrix and evidence
 
-Final mission-wide Zed side-by-side acceptance is defined in the [mission close criterion](../../SPEC.md#mission-close-criterion-final-native-visual-grade), graded last by design.designer across all surfaces present at mission end, including slices 05 to 08.
+Final mission-wide Zed and Zeron side-by-side acceptance is defined in the [mission close criterion](../../SPEC.md#mission-close-criterion-final-native-visual-grade), graded last by design.designer across all surfaces present at mission end, including slices 05 to 08.
 
 Polish proceeds in waves as small U3 rows: fix shared root causes first, including tokens, type, spacing and icons, then refine each area when feature work touches it. These waves serve the existing UI review process and the single mission close gate, not additional gates.
 
