@@ -1,37 +1,79 @@
-# Slice 06 disagreement review, preliminary
+# Slice 06 disagreement review
 
 Date: 2026-10-23
 
-## Scope and limitation
+## Scope
 
-A deterministic, stratified sample of 40 disagreement rows was prepared for private review. The local accessibility view exposed 19 complete rows and part of a twentieth, not all 40. The review stopped there to avoid further exposing private record text through tool output. This is a preliminary signal, not a completed 40-row audit. No row text, record IDs, names, or paths are included here.
+Hand-reviewed a deterministic, stratified sample of 40 rows from the 355-row different-family check. Only opaque row IDs, label pairs, and paraphrased categories are recorded here. No row text or client names are included.
 
 ## Finding
 
-The clearest recurring issue is candidate validity, not merely a vague meaning of “redirect.” In the visible sample, many pairs were status updates, task-completion notices, tool or harness reminders, todo prompts, or workflow constraints rather than a decision about an assistant proposal. The extractor's rule that any typed turn following an assistant message is a candidate does not establish that the preceding assistant message proposed a decision or that the reply decided it.
+Candidate validity is the dominant issue in this sample, before choosing among the five labels. In 32 of 40 reviewed rows, the reply was recognizable automation, todo, watchdog, or workflow-control text rather than an owner decision about the preceding assistant message. In most of those pairs, the preceding assistant message was itself a status, completion, or workflow update rather than a proposal or decision question.
 
-This creates several apparent label conflicts:
+The remaining eight replies were direct conversational turns. They included factual correction, concern or follow-up, a broad new task, an explicit request, or a request to fix an issue. These are not necessarily decisions about the preceding assistant message. The sample therefore supports a candidate-validity filter more strongly than a narrower redirect rule as the first fix.
 
-- A procedural reply can look like a “redirect” if the classifier treats any new instruction or next step as changing the proposal.
-- The same reply can be “not-a-decision” when the classifier recognizes that no decision was made.
-- A reminder, warning, or status prompt can look like “ask-more” to one classifier even when it does not ask the owner for information.
+A secondary rubric issue remains: the current redirect definition can overlap with not-a-decision when a reply changes scope or adds a task without explicitly deciding to change the proposed approach. That ambiguity should be addressed after invalid candidates are excluded.
 
-There are also genuine boundary cases between redirect and not-a-decision when one reply mixes acceptance, a changed approach, and unrelated follow-up instructions. The visible sample does not justify making that boundary the primary explanation for the disagreement.
+## Review index
 
-## Recommendation before the next pilot
+The category labels are paraphrases, not quotations. `P` is the primary label and `S` is the second label.
 
-1. Tighten candidate eligibility: require an identifiable assistant proposal, choice, or explicit decision question, not just an immediately preceding assistant message.
-2. Add an explicit “no decision on the proposal” test before assigning any of the four scorable classes.
-3. Define redirect narrowly as an explicit decision to pursue the same goal by a materially different method, scope, order, or option. A new task or status update alone is not redirect.
-4. Include worked positive and negative examples for all five labels, including mixed replies and automation/status text.
-5. Preserve this 139-row pilot set, but report its candidate-quality limitations. Recheck the candidate filter on a blinded sample before relabelling the full holdout.
+| Row ID | P / S | Paraphrased reply category |
+|---|---|---|
+| 4b7184ba04e69c8b | redirect / not-a-decision | Automated review reminder |
+| f190e502b123f2d0 | redirect / not-a-decision | Automated validation reminder |
+| a9f4c952a59ff7fb | redirect / not-a-decision | Automated todo-plan reminder |
+| a4a334b94792c874 | redirect / not-a-decision | Automated final-response instruction |
+| c754eef4dc1a68c2 | redirect / not-a-decision | Factual correction |
+| 970a56579d9df693 | redirect / not-a-decision | Automated validation reminder |
+| 41cf5eeb9ec3d09f | redirect / not-a-decision | Todo-status notification |
+| 10b8300c6a7f3678 | redirect / not-a-decision | Todo-status notification |
+| b236909b4349f819 | redirect / not-a-decision | Run-gate status notification |
+| f266bd1eeb9f0a1f | redirect / not-a-decision | Watchdog notification |
+| 2dba42022b722993 | redirect / not-a-decision | Automated quality-review reminder |
+| 40fe3ab4462b48cf | redirect / not-a-decision | Todo-status notification |
+| 8241e2c5cb10ebc4 | redirect / not-a-decision | Automated quality-review reminder |
+| 144cef63622599a0 | redirect / not-a-decision | Follow-up concern and request for a signal check |
+| edf629edc3f0b7d0 | redirect / not-a-decision | Automated validation reminder |
+| 3251f2170c3d7e9f | redirect / ask-more | Automated quality-review reminder |
+| 814e7f258f23c718 | redirect / ask-more | Automated validation reminder |
+| 8b22aa8627266b20 | redirect / ask-more | Automated quality-review reminder |
+| 8d28bc589d784710 | redirect / ask-more | Automated quality-review reminder |
+| 3bcf3770299729fd | redirect / ask-more | Automated validation reminder |
+| fc9b5aef5b9f4eb3 | redirect / ask-more | Automated quality-review reminder |
+| c87b3eb9b6d34672 | redirect / ask-more | Automated todo-quality reminder |
+| b16a8f1bbd33b762 | redirect / ask-more | Automated validation reminder |
+| da6d9ea9ab922df0 | redirect / ask-more | Automated validation reminder |
+| 3e969c525dd9559c | redirect / ask-more | Automated validation reminder |
+| 9f7d3df749f15b8f | redirect / ask-more | Broad new-task instruction |
+| d669d921b49089f9 | redirect / ask-more | Automated quality-review reminder |
+| e95ba6a6868d5a49 | redirect / ask-more | Automated review reminder |
+| 7034f96dafdbe260 | redirect / ask-more | Explicit follow-up task request |
+| bf1f9e3f9279a369 | redirect / ask-more | Automated validation reminder |
+| d5eafa988c653348 | reject / not-a-decision | Automated validation reminder |
+| bd9a90652adc04e1 | not-a-decision / ask-more | Automated final-response instruction |
+| 44c296d0600886d0 | redirect / reject | Todo-status notification |
+| 54a8e0d223ac1b72 | reject / not-a-decision | Todo-status notification |
+| a25c157e004eb465 | not-a-decision / ask-more | Automated quality-review reminder |
+| 28a91745244ec052 | not-a-decision / redirect | Direct request to fix a reported issue |
+| c4abff381401751c | not-a-decision / ask-more | Automated quality-review reminder |
+| c675bd06c4ce3f4c | redirect / reject | Broad scope-changing instruction |
+| 374d41536ab27f69 | not-a-decision / ask-more | Follow-up request on review comments |
+| d1d1328ebdffac9a | not-a-decision / ask-more | Request to finish a review |
 
-The revised-rule pilot on the 139-row redirect-disagreement subset produced 25.9 percent exact agreement. The earlier 45.6 percent was measured on a different, full 355-row sample, so these values are not a valid before-and-after comparison. The revised-rule result is below the requested kappa gate and is not evidence that labels are reliable. No label is marked trusted.
+## Proposed candidate-validity filter
 
-## Process note
+Before asking a model for a five-way label, keep a row only if both tests pass:
 
-The private review file was mode 0600 inside the restricted proof directory. The local accessibility response nevertheless included record text in tool output. Review stopped immediately. This report contains only aggregate observations. Do not reuse or redistribute that tool output. Any further manual review needs a method that keeps record text out of tool transcripts.
+1. The preceding assistant message contains an identifiable proposal, explicit choice, or decision question. A progress update, task completion notice, tool report, or workflow reminder does not qualify by itself.
+2. The typed reply addresses that proposal or question. Automated todo notices, watchdog messages, final-response directives, and unrelated follow-up tasks do not qualify as a decision response.
 
-## Decision status
+If either test fails, mark the item `not-a-decision` for descriptive counting, but exclude it from the scorable-lineage denominator. Keep the existing four scorable labels unchanged during the first filter pilot so candidate filtering is measured separately from rubric changes.
 
-No further rubric pilot or full-holdout relabelling has been run. The next step is to complete the requested private review safely, then draft worked examples and freeze the kappa threshold before any new pilot calls.
+After candidate filtering, define `redirect` narrowly as an explicit choice to keep the same goal while changing a material method, scope, order, or option. A new task, status update, factual correction, or instruction without a decision about the proposal is not redirect. Add synthetic positive and negative examples for all five labels before changing any production rubric.
+
+## Pilot result and gate
+
+An exploratory precedence-rule pilot on the 139-row redirect-disagreement subset produced 36 of 139 exact matches (25.9 percent) and retrospective Cohen's kappa of 0.045. The kappa threshold had not yet been written, so this was not a predeclared gate test. The earlier 45.6 percent agreement and 0.163 kappa came from a different, full 355-row sample and are not a valid before-and-after comparison. No pilot so far has met the requested kappa gate. Labels remain untrusted.
+
+Before any new pilot, write the kappa threshold of at least 0.6 and freeze the candidate filter plus worked examples. Then pilot with strong, different-family models on the same 139 rows. Do not relabel the holdout unless the pilot meets the gate.
