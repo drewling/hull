@@ -69,7 +69,7 @@ Checked 2026-10-21. A source revision or published version confirms inspected te
 ### Dependency decisions still requiring implementation evidence
 
 - GPUI: published 0.2.2 is preferred only if required APIs/native checks pass. Any git/fork exception requires pinned revision, reason and notices. Toolkit links current upstream API drift; no native performance/accessibility claim is accepted yet.
-- RMCP: 3.6.0 is the checked candidate, not a compiled selection. Confirm Rust edition/MSRV, supported feature set, notices and transport behavior in actual Cargo resolution. Do not copy current README behavior onto a different release blindly.
+- RMCP: 3.7.0 is the current T1a candidate based on the 2026-10-23 crates.io inventory, not a compiled selection. Confirm Rust edition/MSRV, supported feature set, notices and transport behavior in actual Cargo resolution. Do not copy current README behavior onto a different release blindly.
 - SQLite: select Rust adapter after dependency review. Verify actual linked SQLite at least 3.51.3 by default, not just adapter semver. Document any deliberate fixed backport exception with evidence.
 - Native engines: Rust orchestration plus thin FFI is the lead-approved interim interpretation, not a voice engine choice. Every runtime/model asset retains separate licensing and packaging review.
 
