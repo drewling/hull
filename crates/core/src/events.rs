@@ -1,8 +1,8 @@
 use crate::{
-    ArtifactRef, AttemptId, CommandId, ControlHolderId, DecisionAnswer, DecisionId,
-    DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation, HeldDeliveryId,
-    HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectId, ProjectRelativePath, QueueItemId,
-    RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
+    ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, ControlHolderId, DecisionAnswer,
+    DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation,
+    HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectId,
+    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
 };
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -158,6 +158,7 @@ pub enum AggregateId {
     Effect(EffectId),
     HeldDelivery(HeldDeliveryId),
     Decision(DecisionId),
+    AwayPolicy,
 }
 
 /// Immutable work/control versions captured when a decision asks to resolve a blocker.
@@ -356,6 +357,9 @@ pub enum DomainEvent {
     DecisionCancelled {
         snapshot: DecisionSnapshot,
         reason: String,
+    },
+    AwayPolicyChanged {
+        change: AwayPolicyEvent,
     },
 }
 

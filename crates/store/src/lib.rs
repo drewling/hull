@@ -5739,14 +5739,18 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                      project_id TEXT REFERENCES projects(id),
                      payload TEXT NOT NULL,
                      CHECK(
-                         (project_id IS NULL
-                             AND json_type(payload,'$.scope')='object'
-                             AND json_extract(payload,'$.scope.kind')='owner_global')
-                         OR
-                         (project_id IS NOT NULL
-                             AND json_type(payload,'$.scope')='object'
-                             AND json_type(payload,'$.scope.kind') IS NULL
-                             AND json_extract(payload,'$.scope.project')=project_id)
+                         COALESCE(
+                             (project_id IS NULL
+                                 AND json_type(payload,'$.scope')='object'
+                                 AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
+                             OR
+                             (project_id IS NOT NULL
+                                 AND json_type(payload,'$.scope')='object'
+                                 AND json_type(payload,'$.scope.kind') IS NULL
+                                 AND json_type(payload,'$.scope.project')='text'
+                                 AND json_extract(payload,'$.scope.project')=project_id),
+                             0
+                         )
                      )
                  );
                  INSERT INTO events_with_global_scope(cursor,event_id,project_id,payload)
@@ -6691,7 +6695,7 @@ fn append_owner_global_event(
     transaction: &Transaction<'_>,
     event: &EventEnvelope,
 ) -> Result<EventCursor, StoreError> {
-    if event.scope != JournalScope::OwnerGlobal || event.actor != Actor::User {
+    if event.scope != JournalScope::OwnerGlobal {
         return Err(StoreError::MalformedRecord);
     }
     append_event_envelope(transaction, event, None)
@@ -7093,5 +7097,87 @@ mod receipt_preflight_hash_tests {
             complete_work_with_evidence_payload_hash(task, item, 7, fence, &evidence).unwrap(),
             existing_completion_hash
         );
+    }
+}
+
+#[cfg(test)]
+mod journal_scope_store_tests {
+    use super::*;
+    use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision};
+
+    #[test]
+    fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("journal.sqlite3");
+        let project = ProjectId::new();
+        let store = Store::open(&path).unwrap();
+        let project_receipt = store
+            .create_project(CommandId::new(), project, "Journal scope test")
+            .unwrap();
+
+        let revision = AwayPolicyRevision::new(2).unwrap();
+        let interval = AwayIntervalId::new();
+        let global_cursor = store
+            .with_connection(|connection| {
+                let transaction = connection.transaction()?;
+                let cursor = append_event_with_scope(
+                    &transaction,
+                    JournalScope::OwnerGlobal,
+                    AggregateId::AwayPolicy,
+                    revision.get(),
+                    CommandId::new(),
+                    Actor::System,
+                    DomainEvent::AwayPolicyChanged {
+                        change: AwayPolicyEvent::AwayStarted {
+                            interval,
+                            policy_revision: revision,
+                        },
+                    },
+                )?;
+                transaction.commit()?;
+                Ok(cursor)
+            })
+            .unwrap();
+        assert!(global_cursor > project_receipt.last_cursor.unwrap());
+        drop(store);
+
+        let reopened = Store::open(&path).unwrap();
+        let page = reopened
+            .events_after(project, EventCursor::ZERO, 100)
+            .unwrap();
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0].cursor, project_receipt.last_cursor.unwrap());
+        assert_eq!(page.next_cursor, project_receipt.last_cursor.unwrap());
+        assert!(matches!(
+            &page.events[0].scope,
+            JournalScope::Project(_)
+        ));
+
+        reopened
+            .with_connection(|connection| {
+                let (project_id, payload): (Option<String>, String) = connection.query_row(
+                    "SELECT project_id,payload FROM events WHERE cursor=?1",
+                    [i64::try_from(global_cursor.get()).unwrap()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(project_id, None);
+                let envelope: EventEnvelope = serde_json::from_str(&payload)?;
+                assert_eq!(envelope.cursor, global_cursor);
+                assert_eq!(envelope.scope, JournalScope::OwnerGlobal);
+                assert_eq!(envelope.actor, Actor::System);
+                assert_eq!(envelope.aggregate, AggregateId::AwayPolicy);
+                assert_eq!(envelope.aggregate_version, revision.get());
+                assert_eq!(
+                    envelope.event,
+                    DomainEvent::AwayPolicyChanged {
+                        change: AwayPolicyEvent::AwayStarted {
+                            interval,
+                            policy_revision: revision,
+                        },
+                    }
+                );
+                Ok(())
+            })
+            .unwrap();
     }
 }

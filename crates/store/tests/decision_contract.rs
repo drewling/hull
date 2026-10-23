@@ -461,6 +461,54 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
             )
             .unwrap();
         assert_eq!(leftover_rebuild_tables, 0);
+
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .unwrap();
+        let project_text = project.to_string();
+        let foreign_project_text = ProjectId::new().to_string();
+        let scope_payload = |project: &str| {
+            format!(r#"{{"scope":{{"project":"{project}","mission":null,"slice":null}}}}"#)
+        };
+        let assert_rejected = |event_id: &str, project_id: Option<&str>, payload: &str| {
+            let result = connection.execute(
+                "INSERT INTO events(event_id,project_id,payload) VALUES(?1,?2,?3)",
+                rusqlite::params![event_id, project_id, payload],
+            );
+            assert!(result.is_err(), "invalid event row {event_id} was accepted");
+        };
+
+        assert_rejected("missing-scope", Some(project_text.as_str()), "{}");
+        assert_rejected(
+            "missing-scope-project",
+            Some(project_text.as_str()),
+            r#"{"scope":{"mission":null,"slice":null}}"#,
+        );
+        assert_rejected(
+            "missing-project-id",
+            None,
+            &scope_payload(&project_text),
+        );
+        assert_rejected(
+            "mixed-global-project",
+            Some(project_text.as_str()),
+            r#"{"scope":{"kind":"owner_global"}}"#,
+        );
+        assert_rejected(
+            "mismatched-project",
+            Some(project_text.as_str()),
+            &scope_payload(&foreign_project_text),
+        );
+        assert_rejected(
+            "orphan-project",
+            Some(foreign_project_text.as_str()),
+            &scope_payload(&foreign_project_text),
+        );
+        assert_rejected(
+            "non-exact-global-marker",
+            None,
+            r#"{"scope":{"kind":"owner_global","extra":true}}"#,
+        );
     }
 
     let reopened = Store::open(&path).unwrap();
