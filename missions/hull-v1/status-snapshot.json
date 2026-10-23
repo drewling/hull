@@ -1,5 +1,5 @@
 {
-  "main_hash": "b46beb90794ff4e80851dea2380c754ba3dc415c",
+  "main_hash": "441988ea1784dfffceb00a427a3d6de635a78a35",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -2625,6 +2625,20 @@
       ]
     },
     {
+      "merge_commit": "441988ea1784dfffceb00a427a3d6de635a78a35",
+      "merged_at": "2026-10-23T07:33:10Z",
+      "number": 246,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
       "merge_commit": "30d615e8dd259997ccfa7ea1151c3f1fd384887d",
       "merged_at": "2026-10-23T03:41:18Z",
       "number": 247,
@@ -2645,6 +2659,125 @@
       "plan_items": [
         {
           "item": "W3a",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
+    },
+    {
+      "merge_commit": "437f9baa78801e1e2c1e133233a29fffc8d4da9f",
+      "merged_at": "2026-10-23T04:00:11Z",
+      "number": 249,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "f8bf9e0af48e4982a4ead47d54923542b730de0f",
+      "merged_at": "2026-10-23T04:09:34Z",
+      "number": 250,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "78afe5a76b39b4e9195a7625f3bb80da5cfda682",
+      "merged_at": "2026-10-23T04:21:07Z",
+      "number": 251,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "472da2e8fa0688090e2b028f9d497b7273160eee",
+      "merged_at": "2026-10-23T04:32:56Z",
+      "number": 252,
+      "plan_items": [],
+      "slices": []
+    },
+    {
+      "merge_commit": "75bc7af90fae5dc0201314354152c0e7f10a334c",
+      "merged_at": "2026-10-23T05:37:43Z",
+      "number": 253,
+      "plan_items": [
+        {
+          "item": "W0",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
+    },
+    {
+      "merge_commit": "da7237bc8413441a50147ce3e77199f9841f5627",
+      "merged_at": "2026-10-23T05:00:44Z",
+      "number": 254,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "86322a537feb18baca0e3b678b2fda8ea9d0aaf3",
+      "merged_at": "2026-10-23T04:44:13Z",
+      "number": 255,
+      "plan_items": [
+        {
+          "item": "M0",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "2c8961a0127f5e85b98c2cc98c6d69898a8faf70",
+      "merged_at": "2026-10-23T07:33:02Z",
+      "number": 259,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "3b506ad3640d83f4aa3154bb1eb31cb97d756d75",
+      "merged_at": "2026-10-23T07:32:58Z",
+      "number": 262,
+      "plan_items": [
+        {
+          "item": "W2b",
           "slice": "05-doing-the-work"
         }
       ],
@@ -2871,6 +3004,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T03:49:55Z",
+  "updated_at": "2026-10-23T07:34:06Z",
   "version": 1
 }
