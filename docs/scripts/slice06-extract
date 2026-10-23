@@ -14,10 +14,14 @@ Output (local only):
   ~/.hull-proof/slice06/train.jsonl     earlier
   ~/.hull-proof/slice06/manifest.json   counts and sha256 per file, no text
 
+Pairing (from main-lead, 2026-10-23):
+  - Each owner-log entry is paired with the next owner entry only when that
+    entry falls within REPLY_WINDOW_MIN minutes and passes the secret scan.
+    The pair is written to recorded_answer as candidate text. It is not a
+    label. Labels still come from a written rubric with a second pass.
+
 Rules (from main-lead, 2026-10-23):
-  - Labels come from a written rubric, not model guesses. This script only
-    emits the candidate pairs and marks them for rubric labelling. It does not
-    assign recorded_answer.
+  - Labels come from a written rubric, not model guesses.
   - Input text stays local. Nothing here writes to the repository.
   - A session that matches a secret pattern is dropped whole, not repaired.
   - A smaller holdout is accepted over any leak.
@@ -48,11 +52,21 @@ SECRET_PATTERNS = [
     re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    # JSON Web Token: three base64url segments, header starts eyJ.
+    re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}"),
+    # Bearer credential with a 20+ char token.
+    re.compile(r"[Bb]earer\s+[A-Za-z0-9._~+/=-]{20,}"),
+    # Credentials in a URL: scheme://user:password@host.
+    re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@"),
 ]
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 ABS_PATH = re.compile(r"(?<![\w.])/(?:Users|home|var|private|tmp)/[^\s'\"`)]+")
-SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*@hull\b|\bsession_[A-Za-z]+_\d+_[0-9a-f]+\b")
+# Tilde paths such as ~/Documents/x or ~user/x.
+TILDE_PATH = re.compile(r"(?<![\w.])~[A-Za-z0-9_.-]*/[^\s'\"`)]+")
+# Any word@kernel or word@hull address (seat or session names).
+SEAT_ADDRESS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*@(?:kernel|hull)\b")
+SESSION_NAME = re.compile(r"\bsession_[A-Za-z]+_\d+_[0-9a-f]+\b")
 
 
 def sha16(text: str) -> str:
@@ -84,6 +98,8 @@ def load_client_terms(path: Path | None) -> int:
 def redact(text: str) -> str:
     text = EMAIL.sub("<EMAIL>", text)
     text = ABS_PATH.sub("<PATH>", text)
+    text = TILDE_PATH.sub("<PATH>", text)
+    text = SEAT_ADDRESS.sub("<SESSION>", text)
     text = SESSION_NAME.sub("<SESSION>", text)
     for term in CLIENT_TERMS:
         text = term.sub("<CLIENT>", text)
@@ -171,6 +187,7 @@ def split_for(ts: str) -> str:
 
 def build(home: Path, out: Path, dry_run: bool):
     stats = {
+        "paired": 0,
         "owner_entries": 0,
         "session_files_seen": 0,
         "session_files_role_ok": 0,
@@ -290,13 +307,68 @@ def build(home: Path, out: Path, dry_run: bool):
     return stats, records
 
 
+def self_test() -> int:
+    """Check redaction on synthetic strings built at runtime, not real secrets."""
+    fake_key = "sk-" + "A" * 24
+    fake_jwt = "eyJ" + "b" * 10 + "." + "c" * 10 + "." + "d" * 10
+    fake_bearer = "Bearer " + "t" * 24
+    fake_url = "https://" + "user" + ":" + "pw" + "@example.test/x"
+    must_drop = [fake_key, fake_jwt, fake_bearer, fake_url]
+    failures = []
+    for sample in must_drop:
+        if not has_secret(sample):
+            failures.append("drop missed a secret shape")
+    must_redact = {
+        "mail a@b.co": "<EMAIL>",
+        "see /Users/someone/x": "<PATH>",
+        "see ~/Documents/x": "<PATH>",
+        "ping advisor-lead@kernel now": "<SESSION>",
+        "seat design-researcher@hull ok": "<SESSION>",
+    }
+    for text, token in must_redact.items():
+        out = redact(text)
+        if token not in out:
+            failures.append(f"redaction missed {token}")
+        for leak in ("someone", "Documents", "advisor-lead", "design-researcher"):
+            if leak in out:
+                failures.append(f"leaked fragment {leak}")
+    if failures:
+        print("self-test FAILED:", len(failures), "checks")
+        return 1
+    print(f"self-test passed: {len(must_drop)} drop shapes, {len(must_redact)} redaction cases")
+    return 0
+
+
+def inside_repo(path: Path) -> bool:
+    """True if path sits inside any git work tree the script could write into."""
+    import subprocess
+    resolved = path.resolve()
+    for base in {Path.cwd().resolve(), Path(__file__).resolve().parent}:
+        try:
+            top = subprocess.run(
+                ["git", "-C", str(base), "rev-parse", "--show-toplevel"],
+                capture_output=True, text=True, check=False,
+            ).stdout.strip()
+        except OSError:
+            continue
+        if top and (resolved == Path(top) or Path(top) in resolved.parents):
+            return True
+    return False
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    ap.add_argument("--self-test", action="store_true", help="run redaction checks and exit")
     ap.add_argument("--home", default=str(Path.home()))
     ap.add_argument("--out", default=str(Path.home() / ".hull-proof" / "slice06"))
     ap.add_argument("--dry-run", action="store_true", help="count only, write nothing")
     ap.add_argument("--client-terms", default=None, help="local file of names to redact, outside the repo")
     args = ap.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if inside_repo(Path(args.out)):
+        print("refused: --out is inside a git work tree. Choose a path outside the repository.")
+        return 2
 
     terms = load_client_terms(Path(args.client_terms) if args.client_terms else None)
     print(f"client terms loaded: {terms}")
