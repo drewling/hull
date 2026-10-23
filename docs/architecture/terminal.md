@@ -4,7 +4,7 @@
 
 ## Ownership and selected implementation
 
-core.impl-2 exclusively owns `crates/runtime/src/terminal.rs`, Runtime integration and Runtime terminal tests after its prior assigned Runtime work. ui.impl owns `crates/app/src/terminal.rs` for U6b and receives only facade DTOs. core.impl integrates dependency/lock changes serially. No shell.rs split is part of this assignment.
+core-impl exclusively owns `crates/runtime/src/terminal.rs`, Runtime integration, Runtime terminal tests and dependency/lock changes. core-impl-3 owns `crates/app/src/terminal.rs` and receives only facade DTOs. ui-impl owns shell and module wiring. The app file split is defined in [seat-view-ui.md](seat-view-ui.md).
 
 Use portable-pty behind the private Runtime terminal module. Its official 0.9.0 API supplies master resize, a reader clone, single writer acquisition and owned child termination/wait handles. Source inspected 2026-10-23: https://docs.rs/portable-pty/0.9.0/portable_pty/trait.MasterPty.html and https://docs.rs/portable-pty/0.9.0/src/portable_pty/lib.rs.html. These establish transport APIs, not Hull cleanup correctness or current licence clearance. Dependency owner verifies the latest stable release and required licence notice before integration. Runtime retains the master, one writer, child handle and reader worker. GPUI never receives a file descriptor, process handle, shell command launcher or writable transport.
 

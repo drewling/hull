@@ -1,6 +1,6 @@
 use hull_core::{
-    AttentionReason, LastActivity, PodId, SeatAttention, SeatLifecycleState, SeatViewSnapshot,
-    Timestamp, ViewAvailability,
+    AttentionReason, LastActivity, PodId, SeatAttention, SeatLifecycleState, SeatTaskSummary,
+    SeatViewSnapshot, Timestamp, ViewAvailability,
 };
 use std::collections::HashMap;
 
@@ -43,6 +43,7 @@ impl AppSeatStatus {
 pub struct AppSeat {
     pub id: String,
     pub name: String,
+    pub current_task: Option<String>,
     pub pod: Option<String>,
     pub status: AppSeatStatus,
     pub age: String,
@@ -128,6 +129,7 @@ impl AppSnapshot {
                 AppSeat {
                     id: seat.seat.to_string(),
                     name: seat.display_name,
+                    current_task: current_task_title(seat.current_task),
                     pod,
                     status,
                     age,
@@ -146,6 +148,16 @@ impl AppSnapshot {
             recent_projects: Vec::new(),
             seats,
         }
+    }
+}
+
+fn current_task_title(current_task: ViewAvailability<Option<SeatTaskSummary>>) -> Option<String> {
+    match current_task {
+        ViewAvailability::Available(Some(task)) => Some(task.title),
+        ViewAvailability::Available(None)
+        | ViewAvailability::Unavailable
+        | ViewAvailability::Unsupported
+        | ViewAvailability::Unknown => None,
     }
 }
 
@@ -253,6 +265,7 @@ fn fixture_seats(count: usize) -> Vec<AppSeat> {
                     2 => "provider-agent-20261021-very-long-name".to_owned(),
                     _ => format!("seat-{index:03}"),
                 },
+                current_task: None,
                 pod: pod.map(str::to_owned),
                 status,
                 age: match index % 4 {
@@ -329,6 +342,7 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
     .map(|(id, name, pod, status, age, held)| AppSeat {
         id: id.to_owned(),
         name: name.to_owned(),
+        current_task: None,
         pod: pod.map(str::to_owned),
         status,
         age: age.to_owned(),
@@ -341,10 +355,29 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppScreen, AppSeatStatus, fixture_seats, fixture_snapshot, format_last_activity,
-        format_relative_age, runtime_pod_label,
+        AppScreen, AppSeatStatus, current_task_title, fixture_seats, fixture_snapshot,
+        format_last_activity, format_relative_age, runtime_pod_label,
     };
-    use hull_core::{LastActivity, PodId, Timestamp};
+    use hull_core::{LastActivity, PodId, SeatTaskSummary, TaskId, Timestamp, ViewAvailability};
+
+    #[test]
+    fn current_task_title_preserves_available_title_and_does_not_invent_unknown_work() {
+        assert_eq!(
+            current_task_title(ViewAvailability::Available(Some(SeatTaskSummary {
+                id: TaskId::new(),
+                title: "Ship the seat task projection".to_owned(),
+            }))),
+            Some("Ship the seat task projection".to_owned())
+        );
+        for unavailable in [
+            ViewAvailability::Available(None),
+            ViewAvailability::Unavailable,
+            ViewAvailability::Unsupported,
+            ViewAvailability::Unknown,
+        ] {
+            assert_eq!(current_task_title(unavailable), None);
+        }
+    }
 
     #[test]
     fn fixture_roster_supports_thousand_rows() {
