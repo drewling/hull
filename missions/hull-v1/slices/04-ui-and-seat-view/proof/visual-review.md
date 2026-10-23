@@ -19,8 +19,26 @@ These are the U3 findings that are still open after #130. Each one closes only w
 | U3-7 | At 760 x 480 the disconnected banner text starts under the third traffic light. Already on main 686c4f8. Fix: in rail mode, start the banner after the traffic-light inset (about 72 px) | Workbench 6, C6 | [u36-rail-overlap-dark-760x480.png](u36/u36-rail-overlap-dark-760x480.png) | Fixed in #243, Pass at 4361fb3 ([grade](#u3-7-rail-banner-inset-pr-243-at-4361fb3-native-grade-2026-10-23)) |
 | U3-8 | Mouse clicks draw the 2 px focus ring around the whole detail pane and the Terminal tab. The ring should be focus-visible: none on launch, none after a click, shown after arrow keys, hidden again by the next click | Workbench C4, focus ring is keyboard-only | Owner report on signed 7d41edd, populated, wide. Posted clicks cannot reach the parked capture window, so the grade uses one on-screen session on the fix head | Fixed in #229, Pass at 2bb9d2d ([grade](#u3-8-focus-visible-ring-pr-229-at-2bb9d2d-native-grade-2026-10-23)) |
 | U3-11 | Stale seat detail header has the "Stale" pill but no "Last updated {age} ago" line. Seen on main 7d41edd in light and dark at 1280 x 800 and 760 x 480, 2 runs each with identical hashes: open `seat-010` (Stale, 1h) with `stale.scn`. Fix: add the line under the header title for Stale seats, using the seat's age | Workbench 6, seat stale | [u311-stale-header-4configs.png](u7b/u311-stale-header-4configs.png) | Open |
-| U3-12 | About window has no app icon. Dock icon and bundle pass | macOS About convention | [u312b-about-before-after.png](u312/u312b-about-before-after.png) | Fixed in #258, About light Pass at a346406 ([grade](#u3-12-re-grade-about-pr-258-at-a346406-native-grade-2026-10-23)). About dark Not graded |
+| U3-12 | About window has no app icon. Dock icon and bundle pass | macOS About convention | [u312b-about-before-after.png](u312/u312b-about-before-after.png) | Fixed in #258, About light and dark Pass, Dock in all six icon styles Pass at a346406, merged 449f7de ([grade](#u3-12-dark-about-and-dock-icon-styles-pr-258-at-a346406-native-grade-2026-10-23)) |
 | R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
+
+## U3-12 dark About and Dock icon styles, PR #258 at a346406, native grade, 2026-10-23
+
+Same signed a346406 bundle as the re-grade below. #258 merged as 449f7de with no change under `crates`, `assets` or `scripts`, so no new build was made. The advisor asked for the rest of the icon to be graded, and the lead gave a GO to change system settings and restore them. Original values, recorded before the session: dark mode off, `AppleIconAppearanceTheme` `RegularDark`, Dock autohide on. 09:21 to 09:30Z, with the user idle. Dark About was captured with the system in dark mode. The Dock was captured per icon style with the system in light mode and autohide turned off, because a hidden Dock does not render. Each style was set with `AppleIconAppearanceTheme` and a Dock restart. Captures were taken by window id (About) and by the Dock item's own frame (Dock). Hull was quit after every run. All three settings were restored at 09:30Z and read back as dark mode off, `RegularDark`, autohide on.
+
+Runs: About dark 2 runs, hash-identical. Dock 2 runs per style, hash-identical for five styles. TintedLight run 1 differed from run 2 by at most 1 level out of 255. Two extra runs matched run 2, so TintedLight is graded on runs 2 to 4.
+
+**Verdict: Pass.**
+
+| Check | Result | Grade |
+|---|---|---|
+| About, dark | dark window, icon at the top, "Hull", description and version all legible. Same layout as light | Pass |
+| About icon in dark | About shows the default rendition in both appearances, because it is a fixed PNG. The ictool Dark rendition of this icon is nearly identical to Default, so this reads correctly. The light and dark Dock captures are close too | Pass |
+| Dock, Default (RegularLight) and Dark (RegularDark) | matches the ictool Default and Dark renditions | Pass |
+| Dock, tinted light and dark | the system tints the icon, H and bands stay readable. It uses the owner's blue accent, so the hue is different from ictool's default purple tint. That is expected | Pass |
+| Dock, clear light and dark | matches the ictool ClearLight and ClearDark renditions, H readable | Pass |
+
+Boards: [Dock in six styles vs ictool](u312/u312c-dock-styles.png) (top row: Dock capture upscaled from 2x, so softer than on screen; bottom row: ictool), [About light and dark](u312/u312c-about-light-dark.png).
 
 ## U3-12 re-grade, About, PR #258 at a346406, native grade, 2026-10-23
 
