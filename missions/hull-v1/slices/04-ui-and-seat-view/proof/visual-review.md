@@ -17,9 +17,26 @@ These are the U3 findings that are still open after #130. Each one closes only w
 | U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Open |
 | U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Closed by #221 (merged 77b1bc6). Pass at b779eda, re-graded Pass at merge head ee50109 ([grade](#u3-6-disconnected-banner-pr-221-at-b779eda-native-grade-2026-10-22)) |
 | U3-7 | At 760 x 480 the disconnected banner text starts under the third traffic light. Already on main 686c4f8. Fix: in rail mode, start the banner after the traffic-light inset (about 72 px) | Workbench 6, C6 | [u36-rail-overlap-dark-760x480.png](u36/u36-rail-overlap-dark-760x480.png) | Open |
-| U3-8 | Mouse clicks draw the 2 px focus ring around the whole detail pane and the Terminal tab. The ring should be focus-visible: none on launch, none after a click, shown after arrow keys, hidden again by the next click | Workbench C4, focus ring is keyboard-only | Owner report on signed 7d41edd, populated, wide. Posted clicks cannot reach the parked capture window, so the grade uses one on-screen session on the fix head | Open, fix in progress by ui.impl |
+| U3-8 | Mouse clicks draw the 2 px focus ring around the whole detail pane and the Terminal tab. The ring should be focus-visible: none on launch, none after a click, shown after arrow keys, hidden again by the next click | Workbench C4, focus ring is keyboard-only | Owner report on signed 7d41edd, populated, wide. Posted clicks cannot reach the parked capture window, so the grade uses one on-screen session on the fix head | Fixed in #229, Pass at 2bb9d2d ([grade](#u3-8-focus-visible-ring-pr-229-at-2bb9d2d-native-grade-2026-10-23)) |
 | U3-11 | Stale seat detail header has the "Stale" pill but no "Last updated {age} ago" line. Seen on main 7d41edd in light and dark at 1280 x 800 and 760 x 480, 2 runs each with identical hashes: open `seat-010` (Stale, 1h) with `stale.scn`. Fix: add the line under the header title for Stale seats, using the seat's age | Workbench 6, seat stale | [u311-stale-header-4configs.png](u7b/u311-stale-header-4configs.png) | Open |
 | R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
+
+## U3-8 focus-visible ring, PR #229 at 2bb9d2d, native grade, 2026-10-23
+
+Exact head 2bb9d2d, `crates/app` tree a69bc64, debug build. Before is main with tree ec0e310 (ee50109 binary, same tree as main 2b3e0fd). One on-screen session, cleared by the lead: real HID mouse clicks and moves on a frontmost window, arrow keys sent to the app. Populated fixture, wide 1280 x 800 and rail 760 x 480, light and dark. Each config ran the head twice: all 10 steps are hash-identical across the 2 runs in all 4 configs (40 of 40). Steps in order: launch, click row 2 (`qa`), click the detail pane, click the Terminal tab, Down arrow, cursor moved into the detail pane, Down arrow with the cursor still, cursor nudged 6 px with no button, click the detail pane.
+
+| Check | Before main | After 2bb9d2d | Grade |
+|---|---|---|---|
+| Launch shows no ring | no ring | no ring | Pass |
+| Mouse click shows no ring (row, detail pane, Terminal tab) | rail: clicking a row draws a ring on the rail glyph. All 4 configs: the Terminal tab click draws a ring on the tab, and in wide also on the whole detail pane. A detail pane click alone showed no ring in this session | no ring after any click in any config | Pass |
+| Arrow shows the ring | ring on the roster row, Terminal tab ring also stays | ring on the roster row only | Pass |
+| Arrow with the cursor resting in the detail pane | ring shown | ring shown, frame identical to the arrow frame | Pass |
+| Cursor nudged with no button press keeps the ring | ring kept | ring kept, frame identical to arrow-still | Pass |
+| Arrow then click hides the ring | ring stays on the row | ring gone | Pass |
+
+Boards (before rows on top, after rows below, top third of the window per step): [light 1280](u38/u38-light-1280x800.png), [dark 1280](u38/u38-dark-1280x800.png), [light 760](u38/u38-light-760x480.png), [dark 760](u38/u38-dark-760x480.png).
+
+Not graded: Tab and Cmd-1/2 paths, the palette, and the sidebar overlay. The session drove only Down arrow and the mouse. An earlier run on 5425ae0 showed a cursor move cleared the ring. That is what 2bb9d2d removed, and this run confirms it.
 
 ## U3-6 disconnected banner, PR #221 at b779eda, native grade, 2026-10-22
 
