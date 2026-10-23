@@ -3128,6 +3128,7 @@ impl Runtime {
         let fence = context.owner;
         let call_id = call.id();
         let tool_name = call.name().to_owned();
+        let effect_class = registration.effect_class();
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if !is_mcp {
             let arguments_hash = arguments_hash.clone();
@@ -3140,6 +3141,7 @@ impl Runtime {
                     call_id,
                     &tool_name,
                     arguments_hash.clone(),
+                    effect_class,
                     fence,
                 )
             })
@@ -3218,6 +3220,7 @@ impl Runtime {
                 &call,
                 effect,
                 arguments_hash,
+                registration.effect_class(),
                 &registration.schema().schema_hash,
                 catalog_revision,
                 session,
@@ -3277,6 +3280,7 @@ impl Runtime {
         call: &ToolCall,
         effect: EffectId,
         arguments_hash: ContentHash,
+        effect_class: hull_core::ToolEffectClass,
         schema_hash: &ContentHash,
         catalog_revision: &ContentHash,
         session: &McpSession,
@@ -3315,6 +3319,7 @@ impl Runtime {
             let dispatch_attempted = dispatch_attempted_for_callback.clone();
             let cancellation = cancellation_for_callback.clone();
             let arguments_hash = arguments_hash.clone();
+            let effect_class = effect_class;
             Box::pin(async move {
                 if request.context != expected_context
                     || request.effect_id != effect
@@ -3340,6 +3345,7 @@ impl Runtime {
                             call_id,
                             &tool_name,
                             arguments_hash,
+                            effect_class,
                             fence,
                         )
                     })
@@ -5933,6 +5939,7 @@ mod tests {
                     tool_call,
                     "project.write_file",
                     ContentHash::sha256(b"write arguments"),
+                    hull_core::ToolEffectClass::ConstrainedOrdinary,
                     lease.fence,
                 )?;
                 store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;

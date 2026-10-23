@@ -49,6 +49,7 @@ pub trait RuntimeTool: Send + Sync {
 pub struct ToolRegistration {
     pub(crate) backend: ToolBackend,
     schema: ToolSchema,
+    effect_class: hull_core::ToolEffectClass,
 }
 
 /// Transport configuration for one Runtime-owned MCP session.
@@ -188,6 +189,7 @@ impl ToolRegistration {
         Self {
             backend: ToolBackend::Host(tool),
             schema,
+            effect_class: hull_core::ToolEffectClass::Unclassified,
         }
     }
 
@@ -204,6 +206,7 @@ impl ToolRegistration {
                 catalog_revision,
             },
             schema,
+            effect_class: hull_core::ToolEffectClass::Unclassified,
         }
     }
 
@@ -225,6 +228,7 @@ impl ToolRegistration {
                 root: root.into(),
             },
             schema,
+            effect_class: hull_core::ToolEffectClass::Unclassified,
         }
     }
 
@@ -250,6 +254,7 @@ impl ToolRegistration {
                 root: root.into(),
             },
             schema,
+            effect_class: hull_core::ToolEffectClass::Unclassified,
         }
     }
 
@@ -326,12 +331,24 @@ impl ToolRegistration {
                 max_output_bytes: limits.max_output_bytes,
             },
             schema,
+            effect_class: hull_core::ToolEffectClass::Unclassified,
         })
     }
 
     #[must_use]
     pub fn schema(&self) -> &ToolSchema {
         &self.schema
+    }
+
+    /// Pins the host-assigned effect class for every invocation of this registration.
+    #[must_use]
+    pub fn with_effect_class(mut self, effect_class: hull_core::ToolEffectClass) -> Self {
+        self.effect_class = effect_class;
+        self
+    }
+
+    pub(crate) fn effect_class(&self) -> hull_core::ToolEffectClass {
+        self.effect_class
     }
 }
 
