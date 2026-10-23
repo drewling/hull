@@ -66,6 +66,10 @@ impl RuntimeProjectData {
 
     /// Reads the complete bounded project seat snapshot without waking or mutating seats.
     ///
+    /// The caller must poll this future on a Tokio runtime. GPUI's background executor is not a
+    /// Tokio runtime, so the app bridge must dispatch the read onto its owned Tokio runtime and
+    /// return the tagged outcome to GPUI before rendering.
+    ///
     /// The request token is retained for both success and failure so callers can apply the
     /// current-selection check before rendering either outcome. A missing project, oversized
     /// roster, or Runtime failure is returned as an error so the UI can render its real load-error
