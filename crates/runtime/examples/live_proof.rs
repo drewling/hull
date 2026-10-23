@@ -27,7 +27,8 @@ use hull_providers::{
     DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
     ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
     adapters::{
-        AnthropicAdapter, AnthropicOAuthSessionManager, OpenAiAdapter, OpenAiSiwcSessionManager,
+        AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, OpenAiAdapter,
+        OpenAiSiwcError, OpenAiSiwcSessionManager,
     },
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
@@ -238,6 +239,22 @@ fn provider_failure_reason(error: &ProviderError) -> FailureReason {
             error_type: safe_http_error_type(error_type),
         },
         _ => FailureReason::ProviderUnknown,
+    }
+}
+
+fn anthropic_oauth_failure_reason(error: AnthropicOAuthError) -> FailureReason {
+    if error.is_keychain_denied() {
+        FailureReason::KeychainDenied
+    } else {
+        FailureReason::OAuthFailed
+    }
+}
+
+fn openai_siwc_failure_reason(error: OpenAiSiwcError) -> FailureReason {
+    if error.is_keychain_denied() {
+        FailureReason::KeychainDenied
+    } else {
+        FailureReason::OAuthFailed
     }
 }
 
@@ -479,27 +496,40 @@ fn open_browser(url: &str) -> Result<(), ()> {
     opened.success().then_some(()).ok_or(())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn sign_in(
     provider: &'static str,
 ) -> Result<(ProviderId, CredentialRef, Arc<dyn Provider>), Failure> {
     let provider_id = ProviderId::from(provider);
     match provider {
         "openai" => {
-            let sessions = Arc::new(OpenAiSiwcSessionManager::new().map_err(|_| Failure {
+            let sessions = Arc::new(OpenAiSiwcSessionManager::new().map_err(|error| Failure {
                 stage: "sign_in",
-                reason: FailureReason::KeychainDenied,
+                reason: openai_siwc_failure_reason(error),
             })?);
             let existing_reference = std::env::var(OPENAI_CREDENTIAL_REF_ENV)
                 .ok()
                 .filter(|value| !value.trim().is_empty() && value.len() <= 512)
                 .map(|value| CredentialRef::from(value.as_str()));
-            if let Some(reference) = existing_reference.as_ref()
-                && sessions.valid_access_token(reference).await.is_ok()
-            {
+            let saved_reference = if let Some(reference) = existing_reference.as_ref() {
+                match sessions.valid_access_token(reference).await {
+                    Ok(_) => Some(reference.clone()),
+                    Err(error) if error.is_keychain_denied() => {
+                        return Err(Failure {
+                            stage: "sign_in",
+                            reason: FailureReason::KeychainDenied,
+                        });
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            if let Some(reference) = saved_reference {
                 let adapter: Arc<dyn Provider> =
                     Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions));
                 println!("provider={provider} auth=reused_saved_hull_session");
-                return Ok((provider_id, reference.clone(), adapter));
+                return Ok((provider_id, reference, adapter));
             }
             println!(
                 "provider={provider} auth=consent_required reason={}",
@@ -512,9 +542,9 @@ async fn sign_in(
             let attempt = sessions
                 .begin_sign_in(existing_reference)
                 .await
-                .map_err(|_| Failure {
+                .map_err(|error| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::OAuthFailed,
+                    reason: openai_siwc_failure_reason(error),
                 })?;
             println!("provider={provider} status=waiting_for_Tayo_browser_consent");
             open_browser(attempt.authorization_url().as_str()).map_err(|()| Failure {
@@ -524,21 +554,34 @@ async fn sign_in(
             let credential = sessions
                 .complete_sign_in(attempt)
                 .await
-                .map_err(|_| Failure {
+                .map_err(|error| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::OAuthFailed,
+                    reason: openai_siwc_failure_reason(error),
                 })?;
             let adapter: Arc<dyn Provider> =
                 Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions));
             Ok((provider_id, credential, adapter))
         }
         "anthropic" => {
-            let sessions = Arc::new(AnthropicOAuthSessionManager::new().map_err(|_| Failure {
-                stage: "sign_in",
-                reason: FailureReason::KeychainDenied,
-            })?);
+            let sessions =
+                Arc::new(
+                    AnthropicOAuthSessionManager::new().map_err(|error| Failure {
+                        stage: "sign_in",
+                        reason: anthropic_oauth_failure_reason(error),
+                    })?,
+                );
             let credential = CredentialRef::from("live-auth-proof-anthropic");
-            if sessions.valid_access_token(&credential).await.is_ok() {
+            let saved_session_valid = match sessions.valid_access_token(&credential).await {
+                Ok(_) => true,
+                Err(error) if error.is_keychain_denied() => {
+                    return Err(Failure {
+                        stage: "sign_in",
+                        reason: FailureReason::KeychainDenied,
+                    });
+                }
+                Err(_) => false,
+            };
+            if saved_session_valid {
                 let adapter: Arc<dyn Provider> = Arc::new(
                     AnthropicAdapter::with_subscription_oauth(provider_id.clone(), sessions),
                 );
@@ -549,9 +592,9 @@ async fn sign_in(
             let attempt = sessions
                 .begin_sign_in(credential.clone())
                 .await
-                .map_err(|_| Failure {
+                .map_err(|error| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::OAuthFailed,
+                    reason: anthropic_oauth_failure_reason(error),
                 })?;
             println!("provider={provider} status=waiting_for_Tayo_browser_consent");
             open_browser(attempt.authorization_url().as_str()).map_err(|()| Failure {
@@ -561,9 +604,9 @@ async fn sign_in(
             sessions
                 .complete_sign_in(attempt)
                 .await
-                .map_err(|_| Failure {
+                .map_err(|error| Failure {
                     stage: "sign_in",
-                    reason: FailureReason::OAuthFailed,
+                    reason: anthropic_oauth_failure_reason(error),
                 })?;
             let adapter: Arc<dyn Provider> = Arc::new(AnthropicAdapter::with_subscription_oauth(
                 provider_id.clone(),
@@ -911,8 +954,10 @@ fn persisted_tool_calls(
 #[cfg(test)]
 mod tests {
     use super::{
-        FailureReason, ProviderError, provider_failure_reason, safe_http_error_type, valid_model_id,
+        FailureReason, ProviderError, anthropic_oauth_failure_reason, openai_siwc_failure_reason,
+        provider_failure_reason, safe_http_error_type, valid_model_id,
     };
+    use hull_providers::adapters::{AnthropicOAuthError, OpenAiSiwcError};
 
     #[test]
     fn model_override_accepts_ids_and_rejects_output_injection() {
@@ -963,6 +1008,26 @@ mod tests {
             }
             .render(),
             "http_400_unknown"
+        );
+    }
+
+    #[test]
+    fn typed_keychain_denials_are_distinguished_from_other_auth_failures() {
+        assert_eq!(
+            anthropic_oauth_failure_reason(AnthropicOAuthError::KeychainDenied).render(),
+            "keychain_denied"
+        );
+        assert_eq!(
+            anthropic_oauth_failure_reason(AnthropicOAuthError::Other).render(),
+            "oauth_failed"
+        );
+        assert_eq!(
+            openai_siwc_failure_reason(OpenAiSiwcError::KeychainDenied).render(),
+            "keychain_denied"
+        );
+        assert_eq!(
+            openai_siwc_failure_reason(OpenAiSiwcError::Other).render(),
+            "oauth_failed"
         );
     }
 
