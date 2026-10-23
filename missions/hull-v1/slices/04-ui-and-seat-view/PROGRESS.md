@@ -7,7 +7,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - App shell on gpui-pre 0.3.9 and gpui-kit 0.8, Hull theme driving the kit, light and dark.
 - Cmd-K palette, native menus, About window, new app icon.
 - Seat sidebar on kit `ListItem`, with an Inbox row.
-- Runtime seat projection (`AppSeat::from_runtime`), runtime-owned terminal PTY seam specified, transport implementation still needed.
+- Runtime seat projection (`AppSeat::from_runtime`) and Runtime-owned terminal PTY transport, with bounded output, controlled input, resize and session lifecycle. App terminal adapter remains read-only until wired to the Runtime facade.
 - [Seat-view module boundaries](../../../../docs/architecture/seat-view-ui.md): transcript and terminal/control in separate child entities, ui-impl owns shell and module wiring. Terminal transport ownership in terminal.md is aligned to core-impl, with app terminal UI owned by core-impl-3.
 - Seat-view UI modules: typed selection epoch, header and tab state, bounded `TranscriptView` composition, explicit control request/acquire/handback flow with lease confined to the control owner. Terminal view reports Runtime transport unavailability distinctly; session rendering awaits the Runtime facade.
 - `AppSeat::current_task` carries the available runtime task title into seat rows, ahead of the role, with a `No current task` fallback.
@@ -16,6 +16,6 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 ## Next, in order
 
 1. Projects-first sidebar per ia.md: Inbox on top, projects that expand to Needs you, Active work, Seats. Add, inline rename, hover "..." menu, drag, keyboard, empty/loading/error states.
-2. Seat view: live Runtime terminal facade, control refresh and typing guard acceptance. Header/tabs and bounded TranscriptView composition are implemented in seat-view modules.
+2. Seat view: wire the live Runtime terminal facade into the app adapter, then finish control refresh and typing guard acceptance. Header/tabs and bounded TranscriptView composition are implemented in seat-view modules.
 3. Project home per the "Project home layout" section of ia.md: header, Needs you and Seats first. Active work and Recently done wait for a per-project mission and thread projection.
 4. Designer native grade against Zed and Zeron, light and dark, wide and rail. Fix fails.

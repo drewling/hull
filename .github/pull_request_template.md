@@ -1,8 +1,13 @@
-## What changed
+## What was built
+Plain description of the feature this PR delivers, in a few lines. What can the user (or the next seat) now do that they could not before?
+
+## Show it
+- **Anything visible:** screenshot of the feature running, from `scripts/ui-capture` (before and after if it replaced something). Attach to the PR, not git.
+- **Not screenshot-able (runtime, store, CLI, protocol):** clear list of what was built: the commands, APIs or behaviours added, the exact command or test that demonstrates it, and its real output.
 
 ## User job (UI only)
-Which ia.md job this serves and the reference pattern it follows. Before and after screenshots from `scripts/ui-capture`.
+Which ia.md job this serves and the reference pattern it follows.
 
 ## Checked
-- [ ] fmt, clippy -D warnings, tests on touched crates
+- [ ] clippy -D warnings and tests on touched crates (fmt is the only CI)
 - [ ] Slice PROGRESS.md updated

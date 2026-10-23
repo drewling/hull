@@ -165,6 +165,7 @@ impl Runtime {
         holder: ControlHolderId,
     ) -> Result<SeatControlAcquisition, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        let _terminal_gate = self.inner.terminal_input_gate.lock().await;
         // Replaying a successful acquisition in this Runtime process must return the same opaque
         // capability. A new Runtime epoch has no cached token and cannot replay an old lease.
         let cached_lease = self
@@ -275,6 +276,7 @@ impl Runtime {
         actor: Actor,
     ) -> Result<SeatControlStatus, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        let _terminal_gate = self.inner.terminal_input_gate.lock().await;
         if lease.runtime_epoch != self.inner.runtime_epoch {
             return Err(hull_store::StoreError::StaleFence.into());
         }
@@ -307,6 +309,43 @@ impl Runtime {
             None,
         )?;
         Ok(status)
+    }
+}
+
+impl ControlLease {
+    pub(super) fn valid_for_terminal(
+        &self,
+        runtime: &Runtime,
+        project: ProjectId,
+        seat: SeatId,
+        generation: Option<Generation>,
+    ) -> bool {
+        if self.runtime_epoch != runtime.inner.runtime_epoch
+            || self.project != project
+            || self.seat != seat
+            || self.generation != generation
+        {
+            return false;
+        }
+        let Ok(active) = runtime.inner.active_control.lock() else {
+            return false;
+        };
+        if active.get(&(project, seat)) != Some(&(generation, self.control_revision)) {
+            return false;
+        }
+        let Ok(issued) = runtime.inner.issued_control_leases.lock() else {
+            return false;
+        };
+        issued.values().any(|lease| {
+            lease.runtime_epoch == self.runtime_epoch
+                && lease.project == project
+                && lease.seat == seat
+                && lease.generation == generation
+                && lease.control_revision == self.control_revision
+                && lease.holder == self.holder
+                && lease.request == self.request
+                && lease.token == self.token
+        })
     }
 }
 
