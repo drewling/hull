@@ -47,7 +47,6 @@ fn main() {
                         px(TITLEBAR_LIGHT_POSITION),
                         px(TITLEBAR_LIGHT_POSITION),
                     )),
-                    ..Default::default()
                 }),
                 window_min_size: Some(size(px(760.), px(480.))),
                 ..Default::default()

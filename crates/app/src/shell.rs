@@ -20,9 +20,9 @@ use crate::{
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
-        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
+        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
-        TITLEBAR_WINDOWED_LEADING_INSET, TITLE_SIZE, Theme,
+        TITLEBAR_WINDOWED_LEADING_INSET, Theme,
     },
 };
 
@@ -94,6 +94,21 @@ struct DetailLayout {
     name_limit: usize,
     rail_mode: bool,
     sidebar_visible: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ShellLayout {
+    narrow: bool,
+    sidebar_visible: bool,
+    sidebar_width: f32,
+    fullscreen: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FocusVisibility {
+    project_switcher: bool,
+    roster: bool,
+    detail: bool,
 }
 
 fn toggle_sidebar_state(
@@ -809,6 +824,49 @@ struct SidebarSelection {
     overlay_focus: Option<(usize, FocusHandle)>,
 }
 
+fn render_titlebar(
+    layout: ShellLayout,
+    project_name: &str,
+    focus: FocusVisibility,
+    selected_seat: Option<&SeatFixture>,
+    detail_layout: DetailLayout,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    let mut titlebar = div()
+        .h(px(TITLEBAR_HEIGHT))
+        .w_full()
+        .flex()
+        .flex_row()
+        .flex_shrink_0()
+        .border_b_1()
+        .border_color(theme.border);
+    if layout.narrow {
+        titlebar = titlebar.child(
+            div()
+                .w(px(SIDEBAR_RAIL_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .bg(theme.surface)
+                .border_r_1()
+                .border_color(theme.border),
+        );
+    } else if layout.sidebar_visible {
+        titlebar = titlebar.child(project_header(
+            project_name,
+            theme,
+            focus.project_switcher,
+            layout.fullscreen,
+        ));
+    }
+
+    if let Some(seat) = selected_seat {
+        titlebar = titlebar.child(detail_header(seat, detail_layout, theme, layout.fullscreen));
+    } else {
+        titlebar = titlebar.child(div().flex_1().h_full().bg(theme.bg));
+    }
+    titlebar.into_any_element()
+}
+
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(
@@ -816,8 +874,7 @@ impl Render for AppShell {
             self.ui.increase_contrast,
         );
         let narrow = window.bounds().size.width < px(960.);
-        let (project_switcher_focused, roster_focused, detail_focused) =
-            focus_ring_visibility(&self.ui.roster, narrow);
+        let (project_switcher, roster, detail) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -840,89 +897,29 @@ impl Render for AppShell {
             sidebar_visible,
         };
         let fullscreen = window.is_fullscreen();
+        let layout = ShellLayout {
+            narrow,
+            sidebar_visible,
+            sidebar_width,
+            fullscreen,
+        };
+        let focus = FocusVisibility {
+            project_switcher,
+            roster,
+            detail,
+        };
 
-        let mut titlebar = div()
-            .h(px(TITLEBAR_HEIGHT))
-            .w_full()
-            .flex()
-            .flex_row()
-            .flex_shrink_0()
-            .border_b_1()
-            .border_color(theme.border);
-        if narrow {
-            titlebar = titlebar.child(
-                div()
-                    .w(px(SIDEBAR_RAIL_WIDTH))
-                    .h_full()
-                    .flex_shrink_0()
-                    .bg(theme.surface)
-                    .border_r_1()
-                    .border_color(theme.border),
-            );
-        } else if sidebar_visible {
-            titlebar = titlebar.child(project_header(
-                self.snapshot.project_name.unwrap_or("No project"),
-                theme,
-                project_switcher_focused,
-                fullscreen,
-            ));
-        }
+        let titlebar = render_titlebar(
+            layout,
+            self.snapshot.project_name.unwrap_or("No project"),
+            focus,
+            self.selected_index
+                .and_then(|index| self.snapshot.seats.get(index)),
+            detail_layout,
+            &theme,
+        );
 
-        if let Some(seat) = self.selected_index.and_then(|index| self.snapshot.seats.get(index)) {
-            titlebar = titlebar.child(detail_header(seat, detail_layout, theme, fullscreen));
-        } else {
-            titlebar = titlebar.child(div().flex_1().h_full().bg(theme.bg));
-        }
-
-        let mut body = div()
-            .flex_1()
-            .w_full()
-            .flex()
-            .flex_row()
-            .bg(theme.bg)
-            .text_color(theme.text)
-            .text_size(px(BODY_SIZE))
-            .font_family(".AppleSystemUIFont");
-
-        if self.snapshot.screen == FixtureScreen::NoProject {
-            if sidebar_visible {
-                body = body.child(project_switcher_only(
-                    sidebar_width,
-                    &self.snapshot,
-                    &theme,
-                ));
-            }
-        } else if sidebar_visible {
-            body = body.child(sidebar(
-                sidebar_width,
-                narrow,
-                &self.snapshot,
-                &theme,
-                SidebarSelection {
-                    rail_index: self.rail_index,
-                    keyboard_navigation_active: roster_focused,
-                    selected_index: self.selected_index,
-                    overlay_focus: None,
-                },
-                cx.entity().downgrade(),
-            ));
-        }
-
-        let content = self.render_main_content(&theme, detail_focused, cx);
-        body = body.child(content);
-        if narrow && self.ui.roster.sidebar_overlay {
-            body = body.child(sidebar_overlay(
-                &self.snapshot,
-                &theme,
-                SidebarSelection {
-                    rail_index: self.rail_index,
-                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
-                    selected_index: self.selected_index,
-                    overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
-                },
-                cx.entity().downgrade(),
-            ));
-        }
+        let body = self.render_body(layout, focus, &theme, cx);
 
         let mut root = div()
             .size_full()
@@ -955,6 +952,65 @@ impl Render for AppShell {
 }
 
 impl AppShell {
+    fn render_body(
+        &mut self,
+        layout: ShellLayout,
+        focus: FocusVisibility,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut body = div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_row()
+            .bg(theme.bg)
+            .text_color(theme.text)
+            .text_size(px(BODY_SIZE))
+            .font_family(".AppleSystemUIFont");
+
+        if self.snapshot.screen == FixtureScreen::NoProject {
+            if layout.sidebar_visible {
+                body = body.child(project_switcher_only(
+                    layout.sidebar_width,
+                    &self.snapshot,
+                    theme,
+                ));
+            }
+        } else if layout.sidebar_visible {
+            body = body.child(sidebar(
+                layout.sidebar_width,
+                layout.narrow,
+                &self.snapshot,
+                theme,
+                SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: focus.roster,
+                    selected_index: self.selected_index,
+                    overlay_focus: None,
+                },
+                cx.entity().downgrade(),
+            ));
+        }
+
+        let content = self.render_main_content(theme, focus.detail, cx);
+        body = body.child(content);
+        if layout.narrow && self.ui.roster.sidebar_overlay {
+            body = body.child(sidebar_overlay(
+                &self.snapshot,
+                theme,
+                SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
+                    selected_index: self.selected_index,
+                    overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
+                },
+                cx.entity().downgrade(),
+            ));
+        }
+        body
+    }
+
     fn render_main_content(
         &mut self,
         theme: &Theme,
@@ -2072,9 +2128,9 @@ fn selected_seat_detail(
     active_tab: DetailTab,
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
-    let Some(seat) = snapshot.seats.get(index) else {
+    if snapshot.seats.get(index).is_none() {
         return empty_state("Seat unavailable", "Select a seat from the sidebar.", theme);
-    };
+    }
     let mut detail = div()
         .flex_1()
         .w_full()
@@ -2824,9 +2880,7 @@ mod tests {
 
     #[test]
     fn titlebar_insets_match_each_pane_and_fullscreen_state() {
-        let matches = |actual: f32, expected: f32| {
-            (actual - expected).abs() < f32::EPSILON
-        };
+        let matches = |actual: f32, expected: f32| (actual - expected).abs() < f32::EPSILON;
         assert!(matches(TITLEBAR_HEIGHT, 38.0));
         assert!(matches(TITLEBAR_TOP_PAD, 4.0));
         assert!(matches!(TITLEBAR_WINDOWED_LEADING_INSET, 88.0));
