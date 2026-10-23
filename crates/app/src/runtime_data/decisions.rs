@@ -123,13 +123,9 @@ mod tests {
     use super::super::{MAX_ACTIVE_READS, RuntimeHost};
     use super::*;
 
-    #[test]
-    fn routed_question_answer_and_replay_use_public_runtime_and_sqlite() {
+    fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
         use hull_core::*;
         use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
-        let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
-        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
-        let data = host.data();
         let runtime = data.runtime.clone();
         let project = data.project();
         let seat = SeatId::new();
@@ -222,7 +218,16 @@ mod tests {
             answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
             answer
         });
-        let answer = block_on_without_tokio(setup).unwrap();
+        block_on_without_tokio(setup).unwrap()
+    }
+
+    #[test]
+    fn routed_question_answer_and_replay_use_public_runtime_and_sqlite() {
+        let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
+        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
+        let data = host.data();
+        let project = data.project();
+        let answer = create_routed_question(&data);
         let inbox = block_on_without_tokio(data.load_inbox(
             CommandId::new(),
             vec![project],
@@ -236,7 +241,7 @@ mod tests {
         let receipt = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         let replay = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         assert_eq!(receipt, replay);
-        assert!(
+        assert_eq!(
             block_on_without_tokio(data.load_inbox(
                 CommandId::new(),
                 vec![project],
@@ -246,7 +251,8 @@ mod tests {
             .result
             .unwrap()
             .decisions
-            .is_empty()
+            .len(),
+            0
         );
         assert_eq!(
             block_on_without_tokio(data.load_inbox(
@@ -261,8 +267,8 @@ mod tests {
             .len(),
             1
         );
-        assert!(
-            !block_on_without_tokio(data.load_decision_history(
+        assert_ne!(
+            block_on_without_tokio(data.load_decision_history(
                 vec![project],
                 project,
                 answer.answer.decision,
@@ -270,13 +276,15 @@ mod tests {
             ))
             .unwrap()
             .events
-            .is_empty()
+            .len(),
+            0
         );
-        assert!(
-            !block_on_without_tokio(data.load_decision_notifications(vec![project], None))
+        assert_ne!(
+            block_on_without_tokio(data.load_decision_notifications(vec![project], None))
                 .unwrap()
                 .notifications
-                .is_empty()
+                .len(),
+            0
         );
         drop(data);
         host.shutdown_and_join();
@@ -297,7 +305,7 @@ mod tests {
             None,
         ));
         assert_eq!(outcome.request, request);
-        assert!(outcome.result.unwrap().decisions.is_empty());
+        assert_eq!(outcome.result.unwrap().decisions.len(), 0);
         let invalid = block_on_without_tokio(data.load_inbox(
             request,
             vec![],
@@ -305,13 +313,14 @@ mod tests {
             None,
         ));
         assert!(matches!(invalid.result, Err(ProjectLoadError::Runtime)));
-        assert!(
+        assert_eq!(
             block_on_without_tokio(data.load_decision_notifications(projects.clone(), None))
                 .unwrap()
                 .notifications
-                .is_empty()
+                .len(),
+            0
         );
-        assert!(
+        assert_eq!(
             block_on_without_tokio(data.load_decision_history(
                 projects.clone(),
                 data.project(),
@@ -320,7 +329,8 @@ mod tests {
             ))
             .unwrap()
             .events
-            .is_empty()
+            .len(),
+            0
         );
         let (_, input) = crate::decisions::tests::fixture();
         assert!(block_on_without_tokio(data.answer_decision(input)).is_err());

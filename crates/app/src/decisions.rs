@@ -227,7 +227,7 @@ impl InboxState {
             Err(error) => {
                 self.answer_status = Some(format!(
                     "Couldn't save your answer: {error}. Your draft is kept."
-                ))
+                ));
             }
         }
         true
@@ -337,7 +337,7 @@ pub(crate) mod tests {
         assert_eq!(retry.answer.command, input.answer.command);
         assert!(s.finish_answer(retry.answer.command, Ok(())));
         assert!(!s.can_answer());
-        assert!(s.draft.is_empty());
+        assert_eq!(s.draft, "");
         assert_eq!(
             s.answer_status.as_deref(),
             Some("Answer recorded · not delivered yet")
@@ -374,7 +374,7 @@ pub(crate) mod tests {
         s.finish_load(request, Ok(page(vec![one, two.clone()])), false);
         s.draft = "for a".into();
         assert!(s.select(Some(b)));
-        assert!(s.draft.is_empty());
+        assert_eq!(s.draft, "");
         s.draft = "for b".into();
         assert!(s.select(Some(a)));
         assert_eq!(s.draft, "for a");
