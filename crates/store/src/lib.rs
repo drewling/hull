@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 mod decision;
+mod away;
+mod briefing;
 mod seat_view;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -172,6 +174,14 @@ pub enum StoreError {
     InvalidDecisionCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
+    #[error("away policy transition conflicts with the current state")]
+    AwayPolicyConflict,
+    #[error("presence changes require the user actor")]
+    PresenceNotAuthorized,
+    #[error("away interval does not exist")]
+    AwayIntervalNotFound,
+    #[error("briefing cursor is invalid for this interval and authorization")]
+    InvalidBriefingCursor,
 }
 
 #[derive(Clone)]
