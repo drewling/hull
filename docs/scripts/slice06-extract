@@ -312,12 +312,22 @@ def build(home: Path, out: Path, dry_run: bool):
             continue
         msgs = list(parse_session(path))
         group = sha16(path.name)
+        # A user turn that directly follows an assistant message ending in a
+        # question is the owner's answer. Only that turn gets a candidate.
+        prev_role, prev_text = None, ""
         for ts, role, content in msgs:
+            answer_to_question = (
+                role == "user"
+                and prev_role == "assistant"
+                and prev_text.rstrip().endswith("?")
+            )
+            prev_role, prev_text = role, content
             if role != "user":
                 continue
             clean = redact(content)[:MAX_INPUT_CHARS]
             if not clean.strip():
                 continue
+            session_answer = clean if answer_to_question else None
             records.append(
                 {
                     "dataset_revision": REVISION,
@@ -329,8 +339,9 @@ def build(home: Path, out: Path, dry_run: bool):
                     "policy_lineage": [],
                     "input": clean,
                     "context_tags": [],
-                    "allowed_answers": [],
-                    "recorded_answer": None,
+                    "allowed_answers": [label_for(session_answer)] if session_answer and label_for(session_answer) else [],
+                    "label2": label2_for(session_answer) if session_answer else None,
+                    "recorded_answer": session_answer,
                     "split": "pending",
                     "redaction_version": REDACTION_VERSION,
                     "scan_passed": True,
