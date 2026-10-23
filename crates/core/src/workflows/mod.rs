@@ -71,8 +71,8 @@ pub use occurrence::{
     OccurrenceResolutionError, OccurrenceTiming, SkipReason,
 };
 pub use routine::{
-    MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
-    RoutineError, ValidatedZone, IANA_TZDATA_REVISION,
+    IANA_TZDATA_REVISION, MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence,
+    RoutineDefinition, RoutineError, ValidatedZone,
 };
 
 #[cfg(test)]
