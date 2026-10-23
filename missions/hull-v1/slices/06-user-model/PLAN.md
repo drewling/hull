@@ -121,4 +121,6 @@ Planning review on 2026-10-21: designer reviewed the complete UI/control/receipt
 
 Each PR runs locked workspace fmt, strict all-targets clippy, tests and diff checks, gets an independent cold review, and fixes findings before lead merge. CI fixtures contain invented public-safe examples only. Real owner evaluation data stays local and access-controlled, with hashes/aggregate reports/redacted examples only where authorized. No external paid evaluation or new signup. Lead records policy/evaluation acceptance, known limits and REVISIT items in DECISIONS.md.
 
+- [ ] Score the current 38-lineage holdout now; grow it from Hull's own journal only, accept the slice when it reaches 50 scorable lineages, and re-score at 50.
+
 M6b proves the public Runtime+Store workflow. M6a proves prediction quality on real held-out history. M6c proves native usability and footprint. None substitutes for another. The slice cannot close on a schema, green support tests, a hand-tuned demo, an attractive settings screen or a permanently disabled self-answer path. Record actual observed failures and remaining blocked evidence precisely. Lead checks all SPEC items, registers evidence through the existing proof workflow, updates PROGRESS and reports to advisor-lead before slice 07 implementation starts.

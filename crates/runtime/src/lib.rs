@@ -8,6 +8,7 @@ use futures_util::StreamExt;
 pub mod lifecycle;
 mod presence;
 mod seat_view;
+mod user_model;
 mod workflows;
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
@@ -16,6 +17,11 @@ pub use hull_core::{
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
     TranscriptMessageBlock,
+};
+pub use user_model::{
+    BehaviorPair, ConversationMessage, ImportCandidate, ImportCandidateState, ImportParseError,
+    ImportPreview, ImportSourcePreview, MessageRole, extract_behavior_pairs, is_decision_proposal,
+    parse_import_bytes, preview_selected_files, read_selected_file,
 };
 mod tools;
 pub use hull_store::{

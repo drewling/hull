@@ -1,0 +1,427 @@
+use std::{
+    collections::BTreeSet,
+    fmt,
+    fs::{self, File},
+    io::Read,
+    path::Path,
+};
+
+use serde::Deserialize;
+use thiserror::Error;
+
+pub(super) const MAX_IMPORT_FILE_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const MAX_IMPORT_ITEMS: usize = 1_000;
+pub(super) const MAX_IMPORT_FILES: usize = 5;
+const MAX_TEXT_BYTES: usize = 4 * 1024;
+const MAX_OPTION_BYTES: usize = 1024;
+const MAX_OPTIONS: usize = 16;
+
+/// A source candidate stays pending until the user makes an explicit import decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ImportCandidateState {
+    /// Parsed and previewable, but not yet adopted into the user model.
+    Pending,
+}
+
+/// Untrusted, local-only content extracted from one explicitly selected file.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ImportCandidate {
+    id: String,
+    situation: String,
+    options: Vec<String>,
+    selection_or_correction: Option<String>,
+    rationale: Option<String>,
+    state: ImportCandidateState,
+}
+
+impl ImportCandidate {
+    /// Returns the stable ID within the selected source.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Returns the candidate's situation text for a local preview.
+    #[must_use]
+    pub fn situation(&self) -> &str {
+        &self.situation
+    }
+
+    /// Returns the candidate's available alternatives.
+    #[must_use]
+    pub fn options(&self) -> &[String] {
+        &self.options
+    }
+
+    /// Returns a selected answer for structured records, if one was supplied.
+    #[must_use]
+    pub fn selection_or_correction(&self) -> Option<&str> {
+        self.selection_or_correction.as_deref()
+    }
+
+    /// Returns an optional rationale for structured records.
+    #[must_use]
+    pub fn rationale(&self) -> Option<&str> {
+        self.rationale.as_deref()
+    }
+
+    /// Returns the explicit import decision state.
+    #[must_use]
+    pub const fn state(&self) -> ImportCandidateState {
+        self.state
+    }
+}
+
+impl fmt::Debug for ImportCandidate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImportCandidate")
+            .field("id", &"[REDACTED]")
+            .field("content", &"[REDACTED]")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A local preview of explicitly selected files. Paths are not retained.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportPreview {
+    sources: Vec<ImportSourcePreview>,
+    candidate_count: usize,
+}
+
+impl ImportPreview {
+    /// Returns the number of parsed candidates across all selected sources.
+    #[must_use]
+    pub const fn candidate_count(&self) -> usize {
+        self.candidate_count
+    }
+
+    /// Returns per-selection results in the order the files were supplied.
+    #[must_use]
+    pub fn sources(&self) -> &[ImportSourcePreview] {
+        &self.sources
+    }
+}
+
+/// The result for one explicitly selected file, identified only by selection order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportSourcePreview {
+    selection_index: usize,
+    candidates: Vec<ImportCandidate>,
+    error: Option<ImportParseError>,
+}
+
+impl ImportSourcePreview {
+    /// Returns this file's zero-based position in the selection list.
+    #[must_use]
+    pub const fn selection_index(&self) -> usize {
+        self.selection_index
+    }
+
+    /// Returns candidates parsed from this file. All remain pending.
+    #[must_use]
+    pub fn candidates(&self) -> &[ImportCandidate] {
+        &self.candidates
+    }
+
+    /// Returns a fixed-category error without exposing the file path or contents.
+    #[must_use]
+    pub const fn error(&self) -> Option<ImportParseError> {
+        self.error
+    }
+}
+
+/// Fixed import failure categories. These deliberately omit paths and selected text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
+pub enum ImportParseError {
+    /// The selected filename does not use a supported local format.
+    #[error("unsupported import format")]
+    UnsupportedFormat,
+    /// The selected file exceeds the accepted per-file byte bound.
+    #[error("import exceeds the file size limit")]
+    FileTooLarge,
+    /// The selected file is not valid UTF-8.
+    #[error("import is not valid UTF-8")]
+    InvalidUtf8,
+    /// The selected file exceeds the accepted candidate bound.
+    #[error("import exceeds the candidate limit")]
+    TooManyCandidates,
+    /// A source contains the same structured candidate identity more than once.
+    #[error("structured import contains duplicate candidate identities")]
+    DuplicateCandidateId,
+    /// The selected path does not resolve to a regular non-symlink file.
+    #[error("selected import is not a regular file")]
+    InvalidSelectedFile,
+    /// The selected file could not be read.
+    #[error("selected import could not be read")]
+    ReadFailed,
+    /// A structured JSONL row is malformed or has unknown fields.
+    #[error("structured import contains an invalid record")]
+    InvalidRecord,
+    /// A structured JSONL row uses a schema revision this parser does not support.
+    #[error("structured import schema revision is unsupported")]
+    UnsupportedSchemaVersion,
+    /// A required field is empty or exceeds its accepted byte bound.
+    #[error("structured import field is invalid")]
+    InvalidField,
+    /// A structured import contains more alternatives than the accepted bound.
+    #[error("structured import has too many options")]
+    TooManyOptions,
+    /// The selected source contains no usable candidates.
+    #[error("import contains no candidates")]
+    EmptyImport,
+    /// No files were selected for preview.
+    #[error("no import files were selected")]
+    EmptySelection,
+    /// The number of selected files exceeds the accepted batch bound.
+    #[error("import selection exceeds the file count limit")]
+    TooManyFiles,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionRecordV1 {
+    schema_version: u32,
+    decision_id: String,
+    situation: String,
+    #[serde(default)]
+    options: Vec<String>,
+    selection_or_correction: String,
+    #[serde(default)]
+    rationale: Option<String>,
+}
+
+/// Parses UTF-8 `.txt`, `.md`, or version-1 decision JSONL bytes into pending candidates.
+///
+/// Version-1 JSONL records use `schema_version`, `decision_id`, `situation`, `options`,
+/// `selection_or_correction`, and optional `rationale`. Unknown fields are rejected so embedded
+/// metadata cannot silently acquire authority. Parsed content is returned only to the caller and
+/// never included in errors or debug output.
+///
+/// # Errors
+/// Returns a fixed-category error for unsupported formats, invalid UTF-8, oversized sources,
+/// malformed records, unsupported schema revisions, invalid field bounds, or empty input.
+pub fn parse_import_bytes(
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<Vec<ImportCandidate>, ImportParseError> {
+    if bytes.len() > MAX_IMPORT_FILE_BYTES {
+        return Err(ImportParseError::FileTooLarge);
+    }
+    let extension = file_name.rsplit_once('.').map(|(_, ext)| ext);
+    let extension = extension.ok_or(ImportParseError::UnsupportedFormat)?;
+    let format = match extension.to_ascii_lowercase().as_str() {
+        "txt" | "md" => ImportFormat::Text,
+        "jsonl" => ImportFormat::DecisionJsonl,
+        _ => return Err(ImportParseError::UnsupportedFormat),
+    };
+    let text = std::str::from_utf8(bytes).map_err(|_| ImportParseError::InvalidUtf8)?;
+
+    let mut candidates = match format {
+        ImportFormat::Text => parse_text(text)?,
+        ImportFormat::DecisionJsonl => parse_decision_jsonl(text)?,
+    };
+    if candidates.is_empty() {
+        return Err(ImportParseError::EmptyImport);
+    }
+    if candidates.len() > MAX_IMPORT_ITEMS {
+        return Err(ImportParseError::TooManyCandidates);
+    }
+    for (index, candidate) in candidates.iter_mut().enumerate() {
+        if candidate.id.is_empty() {
+            candidate.id = format!("candidate-{}", index + 1);
+        }
+    }
+    Ok(candidates)
+}
+
+#[derive(Clone, Copy)]
+enum ImportFormat {
+    Text,
+    DecisionJsonl,
+}
+
+/// Reads only an explicitly selected regular file and stops at the per-file byte cap.
+///
+/// # Errors
+/// Returns a fixed-category error for symlinks, non-files, unreadable files, or oversized input.
+pub fn read_selected_file(path: &Path) -> Result<Vec<u8>, ImportParseError> {
+    let selected_metadata = fs::symlink_metadata(path).map_err(|_| ImportParseError::ReadFailed)?;
+    if selected_metadata.file_type().is_symlink() || !selected_metadata.is_file() {
+        return Err(ImportParseError::InvalidSelectedFile);
+    }
+
+    let file = File::open(path).map_err(|_| ImportParseError::ReadFailed)?;
+    let opened_metadata = file.metadata().map_err(|_| ImportParseError::ReadFailed)?;
+    if !opened_metadata.is_file() {
+        return Err(ImportParseError::InvalidSelectedFile);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if selected_metadata.dev() != opened_metadata.dev()
+            || selected_metadata.ino() != opened_metadata.ino()
+        {
+            return Err(ImportParseError::InvalidSelectedFile);
+        }
+    }
+
+    let mut bytes = Vec::with_capacity(
+        MAX_IMPORT_FILE_BYTES
+            .min(usize::try_from(opened_metadata.len()).unwrap_or(MAX_IMPORT_FILE_BYTES)),
+    );
+    file.take(u64::try_from(MAX_IMPORT_FILE_BYTES + 1).unwrap_or(u64::MAX))
+        .read_to_end(&mut bytes)
+        .map_err(|_| ImportParseError::ReadFailed)?;
+    if bytes.len() > MAX_IMPORT_FILE_BYTES {
+        return Err(ImportParseError::FileTooLarge);
+    }
+    Ok(bytes)
+}
+
+/// Reads and parses a bounded selection of local files without adopting any candidates.
+///
+/// The batch accepts at most five files, each no larger than [`MAX_IMPORT_FILE_BYTES`],
+/// and at most [`MAX_IMPORT_ITEMS`] candidates in total. A file-level failure is retained
+/// as a fixed-category error for that selection while other files continue to preview.
+/// Paths are used only for the read and format check and are not retained in the result.
+///
+/// # Errors
+/// Returns [`ImportParseError::EmptySelection`] for no files and
+/// [`ImportParseError::TooManyFiles`] when the file-count limit is exceeded.
+pub fn preview_selected_files(
+    paths: &[std::path::PathBuf],
+) -> Result<ImportPreview, ImportParseError> {
+    if paths.is_empty() {
+        return Err(ImportParseError::EmptySelection);
+    }
+    if paths.len() > MAX_IMPORT_FILES {
+        return Err(ImportParseError::TooManyFiles);
+    }
+
+    let mut candidate_count = 0usize;
+    let mut sources = Vec::with_capacity(paths.len());
+    for (selection_index, path) in paths.iter().enumerate() {
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let parsed =
+            read_selected_file(path).and_then(|bytes| parse_import_bytes(file_name, &bytes));
+        let (candidates, error) = match parsed {
+            Ok(candidates)
+                if candidate_count.saturating_add(candidates.len()) <= MAX_IMPORT_ITEMS =>
+            {
+                candidate_count += candidates.len();
+                (candidates, None)
+            }
+            Ok(_) => (Vec::new(), Some(ImportParseError::TooManyCandidates)),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        sources.push(ImportSourcePreview {
+            selection_index,
+            candidates,
+            error,
+        });
+    }
+
+    Ok(ImportPreview {
+        sources,
+        candidate_count,
+    })
+}
+
+fn parse_text(text: &str) -> Result<Vec<ImportCandidate>, ImportParseError> {
+    let mut candidates = Vec::new();
+    let mut paragraph = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            push_text_candidate(&mut candidates, &mut paragraph)?;
+        } else {
+            paragraph.push(line.trim_end());
+        }
+    }
+    push_text_candidate(&mut candidates, &mut paragraph)?;
+    Ok(candidates)
+}
+
+fn push_text_candidate(
+    candidates: &mut Vec<ImportCandidate>,
+    paragraph: &mut Vec<&str>,
+) -> Result<(), ImportParseError> {
+    let situation = paragraph.join("\n").trim().to_owned();
+    paragraph.clear();
+    if situation.is_empty() {
+        return Ok(());
+    }
+    if situation.len() > MAX_TEXT_BYTES {
+        return Err(ImportParseError::InvalidField);
+    }
+    if candidates.len() == MAX_IMPORT_ITEMS {
+        return Err(ImportParseError::TooManyCandidates);
+    }
+    candidates.push(ImportCandidate {
+        id: String::new(),
+        situation,
+        options: Vec::new(),
+        selection_or_correction: None,
+        rationale: None,
+        state: ImportCandidateState::Pending,
+    });
+    Ok(())
+}
+
+fn parse_decision_jsonl(text: &str) -> Result<Vec<ImportCandidate>, ImportParseError> {
+    let mut candidates = Vec::new();
+    let mut ids = BTreeSet::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        if candidates.len() == MAX_IMPORT_ITEMS {
+            return Err(ImportParseError::TooManyCandidates);
+        }
+        let record: DecisionRecordV1 =
+            serde_json::from_str(line).map_err(|_| ImportParseError::InvalidRecord)?;
+        if record.schema_version != 1 {
+            return Err(ImportParseError::UnsupportedSchemaVersion);
+        }
+        validate_field(&record.decision_id, 128, false)?;
+        if !ids.insert(record.decision_id.clone()) {
+            return Err(ImportParseError::DuplicateCandidateId);
+        }
+        validate_field(&record.situation, MAX_TEXT_BYTES, false)?;
+        validate_field(&record.selection_or_correction, MAX_TEXT_BYTES, false)?;
+        if record.options.len() > MAX_OPTIONS {
+            return Err(ImportParseError::TooManyOptions);
+        }
+        for option in &record.options {
+            validate_field(option, MAX_OPTION_BYTES, false)?;
+        }
+        if let Some(rationale) = &record.rationale {
+            validate_field(rationale, MAX_TEXT_BYTES, true)?;
+        }
+        candidates.push(ImportCandidate {
+            id: record.decision_id,
+            situation: record.situation,
+            options: record.options,
+            selection_or_correction: Some(record.selection_or_correction),
+            rationale: record.rationale,
+            state: ImportCandidateState::Pending,
+        });
+    }
+    Ok(candidates)
+}
+
+fn validate_field(
+    value: &str,
+    max_bytes: usize,
+    allow_empty: bool,
+) -> Result<(), ImportParseError> {
+    if value.len() > max_bytes || (!allow_empty && value.trim().is_empty()) {
+        return Err(ImportParseError::InvalidField);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "import_tests.rs"]
+mod tests;
