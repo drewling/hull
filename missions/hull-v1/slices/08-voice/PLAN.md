@@ -28,7 +28,7 @@ Interpret any input as every editable Hull text destination, not OS-wide dictati
 
 ## Evidence and design direction
 
-Use [voice research](../../../../docs/research/voice.md), inspected 2026-10-21. These pinned examples establish candidate capabilities, not latency, accuracy, packaging quality or current version selection. V0 refreshes primary documentation and license/MSRV/build checks before adopting an engine or capture package.
+Use [voice research](../../../../docs/architecture/voice.md), inspected 2026-10-21. These pinned examples establish candidate capabilities, not latency, accuracy, packaging quality or current version selection. V0 refreshes primary documentation and license/MSRV/build checks before adopting an engine or capture package.
 
 | Source | Applicable lesson and limit |
 |---|---|

@@ -150,7 +150,7 @@ Gap: no inspected screen shows decisions made on the user's behalf with reasons,
 
 ## 8. Acceptance checklist (A4, graded during A5 and A6)
 
-These apply U2a C1 to C14 to the slice 07 surfaces, plus the checks below. A failing row is a finding in the slice `proof/visual-review.md`.
+These apply U2a C1 to C14 to the slice 07 surfaces, plus the checks below. A failing row is recorded with the relevant PR review.
 
 | # | Check | Pass rule |
 | --- | --- | --- |
