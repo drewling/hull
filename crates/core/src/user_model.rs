@@ -482,7 +482,7 @@ impl fmt::Debug for EvidenceEpisode {
             .field("trust", &self.trust)
             .field("content", &"[REDACTED]")
             .field("recorded_at", &self.recorded_at)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -972,7 +972,7 @@ impl fmt::Debug for UserModelRevision {
             .field("belief_count", &self.beliefs.len())
             .field("insufficient_dimensions", &self.insufficient_dimensions)
             .field("content", &"[REDACTED]")
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -1221,7 +1221,7 @@ mod tests {
     fn source_permissions_require_sorted_unique_bounded_route_ids() {
         assert!(SourcePermissions::new(true, true, vec!["z".to_owned(), "a".to_owned()]).is_err());
         assert!(SourcePermissions::new(true, true, vec!["a".to_owned(), "a".to_owned()]).is_err());
-        assert!(SourcePermissions::new(true, true, vec!["".to_owned()]).is_err());
+        assert!(SourcePermissions::new(true, true, vec![String::new()]).is_err());
         assert!(SourcePermissions::new(true, true, vec!["x".repeat(129)]).is_err());
         assert!(SourcePermissions::new(true, true, vec!["x".repeat(128)]).is_ok());
         let sixteen = (0..16).map(|i| format!("route-{i:02}")).collect();
