@@ -154,6 +154,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid request state, project/work scope, actor/fence, or persistence.
+    // The command input is intentionally owned at this public boundary and borrowed by its transaction.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn create_decision(&self, input: CreateDecisionInput) -> Result<CommitReceipt, StoreError> {
         let hash = crate::payload_hash(
             "create_decision",
@@ -374,11 +376,13 @@ impl Store {
         })
     }
 
-    /// Records a manual decision answer and, for ResolveBlock, atomically unblocks and queues one wake intent.
+    /// Records a manual decision answer and, for `ResolveBlock`, atomically unblocks and queues one wake intent.
     ///
     /// # Errors
     ///
     /// Returns an error for stale state, unauthorized actors, invalid answers, or a changed blocker pin.
+    // Keep answer, blocker update, wake intent, event, and receipt in one transaction boundary.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn answer_decision(&self, input: AnswerDecisionInput) -> Result<CommitReceipt, StoreError> {
         let answer = &input.answer;
         let hash = crate::payload_hash(
@@ -587,6 +591,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
+    // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn decision_inbox_page(
         &self,
         actor: Actor,
@@ -638,7 +644,7 @@ impl Store {
                     limit.saturating_add(1),
                 )?);
             }
-            decisions.sort_by(|left, right| inbox_order(left, right));
+            decisions.sort_by(inbox_order);
             let has_more = decisions.len() > limit;
             decisions.truncate(limit);
             let next = if has_more {
@@ -670,6 +676,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid context/cursors, an unauthorized project, or excessive limits.
+    // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn decision_history_page(
         &self,
         actor: Actor,
@@ -768,6 +776,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
+    // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn decision_outbox_page(
         &self,
         actor: Actor,
