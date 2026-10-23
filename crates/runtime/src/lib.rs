@@ -2325,9 +2325,12 @@ impl Runtime {
                 && route_deadline.is_some_and(|deadline| tokio::time::Instant::now() < deadline)
                 && matches!(
                     provider_error.as_ref(),
-                    Some(RuntimeError::Provider(
-                        ProviderError::RateLimited { .. } | ProviderError::Transient
-                    ))
+                    Some(RuntimeError::Provider(error))
+                        if matches!(
+                            error.failure_kind(),
+                            hull_providers::FailureKind::RateLimited
+                                | hull_providers::FailureKind::Transient
+                        )
                 );
             let mut attempt_settled_for_fallback = false;
             if may_fallback {

@@ -757,11 +757,46 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         server.join().expect("fixture server joined");
         let captured = captured.recv().expect("captured request");
         assert!(captured.contains("test-key"));
-        assert_eq!(error, expected);
+        assert_eq!(error.failure_kind(), expected.failure_kind());
         let rendered = format!("{error:?} {error}");
         assert!(!rendered.contains("test-key"));
         assert!(!rendered.contains("sensitive provider response"));
     }
+}
+
+#[tokio::test]
+async fn anthropic_http_error_reports_status_and_allowlisted_type_without_body_text() {
+    let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"private diagnostic text"}}"#;
+    let (endpoint, _captured, server) = fixture("400 Bad Request", body.to_owned(), None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+
+    let error = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await
+        .expect_err("HTTP error should not yield a stream");
+    server.join().expect("fixture server joined");
+
+    assert!(matches!(
+        &error,
+        ProviderError::HttpResponse {
+            status,
+            error_type,
+            source,
+        } if *status == 400
+            && *error_type == "invalid_request_error"
+            && **source == ProviderError::InvalidRequest
+    ));
+    let rendered = format!("{error:?} {error}");
+    assert!(rendered.contains("400"));
+    assert!(rendered.contains("invalid_request_error"));
+    assert!(!rendered.contains("private diagnostic text"));
 }
 
 #[tokio::test]
@@ -784,7 +819,14 @@ async fn large_error_body_is_not_read_to_completion() {
     let _ = shutdown.send(());
     server.join().expect("partial error fixture joined");
     let result = result.expect("error mapping must not wait for the complete provider body");
-    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+    assert!(matches!(
+        result,
+        Err(ProviderError::HttpResponse {
+            status: 400,
+            source,
+            ..
+        }) if source.failure_kind() == crate::FailureKind::InvalidRequest
+    ));
 }
 
 #[tokio::test]

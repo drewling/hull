@@ -13,12 +13,14 @@ use hull_core::{
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderId, Route, RouteCapabilities, RouteId,
+    DisclosureCategory, Provider, ProviderError, ProviderId, Route, RouteCapabilities, RouteId,
     adapters::{
         AnthropicAdapter, AnthropicOAuthSessionManager, OpenAiAdapter, OpenAiSiwcSessionManager,
     },
 };
-use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
+use hull_runtime::{
+    ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, ShutdownMode, ToolRegistration,
+};
 use hull_store::Store;
 use std::{
     fs,
@@ -39,6 +41,10 @@ struct Failure {
 enum FailureReason {
     KeychainDenied,
     ToolFormat,
+    HttpResponse {
+        status: u16,
+        error_type: &'static str,
+    },
     Other,
 }
 
@@ -47,7 +53,15 @@ impl FailureReason {
         match self {
             Self::KeychainDenied => "keychain_denied",
             Self::ToolFormat => "tool_format",
+            Self::HttpResponse { .. } => "http_response",
             Self::Other => "other",
+        }
+    }
+
+    fn diagnostic(self) -> String {
+        match self {
+            Self::HttpResponse { status, error_type } => format!("http_{status}_{error_type}"),
+            reason => reason.as_str().to_owned(),
         }
     }
 }
@@ -71,7 +85,7 @@ async fn main() -> ExitCode {
             println!(
                 "provider={provider} model={model} status=failed stage={} reason={} tool_result_ok=false",
                 failure.stage,
-                failure.reason.as_str()
+                failure.reason.diagnostic()
             );
             ExitCode::FAILURE
         }
@@ -335,9 +349,18 @@ async fn run(provider: &'static str, model: &str) -> Result<(), Failure> {
             reason: FailureReason::ToolFormat,
         })
     } else {
+        let reason = match generated.as_ref() {
+            Err(RuntimeError::Provider(ProviderError::HttpResponse {
+                status, error_type, ..
+            })) => FailureReason::HttpResponse {
+                status: *status,
+                error_type,
+            },
+            _ => FailureReason::Other,
+        };
         Err(Failure {
             stage: "generate",
-            reason: FailureReason::Other,
+            reason,
         })
     }
 }

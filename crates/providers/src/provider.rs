@@ -119,6 +119,12 @@ pub enum ProviderError {
     Cancelled,
     #[error("provider returned an invalid response")]
     Protocol,
+    #[error("provider returned HTTP {status} ({error_type})")]
+    HttpResponse {
+        status: u16,
+        error_type: &'static str,
+        source: Box<Self>,
+    },
 }
 
 /// Provider adapter boundary. Implementations are immutable and may be shared across routes.
@@ -151,6 +157,7 @@ impl ProviderError {
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
             Self::Protocol => FailureKind::Other,
+            Self::HttpResponse { source, .. } => source.failure_kind(),
         }
     }
 }
