@@ -1,26 +1,14 @@
-# Progress — Phase 5: Autonomy
+# Progress: Autonomy
 
-<!-- mission-status:start -->
-## Generated mission status
+State 2026-10-23: in progress. Design: [docs/architecture/autonomy.md](../../../../docs/architecture/autonomy.md).
 
-Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
-Updated: 2026-10-23T20:36:34Z. Observed main: `38679f639c8226dd0e37ba0f31e605d110f0d5ab`.
-State: **not-ready**. Proof: **0/2 accepted**.
-Merged PRs: #169, #202, #203, #281, #282, #299, #303, #308, #319, #326, #334.
-Plan: 4/7 items done (merged delivery, not slice acceptance).
-<!-- mission-status:end -->
+## Built
 
-> Current state and retained outcomes for this slice. In-process steps belong
-> in the working agent's todo tool. For current acceptance under the selected
-> proof policy, run `rig proof show <slice>`; this log is not a second checklist.
-> See the `mission-slice-sop` skill and the conventions SSOT
-> (`docs/reference/sdlc-conventions.md` in the OpenRig source repository,
-> `$OPENRIG_HOME/reference/sdlc-conventions.md` when installed).
+- Store: revisioned presence, away policy and bounded briefing, with away-period acceptance journeys.
+- Runtime: presence and briefing facade, away admission that fails closed for never-list effects.
 
-## Current state
+## Next, in order
 
-State on 2026-10-21 18:10Z: NOT STARTED. Blocked behind slice 06. No plan or code yet. Next action: plan after slice 06 is accepted.
-
-## Outcomes
-
-- None yet.
+1. Interval close and a factual briefing projection from the event log.
+2. App: away switch in the sidebar footer, away briefing screen per ia.md.
+3. Simulated away period proof: decisions made per the user model, never-list actions held, briefing matches the log.

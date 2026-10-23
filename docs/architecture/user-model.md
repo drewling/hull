@@ -2,7 +2,7 @@
 
 Date: 2026-10-22. Owner: design.architect. Plan item: `06-user-model/M0`.
 
-Status: D1 to D8 are **Accepted** by main.lead in [DECISIONS.md](../../DECISIONS.md), entry “Slice 06 M0 decisions D1 to D8”. API additions below remain proposed until their exact consumer signatures are acknowledged. This document does not declare M0 complete, introduce callable APIs, report an evaluation result, or authorize importing personal data. The lead authorized parallel planning of slices 05 to 08 on 2026-10-22. Their behavioral acceptance gates remain separate. [GOAL](../../GOAL.md) requirements 8 and 9, [slice 06 SPEC](../../missions/hull-v1/slices/06-user-model/SPEC.md) and its [PLAN](../../missions/hull-v1/slices/06-user-model/PLAN.md) are authoritative.
+Status: D1 to D8 are **Accepted** by main.lead in [DECISIONS.md](../../DECISIONS.md), entry “Slice 06 M0 decisions D1 to D8”. API additions below remain proposed until their exact consumer signatures are acknowledged. This document does not declare M0 complete, introduce callable APIs, report an evaluation result, or authorize importing personal data. The lead authorized parallel planning of slices 05 to 08 on 2026-10-22. Their behavioral acceptance gates remain separate. [GOAL](../../GOAL.md) requirements 8 and 9, [slice 06 SPEC](../../missions/hull-v1/slices/06-user-model/SPEC.md) and its [PLAN](../../missions/hull-v1/slices/06-user-model/PROGRESS.md) are authoritative.
 
 ## Outcome and limits
 
@@ -151,4 +151,4 @@ Expected future test homes follow the slice PLAN: Core module behavior, Store pu
 
 Mechanics and their limits are grounded in the slice 06 PLAN. The pinned LangMem `48e3c11` structured-profile guide motivates bounded replacement. Graphiti `8e320f8` motivates separate episode provenance and validity. Letta Code `c25f091` is study-only memory rewrite context, not a selected dependency. None establishes a numeric Hull cap, calibrated confidence or owner-decision accuracy. The Mobbin personalization and deletion-confirmation screens are design inputs, not proof of removal propagation or accessibility.
 
-Local domain authority: [domain](domain.md), [foundation interfaces](foundation-interfaces.md), [durability/events](durability-and-events.md), slice 04 control contract and slice 05 PLAN. Jcode and OpenRig remain study-only under current DECISIONS. No source is copied or adapted by this document. Any evidence refresh and owner acknowledgements are recorded in the PR before declaring this contract frozen.
+Local domain authority: [domain](domain.md), [durability/events](durability-and-events.md), slice 04 control contract and slice 05 PLAN. Jcode and OpenRig remain study-only under current DECISIONS. No source is copied or adapted by this document. Any evidence refresh and owner acknowledgements are recorded in the PR before declaring this contract frozen.

@@ -25,14 +25,14 @@ Test view state and keyboard/action behavior at the smallest testable UI boundar
 
 ### Pre-merge screenshot gate
 
-For any PR that changes visible app output, the screenshots come before the merge, not after. Run [`docs/scripts/ui-capture`](../scripts/ui-capture/README.md) against the PR head. It captures the native window at any time, with no idle wait, no focus change and no movement of the owner's windows. The only requirement is an unlocked screen. Put the light and dark before (origin/main) and after (PR head) captures inline in the PR body next to the pinned reference, on the realistic default fixture. The designer builds the PR head, grades the running app against the slice brief checklist and leaves a GitHub review. Rows are Pass, Fail or Not graded. There is no Partial. A Fail row blocks merge unless the lead logs an accepted limit. Full rules: the slice-04 PLAN, "UI merge gate". Fixed-fixture component snapshots stay the regression check. The capture gate is the quality check, and it can fail a PR whose tests all pass.
+For any PR that changes visible app output, the screenshots come before the merge, not after. Run [`scripts/ui-capture`](../../scripts/ui-capture/README.md) against the PR head. It captures the native window at any time, with no idle wait, no focus change and no movement of the owner's windows. The only requirement is an unlocked screen. Put the light and dark before (origin/main) and after (PR head) captures inline in the PR body next to the pinned reference, on the realistic default fixture. The designer builds the PR head, grades the running app against ia.md and Zed/Zeron, and leaves a GitHub review. A Fail blocks merge. Fixed-fixture component snapshots stay the regression check. The capture gate is the quality check, and it can fail a PR whose tests all pass.
 
 ## Per-PR local gate
 
 CI runs the full workspace on every PR. Seats do not repeat that locally for every change. Before pushing, run only what the change touches, on the pinned toolchain:
 
-- `python3 docs/scripts/cargo-gate cargo fmt --all -- --check`
-- `python3 docs/scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings` and `python3 docs/scripts/cargo-gate cargo test -p <crate> --all-targets` for each touched crate, plus any crate that depends on a changed public API
+- `python3 scripts/cargo-gate cargo fmt --all -- --check`
+- `python3 scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings` and `python3 scripts/cargo-gate cargo test -p <crate> --all-targets` for each touched crate, plus any crate that depends on a changed public API
 - Use the repository's single Rust 1.99 toolchain for touched-crate checks. There is no second 1.88 gate or lower-version support promise.
 
 The workspace declares Rust 1.99 in the root manifest and pins Rust 1.99.1 in `rust-toolchain.toml`. There is no separate MSRV toolchain gate. The full workspace run (`--workspace` fmt, Clippy, tests and doctests) is the lead's pre-merge check and CI's job. A seat runs it only for a change that touches shared manifests, the lockfile or a crate most of the workspace depends on. The build-load rules below still apply.
@@ -44,13 +44,9 @@ Whoever runs the merge also cleans up in the same step, because each worktree ho
 1. Merge the PR once CI is green and every required review is on the exact head.
 2. Run `git worktree remove <path>` for that PR's worktree. If it has uncommitted changes, ask the owning seat first.
 3. Delete the local branch with `git branch -D <branch>`. The remote branch goes with the merge.
-4. Run `docs/scripts/mission-status` on fresh main and commit the result as `chore: sync mission status`.
+4. Update that slice's `PROGRESS.md` in the PR itself.
 
 Review worktrees follow the same rule. Reuse one per seat and delete its `target/` after each review.
-
-## Mission and plan status workflow
-
-The merger runs `docs/scripts/mission-status` on fresh main after each merge and commits its generated changes as `chore: sync mission status`. Do not hand-tick SPEC proof boxes. Every new PR includes `Plan item: <slice>/<id>`; new scope adds the item to that slice's PLAN.md in the same PR. [Mission status workflow](../scripts/mission-status.md) explains the committed snapshot, activation boundary, historical mappings and exact commands. Mission status is a plain merger-run script, not a CI gate. Optional local `--check` compares with the committed snapshot only. CI remains fmt, clippy, tests and doctests.
 
 ## Slice-to-check map
 
@@ -79,7 +75,7 @@ Checked 2026-10-21. The workflow pins `actions/checkout` v7.0.1 to `3d3c42e5aac5
 
 Several seats building at once pushed host load above 200 and starved CI and the daemon. Rules:
 - Set `CARGO_BUILD_JOBS=4` at most, and `2` while another build is running.
-- One heavy Cargo command (test, Clippy, check or docs) at a time outside CI. Serialize every local Cargo invocation through `python3 docs/scripts/cargo-gate cargo ...`; it uses a kernel advisory lock on `/tmp/hull-cargo.lock`. The lock file is persistent and must not be removed, because waiters lock the same inode.
+- One heavy Cargo command (test, Clippy, check or docs) at a time outside CI. Serialize every local Cargo invocation through `python3 scripts/cargo-gate cargo ...`; it uses a kernel advisory lock on `/tmp/hull-cargo.lock`. The lock file is persistent and must not be removed, because waiters lock the same inode.
 - Do not start a build while host load is above 60. GitHub Actions runner processes are outside the local seat mutex and do not own its lock.
 - If `/tmp/hull-cargo.lock` is a directory from the retired mkdir protocol, verify no local Cargo work is active before removing that legacy directory once. The gate refuses to reinterpret or remove it automatically.
 

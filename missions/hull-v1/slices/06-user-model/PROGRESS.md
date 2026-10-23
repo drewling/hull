@@ -1,30 +1,20 @@
-# Progress — Phase 4: User model
+# Progress: User model
 
-<!-- mission-status:start -->
-## Generated mission status
+State 2026-10-23: in progress. Design: [docs/architecture/user-model.md](../../../../docs/architecture/user-model.md).
 
-Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
-Updated: 2026-10-23T20:36:34Z. Observed main: `38679f639c8226dd0e37ba0f31e605d110f0d5ab`.
-State: **not-ready**. Proof: **0/2 accepted**.
-Merged PRs: #47, #50, #51, #52, #193, #197, #198, #201, #206, #210, #255, #257, #260, #271, #276, #277, #292, #294, #295, #297, #302, #314, #315, #321.
-Plan: 5/12 items done (merged delivery, not slice acceptance).
-<!-- mission-status:end -->
+## Built
 
-> Current state and retained outcomes for this slice. In-process steps belong
-> in the working agent's todo tool. For current acceptance under the selected
-> proof policy, run `rig proof show <slice>`; this log is not a second checklist.
-> See the `mission-slice-sop` skill and the conventions SSOT
-> (`docs/reference/sdlc-conventions.md` in the OpenRig source repository,
-> `$OPENRIG_HOME/reference/sdlc-conventions.md` when installed).
+- Core values and Store persistence for episodes, model revisions and proposals.
+- Runtime import primitives (`.txt`, `.md`, JSONL) and the proposal/response matcher.
+- Evaluation rubric and holdout extractor. Current holdout: 38 scorable lineages.
 
-## Current state
+## Decision (Tayo)
 
-State on 2026-10-21 18:10Z: PLAN AND DESIGN BRIEF ONLY, blocked behind slice 05. No product code.
+Keep the 50 scorable-lineage bar. Score the current 38 now. Grow the holdout from Hull's own journal only. Accept the slice when it reaches 50, then re-score. No further labelling.
 
-Done: user model plan and consent design (#47, #50, #51), final slice 06 brief M4 (#52).
+## Next, in order
 
-Left: M0 contract freeze, M1 to M6 build and evaluation. Next action: none until slice 05 is accepted.
-
-## Outcomes
-
-- Plan and brief merged. No product proof exists.
+1. Runtime facade: warm-start preview and adopt, behaviour ingestion, bounded rewrite under the size cap, correct and forget.
+2. Proposed answers with confidence in the inbox. Self-answer stays off until the holdout bar passes.
+3. App: inspect and correct the model, import preview, proposals in inbox detail.
+4. Score at 38 now, re-score at 50.

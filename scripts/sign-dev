@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-    printf '%s\n' "usage: docs/scripts/sign-dev <live-proof|app> <binary-or-app-path>" >&2
+    printf '%s\n' "usage: scripts/sign-dev <live-proof|app> <binary-or-app-path>" >&2
     exit 2
 }
 

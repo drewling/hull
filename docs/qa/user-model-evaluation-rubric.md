@@ -1,6 +1,6 @@
 # Slice 06 user-model evaluation scoring rubric (D7)
 
-**Plan item:** [`06-user-model/M6a`](../../missions/hull-v1/slices/06-user-model/PLAN.md#acceptance-matrix-and-honest-gates)
+**Plan item:** [`06-user-model/M6a`](../../missions/hull-v1/slices/06-user-model/PROGRESS.md)
 
 **Status:** Evaluation protocol draft, to be frozen before M2 implementation. This document defines scoring and reporting mechanics only. It does not authorize access to personal data, select an evaluation dataset, or enable self-answering.
 

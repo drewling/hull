@@ -1,35 +1,45 @@
 # Hull agent guide
 
-Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams of AI agents. Build an app, not documents.
+Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams of AI agents. Build the app, not documents. Tayo judges only the running app.
 
 ## Where things are
 
 - `GOAL.md` is the source of truth. `PRODUCT.md` is the product shape.
-- The mission is `missions/hull-v1`. It has 8 slices under `missions/hull-v1/slices`, each with a `SPEC.md` and `PLAN.md`: 01 research and spec, 02 architecture, 03 foundation, 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice.
-- Design contracts for unbuilt items live in `docs/design`. Conventions live in `docs/CONVENTIONS.md`. Decisions live in `DECISIONS.md`.
+- `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
+- The mission is `missions/hull-v1`. It has 8 slices: 01 research and spec, 02 architecture, 03 foundation (done), then 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice. Each has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built, what is next, in order).
+- `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app`.
 
-## Quality bar
+## How work flows
 
-Hull matches Zed and Zeron quality. Zed is the bar for general chrome and Zeron for agent surfaces. Every screen and flow a slice touches is checked by running the signed release build next to them, and the designer owns that judgement. A slice is not accepted without it.
+1. Take the next step from the slice `PROGRESS.md`.
+2. Branch from main, in your own `.worktrees/<seat>` worktree.
+3. Build it. Run `cargo fmt --all -- --check`, `cargo clippy -p <crate> --all-targets -- -D warnings`, `cargo test -p <crate>` through `scripts/cargo-gate`.
+4. Open a PR. One reviewer OK and green CI, then merge to main. Update that slice's `PROGRESS.md` in the same PR.
+5. Delete the branch. Take the next step.
 
-## Reference apps
+No other gates, status PRs, proof files or grade records. Never force-push or rebase. Merge `origin/main` into your branch if it moves.
 
-Ten reference apps are cloned locally in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. Before building any UI piece, read how they build it, then write our own code to that standard. Learn from them only. Do not import or copy them. The exception is that gpui-component and gpui-kit are our UI library and are normal dependencies. Name the files you learned from in the PR body.
+## UI work
 
-## Gates and flow
+Start from the user's job in ia.md, then the proven pattern it names (Linear, Zed, Codex, Conductor, Cursor, Mobbin). gpui-component and gpui-kit are our UI library. Screenshots for a PR come from `scripts/ui-capture` and stay out of git. The designer grades the running release build against Zed and Zeron.
 
-- fmt, clippy with warnings denied, and tests must pass. Use `docs/scripts/cargo-gate` with the pinned stable Rust, one heavy build at a time.
-- One reviewer OK, then merge. Never force-push and never rebase. Merge `origin/main` into your branch.
-- Work in a git worktree under `.worktrees/`, not the shared checkout. Remove the worktree and branch after merge.
+## Research before building
 
-## Docs balance
+Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. Before building any piece, read how they build it, and check the web for the latest current standards and APIs. Then write our own code to that standard. Learn only, never copy. Name the files and sources you learned from in the PR body.
 
-About 5 to 10 percent of effort goes to docs and the rest to app code. Each code PR ticks its own slice `PLAN.md` line and adds any new item it finds. There are no separate status, grade or proof PRs. Short design notes are fine when they save a wrong build, and they ship with the code. Keep proof images and grade records out of git.
+## Lessons (2026-10-23 reset)
+
+- Minutes, not hours. No padded deadlines and no waiting for slots. A seat that needs nothing starts now.
+- Seats never wait on each other. If blocked, pick the next independent step.
+- Only the lead sends orders. One message, one owner, one outcome.
+- Process is build, check, one review, merge. Adding a gate needs Tayo's say-so.
+- Changing tool behaviour (jcode, OpenRig, herdr forks) needs a before and after measurement from real logs.
+- Docs are 5 to 10 percent of the work. If a doc doesn't change what someone builds next, delete it.
 
 ## Rules
 
-- Delete outright. Never move things to backup or archive folders or `.bak` files. Git history is the backup.
+- Delete outright. Never move things to backup or archive folders. Git history is the backup.
 - No em dashes in docs or UI copy. Plain wording.
 - Never print or commit keys or tokens.
-- Follow `docs/CONVENTIONS.md`: clean as you go, latest stable crates with a reason, no fallback clauses in specs or plans.
+- One heavy Cargo build at a time on this machine (`scripts/cargo-gate` handles it).
