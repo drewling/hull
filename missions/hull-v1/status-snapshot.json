@@ -1,5 +1,5 @@
 {
-  "main_hash": "a24efd0b42d2ba732aa67aa80ad95dd4cbdc7806",
+  "main_hash": "4a094fe3dd2fed371015284e1c06b094bf6c890a",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -3085,6 +3085,258 @@
       "slices": [
         "04-ui-and-seat-view"
       ]
+    },
+    {
+      "merge_commit": "943e91543a1e736bfe379e91945844d291a2e4fe",
+      "merged_at": "2026-10-23T09:27:28Z",
+      "number": 285,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "269ba2f6077a339cfbad53fcfb3fac984adce88a",
+      "merged_at": "2026-10-23T09:35:39Z",
+      "number": 286,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "d9b496cf2d97da608f72f4cc04ec2ce9b55700fa",
+      "merged_at": "2026-10-23T09:43:33Z",
+      "number": 287,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "c107f09eb54de002c6e6ff4feb77a0cf7d65c857",
+      "merged_at": "2026-10-23T09:45:59Z",
+      "number": 288,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "be3e39e5e0d174185a3844844a3957e8c9cc8fee",
+      "merged_at": "2026-10-23T09:49:29Z",
+      "number": 289,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "f6b02ca206d5b24cd1b4fec21397659df9e2a577",
+      "merged_at": "2026-10-23T10:09:20Z",
+      "number": 290,
+      "plan_items": [
+        {
+          "item": "U7b",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "4b535e1ac80cfd3dd15c28a8c2878f78ec9c26ed",
+      "merged_at": "2026-10-23T10:09:26Z",
+      "number": 291,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "d58449ed9191968a49369b9308daa3d4b2d7f99f",
+      "merged_at": "2026-10-23T10:06:36Z",
+      "number": 292,
+      "plan_items": [
+        {
+          "item": "M1",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "16301add46399058383a913037a9834fe67d6111",
+      "merged_at": "2026-10-23T10:30:29Z",
+      "number": 294,
+      "plan_items": [
+        {
+          "item": "M6a",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "75f57cc9198dc8451930e367053d9c129f4d6d1a",
+      "merged_at": "2026-10-23T10:30:35Z",
+      "number": 295,
+      "plan_items": [
+        {
+          "item": "M6a",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "98b9dc2250abf92ade11c77cf55ccaf4250dcfff",
+      "merged_at": "2026-10-23T10:30:40Z",
+      "number": 296,
+      "plan_items": [
+        {
+          "item": "V0",
+          "slice": "08-voice"
+        }
+      ],
+      "slices": [
+        "08-voice"
+      ]
+    },
+    {
+      "merge_commit": "49ec873ab078add140e8879e9392d65edcb12778",
+      "merged_at": "2026-10-23T11:43:38Z",
+      "number": 297,
+      "plan_items": [
+        {
+          "item": "M6b",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "4a094fe3dd2fed371015284e1c06b094bf6c890a",
+      "merged_at": "2026-10-23T11:43:44Z",
+      "number": 298,
+      "plan_items": [
+        {
+          "item": "V0",
+          "slice": "08-voice"
+        }
+      ],
+      "slices": [
+        "08-voice"
+      ]
+    },
+    {
+      "merge_commit": "79890999ddf9a36ece392a65ed7f3232297f750b",
+      "merged_at": "2026-10-23T10:34:17Z",
+      "number": 299,
+      "plan_items": [
+        {
+          "item": "A1",
+          "slice": "07-autonomy"
+        }
+      ],
+      "slices": [
+        "07-autonomy"
+      ]
+    },
+    {
+      "merge_commit": "69eae47fd4b0d6d9879f67ba979fa8f94faa3f66",
+      "merged_at": "2026-10-23T10:55:18Z",
+      "number": 301,
+      "plan_items": [
+        {
+          "item": "T1a",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "e0485a3bf9e18226b8271cf4fc68ddf95dbb279f",
+      "merged_at": "2026-10-23T11:07:33Z",
+      "number": 302,
+      "plan_items": [
+        {
+          "item": "M6a",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "ed79ca63957ffed326959a0a1122d4790e867227",
+      "merged_at": "2026-10-23T11:27:26Z",
+      "number": 303,
+      "plan_items": [
+        {
+          "item": "A1",
+          "slice": "07-autonomy"
+        }
+      ],
+      "slices": [
+        "07-autonomy"
+      ]
+    },
+    {
+      "merge_commit": "5c55a5b053b3cdd00795c940f3f8c3e7e27dd2cb",
+      "merged_at": "2026-10-23T11:40:58Z",
+      "number": 304,
+      "plan_items": [
+        {
+          "item": "W6a",
+          "slice": "05-doing-the-work"
+        }
+      ],
+      "slices": [
+        "05-doing-the-work"
+      ]
     }
   ],
   "mission": "hull:hull-v1",
@@ -3305,6 +3557,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T09:22:24Z",
+  "updated_at": "2026-10-23T11:56:05Z",
   "version": 1
 }

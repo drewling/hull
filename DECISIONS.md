@@ -2,6 +2,10 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-23 Wave 1 fullscreen title strip is a Known-limit until T2 (main.lead accepted)
+
+Keep the app-owned titlebar row visible in fullscreen with its 12pt leading inset. On the current GPUI 0.2.2 path, macOS draws the fullscreen title strip over that app row; the menu bar is visible in the accepted owner configuration, and the app cannot control that system-owned strip. Record Wave 1 check 5 as Known-limit, not Pass. Revisit native drag/zoom and fullscreen titlebar behavior with T2's app-owned titlebar migration to the owner-selected `gpui-pre` 0.3.9 API. Do not hide the row or claim this limitation is fixed before T2.
+
 ## 2026-10-23 Owner conventions and committed implementation policy (accepted)
 
 The owner's latest direction supersedes older process rules below. [CONVENTIONS](docs/CONVENTIONS.md) defines naming and clean-as-you-go review: every PR removes dead code, stale tests and unused fixtures in the touched area while retaining real product coverage. No new process CI checks are required.
