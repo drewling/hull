@@ -608,20 +608,24 @@ impl DecisionsView {
             );
         }
         if let Some(error) = self.state.error.as_ref().or(self.notices.error.as_ref()) {
-            detail = detail
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.status_error)
-                        .child(error.clone()),
-                )
-                .child(
-                    Button::new("retry-inbox")
-                        .label("Retry")
-                        .small()
-                        .disabled(self.state.answer_in_flight)
-                        .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-                );
+            detail = detail.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.status_error)
+                    .child(error.clone()),
+            );
+        }
+        if self.state.error.is_some()
+            || self.notices.error.is_some()
+            || self.state.can_retry_answer()
+        {
+            detail = detail.child(
+                Button::new("retry-inbox")
+                    .label("Retry")
+                    .small()
+                    .disabled(self.state.answer_in_flight)
+                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+            );
         }
         detail
     }
