@@ -926,7 +926,7 @@ impl super::Store {
             let scope = revision.scope();
             authorize_actor(&transaction, input.actor, input.fence, scope)?;
             require_model(&transaction, model, scope)?;
-            let (state, evidence_cursor, _, controls, active_revision_id) =
+            let (state, evidence_cursor, _, controls, _) =
                 read_state_controls(&transaction, model)?;
             if revision.expected_state() != state {
                 return Err(super::StoreError::RevisionConflict);
@@ -936,19 +936,20 @@ impl super::Store {
             {
                 return Err(super::StoreError::RevisionConflict);
             }
-            let active_revision = active_revision_id
-                .map(|revision_id| {
-                    let json: String = transaction.query_row(
-                        "SELECT revision_json FROM user_model_revisions WHERE model_id=?1 AND revision_id=?2",
-                        params![model.to_string(), revision_id],
-                        |row| row.get(0),
-                    )?;
-                    serde_json::from_str::<UserModelRevision>(&json)
-                        .map_err(super::StoreError::from)
-                })
+            // A removed source can invalidate the currently usable revision without erasing
+            // committed lineage. Continue from the latest retained revision, not the active
+            // pointer, which intentionally becomes NULL on invalidation.
+            let latest_revision: Option<UserModelRevision> = transaction
+                .query_row(
+                    "SELECT revision_json FROM user_model_revisions WHERE model_id=?1 ORDER BY revision_number DESC LIMIT 1",
+                    [model.to_string()],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .map(|json| serde_json::from_str(&json).map_err(super::StoreError::from))
                 .transpose()?;
-            let expected_previous = active_revision.as_ref().map(UserModelRevision::id);
-            let expected_number = active_revision
+            let expected_previous = latest_revision.as_ref().map(UserModelRevision::id);
+            let expected_number = latest_revision
                 .as_ref()
                 .map_or(1, |previous| previous.revision().get().saturating_add(1));
             if revision.previous() != expected_previous

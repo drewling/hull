@@ -348,6 +348,7 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
 fn revision(
     fixture: &Fixture,
     evidence: EvidenceEpisodeId,
+    evidence_cursor: u64,
     generation: (RunId, AttemptId),
     revision_number: u64,
     previous: Option<UserModelRevisionId>,
@@ -381,7 +382,7 @@ fn revision(
         previous,
         scope: fixture.scope.clone(),
         expected_state,
-        evidence_cursor: EvidenceCursor::new(1),
+        evidence_cursor: EvidenceCursor::new(evidence_cursor),
         policy_revision: 1,
         beliefs,
         insufficient_dimensions: Vec::new(),
@@ -716,6 +717,7 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
     let first = revision(
         &fixture,
         evidence.id(),
+        1,
         generation,
         1,
         None,
@@ -743,6 +745,7 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
     let wrong_lineage = revision(
         &fixture,
         evidence.id(),
+        1,
         generation,
         2,
         None,
@@ -766,6 +769,7 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
     let next = revision(
         &fixture,
         evidence.id(),
+        1,
         generation,
         2,
         Some(first_id),
@@ -788,6 +792,119 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
         replaced.active_revision.as_ref().unwrap().revision().get(),
         2
     );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn replacement_after_dependent_source_removal_continues_lineage_after_reopen() {
+    let (_directory, database, model, scope, first_id, replacement_id) = {
+        let fixture = fixture();
+        let expected_state = enable_learning(&fixture);
+        let first_source = source(&fixture, ModelSourceId::new());
+        let first_evidence = episode(&fixture, &first_source, "lineage-first-evidence");
+        record(
+            &fixture,
+            expected_state,
+            first_source.clone(),
+            first_evidence.clone(),
+            CommandId::new(),
+        );
+        let state_after_evidence = fixture
+            .store
+            .user_model_snapshot(fixture.model, fixture.scope.clone())
+            .unwrap()
+            .state_revision;
+        let first = revision(
+            &fixture,
+            first_evidence.id(),
+            1,
+            completed_generation(&fixture),
+            1,
+            None,
+            state_after_evidence,
+        );
+        let first_id = first.id();
+        fixture
+            .store
+            .replace_user_model(ReplaceUserModelInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                fence: None,
+                revision: first,
+            })
+            .unwrap();
+
+        let before_removal = fixture
+            .store
+            .user_model_snapshot(fixture.model, fixture.scope.clone())
+            .unwrap();
+        fixture
+            .store
+            .remove_model_source(RemoveModelSourceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                model: fixture.model,
+                scope: fixture.scope.clone(),
+                expected_state: before_removal.state_revision,
+                source: first_source.id(),
+            })
+            .unwrap();
+        let after_removal = fixture
+            .store
+            .user_model_snapshot(fixture.model, fixture.scope.clone())
+            .unwrap();
+        assert!(after_removal.active_revision.is_none());
+
+        let replacement_source = source(&fixture, ModelSourceId::new());
+        let replacement_evidence = episode(&fixture, &replacement_source, "lineage-next-evidence");
+        record(
+            &fixture,
+            after_removal.state_revision,
+            replacement_source,
+            replacement_evidence.clone(),
+            CommandId::new(),
+        );
+        let before_replacement = fixture
+            .store
+            .user_model_snapshot(fixture.model, fixture.scope.clone())
+            .unwrap();
+        let replacement = revision(
+            &fixture,
+            replacement_evidence.id(),
+            before_replacement.evidence_cursor.get(),
+            completed_generation(&fixture),
+            2,
+            Some(first_id),
+            before_replacement.state_revision,
+        );
+        let replacement_id = replacement.id();
+        fixture
+            .store
+            .replace_user_model(ReplaceUserModelInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                fence: None,
+                revision: replacement,
+            })
+            .unwrap();
+
+        (
+            fixture.directory,
+            fixture.database,
+            fixture.model,
+            fixture.scope,
+            first_id,
+            replacement_id,
+        )
+    };
+    let reopened_store = Store::open(database).unwrap();
+    let reopened = reopened_store
+        .user_model_snapshot(model, scope)
+        .unwrap();
+    let active = reopened.active_revision.expect("replacement is active after reopen");
+    assert_eq!(active.id(), replacement_id);
+    assert_eq!(active.previous(), Some(first_id));
+    assert_eq!(active.revision().get(), 2);
 }
 
 #[test]
