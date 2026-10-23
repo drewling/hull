@@ -9,6 +9,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - Seat sidebar on kit `ListItem`, with an Inbox row.
 - Runtime seat projection (`AppSeat::from_runtime`), runtime-owned terminal PTY seam specified, transport implementation still needed.
 - [Seat-view module boundaries](../../../../docs/architecture/seat-view-ui.md): transcript and terminal/control in separate child entities, ui-impl owns shell and module wiring.
+- `AppSeat::current_task` carries the available runtime task title into seat rows, ahead of the role, with a `No current task` fallback.
 - Bounded transcript adapter and virtualized variable-height view with explicit snapshot position, paged continuation, and GPUI tail-follow scroll state.
 
 ## Next, in order
