@@ -2,9 +2,9 @@
 id: OPR.99.0.17.3
 slice: 03-foundation
 mission: hull-v1
-status: placeholder
+status: done
 stage: wip
-verified: 2026-10-21 against scaffold (rig scope create)
+verified: 2026-10-23 against main (six crates, headless runtime with tests)
 created: 2026-10-21
 intent: "Rust harness, providers with per-seat model choice, automatic fallback and cost per mission and seat, latest MCP, core domain model, file-based persistence, resume after restart, crash or sleep, configurable idle shutdown and wake. Works headless end to end with tests."
 depends_on: ["OPR.99.0.17.2"]
