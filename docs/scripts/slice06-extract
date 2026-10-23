@@ -284,14 +284,25 @@ def block_text(content) -> tuple[str, bool]:
     return "\n".join(parts), tool
 
 
+TS_PREFIX_RE = re.compile(r"^\s*\[[^\]]{4,40}\]\s*")
+RELAY_LINE_RE = re.compile(r"(?m)^\s*(?:\[[^\]]{4,40}\]\s*)?From: \S+@\S+")
+SCHEDULED_LINE_RE = re.compile(r"(?im)^\s*(?:\[[^\]]{4,40}\]\s*)?(scheduled|ambient)\b")
+
+
 def is_typed_user(text: str, tool: bool, display=None) -> bool:
-    """True for Tayo's own typed turn. Relays, reminders, scheduled or ambient tasks, tool results and system rows are not."""
+    """True for Tayo's own typed turn. Relays, reminders, scheduled or ambient tasks, tool results and system rows are not.
+
+    A relay is dropped wherever it appears in the turn, with or without a [timestamp]
+    prefix. A system reminder is dropped wherever it appears in the whole turn.
+    """
     s = text.strip()
     if tool or not s or display in TYPED_DROP_DISPLAY:
         return False
-    if "<system-reminder>" in s[:400] or s.startswith(("<command-", "<local-command")):
+    if "<system-reminder" in s or s.startswith(("<command-", "<local-command")):
         return False
-    if RELAY_RE.match(s) or SCHEDULED_RE.match(s):
+    if RELAY_LINE_RE.search(s) or SCHEDULED_LINE_RE.search(s):
+        return False
+    if TS_PREFIX_RE.match(s) and RELAY_RE.match(TS_PREFIX_RE.sub("", s, count=1)):
         return False
     return True
 
@@ -566,10 +577,28 @@ def self_test() -> int:
         for leak in ("someone", "Documents", "advisor-lead", "design-researcher"):
             if leak in out:
                 failures.append(f"leaked fragment {leak}")
+    # Typed-turn filter. Synthetic strings only. A relay or reminder must drop the whole turn
+    # wherever it sits. A plain typed reply must still pass.
+    typed_drop = {
+        "bare relay": "From: sender@kernel\nhello",
+        "timestamp-prefixed relay": "[2026-10-23T08:00:00Z] From: sender@kernel\nhello",
+        "relay appended after text": "some words\nFrom: sender@kernel\nhello",
+        "reminder at start": "<system-reminder>x</system-reminder> ok",
+        "reminder after 400 chars": "a" * 500 + "\n<system-reminder>x</system-reminder>",
+        "scheduled task": "Scheduled task: run the check",
+    }
+    for label, text in typed_drop.items():
+        if is_typed_user(text, False, None):
+            failures.append(f"typed filter kept: {label}")
+    if not is_typed_user("ok, go ahead with the plan", False, None):
+        failures.append("typed filter dropped a plain reply")
     if failures:
         print("self-test FAILED:", len(failures), "checks")
         return 1
-    print(f"self-test passed: {len(must_drop)} drop shapes, {len(must_redact)} redaction cases")
+    print(
+        f"self-test passed: {len(must_drop)} drop shapes, {len(must_redact)} redaction cases, "
+        f"{len(typed_drop)} typed-filter drops"
+    )
     return 0
 
 
