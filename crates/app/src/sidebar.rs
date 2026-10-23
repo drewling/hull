@@ -162,6 +162,7 @@ mod tests {
         AppSeat {
             id: name.to_owned(),
             name: name.to_owned(),
+            current_task: None,
             pod: pod.map(str::to_owned),
             status,
             age: "3m".to_owned(),
