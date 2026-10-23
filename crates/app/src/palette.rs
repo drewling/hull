@@ -1,4 +1,4 @@
-use crate::fixtures::{FixtureSnapshot, SeatFixture};
+use crate::fixtures::{AppSeat, AppSnapshot};
 use std::ops::Range;
 
 const MAX_VISIBLE_SEATS: usize = 50;
@@ -87,25 +87,24 @@ impl PaletteResult {
     }
 }
 
-pub fn fixture_palette_results(
-    snapshot: &FixtureSnapshot,
+pub fn app_palette_results(
+    snapshot: &AppSnapshot,
     selected_seat_id: Option<&str>,
 ) -> Vec<PaletteResult> {
     let selected_seat_exists =
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
     let selected_seat =
         selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.id == id));
-    let no_seat = Availability::Unavailable(
-        if snapshot.screen == crate::fixtures::FixtureScreen::NoSeats {
+    let no_seat =
+        Availability::Unavailable(if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
             "No seats in this project".to_owned()
         } else {
             "No seat selected".to_owned()
-        },
-    );
-    let fixture_only =
-        Availability::Unavailable("Runtime actions are not available in this fixture".to_owned());
-    let disconnected = snapshot.screen == crate::fixtures::FixtureScreen::Disconnected;
-    let mut results = control_actions(selected_seat, &no_seat, &fixture_only, disconnected);
+        });
+    let runtime_unavailable =
+        Availability::Unavailable("Runtime actions are not available yet".to_owned());
+    let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
+    let mut results = control_actions(selected_seat, &no_seat, &runtime_unavailable, disconnected);
     results.extend(project_actions(snapshot));
     results.extend(navigation_actions(snapshot, selected_seat_exists));
     results.extend(snapshot.seats.iter().map(palette_seat_result));
@@ -113,9 +112,9 @@ pub fn fixture_palette_results(
 }
 
 fn control_actions(
-    selected_seat: Option<&SeatFixture>,
+    selected_seat: Option<&AppSeat>,
     no_seat: &Availability,
-    fixture_only: &Availability,
+    runtime_unavailable: &Availability,
     disconnected: bool,
 ) -> Vec<PaletteResult> {
     vec![
@@ -129,7 +128,7 @@ fn control_actions(
             ),
             &["control", "take over"],
             None,
-            take_control_availability(selected_seat, no_seat, fixture_only, disconnected),
+            take_control_availability(selected_seat, no_seat, runtime_unavailable, disconnected),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::HandBackControl),
@@ -152,7 +151,7 @@ fn control_actions(
             &["messages", "conversation", "history"],
             None,
             if selected_seat.is_some() {
-                fixture_only.to_owned()
+                runtime_unavailable.to_owned()
             } else {
                 no_seat.to_owned()
             },
@@ -165,7 +164,7 @@ fn control_actions(
             &["shell", "console"],
             None,
             if selected_seat.is_some() {
-                fixture_only.to_owned()
+                runtime_unavailable.to_owned()
             } else {
                 no_seat.to_owned()
             },
@@ -177,7 +176,7 @@ fn control_actions(
             "Pause new work for this project".to_owned(),
             &["hold", "stop sending"],
             None,
-            fixture_only.to_owned(),
+            runtime_unavailable.to_owned(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ResumeDelivery),
@@ -186,7 +185,7 @@ fn control_actions(
             "Resume queued work for this project".to_owned(),
             &["continue", "unpause"],
             None,
-            fixture_only.to_owned(),
+            runtime_unavailable.to_owned(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ReviewHeldMessages),
@@ -195,7 +194,7 @@ fn control_actions(
             "Inspect messages waiting for review".to_owned(),
             &["held", "approval", "review"],
             None,
-            fixture_only.to_owned(),
+            runtime_unavailable.to_owned(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::StopWork),
@@ -204,32 +203,32 @@ fn control_actions(
             "Stop project work after confirmation".to_owned(),
             &["cancel", "terminate"],
             None,
-            fixture_only.clone(),
+            runtime_unavailable.clone(),
         ),
     ]
 }
 
 fn take_control_availability(
-    selected_seat: Option<&SeatFixture>,
+    selected_seat: Option<&AppSeat>,
     no_seat: &Availability,
-    fixture_only: &Availability,
+    runtime_unavailable: &Availability,
     disconnected: bool,
 ) -> Availability {
     match selected_seat.map(|seat| seat.status) {
         None => no_seat.to_owned(),
-        Some(crate::fixtures::SeatStatus::Stale) => Availability::Unavailable(if disconnected {
+        Some(crate::fixtures::AppSeatStatus::Stale) => Availability::Unavailable(if disconnected {
             "Runtime disconnected".to_owned()
         } else {
             "Seat is offline".to_owned()
         }),
-        Some(crate::fixtures::SeatStatus::Human) => {
+        Some(crate::fixtures::AppSeatStatus::Human) => {
             Availability::Unavailable("You already have control".to_owned())
         }
-        Some(_) => fixture_only.to_owned(),
+        Some(_) => runtime_unavailable.to_owned(),
     }
 }
 
-fn project_actions(snapshot: &FixtureSnapshot) -> Vec<PaletteResult> {
+fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
     let recent_projects = if snapshot.recent_projects.is_empty() {
         "Open a project from disk".to_owned()
     } else {
@@ -246,7 +245,7 @@ fn project_actions(snapshot: &FixtureSnapshot) -> Vec<PaletteResult> {
             Availability::Unavailable(if snapshot.recent_projects.is_empty() {
                 "No other projects are available".to_owned()
             } else {
-                "Project switching is not available in this fixture".to_owned()
+                "Project switching is not available yet".to_owned()
             }),
         ),
         PaletteResult::new(
@@ -256,17 +255,12 @@ fn project_actions(snapshot: &FixtureSnapshot) -> Vec<PaletteResult> {
             recent_projects,
             &["browse", "folder"],
             None,
-            Availability::Unavailable(
-                "Project opening is not available in this fixture".to_owned(),
-            ),
+            Availability::Unavailable("Project opening is not available yet".to_owned()),
         ),
     ]
 }
 
-fn navigation_actions(
-    snapshot: &FixtureSnapshot,
-    selected_seat_exists: bool,
-) -> Vec<PaletteResult> {
+fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
@@ -278,7 +272,8 @@ fn navigation_actions(
             if snapshot.seats.iter().any(|seat| {
                 matches!(
                     seat.status,
-                    crate::fixtures::SeatStatus::Waiting | crate::fixtures::SeatStatus::Failed
+                    crate::fixtures::AppSeatStatus::Waiting
+                        | crate::fixtures::AppSeatStatus::Failed
                 )
             }) {
                 Availability::Available
@@ -313,7 +308,7 @@ fn navigation_actions(
             None,
             if selected_seat_exists {
                 Availability::Available
-            } else if snapshot.screen == crate::fixtures::FixtureScreen::NoSeats {
+            } else if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
                 Availability::Unavailable("No seats in this project".to_owned())
             } else {
                 Availability::Unavailable("No seat selected".to_owned())
@@ -322,8 +317,8 @@ fn navigation_actions(
     ]
 }
 
-fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
-    let detail = match seat.pod {
+fn palette_seat_result(seat: &AppSeat) -> PaletteResult {
+    let detail = match seat.pod.as_deref() {
         Some(pod) => format!("{} · {pod} · {}", seat.status.label(), seat.age),
         None => format!("{} · {}", seat.status.label(), seat.age),
     };
@@ -335,7 +330,7 @@ fn palette_seat_result(seat: &SeatFixture) -> PaletteResult {
         &[
             seat.name.as_str(),
             seat.status.label(),
-            seat.pod.unwrap_or(""),
+            seat.pod.as_deref().unwrap_or(""),
         ],
         None,
         Availability::Available,
@@ -858,9 +853,9 @@ impl PaletteState {
 mod tests {
     use super::{
         Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
-        fixture_palette_results, rank_results,
+        app_palette_results, rank_results,
     };
-    use crate::fixtures::{FixtureScreen, fixture_snapshot};
+    use crate::fixtures::{AppScreen, fixture_snapshot};
 
     fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
         PaletteResult::new(
@@ -942,16 +937,13 @@ mod tests {
 
     #[test]
     fn fixture_registry_uses_stable_seat_ids_and_explains_unavailable_actions() {
-        let snapshot = fixture_snapshot(FixtureScreen::Populated);
-        let results = fixture_palette_results(&snapshot, None);
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let results = app_palette_results(&snapshot, None);
         let seat = results
             .iter()
             .find(|item| item.label == "impl")
             .expect("fixture seat should be searchable");
-        assert_eq!(
-            seat.id,
-            PaletteResultId::Seat("fixture-seat-000".to_owned())
-        );
+        assert_eq!(seat.id, PaletteResultId::Seat("seat-impl-core".to_owned()));
 
         let open_selected = results
             .iter()
@@ -970,7 +962,7 @@ mod tests {
 
     #[test]
     fn fixture_registry_explains_no_seats_and_disconnected_runtime() {
-        let no_seats = fixture_palette_results(&fixture_snapshot(FixtureScreen::NoSeats), None);
+        let no_seats = app_palette_results(&fixture_snapshot(AppScreen::NoSeats), None);
         let open_selected = no_seats
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
@@ -988,8 +980,8 @@ mod tests {
             Availability::Unavailable("No seats in this project".to_owned())
         );
 
-        let snapshot = fixture_snapshot(FixtureScreen::Disconnected);
-        let disconnected = fixture_palette_results(&snapshot, Some(&snapshot.seats[0].id));
+        let snapshot = fixture_snapshot(AppScreen::Disconnected);
+        let disconnected = app_palette_results(&snapshot, Some(&snapshot.seats[0].id));
         let seat_results = disconnected
             .iter()
             .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
@@ -1008,10 +1000,10 @@ mod tests {
             Some(super::PaletteEffect::Execute(stale_seat.id.clone()))
         );
 
-        let mut single_stale = fixture_snapshot(FixtureScreen::Populated);
+        let mut single_stale = fixture_snapshot(AppScreen::Populated);
         single_stale.seats.truncate(1);
-        single_stale.seats[0].status = crate::fixtures::SeatStatus::Stale;
-        let single_stale = fixture_palette_results(&single_stale, None);
+        single_stale.seats[0].status = crate::fixtures::AppSeatStatus::Stale;
+        let single_stale = app_palette_results(&single_stale, None);
         let single_stale_seat = single_stale
             .iter()
             .find(|item| matches!(&item.id, PaletteResultId::Seat(_)))
@@ -1029,9 +1021,9 @@ mod tests {
     }
 
     #[test]
-    fn no_project_open_project_explains_recent_projects_and_fixture_limit() {
-        let mut snapshot = fixture_snapshot(FixtureScreen::NoProject);
-        let results = fixture_palette_results(&snapshot, None);
+    fn no_project_open_project_explains_recent_projects_and_unavailable_action() {
+        let mut snapshot = fixture_snapshot(AppScreen::NoProject);
+        let results = app_palette_results(&snapshot, None);
         let open_project = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
@@ -1041,11 +1033,11 @@ mod tests {
         assert!(open_project.detail.contains("OpenRig"));
         assert!(matches!(
             &open_project.availability,
-            Availability::Unavailable(reason) if reason.contains("fixture")
+            Availability::Unavailable(reason) if reason.contains("not available yet")
         ));
 
         snapshot.recent_projects.clear();
-        let results = fixture_palette_results(&snapshot, None);
+        let results = app_palette_results(&snapshot, None);
         let open_project = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))

@@ -4,7 +4,7 @@ This is a local calibration aid for the current fixture-backed shell. It is not 
 
 ## Scope and interpretation
 
-The app defaults to 100 fixture seats. Setting `HULL_FIXTURE_SEAT_COUNT=1000` creates a deterministic 1,000-seat roster without changing Runtime data or wiring. Keep the same release candidate, host, display settings, window size, power/thermal state, and fixture count across comparisons. Record the commit, macOS version, machine/RAM, display refresh/scale, Rust version, and exact commands with each run.
+Launch with `--capture-fixture populated --seat-count 1000 --data-dir <existing-scratch-dir>` to create a deterministic 1,000-seat roster without starting Runtime or writing data. Keep the same release candidate, host, display settings, window size, power/thermal state, and fixture count across comparisons. Record the commit, macOS version, machine/RAM, display refresh/scale, Rust version, and exact commands with each run. Never use Application Support/Hull as the data directory.
 
 `docs/scripts/measure-u0-fixtures.sh` provides three small helpers:
 

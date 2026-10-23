@@ -325,8 +325,8 @@ Rejected after inspection:
    - The palette (section 7).
    - Seat detail with the control bar on fixture data (section 5).
 3. **Fixture data must cover every state in sections 4 to 6**, so each one can be screenshotted. Two rosters (changed 2026-10-22):
-   - **Realistic default.** Without any variable set, the populated and disconnected screens show the 12 seats below. Every capture for a PR uses it, so screenshots look like a real team rather than a test grid. It covers every primary status, a held count, the same name in two pods, an Ungrouped group and a long name.
-   - **Stress roster.** `HULL_FIXTURE_SEAT_COUNT=N` (1 to 1,000) replaces it with the generated roster that exists today. Use it only when density, overflow or the palette cap is in scope (C14, the 50-row cap). C14 is graded at `HULL_FIXTURE_SEAT_COUNT=100`.
+   - **Realistic capture fixture.** Explicitly pass `--capture-fixture populated` or `--capture-fixture disconnected` to show the 12 seats below. Every capture for a PR uses it, so screenshots look like a real team rather than a test grid. It covers every primary status, a held count, the same name in two pods, an Ungrouped group and a long name. Fixture mode requires an existing scratch `--data-dir` outside Application Support/Hull, starts no Runtime and writes nothing.
+   - **Stress roster.** Add `--seat-count N` (1 to 1,000) to an explicit fixture state to use the generated roster. Use it only when density, overflow or the palette cap is in scope (C14, the 50-row cap). C14 is graded at `--seat-count 100`.
    - The project is "Hull". The no-project screen lists recent projects Hull, OpenRig and jcode. The disconnected screen marks every seat Stale, as now.
 
    | Order | Name | Pod | Status | Age | Held | What it exercises |
