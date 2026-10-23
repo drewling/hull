@@ -249,6 +249,28 @@ fn briefing(
 }
 
 #[test]
+fn public_store_rejects_empty_authorized_project_set() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("empty-authorization.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let interval = AwayIntervalId::new();
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+
+    assert!(matches!(
+        briefing(&store, interval, Vec::new(), None, 1),
+        Err(StoreError::LimitExceeded)
+    ));
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn public_store_presence_is_replay_safe_revisioned_and_durable() {
     let directory = TempDir::new().unwrap();
