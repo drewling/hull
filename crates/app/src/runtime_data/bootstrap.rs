@@ -573,9 +573,8 @@ mod tests {
             drop(guards.pop());
             assert!(waiter.await.expect("capacity waiter completes"));
 
-            let guard = match tracker.begin() {
-                ReadAdmission::Acquired(guard) => guard,
-                _ => panic!("read slot should be available after release"),
+            let ReadAdmission::Acquired(guard) = tracker.begin() else {
+                panic!("read slot should be available after release");
             };
             let closing_tracker = tracker.clone();
             let closer = tokio::spawn(async move { closing_tracker.close_and_drain().await });

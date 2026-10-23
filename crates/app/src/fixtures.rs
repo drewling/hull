@@ -191,9 +191,6 @@ pub fn fixture_snapshot_with_seat_count(screen: AppScreen, seat_count: usize) ->
 }
 
 fn fixture_seats(count: usize) -> Vec<AppSeat> {
-    if count == 12 {
-        return realistic_fixture_seats();
-    }
     const PODS: [Option<&str>; 5] = [Some("core"), Some("ui"), Some("runtime"), Some("qa"), None];
     const STATUSES: [AppSeatStatus; 6] = [
         AppSeatStatus::Running,
@@ -203,6 +200,10 @@ fn fixture_seats(count: usize) -> Vec<AppSeat> {
         AppSeatStatus::Stale,
         AppSeatStatus::Human,
     ];
+
+    if count == 12 {
+        return realistic_fixture_seats();
+    }
 
     (0..count)
         .map(|index| {
