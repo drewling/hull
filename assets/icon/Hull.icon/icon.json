@@ -7,7 +7,7 @@
   },
   "groups" : [
     {
-      "blur-material" : null,
+      "blur-material" : 0.05,
       "layers" : [
         {
           "blend-mode" : "normal",
@@ -33,64 +33,13 @@
               0
             ]
           }
-        },
-        {
-          "blend-mode" : "soft-light",
-          "image-name" : "overlay.png",
-          "name" : "overlay",
-          "opacity" : 0.1,
-          "position" : {
-            "scale" : 1.0300000000000002,
-            "translation-in-points" : [
-              0,
-              -718
-            ]
-          }
-        },
-        {
-          "blend-mode" : "soft-light",
-          "image-name" : "overlay-sub 2.png",
-          "name" : "overlay-sub 2",
-          "opacity" : 0.1,
-          "position" : {
-            "scale" : 1.0899999999999999,
-            "translation-in-points" : [
-              0,
-              -437
-            ]
-          }
-        },
-        {
-          "blend-mode" : "soft-light",
-          "image-name" : "overlay.png",
-          "name" : "overlay",
-          "opacity" : 0.1,
-          "position" : {
-            "scale" : 1.0300000000000002,
-            "translation-in-points" : [
-              0,
-              -97
-            ]
-          }
-        },
-        {
-          "image-name" : "bg-image.png",
-          "name" : "bg-image",
-          "opacity" : 1,
-          "position" : {
-            "scale" : 0.53,
-            "translation-in-points" : [
-              0,
-              -13
-            ]
-          }
         }
       ],
       "lighting" : "individual",
       "refractivity" : {
-        "depth" : 0.62953125,
+        "depth" : 0.1796875,
         "enabled" : true,
-        "strength" : -0.0099609375
+        "strength" : 0.1390625
       },
       "shadow" : {
         "kind" : "neutral",
@@ -98,7 +47,74 @@
       },
       "translucency" : {
         "enabled" : true,
-        "value" : 0.15
+        "value" : 0.3
+      }
+    },
+    {
+      "blur-material" : null,
+      "layers" : [
+        {
+          "blend-mode" : "soft-light",
+          "image-name" : "overlay 2.png",
+          "name" : "overlay 2",
+          "opacity" : 0.1,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              -698
+            ]
+          }
+        },
+        {
+          "image-name" : "overlay-sub.png",
+          "name" : "overlay-sub",
+          "position" : {
+            "scale" : 1.05,
+            "translation-in-points" : [
+              0,
+              -400
+            ]
+          }
+        },
+        {
+          "blend-mode" : "soft-light",
+          "image-name" : "overlay 2.png",
+          "name" : "overlay 2",
+          "opacity" : 0.1,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              -77
+            ]
+          }
+        },
+        {
+          "image-name" : "bg-image 2.png",
+          "name" : "bg-image 2",
+          "position" : {
+            "scale" : 0.53,
+            "translation-in-points" : [
+              0,
+              7
+            ]
+          }
+        }
+      ],
+      "lighting" : "individual",
+      "refractivity" : {
+        "depth" : 0.25359375,
+        "enabled" : true,
+        "strength" : -0.1335546875
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.5
       }
     }
   ],
