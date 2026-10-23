@@ -625,8 +625,7 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
                 EffectId::new(),
                 ToolCallId::new(),
                 "f5b-qa-effect",
-                ContentHash::sha256(b"arguments"),
-                fence,
+                ContentHash::sha256(b"arguments"), hull_core::ToolEffectClass::ConstrainedOrdinary, fence,
             )
             .unwrap();
     }
@@ -703,8 +702,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
             effect,
             ToolCallId::new(),
             "f5b-qa-effect",
-            ContentHash::sha256(b"arguments"),
-            fence,
+            ContentHash::sha256(b"arguments"), hull_core::ToolEffectClass::ConstrainedOrdinary, fence,
         )
         .unwrap();
     store

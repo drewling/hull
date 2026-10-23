@@ -58,6 +58,22 @@ pub enum DecisionState {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum DecisionContinuationHoldReason {
+    HumanControl,
+    ControlBlocked,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DecisionContinuationHold {
+    pub decision: DecisionId,
+    pub answer_command: CommandId,
+    pub control_revision: u64,
+    pub generation: Option<Generation>,
+    pub reason: DecisionContinuationHoldReason,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DecisionUrgency {
     Normal,
     Urgent,

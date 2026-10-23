@@ -1,5 +1,6 @@
 pub mod away;
 pub mod context;
+pub mod effects;
 pub mod events;
 pub mod ids;
 pub mod mcp;
@@ -18,6 +19,7 @@ pub use away::{
     PresenceMode, SetPresenceInput,
 };
 pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
+pub use effects::ToolEffectClass;
 pub use events::{
     Actor, AggregateId, AttemptState, DecisionBlockerPin, DecisionSnapshot, DomainEvent,
     EventEnvelope, FileWriteConflictReason, FileWriteStatus, JournalScope, QueueItemCloseReason,
@@ -63,7 +65,7 @@ pub use voice::{
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
-    DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
+    DecisionContinuationHold, DecisionContinuationHoldReason, DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, HoldReason,
     IANA_TZDATA_REVISION, InvalidWorkflowRevision, MissedRunPolicy, NextDue, NominalRange,

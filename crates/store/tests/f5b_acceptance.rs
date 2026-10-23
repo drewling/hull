@@ -350,8 +350,7 @@ fn startup_snapshot_effect_loading_honors_remaining_global_budget() {
                 EffectId::new(),
                 ToolCallId::new(),
                 "tool",
-                ContentHash::sha256(b"arguments"),
-                fence,
+                ContentHash::sha256(b"arguments"), hull_core::ToolEffectClass::ConstrainedOrdinary, fence,
             )
             .unwrap();
     }
@@ -457,8 +456,7 @@ fn active_human_control_blocks_effect_dispatch_atomically() {
             effect,
             ToolCallId::new(),
             "tool",
-            ContentHash::sha256(b"arguments"),
-            fence,
+            ContentHash::sha256(b"arguments"), hull_core::ToolEffectClass::ConstrainedOrdinary, fence,
         )
         .unwrap();
     store

@@ -1,8 +1,8 @@
 use crate::{
-    ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, ControlHolderId, DecisionAnswer,
+    ArtifactRef, AttemptId, AwayPolicyEvent, AwayPolicyRevision, CommandId, ControlHolderId, DecisionAnswer,
     DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation,
     HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectId,
-    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
+    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId, ToolEffectClass, WakeId,
     UserModelChange, UserModelId,
 };
 use serde::de::{MapAccess, Visitor};
@@ -154,6 +154,7 @@ pub enum AggregateId {
     Run(RunId),
     Attempt(AttemptId),
     Effect(EffectId),
+    Wake(WakeId),
     HeldDelivery(HeldDeliveryId),
     Decision(DecisionId),
     AwayPolicy,
@@ -303,6 +304,14 @@ pub enum DomainEvent {
         call: ToolCallId,
         tool_name: String,
         arguments_hash: crate::ContentHash,
+        #[serde(default)]
+        effect_class: ToolEffectClass,
+    },
+    EffectDispatched {
+        effect: EffectId,
+        effect_class: ToolEffectClass,
+        policy_revision: AwayPolicyRevision,
+        control_revision: u64,
     },
     EffectSettled {
         effect: EffectId,
@@ -352,6 +361,23 @@ pub enum DomainEvent {
     DecisionAnswered {
         snapshot: Box<DecisionSnapshot>,
         answer: DecisionAnswer,
+    },
+    DecisionContinuationHeld {
+        decision: DecisionId,
+        answer_command: CommandId,
+        wake: WakeId,
+        hold: crate::DecisionContinuationHold,
+    },
+    DecisionContinuationAdmitted {
+        decision: DecisionId,
+        answer_command: CommandId,
+        wake: WakeId,
+    },
+    DecisionContinuationRetired {
+        decision: DecisionId,
+        answer_command: CommandId,
+        wake: WakeId,
+        reason: String,
     },
     DecisionCancelled {
         snapshot: DecisionSnapshot,

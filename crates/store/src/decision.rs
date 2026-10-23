@@ -490,8 +490,15 @@ impl Store {
                     DomainEvent::ObligationUnblocked { task: pin.task, item: pin.item },
                 )?;
                 transaction.execute(
-                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
-                    params![wake.to_string(), scope.project().to_string(), pin.task.to_string(), pin.owner.to_string()],
+                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_decision,continuation_answer_command) VALUES(?1,?2,?3,?4,'awaiting_admission',?5,?6)",
+                    params![
+                        wake.to_string(),
+                        scope.project().to_string(),
+                        pin.task.to_string(),
+                        pin.owner.to_string(),
+                        answer.decision.to_string(),
+                        answer.command.to_string(),
+                    ],
                 )?;
                 last = crate::append_event(
                     &transaction,

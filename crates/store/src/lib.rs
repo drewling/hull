@@ -1,14 +1,15 @@
 use fs4::{FileExt, TryLockError};
+pub use hull_core::{DecisionContinuationHold, DecisionContinuationHoldReason, ToolEffectClass};
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
-    FileWriteConflictReason, FileWriteStatus, Generation, JournalScope, MissionId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState,
-    Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
-    UsageRecord, UsageStatus, WakeId,
+    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
+    AwayPolicyRevision, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
+    EventCursor, EventEnvelope, EventId, FileWriteConflictReason, FileWriteStatus, Generation,
+    JournalScope, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SliceId, SourceRevision, TaskId,
+    Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -47,7 +48,7 @@ pub use user_model::{
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 18;
+pub const CURRENT_SCHEMA_VERSION: i64 = 19;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -395,6 +396,100 @@ pub struct WakeIntent {
     pub last_failure: Option<WakeFailure>,
     #[serde(default)]
     pub stop_reason: Option<WakeStopReason>,
+    #[serde(default)]
+    pub continuation: Option<DecisionContinuation>,
+    #[serde(default)]
+    pub continuation_hold: Option<DecisionContinuationHold>,
+}
+
+/// Immutable decision-answer identity carried by its existing continuation wake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DecisionContinuation {
+    pub decision: hull_core::DecisionId,
+    pub answer_command: CommandId,
+}
+
+/// Frozen request for explicit admission of the exact wake created by a ResolveBlock answer.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AdmitDecisionContinuationInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub decision: hull_core::DecisionId,
+    pub answer_command: CommandId,
+    pub wake: WakeId,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    pub expected_policy_revision: AwayPolicyRevision,
+    pub holder: String,
+    pub now: Timestamp,
+    pub expires_at: Timestamp,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AdmissionPolicyPin {
+    pub expected_policy_revision: AwayPolicyRevision,
+    pub expected_control_revision: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AdmitEffectDispatchInput {
+    pub command_id: CommandId,
+    pub effect: EffectId,
+    pub fence: OwnerFence,
+    pub policy: AdmissionPolicyPin,
+    pub effect_class: ToolEffectClass,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct EffectDispatchAdmission {
+    pub receipt: CommitReceipt,
+    pub newly_dispatched: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct EffectDispatchReceipt {
+    admission: EffectDispatchAdmission,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum AdmitExecutionInput {
+    DecisionContinuation(AdmitDecisionContinuationInput),
+    EffectDispatch(AdmitEffectDispatchInput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ExecutionAdmission {
+    DecisionContinuation(DecisionContinuationAdmission),
+    EffectDispatch(EffectDispatchAdmission),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RetireDecisionContinuationInput {
+    pub command_id: CommandId,
+    pub actor: Actor,
+    pub project: ProjectId,
+    pub decision: hull_core::DecisionId,
+    pub answer_command: CommandId,
+    pub wake: WakeId,
+    pub reason: String,
+}
+/// Result persisted atomically with a continuation admission command receipt.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DecisionContinuationAdmission {
+    pub receipt: CommitReceipt,
+    pub outcome: DecisionContinuationAdmissionOutcome,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DecisionContinuationAdmissionOutcome {
+    Held(DecisionContinuationHoldReason),
+    Claimed(WakeClaim),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct DecisionContinuationAdmissionReceipt {
+    command_id: CommandId,
+    admission: DecisionContinuationAdmission,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -427,6 +522,7 @@ pub enum WakeFailure {
 #[serde(rename_all = "snake_case")]
 pub enum WakeStopReason {
     AttemptsExhausted,
+    DecisionContinuationRetired,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -577,10 +673,13 @@ enum StagedWriteInstallOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 #[serde(rename_all = "snake_case")]
 pub enum WakeState {
     Pending,
     Delivered,
+    AwaitingAdmission,
+    Held,
     Stopped,
 }
 
@@ -2627,7 +2726,7 @@ impl Store {
             }
             let intent: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT task_id,target_seat FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL
+                    "SELECT task_id,target_seat FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL AND continuation_decision IS NULL
                      AND (next_attempt_at IS NULL OR next_attempt_at<=?3)",
                     params![
                         wake.to_string(),
@@ -2773,6 +2872,333 @@ impl Store {
         })
     }
 
+    /// Atomically admits a decision continuation or tool-effect dispatch.
+    pub fn admit_execution(
+        &self,
+        input: AdmitExecutionInput,
+    ) -> Result<ExecutionAdmission, StoreError> {
+        match input {
+            AdmitExecutionInput::DecisionContinuation(input) => self
+                .admit_decision_continuation_inner(input)
+                .map(ExecutionAdmission::DecisionContinuation),
+            AdmitExecutionInput::EffectDispatch(input) => self
+                .admit_effect_dispatch_inner(input)
+                .map(ExecutionAdmission::EffectDispatch),
+        }
+    }
+
+    /// Convenience wrapper for explicit admission of a ResolveBlock continuation.
+    pub fn admit_decision_continuation(
+        &self,
+        input: AdmitDecisionContinuationInput,
+    ) -> Result<DecisionContinuationAdmission, StoreError> {
+        self.admit_decision_continuation_inner(input)
+    }
+
+    /// Holds or claims the exact wake committed by a ResolveBlock answer.
+    ///
+    /// Exact receipt replay precedes all current-state checks. A held wake remains excluded from
+    /// every ordinary pending and claim path until this operation is called again with a fresh
+    /// command and current guard snapshot.
+    fn admit_decision_continuation_inner(
+        &self,
+        input: AdmitDecisionContinuationInput,
+    ) -> Result<DecisionContinuationAdmission, StoreError> {
+        let hash = payload_hash("admit_decision_continuation", &input)?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt::<DecisionContinuationAdmissionReceipt>(
+                &transaction,
+                input.command_id,
+                &hash,
+            )? {
+                return Ok(receipt.admission);
+            }
+            let (current_policy, _) = away::load_presence(&transaction)?;
+            if current_policy.revision != input.expected_policy_revision {
+                return Err(StoreError::AwayPolicyConflict);
+            }
+            if input.expires_at.as_utc() <= input.now.as_utc() || input.holder.is_empty() {
+                return Err(StoreError::StaleFence);
+            }
+
+            let linked: Option<(String, String, String, String, String, i64, Option<String>)> =
+                transaction
+                    .query_row(
+                        "SELECT task_id,target_seat,state,continuation_decision,continuation_answer_command,revision,continuation_hold_json
+                         FROM wake_intents WHERE id=?1 AND project_id=?2",
+                        params![input.wake.to_string(), input.project.to_string()],
+                        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
+                    )
+                    .optional()?;
+            let Some((task_text, seat_text, state, decision_text, answer_text, revision, prior_hold)) = linked else {
+                return Err(StoreError::WakeNotEligible);
+            };
+            if !matches!(state.as_str(), "awaiting_admission" | "held")
+                || parse_id::<hull_core::DecisionId>(&decision_text)? != input.decision
+                || parse_id::<CommandId>(&answer_text)? != input.answer_command
+            {
+                return Err(StoreError::WakeNotEligible);
+            }
+            let previous_hold = prior_hold
+                .as_deref()
+                .map(serde_json::from_str::<DecisionContinuationHold>)
+                .transpose()?;
+            match (state.as_str(), previous_hold) {
+                ("awaiting_admission", None) => {}
+                ("held", Some(hold))
+                    if hold.decision == input.decision
+                        && hold.answer_command == input.answer_command => {}
+                _ => return Err(StoreError::MalformedRecord),
+            }
+            let task = parse_id::<TaskId>(&task_text)?;
+            let seat = parse_id::<SeatId>(&seat_text)?;
+            validate_project_seat(&transaction, input.project, seat)?;
+            validate_expected_generation(&transaction, seat, input.expected_generation, input.now)?;
+            if current_control_revision(&transaction, input.project, seat)? != input.expected_control_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+
+            let envelope_json: Option<String> = transaction
+                .query_row(
+                    "SELECT payload FROM events
+                     WHERE project_id=?1 AND json_extract(payload,'$.correlation')=?2
+                       AND json_extract(payload,'$.event.kind')='decision_answered'
+                     ORDER BY cursor DESC LIMIT 1",
+                    params![input.project.to_string(), input.answer_command.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let envelope: EventEnvelope = serde_json::from_str(
+                &envelope_json.ok_or(StoreError::DecisionBlockerChanged)?,
+            )?;
+            if envelope.correlation != input.answer_command
+                || envelope.aggregate != AggregateId::Decision(input.decision)
+                || envelope.scope.project() != Some(input.project)
+            {
+                return Err(StoreError::DecisionBlockerChanged);
+            }
+            let (snapshot, answer) = match envelope.event {
+                DomainEvent::DecisionAnswered { snapshot, answer } => (snapshot, answer),
+                _ => return Err(StoreError::DecisionBlockerChanged),
+            };
+            let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
+            if snapshot.request.id != input.decision
+                || snapshot.request.scope.project() != input.project
+                || snapshot.request.question_kind != hull_core::DecisionQuestionKind::ResolveBlock
+                || answer.decision != input.decision
+                || answer.command != input.answer_command
+                || answer.origin != hull_core::AnswerOrigin::Manual
+                || !matches!(answer.payload, hull_core::DecisionResponsePayload::ResolveBlock { .. })
+                || snapshot.request.origin.task != Some(pin.task)
+                || snapshot.request.origin.obligation != Some(pin.item)
+                || pin.task != task
+                || pin.owner != seat
+            {
+                return Err(StoreError::DecisionBlockerChanged);
+            }
+            let queue_row: Option<(String, String, Option<String>, i64)> = transaction
+                .query_row(
+                    "SELECT owner,state,blocked_reason,version FROM queue_items WHERE id=?1 AND task_id=?2",
+                    params![pin.item.to_string(), pin.task.to_string()],
+                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+                )
+                .optional()?;
+            let Some((owner, queue_state, blocked_reason, queue_version)) = queue_row else {
+                return Err(StoreError::DecisionBlockerChanged);
+            };
+            let unblocked_version = pin.queue_version.checked_add(1).ok_or(StoreError::LimitExceeded)?;
+            if owner != pin.owner.to_string() || queue_state != "pending" || u64::try_from(queue_version).map_err(|_| StoreError::MalformedRecord)? != unblocked_version {
+                return Err(StoreError::DecisionBlockerChanged);
+            }
+            if blocked_reason.is_some() {
+                return Err(StoreError::WorkBlocked);
+            }
+
+            let hold_reason = match seat_view::ensure_automatic_admission(
+                &transaction,
+                input.project,
+                seat,
+                input.now,
+            ) {
+                Ok(()) => None,
+                Err(StoreError::HumanControlActive) => {
+                    Some(DecisionContinuationHoldReason::HumanControl)
+                }
+                Err(StoreError::ControlBlocked) => {
+                    Some(DecisionContinuationHoldReason::ControlBlocked)
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(reason) = hold_reason {
+                let hold = DecisionContinuationHold {
+                    decision: input.decision,
+                    answer_command: input.answer_command,
+                    control_revision: input.expected_control_revision,
+                    generation: input.expected_generation,
+                    reason,
+                };
+                let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+                transaction.execute(
+                    "UPDATE wake_intents SET state='held',continuation_hold_json=?3,revision=?4
+                     WHERE id=?1 AND project_id=?2 AND state IN ('awaiting_admission','held')",
+                    params![
+                        input.wake.to_string(),
+                        input.project.to_string(),
+                        serde_json::to_string(&hold)?,
+                        next_revision,
+                    ],
+                )?;
+                let event_cursor = append_event(
+                    &transaction,
+                    &snapshot.request.scope,
+                    AggregateId::Wake(input.wake),
+                    next_aggregate_version(&transaction, "wake", &input.wake.to_string())?,
+                    input.command_id,
+                    Actor::System,
+                    DomainEvent::DecisionContinuationHeld {
+                        decision: input.decision,
+                        answer_command: input.answer_command,
+                        wake: input.wake,
+                        hold,
+                    },
+                )?;
+                let receipt = CommitReceipt {
+                    command_id: input.command_id,
+                    first_cursor: Some(event_cursor),
+                    last_cursor: Some(event_cursor),
+                    task: Some(task),
+                    queue_item: Some(pin.item),
+                };
+                let admission = DecisionContinuationAdmission {
+                    receipt: receipt.clone(),
+                    outcome: DecisionContinuationAdmissionOutcome::Held(reason),
+                };
+                save_receipt(
+                    &transaction,
+                    &hash,
+                    &DecisionContinuationAdmissionReceipt {
+                        command_id: input.command_id,
+                        admission: admission.clone(),
+                    },
+                )?;
+                transaction.commit()?;
+                return Ok(admission);
+            }
+
+            let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+            let changed = transaction.execute(
+                "UPDATE wake_intents SET state='pending',continuation_hold_json=NULL,revision=?3
+                 WHERE id=?1 AND project_id=?2 AND state IN ('awaiting_admission','held')",
+                params![input.wake.to_string(), input.project.to_string(), next_revision],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+            let (claim, mut receipt) = claim_wake_in_transaction(
+                &transaction,
+                input.command_id,
+                input.project,
+                input.wake,
+                &input.holder,
+                input.now,
+                input.expires_at,
+                true,
+            )?;
+            let event_cursor = append_event(
+                &transaction,
+                &snapshot.request.scope,
+                AggregateId::Wake(input.wake),
+                next_aggregate_version(&transaction, "wake", &input.wake.to_string())?,
+                input.command_id,
+                Actor::System,
+                DomainEvent::DecisionContinuationAdmitted {
+                    decision: input.decision,
+                    answer_command: input.answer_command,
+                    wake: input.wake,
+                },
+            )?;
+            receipt.last_cursor = Some(event_cursor);
+            let admission = DecisionContinuationAdmission {
+                receipt,
+                outcome: DecisionContinuationAdmissionOutcome::Claimed(claim),
+            };
+            save_receipt(
+                &transaction,
+                &hash,
+                &DecisionContinuationAdmissionReceipt {
+                    command_id: input.command_id,
+                    admission: admission.clone(),
+                },
+            )?;
+            transaction.commit()?;
+            Ok(admission)
+        })
+    }
+
+    fn admit_effect_dispatch_inner(
+        &self,
+        input: AdmitEffectDispatchInput,
+    ) -> Result<EffectDispatchAdmission, StoreError> {
+        let hash = payload_hash("admit_effect_dispatch", &input)?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt::<EffectDispatchReceipt>(&transaction, input.command_id, &hash)? {
+                return Ok(EffectDispatchAdmission { receipt: receipt.admission.receipt, newly_dispatched: false });
+            }
+            validate_fence(&transaction, input.fence)?;
+            let row: Option<(String, String, String, String)> = transaction.query_row(
+                "SELECT run_id,attempt_id,state,effect_class FROM effects WHERE effect_id=?1",
+                [input.effect.to_string()],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+            ).optional()?;
+            let Some((run_text, attempt_text, state, class_text)) = row else { return Err(StoreError::EffectNotFound); };
+            if state != "intent" { return Err(StoreError::InvalidTransition); }
+            let effect_class = parse_effect_class(&class_text)?;
+            if effect_class != input.effect_class { return Err(StoreError::IdempotencyConflict); }
+            let run = parse_id::<RunId>(&run_text)?;
+            let project = validate_run_owner_fence(&transaction, run, input.fence)?;
+            let (policy, _) = away::load_presence(&transaction)?;
+            if policy.revision != input.policy.expected_policy_revision { return Err(StoreError::AwayPolicyConflict); }
+            if current_control_revision(&transaction, project, input.fence.seat)? != input.policy.expected_control_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            if policy.mode == hull_core::PresenceMode::Away && effect_class != ToolEffectClass::ConstrainedOrdinary {
+                return Err(StoreError::ControlBlocked);
+            }
+            seat_view::ensure_automatic_admission(&transaction, project, input.fence.seat, Timestamp::now())?;
+            let context = load_run_context(&transaction, run)?;
+            validate_unblocked_pending_obligation(&transaction, context.task, input.fence.seat)?;
+            let attempt = parse_id::<AttemptId>(&attempt_text)?;
+            let attempt_state: String = transaction.query_row(
+                "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                params![run.to_string(), attempt.to_string()], |row| row.get(0),
+            )?;
+            if attempt_state != "running" { return Err(StoreError::InvalidTransition); }
+            let changed = transaction.execute(
+                "UPDATE effects SET state='dispatched',dispatch_seat=?2,dispatch_generation=?3 WHERE effect_id=?1 AND state='intent'",
+                params![input.effect.to_string(), input.fence.seat.to_string(), i64::try_from(input.fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?],
+            )?;
+            if changed != 1 { return Err(StoreError::InvalidTransition); }
+            let cursor = append_event(
+                &transaction, &context.scope, AggregateId::Effect(input.effect),
+                next_aggregate_version(&transaction, "effect", &input.effect.to_string())?,
+                input.command_id, Actor::Seat(input.fence.seat),
+                DomainEvent::EffectDispatched {
+                    effect: input.effect,
+                    effect_class,
+                    policy_revision: policy.revision,
+                    control_revision: input.policy.expected_control_revision,
+                },
+            )?;
+            let receipt = CommitReceipt { command_id: input.command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
+            let admission = EffectDispatchAdmission { receipt: receipt.clone(), newly_dispatched: true };
+            save_receipt(&transaction, &hash, &EffectDispatchReceipt { admission: admission.clone() })?;
+            transaction.commit()?;
+            Ok(admission)
+        })
+    }
+
     /// Reads a coherent project snapshot and the event cursor from one `SQLite` transaction.
     ///
     /// # Errors
@@ -2846,7 +3272,7 @@ impl Store {
     /// Returns an error if the database is unavailable or a persisted wake is malformed.
     pub fn pending_wakes(&self, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL ORDER BY rowid")?;
+            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND continuation_decision IS NULL ORDER BY rowid")?;
             let rows = statement.query_map([project.to_string()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,i64>(5)?,row.get::<_,i64>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?,row.get::<_,Option<String>>(9)?)))?;
             let mut wakes = Vec::new();
             for row in rows {
@@ -2862,6 +3288,8 @@ impl Store {
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
+                    continuation: None,
+                    continuation_hold: None,
                 });
             }
             Ok(wakes)
@@ -2883,7 +3311,7 @@ impl Store {
         }
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_decision,continuation_answer_command,continuation_hold_json
                  FROM wake_intents WHERE project_id=?1 ORDER BY rowid LIMIT ?2",
             )?;
             let rows = statement.query_map(
@@ -2900,6 +3328,9 @@ impl Store {
                         row.get::<_, Option<String>>(7)?,
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
+                        row.get::<_, Option<String>>(11)?,
+                        row.get::<_, Option<String>>(12)?,
                     ))
                 },
             )?;
@@ -2908,10 +3339,15 @@ impl Store {
                 if wakes.len() == limit {
                     return Err(StoreError::LimitExceeded);
                 }
-                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason, continuation_decision, continuation_answer_command, continuation_hold_json) = row?;
                 let stop_reason = stop_reason
                     .map(|value| parse_wake_stop_reason(&value))
                     .transpose()?;
+                let (continuation, continuation_hold) = parse_wake_continuation(
+                    continuation_decision,
+                    continuation_answer_command,
+                    continuation_hold_json,
+                )?;
                 wakes.push(WakeIntent {
                     id: parse_id(&id)?,
                     project: parse_id(&project)?,
@@ -2923,6 +3359,8 @@ impl Store {
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason,
+                    continuation,
+                    continuation_hold,
                 });
             }
             Ok(wakes)
@@ -3583,7 +4021,7 @@ impl Store {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
                 "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
-                 FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
+                 FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND continuation_decision IS NULL
                  AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3",
             )?;
             let rows = statement.query_map(
@@ -3624,6 +4062,8 @@ impl Store {
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
+                    continuation: None,
+                    continuation_hold: None,
                 });
             }
             Ok(wakes)
@@ -4291,6 +4731,7 @@ impl Store {
         call: ToolCallId,
         tool_name: &str,
         arguments_hash: ContentHash,
+        effect_class: ToolEffectClass,
         fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash(
@@ -4302,6 +4743,7 @@ impl Store {
                 call,
                 tool_name,
                 &arguments_hash,
+                effect_class,
                 fence,
             ),
         )?;
@@ -4330,8 +4772,8 @@ impl Store {
                 return Err(if attempt_state.is_some() { StoreError::InvalidTransition } else { StoreError::AttemptNotFound });
             }
             transaction.execute(
-                "INSERT INTO effects(effect_id,run_id,attempt_id,call_id,tool_name,arguments_hash,state) VALUES(?1,?2,?3,?4,?5,?6,'intent')",
-                params![effect.to_string(), run.to_string(), attempt.to_string(), call.to_string(), tool_name, arguments_hash.as_str()],
+                "INSERT INTO effects(effect_id,run_id,attempt_id,call_id,tool_name,arguments_hash,effect_class,state) VALUES(?1,?2,?3,?4,?5,?6,?7,'intent')",
+                params![effect.to_string(), run.to_string(), attempt.to_string(), call.to_string(), tool_name, arguments_hash.as_str(), effect_class_text(effect_class)],
             )?;
             let cursor = append_event(
                 &transaction,
@@ -4340,7 +4782,7 @@ impl Store {
                 1,
                 command_id,
                 Actor::Seat(fence.seat),
-                DomainEvent::EffectIntent { run, attempt, effect, call, tool_name: tool_name.to_owned(), arguments_hash },
+                DomainEvent::EffectIntent { run, attempt, effect, call, tool_name: tool_name.to_owned(), arguments_hash, effect_class },
             )?;
             let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
             save_receipt(&transaction, &payload_hash, &receipt)?;
@@ -5284,6 +5726,177 @@ fn coordinator_lock_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+#[allow(clippy::too_many_lines)]
+fn claim_wake_in_transaction(
+    transaction: &Transaction<'_>,
+    command_id: CommandId,
+    project: ProjectId,
+    wake: WakeId,
+    holder: &str,
+    now: Timestamp,
+    expires_at: Timestamp,
+    allow_continuation: bool,
+) -> Result<(WakeClaim, CommitReceipt), StoreError> {
+    if expires_at.as_utc() <= now.as_utc() || holder.is_empty() {
+        return Err(StoreError::StaleFence);
+    }
+    let intent: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT task_id,target_seat FROM wake_intents
+             WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL
+               AND (continuation_decision IS NULL OR ?3=1)
+               AND (next_attempt_at IS NULL OR next_attempt_at<=?4)",
+            params![
+                wake.to_string(),
+                project.to_string(),
+                i64::from(allow_continuation),
+                now.as_utc().to_rfc3339(),
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((task_text, seat_text)) = intent else {
+        return Err(StoreError::WakeNotEligible);
+    };
+    let task = parse_id::<TaskId>(&task_text)?;
+    let seat = parse_id::<SeatId>(&seat_text)?;
+    seat_view::ensure_automatic_admission(transaction, project, seat, now)?;
+    let assigned_owner: Option<(String, Option<String>)> = transaction
+        .query_row(
+            "SELECT owner,blocked_reason FROM queue_items WHERE task_id=?1 AND state='pending'",
+            [task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((assigned_owner, blocked_reason)) = assigned_owner else {
+        return Err(StoreError::WakeNotEligible);
+    };
+    if assigned_owner != seat.to_string() {
+        return Err(StoreError::WakeNotEligible);
+    }
+    if blocked_reason.is_some() {
+        return Err(StoreError::WorkBlocked);
+    }
+
+    let prior_claim: Option<(String, i64, String)> = transaction
+        .query_row(
+            "SELECT seat_id,generation,expires_at FROM wake_claims WHERE project_id=?1 AND wake_id=?2",
+            params![project.to_string(), wake.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    if let Some((claim_seat, generation, expiry)) = prior_claim {
+        if is_unexpired(&expiry, now.as_utc()) {
+            return Err(StoreError::WakeAlreadyClaimed);
+        }
+        if parse_id::<SeatId>(&claim_seat)? != seat {
+            return Err(StoreError::MalformedRecord);
+        }
+        let current: Option<(i64, String)> = transaction
+            .query_row(
+                "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
+                [seat.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let next = match current {
+            Some((_, expiry)) if is_unexpired(&expiry, now.as_utc()) => {
+                return Err(StoreError::WakeAlreadyClaimed);
+            }
+            Some((generation, _)) => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
+            None => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
+        };
+        set_owner_lease(transaction, seat, holder, expires_at, next)?;
+        let generation = Generation::new(u64::try_from(next).map_err(|_| StoreError::MalformedRecord)?)
+            .map_err(|_| StoreError::MalformedRecord)?;
+        let lease = OwnerLease { fence: OwnerFence::new(seat, generation), expires_at };
+        transaction.execute(
+            "UPDATE wake_claims SET command_id=?3,holder=?4,generation=?5,expires_at=?6
+             WHERE project_id=?1 AND wake_id=?2",
+            params![
+                project.to_string(),
+                wake.to_string(),
+                command_id.to_string(),
+                holder,
+                next,
+                expires_at.as_utc().to_rfc3339(),
+            ],
+        )?;
+        let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+        let cursor = append_event(
+            transaction,
+            &scope,
+            AggregateId::Seat(seat),
+            next_aggregate_version(transaction, "seat", &seat.to_string())?,
+            command_id,
+            Actor::System,
+            DomainEvent::OwnershipGenerationChanged { seat, generation },
+        )?;
+        return Ok((
+            WakeClaim { lease, wake, newly_claimed: false },
+            CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: Some(task),
+                queue_item: None,
+            },
+        ));
+    }
+
+    let current: Option<(i64, String)> = transaction
+        .query_row(
+            "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
+            [seat.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let next = match current {
+        Some((_, expiry)) if is_unexpired(&expiry, now.as_utc()) => {
+            return Err(StoreError::WakeAlreadyClaimed);
+        }
+        Some((generation, _)) => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
+        None => 1,
+    };
+    set_owner_lease(transaction, seat, holder, expires_at, next)?;
+    let generation = Generation::new(u64::try_from(next).map_err(|_| StoreError::MalformedRecord)?)
+        .map_err(|_| StoreError::MalformedRecord)?;
+    let lease = OwnerLease { fence: OwnerFence::new(seat, generation), expires_at };
+    transaction.execute(
+        "INSERT INTO wake_claims(project_id,wake_id,command_id,seat_id,holder,generation,expires_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![
+            project.to_string(),
+            wake.to_string(),
+            command_id.to_string(),
+            seat.to_string(),
+            holder,
+            next,
+            expires_at.as_utc().to_rfc3339(),
+        ],
+    )?;
+    let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+    let cursor = append_event(
+        transaction,
+        &scope,
+        AggregateId::Seat(seat),
+        next_aggregate_version(transaction, "seat", &seat.to_string())?,
+        command_id,
+        Actor::System,
+        DomainEvent::OwnershipGenerationChanged { seat, generation },
+    )?;
+    Ok((
+        WakeClaim { lease, wake, newly_claimed: true },
+        CommitReceipt {
+            command_id,
+            first_cursor: Some(cursor),
+            last_cursor: Some(cursor),
+            task: Some(task),
+            queue_item: None,
+        },
+    ))
+}
+
 fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), StoreError> {
     let started = Instant::now();
     let mut attempted = false;
@@ -5840,6 +6453,64 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.commit()?;
     }
     user_model::migrate(connection)?;
+    migrate_wake_continuations(connection)?;
+    Ok(())
+}
+
+fn migrate_wake_continuations(connection: &mut Connection) -> Result<(), StoreError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= CURRENT_SCHEMA_VERSION {
+        return Ok(());
+    }
+    if version != 18 {
+        return Err(StoreError::MalformedRecord);
+    }
+
+    connection.pragma_update(None, "foreign_keys", "OFF")?;
+    let migration_result = (|| -> Result<(), StoreError> {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE wake_intents_v19(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 task_id TEXT NOT NULL REFERENCES tasks(id),
+                 target_seat TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('pending','delivered','awaiting_admission','held')),
+                 attempts INTEGER NOT NULL DEFAULT 0,
+                 next_attempt_at TEXT,
+                 last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
+                 revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+                 stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','decision_continuation_retired')),
+                 continuation_decision TEXT,
+                 continuation_answer_command TEXT,
+                 continuation_hold_json TEXT,
+                 CHECK((continuation_decision IS NULL) = (continuation_answer_command IS NULL)),
+                 CHECK(state NOT IN ('awaiting_admission','held') OR continuation_decision IS NOT NULL),
+                 CHECK(state!='awaiting_admission' OR continuation_hold_json IS NULL),
+                 CHECK((state='held') = (continuation_hold_json IS NOT NULL))
+             );
+             INSERT INTO wake_intents_v19(rowid,id,project_id,task_id,target_seat,state,attempts,next_attempt_at,last_failure,revision,stop_reason)
+                 SELECT rowid,id,project_id,task_id,target_seat,state,attempts,next_attempt_at,last_failure,revision,stop_reason
+                   FROM wake_intents ORDER BY rowid;
+             DROP TABLE wake_intents;
+             ALTER TABLE wake_intents_v19 RENAME TO wake_intents;
+             ALTER TABLE effects ADD COLUMN effect_class TEXT NOT NULL DEFAULT 'unclassified'
+                 CHECK(effect_class IN ('constrained_ordinary','spending','client_facing_send','irreversible','credential_or_access_change','unclassified'));
+             PRAGMA user_version=19;",
+        )?;
+        transaction.commit()?;
+        Ok(())
+    })();
+    connection.pragma_update(None, "foreign_keys", "ON")?;
+    migration_result?;
+    let has_foreign_key_violations: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_foreign_key_violations {
+        return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
+    }
     Ok(())
 }
 
@@ -6433,6 +7104,29 @@ fn parse_effect_state(value: &str) -> Result<EffectState, StoreError> {
     }
 }
 
+fn effect_class_text(class: ToolEffectClass) -> &'static str {
+    match class {
+        ToolEffectClass::ConstrainedOrdinary => "constrained_ordinary",
+        ToolEffectClass::Spending => "spending",
+        ToolEffectClass::ClientFacingSend => "client_facing_send",
+        ToolEffectClass::Irreversible => "irreversible",
+        ToolEffectClass::CredentialOrAccessChange => "credential_or_access_change",
+        ToolEffectClass::Unclassified => "unclassified",
+    }
+}
+
+fn parse_effect_class(value: &str) -> Result<ToolEffectClass, StoreError> {
+    match value {
+        "constrained_ordinary" => Ok(ToolEffectClass::ConstrainedOrdinary),
+        "spending" => Ok(ToolEffectClass::Spending),
+        "client_facing_send" => Ok(ToolEffectClass::ClientFacingSend),
+        "irreversible" => Ok(ToolEffectClass::Irreversible),
+        "credential_or_access_change" => Ok(ToolEffectClass::CredentialOrAccessChange),
+        "unclassified" => Ok(ToolEffectClass::Unclassified),
+        _ => Err(StoreError::MalformedRecord),
+    }
+}
+
 fn canonical_project_root(path: &Path) -> Result<PathBuf, StoreError> {
     let root = fs::canonicalize(path).map_err(|_| StoreError::InvalidStagedWritePath)?;
     if !root.is_dir() {
@@ -6939,19 +7633,50 @@ fn parse_wake_state(value: &str) -> Result<WakeState, StoreError> {
     match value {
         "pending" => Ok(WakeState::Pending),
         "delivered" => Ok(WakeState::Delivered),
+        "awaiting_admission" => Ok(WakeState::AwaitingAdmission),
+        "held" => Ok(WakeState::Held),
         _ => Err(StoreError::MalformedRecord),
     }
+}
+
+fn parse_wake_continuation(
+    decision: Option<String>,
+    answer_command: Option<String>,
+    hold_json: Option<String>,
+) -> Result<(Option<DecisionContinuation>, Option<DecisionContinuationHold>), StoreError> {
+    let continuation = match (decision, answer_command) {
+        (Some(decision), Some(answer_command)) => Some(DecisionContinuation {
+            decision: parse_id(&decision)?,
+            answer_command: parse_id(&answer_command)?,
+        }),
+        (None, None) => None,
+        _ => return Err(StoreError::MalformedRecord),
+    };
+    let hold = hold_json
+        .map(|value| serde_json::from_str::<DecisionContinuationHold>(&value))
+        .transpose()?;
+    if hold.is_some_and(|hold| {
+        continuation.is_none_or(|continuation| {
+            continuation.decision != hold.decision
+                || continuation.answer_command != hold.answer_command
+        })
+    }) {
+        return Err(StoreError::MalformedRecord);
+    }
+    Ok((continuation, hold))
 }
 
 fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
     match reason {
         WakeStopReason::AttemptsExhausted => "attempts_exhausted",
+        WakeStopReason::DecisionContinuationRetired => "decision_continuation_retired",
     }
 }
 
 fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
     match value {
         "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
+        "decision_continuation_retired" => Ok(WakeStopReason::DecisionContinuationRetired),
         _ => Err(StoreError::MalformedRecord),
     }
 }
@@ -7009,7 +7734,7 @@ fn load_pending_wakes(
     let deadline = due_before.map(|value| value.as_utc().to_rfc3339());
     let mut statement = transaction.prepare(
         "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
-         FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
+         FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND continuation_decision IS NULL
          AND (?2 IS NULL OR next_attempt_at IS NULL OR next_attempt_at<=?2)
          ORDER BY rowid LIMIT ?3",
     )?;
@@ -7061,6 +7786,8 @@ fn load_pending_wakes(
             stop_reason: stop_reason
                 .map(|value| parse_wake_stop_reason(&value))
                 .transpose()?,
+            continuation: None,
+            continuation_hold: None,
         });
     }
     Ok(wakes)

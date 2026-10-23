@@ -657,6 +657,70 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
 }
 
 #[test]
+fn resolve_block_wake_is_not_automatically_pending_before_explicit_admission() {
+    let (_directory, store, project, requester, task, item, fence) = setup();
+    store
+        .set_obligation_blocked(
+            CommandId::new(),
+            task,
+            item,
+            1,
+            fence,
+            Some("Needs a decision".to_owned()),
+        )
+        .unwrap();
+
+    let mut request = request(project, requester, task, item, fence.generation);
+    request.question_kind = DecisionQuestionKind::ResolveBlock;
+    request.blocked = BlockedWorkContext {
+        count: 1,
+        items: vec![BlockedWorkItem {
+            task: Some(task),
+            obligation: Some(item),
+            scope: request.scope.clone(),
+            summary: "Resolve the blocked obligation".to_owned(),
+        }],
+        summary: "One blocked obligation".to_owned(),
+    };
+    request.response_options[0].response = DecisionResponseKind::ResolveBlock;
+    let decision = request.id;
+    let option = request.response_options[0].id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            fence,
+            request,
+        })
+        .unwrap();
+
+    let wake = WakeId::new();
+    store
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                command: CommandId::new(),
+                actor: Actor::Seat(requester),
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option,
+                payload: DecisionResponsePayload::ResolveBlock {
+                    answer: "Proceed with the reviewed remediation".to_owned(),
+                },
+                proposal: None,
+                note: None,
+            },
+            fence: Some(fence),
+            continuation_wake: Some(wake),
+        })
+        .unwrap();
+
+    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert!(store.pending_wakes_due(project, Timestamp::now(), 10).unwrap().is_empty());
+    assert!(store.startup_snapshot(project, 100).unwrap().wakes.is_empty());
+}
+
+#[test]
 fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let (_directory, store, project, requester, task, item, fence) = setup();
     store

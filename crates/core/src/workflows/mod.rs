@@ -61,7 +61,7 @@ pub mod routine;
 
 pub use decision::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
-    DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
+    DecisionContinuationHold, DecisionContinuationHoldReason, DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRouteHop,
     DecisionState, DecisionUrgency, DecisionValue, PinnedAction, PinnedProposal,
 };
