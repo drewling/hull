@@ -1,9 +1,3 @@
-## Slice
-<!-- e.g. hull-v1/03-foundation, mini-requirement 2 -->
-
-Plan item: <slice>/<id>
-<!-- e.g. 03-foundation/F5c. Add new scope to that slice PLAN.md in this PR. Repeat this line for multiple items. -->
-
 ## What changed
 
 ## Proof

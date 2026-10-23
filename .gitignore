@@ -6,6 +6,8 @@
 .env.*
 /.worktrees
 
-.agents/
+.agents/*
+!.agents/skills/
+!.agents/skills/**
 .rig-handoffs/
 __pycache__/
