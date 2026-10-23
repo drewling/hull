@@ -89,6 +89,51 @@ Any later tuning prompted by holdout results invalidates that holdout as an unto
 - [ ] No private decision text, credentials, raw exports or unredacted predictions are committed.
 - [ ] Owner-approved threshold and confidence/coverage policy exist before any self-answer enablement claim.
 
+## Holdout label counts (descriptive, pre-M2)
+
+These counts describe the labelled holdout only. They are descriptive. They are not an accuracy result, no production proposal path was run, and no system was scored. The labels come from a written rubric applied by a model, not from the owner, so they are not ground truth for accuracy claims.
+
+Scope and method (aggregate only, no record text):
+
+- Corpus: typed owner turns from local session and project logs, read from the local proof store only. Candidates are typed turns that answer an immediately preceding assistant message.
+- Split: session lineages assigned by a stable hash, about 20 percent holdout. Owner-log lineages are grouped by calendar day. Exact-text duplicates across splits are excluded from train.
+- Labeller: primary is a local Codex login. Each row gets one of approve, reject, redirect, ask-more or not-a-decision. Only the first four are scorable.
+- Second labeller: a different model family, reached through a local OpenRouter login (Gemini Flash). It labelled a seeded 10 percent sample of holdout rows. The Codex model never checked Codex.
+
+| Count | Value |
+|---|---|
+| Holdout rows labelled | 3,552 of 3,552 (none missing) |
+| Scorable rows (approve, reject, redirect, ask-more) | 1,881 |
+| Not-a-decision rows (not scored) | 1,671 |
+| Holdout lineages | 222 |
+| Lineages with at least one scorable row | 175 |
+| Lineages with at least half their rows scorable | 147 |
+| Bar: scorable lineages | 50 |
+
+Class counts over all holdout rows: approve 233, reject 66, redirect 1,503, ask-more 79, not-a-decision 1,671.
+
+Redirect skew, reported and not tuned away:
+
+- Redirect is 1,503 of 1,881 scorable rows, 79.9 percent. Its 95 percent Wilson interval is 78.0 to 81.7 percent.
+- One lineage holds 505 rows, of which 485 are redirect. It dominates the uncounted view.
+- Capped view, at most 25 rows per lineage: 1,524 rows, 862 scorable, redirect 72.6 percent of scorable, 175 lineages with a scorable row, 148 at half or more.
+- Capped view, at most 50 rows per lineage: 2,090 rows, 1,116 scorable, redirect 73.5 percent of scorable, 175 lineages with a scorable row, 148 at half or more.
+- The skew is not only the one large lineage. The capped view keeps redirect at about 73 percent.
+
+Agreement, second labeller (different family):
+
+| Metric | Status | Numerator / denominator |
+|---|---|---|
+| Exact agreement, primary vs second labeller, all sampled rows | Measured, labeller agreement only | 162 / 355 (45.6 percent, 95 percent interval 40.5 to 50.8) |
+| Agreement where either labeller gave a scorable class | Measured, labeller agreement only | 25 / 218 (11.5 percent, 95 percent interval 7.9 to 16.4) |
+| Cohen's kappa over five labels | Measured | 0.16 (slight) |
+| Scorable-label accuracy against the owner | NOT_MEASURED | Owner labels are not available |
+| Answered-only agreement, coverage, correction or override rate, calibration | NOT_MEASURED | No system has run |
+
+Largest disagreements (count of primary to second labeller): redirect to not-a-decision 90, redirect to ask-more 49, not-a-decision to ask-more 11, not-a-decision to redirect 9.
+
+What this means: the labels are unreliable for accuracy claims. The two labellers disagree on most scorable rows, and the scorable count is a count of labels, not verified owner decisions. The 50-lineage bar is met on the labelled holdout, but the labels are not reviewed by the owner. The holdout cannot yet support an accuracy or self-answer decision under D8.
+
 ## Authority and limits
 
 The 70/30 split, minimum 50 holdout items and two baselines above are the lead-provided D7 decisions. Slice 06 `PLAN.md` M6a and SPEC define the production-path evaluation, leakage, consent, reporting and self-answer safety obligations. This rubric makes those obligations scoreable; it is not evidence that the dataset, model, consent, thresholds or product behavior exist. Keep evaluation preparation before M2: persistence implementation must not see or tune against holdout labels.
