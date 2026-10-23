@@ -1108,7 +1108,6 @@ impl Render for AppShell {
             .flex_col()
             .bg(theme.bg)
             .child(titlebar)
-            .child(self.render_inbox_navigation(cx))
             .child(body);
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
