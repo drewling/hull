@@ -56,3 +56,45 @@ Model code licence does not cover weights. Audit each downloaded model's licence
 ## Proof targets and decisions
 
 Test mic permission denied, route/device switch, 44.1/48kHz stereo resampling, empty/clipped/oversize audio, cancellation mid-capture and inference, partial streaming result and provider outage. Verify no automatic submission. Verify no stale temporary audio after process restart. Check model license separately from engine crate. Profile real macOS devices before picking backend. No WER/latency comparison, security audit or package version pin was performed here.
+
+## Refresh, 2026-10-23 UTC (macOS 27.2, M5)
+
+Scope is unchanged: push-to-talk input, not voice output. This section extends the Oct 21 evidence above and does not replace it. Claims marked **Not verified** were not confirmed from a primary source in this pass. Nothing was built, downloaded or authenticated.
+
+### Summary
+
+- Search summaries describe Apple's SpeechAnalyzer and SpeechTranscriber as the macOS 26 and iOS 26 speech engine. The primary Apple page fetched in this pass returned only its title, so the API details are not verified from Apple's page.
+- NVIDIA Parakeet TDT 0.6B v3 is a multilingual model with a CC BY 4.0 licence on its Hugging Face card. The sherpa-onnx pretrained-models page fetched here did not show a Parakeet entry, so its availability through sherpa-onnx is not verified.
+- Cloud realtime services are hosted and billed, and they receive the audio. They belong behind an explicit opt-in.
+- Nari's `qwen3-asr-fast` is a hosted WebSocket service with published prices. It is not a repository Hull can vendor.
+
+### Engine evidence
+
+| Option | Verified evidence (date, source) | Licence and cost | Not verified |
+|---|---|---|---|
+| Apple SpeechAnalyzer and SpeechTranscriber | Apple's developer pages exist for both, per [SpeechTranscriber](https://developer.apple.com/documentation/speech/speechtranscriber) (title only in this fetch) and [SpeechAnalyzer](https://developer.apple.com/documentation/speech/speechanalyzer) (search summary). | Part of macOS. No model download. Framework terms apply. | The 2.12 percent WER on LibriSpeech test-clean from the get-inscribe benchmark (July 2026). That page failed to fetch. Behaviour on macOS 27.2 and M5 is not measured. |
+| NVIDIA Parakeet TDT 0.6B v3 | [Model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), fetched 2026-10-23: 600 million parameters, 25 European languages, punctuation and timestamps, CC BY 4.0, Hugging Face release 2025-08-14. The card lists a GGUF q8_0 build for NeMo-Speech.cpp. | CC BY 4.0 on the weights, which needs attribution. Engine licences are separate. | The sherpa-onnx route for v3, and the "about 80 ms on Apple Silicon" figure from the request. |
+| sherpa-onnx official Rust API | Carried forward from the Oct 21 table: Apache-2.0 bindings, streaming microphone examples, and `sherpa-rs` marked deprecated. | Apache-2.0. Native runtime, so not pure Rust. | Whether Parakeet v3 is a supported model in these bindings. Check before adopting. |
+| ElevenLabs Scribe v2 Realtime | [ElevenLabs STT docs](https://elevenlabs.io/docs/capabilities/speech-to-text), fetched 2026-10-23: Scribe v2 Realtime, 90+ languages, word timestamps, and a vendor-stated latency of about 150 ms. | Hosted and paid. Audio goes to the vendor. | The 150 ms figure is the vendor's own. No independent measurement. |
+| Deepgram Flux | [Flux quickstart](https://developers.deepgram.com/docs/flux/quickstart), fetched 2026-10-23: `/v2/listen`, `flux-general-en` and `flux-general-multi`, 80 ms chunks recommended, end-of-turn detection. | Hosted and paid. Audio goes to the vendor. | Pricing. Fit for dictation is an inference, because the docs describe turn-taking for voice agents. |
+| AssemblyAI streaming | [Streaming quickstart](https://www.assemblyai.com/docs/speech-to-text/streaming), fetched 2026-10-23: billed on total time the WebSocket stays open, and sessions must be terminated. The example names `universal-3-6-pro`. | Hosted and paid. An idle open socket still costs money. | The "Universal-3 Pro" name in the request. The docs name `universal-3-6-pro`, so the current model name is not confirmed. |
+| Nari `qwen3-asr-fast` | [Nari STT quickstart](https://docs.narilabs.com/stt-quickstart), fetched 2026-10-23: WebSocket at `wss://api.narilabs.com/v1/realtime?intent=transcription`, 16 kHz mono PCM16, `transcript.completed` event. [Models and pricing](https://docs.narilabs.com/models-and-pricing), fetched 2026-10-23: $0.12 per audio hour for `qwen3-asr-fast`, $0.06 for `qwen3-asr`. | Hosted, prepaid credits, server-side key. Not vendorable. | The "40 ms time to final segment" claim. It came from a search summary, not the product page. |
+| Qwen3-ASR open weights (context) | [QwenLM/Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR), fetched 2026-10-23: Apache-2.0 code, 1.7B and 0.6B models, streaming and offline inference. | Code Apache-2.0. Weight licence not confirmed here. | Local latency on M5. |
+
+### Nari source and licence check
+
+- The Nari client is `crates/jcode-voice/src/nari.rs` in the jcode repository, at the pinned commit `9aad73a2ce973c0c9e3be575b6e77cad317b5055`. It is 893 lines, with the endpoint, a 6400-sample chunk size and a per-hour price.
+- The jcode root licence at that commit is MIT, copyright 2025 Jeremy Huang. Reading it is allowed. Any reuse needs a PROVENANCE entry first.
+- The module depends on `tokio-tungstenite`, `futures`, `serde_json`, `base64` and the crate's own `VoiceError`. A port would need those, not the repository.
+- No open-source Nari runtime was found. Treat Nari as a hosted vendor adapter. Do not call it without opt-in, a stated data path, and a key kept outside the repository.
+
+### Refreshed V0 reason (for the architect)
+
+1. Local inference stays the default, behind a replaceable trait.
+2. Apple SpeechAnalyzer is the cheapest first test on the target machine, since it needs no download. Its accuracy is unverified and must be measured.
+3. Parakeet TDT 0.6B v3 stays a candidate local model. Confirm its sherpa-onnx route before adopting.
+4. Cloud realtime is an opt-in adapter for Nari, ElevenLabs, Deepgram or AssemblyAI. Each needs a consent path, a visible indicator and a bounded cost.
+
+### Not measured
+
+Cold start, warm latency, memory, energy, word error rate and cancellation latency on macOS 27.2 with an M5. No engine was built or run.
