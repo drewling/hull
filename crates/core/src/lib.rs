@@ -1,3 +1,4 @@
+pub mod away;
 pub mod context;
 pub mod events;
 pub mod ids;
@@ -9,16 +10,21 @@ pub mod seat_view;
 pub mod usage;
 pub mod workflows;
 
+pub use away::{
+    AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision, BriefingCursor,
+    BriefingItem, BriefingKind, BriefingPage, BriefingPageInput, InvalidAwayPolicyRevision,
+    PresenceMode, SetPresenceInput,
+};
 pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
 pub use events::{
     Actor, AggregateId, AttemptState, DecisionBlockerPin, DecisionSnapshot, DomainEvent,
     EventEnvelope, FileWriteConflictReason, FileWriteStatus, QueueItemCloseReason, RunState,
 };
 pub use ids::{
-    AttemptId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId, EventCursor,
-    EventId, Generation, HeldDeliveryId, InvalidGeneration, InvalidProviderCallId, MessageId,
-    MissionId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RigId, RoutineId,
-    RunId, SeatId, SliceId, TaskId, Timestamp, ToolCallId, WakeId,
+    AttemptId, AwayIntervalId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId,
+    EventCursor, EventId, Generation, HeldDeliveryId, InvalidGeneration, InvalidProviderCallId,
+    MessageId, MissionId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RigId,
+    RoutineId, RunId, SeatId, SliceId, TaskId, Timestamp, ToolCallId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
