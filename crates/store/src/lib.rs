@@ -4,10 +4,10 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
     ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
-    FileWriteConflictReason, FileWriteStatus, Generation, OwnerFence, ProjectId,
+    FileWriteConflictReason, FileWriteStatus, Generation, MissionId, OwnerFence, ProjectId,
     ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
-    SeatId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
-    WakeId,
+    SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord,
+    UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -34,6 +34,18 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
+type WorkSnapshotHeaderRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    i64,
+);
+type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
+
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("database coordinator is already running")]
@@ -58,6 +70,22 @@ pub enum StoreError {
     InvalidSeatRole,
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
+    #[error("mission does not belong to the requested project")]
+    MissionNotFound,
+    #[error("slice does not belong to the requested mission and project")]
+    SliceNotFound,
+    #[error("task does not have a W2a work intent")]
+    WorkNotFound,
+    #[error("work obligation does not belong to the task")]
+    WorkObligationNotFound,
+    #[error("work obligation is blocked")]
+    WorkBlocked,
+    #[error("work evidence does not match an attached artifact")]
+    WorkEvidenceMismatch,
+    #[error("work has already been accepted or its intent is immutable")]
+    WorkAlreadyAccepted,
+    #[error("work obligation chain is not complete")]
+    WorkIncomplete,
     #[error("held delivery ID is already assigned to another command")]
     HeldDeliveryConflict,
     #[error("held delivery does not exist")]
@@ -167,6 +195,86 @@ pub struct ProjectRoster {
     pub seats: Vec<SeatRecord>,
     pub cursor: EventCursor,
     pub has_more: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreateMissionInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub mission: MissionId,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreateSliceInput {
+    pub command_id: CommandId,
+    pub parent: Scope,
+    pub slice: SliceId,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreateWorkInput {
+    pub command_id: CommandId,
+    pub task: TaskId,
+    pub scope: Scope,
+    pub title: String,
+    pub outcome: String,
+    pub done_condition: String,
+    pub first_obligation: QueueItemId,
+    pub owner: SeatId,
+    pub source_revision: Option<SourceRevision>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueItemState {
+    Pending,
+    Completed,
+    Cancelled,
+    HandedOff,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkObligationRecord {
+    pub id: QueueItemId,
+    pub owner: SeatId,
+    pub state: QueueItemState,
+    pub queue_version: u64,
+    pub predecessor: Option<QueueItemId>,
+    pub successor: Option<QueueItemId>,
+    pub blocked_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkEvidenceRecord {
+    pub task: TaskId,
+    pub item: QueueItemId,
+    pub artifact: ArtifactRef,
+    pub actor: Actor,
+    pub attached_at: Timestamp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkAcceptanceRecord {
+    pub revision: u64,
+    pub actor: Actor,
+    pub accepted_at: Timestamp,
+    pub evidence: Vec<ArtifactRef>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkSnapshot {
+    pub task: TaskId,
+    pub scope: Scope,
+    pub title: String,
+    pub outcome: String,
+    pub done_condition: String,
+    pub revision: u64,
+    pub obligations: Vec<WorkObligationRecord>,
+    pub evidence: Vec<WorkEvidenceRecord>,
+    pub acceptance: Option<WorkAcceptanceRecord>,
+    pub cursor: EventCursor,
 }
 
 const MAX_PROJECT_ROSTER_LIMIT: usize = 500;
@@ -409,6 +517,15 @@ struct StagedWriteIntent {
     settled: Option<StagedWriteRecord>,
 }
 
+enum StagedWriteInstallOutcome {
+    Existing(StagedWriteRecord),
+    Settle {
+        status: FileWriteStatus,
+        observed_hash: Option<ContentHash>,
+        conflict_reason: Option<FileWriteConflictReason>,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WakeState {
@@ -450,6 +567,7 @@ fn start_attempt_in_transaction(
         validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
     seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;
     let context = load_run_context(transaction, run)?;
+    validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
     if !context.sources.contains(&route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
     }
@@ -645,6 +763,218 @@ impl Store {
         })
     }
 
+    /// Creates a mission in a project and records its event and receipt atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the replay payload conflicts, the project is missing, or persistence
+    /// fails.
+    pub fn create_mission(&self, input: CreateMissionInput) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash(
+            "create_mission",
+            &(input.project, input.mission, &input.name),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_project_exists(&transaction, input.project)?;
+            transaction.execute(
+                "INSERT INTO missions(id,project_id,name) VALUES(?1,?2,?3)",
+                params![
+                    input.mission.to_string(),
+                    input.project.to_string(),
+                    input.name
+                ],
+            )?;
+            let scope =
+                Scope::new(input.project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Mission(input.mission),
+                1,
+                input.command_id,
+                Actor::User,
+                DomainEvent::MissionCreated {
+                    mission: input.mission,
+                    name: input.name,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id: input.command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: None,
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Creates a slice under an existing project mission.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the replay payload conflicts, the parent mission is invalid, or
+    /// persistence fails.
+    pub fn create_slice(&self, input: CreateSliceInput) -> Result<CommitReceipt, StoreError> {
+        let payload_hash =
+            payload_hash("create_slice", &(&input.parent, input.slice, &input.name))?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            if input.parent.mission().is_none() || input.parent.slice().is_some() {
+                return Err(StoreError::MissionNotFound);
+            }
+            validate_scope_parents(&transaction, &input.parent)?;
+            let mission = input.parent.mission().ok_or(StoreError::MissionNotFound)?;
+            transaction.execute(
+                "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)",
+                params![
+                    input.slice.to_string(),
+                    input.parent.project().to_string(),
+                    mission.to_string(),
+                    input.name
+                ],
+            )?;
+            let cursor = append_event(
+                &transaction,
+                &input.parent,
+                AggregateId::Slice(input.slice),
+                1,
+                input.command_id,
+                Actor::User,
+                DomainEvent::SliceCreated {
+                    mission,
+                    slice: input.slice,
+                    name: input.name,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id: input.command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: None,
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Creates a task with immutable W2a intent and its first queue obligation atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the replay payload conflicts, scope ancestry or seat membership is
+    /// invalid, or any database or serialization operation fails.
+    pub fn create_work(&self, input: CreateWorkInput) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash(
+            "create_work",
+            &(
+                input.task,
+                &input.scope,
+                &input.title,
+                &input.outcome,
+                &input.done_condition,
+                input.first_obligation,
+                input.owner,
+                &input.source_revision,
+            ),
+        )?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_scope_parents(&transaction, &input.scope)?;
+            validate_seat_membership(&transaction, input.scope.project(), input.owner)?;
+            transaction.execute(
+                "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
+                params![input.task.to_string(), input.scope.project().to_string(), input.title],
+            )?;
+            transaction.execute(
+                "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
+                params![
+                    input.first_obligation.to_string(),
+                    input.task.to_string(),
+                    input.owner.to_string()
+                ],
+            )?;
+            transaction.execute(
+                "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision) VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
+                params![
+                    input.task.to_string(),
+                    input.scope.project().to_string(),
+                    input.scope.mission().map(|id| id.to_string()),
+                    input.scope.slice().map(|id| id.to_string()),
+                    input.outcome,
+                    input.done_condition,
+                    serde_json::to_string(&input.source_revision)?
+                ],
+            )?;
+            let first = append_event(
+                &transaction,
+                &input.scope,
+                AggregateId::Task(input.task),
+                1,
+                input.command_id,
+                Actor::User,
+                DomainEvent::TaskCreated {
+                    task: input.task,
+                    title: input.title,
+                },
+            )?;
+            append_event(
+                &transaction,
+                &input.scope,
+                AggregateId::QueueItem(input.first_obligation),
+                1,
+                input.command_id,
+                Actor::User,
+                DomainEvent::QueueItemCreated {
+                    task: input.task,
+                    item: input.first_obligation,
+                    owner: input.owner,
+                    predecessor: None,
+                },
+            )?;
+            let last = append_event(
+                &transaction,
+                &input.scope,
+                AggregateId::Task(input.task),
+                2,
+                input.command_id,
+                Actor::User,
+                DomainEvent::WorkIntentRecorded {
+                    task: input.task,
+                    outcome: input.outcome,
+                    done_condition: input.done_condition,
+                    source_revision: input.source_revision,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id: input.command_id,
+                first_cursor: Some(first),
+                last_cursor: Some(last),
+                task: Some(input.task),
+                queue_item: Some(input.first_obligation),
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Creates a project-scoped task and its initial queue obligation atomically.
     ///
     /// # Errors
@@ -723,6 +1053,456 @@ impl Store {
         })
     }
 
+    /// Changes the blocker on one active work obligation with queue-version compare-and-swap.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale receipt payload, fence, owner, obligation, or queue version.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn set_obligation_blocked(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_queue_version: u64,
+        fence: OwnerFence,
+        reason: Option<String>,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash(
+            "set_obligation_blocked",
+            &(task, item, expected_queue_version, fence, &reason),
+        )?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_fence(&transaction, fence)?;
+            let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
+                .query_row(
+                    "SELECT t.project_id,q.task_id,q.owner,q.state,q.version,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
+                    [item.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                )
+                .optional()?;
+            let Some((project_text, task_text, owner_text, state, version, old_reason)) = row else {
+                return Err(StoreError::WorkObligationNotFound);
+            };
+            if parse_id::<TaskId>(&task_text)? != task {
+                return Err(StoreError::WorkObligationNotFound);
+            }
+            if parse_id::<SeatId>(&owner_text)? != fence.seat {
+                return Err(StoreError::WrongOwner);
+            }
+            if state != "pending" {
+                return Err(StoreError::QueueItemNotActive);
+            }
+            let current_version = u64::try_from(version).map_err(|_| StoreError::MalformedRecord)?;
+            if current_version != expected_queue_version {
+                return Err(StoreError::RevisionConflict);
+            }
+            let project = parse_id::<ProjectId>(&project_text)?;
+            let scope = work_scope(&transaction, task)?;
+            if scope.project() != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let mut first_cursor = None;
+            let mut last_cursor = None;
+            if old_reason != reason {
+                transaction.execute(
+                    "UPDATE queue_items SET blocked_reason=?2,version=version+1 WHERE id=?1 AND version=?3",
+                    params![item.to_string(), reason, version],
+                )?;
+                let aggregate_version = next_aggregate_version(
+                    &transaction,
+                    "queue_item",
+                    &item.to_string(),
+                )?;
+                let event = match reason {
+                    Some(ref reason) => DomainEvent::ObligationBlocked {
+                        task,
+                        item,
+                        reason: reason.clone(),
+                    },
+                    None => DomainEvent::ObligationUnblocked { task, item },
+                };
+                let cursor = append_event(
+                    &transaction,
+                    &scope,
+                    AggregateId::QueueItem(item),
+                    aggregate_version,
+                    command_id,
+                    Actor::Seat(fence.seat),
+                    event,
+                )?;
+                first_cursor = Some(cursor);
+                last_cursor = Some(cursor);
+            }
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor,
+                last_cursor,
+                task: Some(task),
+                queue_item: Some(item),
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Attaches a verified immutable artifact reference before its obligation is closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if work or obligation ownership, revision, or state is invalid.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn attach_work_evidence(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        artifact: ArtifactRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash(
+            "attach_work_evidence",
+            &(task, item, expected_work_revision, fence, &artifact),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_fence(&transaction, fence)?;
+            validate_work_revision(&transaction, task, expected_work_revision)?;
+            validate_evidence_obligation(&transaction, task, item, fence)?;
+            let scope = work_scope(&transaction, task)?;
+            let cursor = insert_work_evidence(
+                &transaction,
+                &scope,
+                command_id,
+                task,
+                item,
+                &artifact,
+                Actor::Seat(fence.seat),
+            )?;
+            increment_work_revision(&transaction, task, expected_work_revision)?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: Some(task),
+                queue_item: Some(item),
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Attaches final evidence and completes its active obligation in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the work revision, owner fence, obligation, or evidence is invalid.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn complete_work_with_evidence(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        evidence: Vec<ArtifactRef>,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash(
+            "complete_work_with_evidence",
+            &(task, item, expected_work_revision, fence, &evidence),
+        )?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_fence(&transaction, fence)?;
+            if evidence.is_empty() {
+                return Err(StoreError::WorkEvidenceMismatch);
+            }
+            validate_work_revision(&transaction, task, expected_work_revision)?;
+            validate_evidence_obligation(&transaction, task, item, fence)?;
+            let scope = work_scope(&transaction, task)?;
+            let mut first_cursor = None;
+            for artifact in &evidence {
+                let cursor = insert_work_evidence(
+                    &transaction,
+                    &scope,
+                    command_id,
+                    task,
+                    item,
+                    artifact,
+                    Actor::Seat(fence.seat),
+                )?;
+                first_cursor.get_or_insert(cursor);
+            }
+            increment_work_revision(&transaction, task, expected_work_revision)?;
+            let changed = transaction.execute(
+                "UPDATE queue_items SET state='completed',version=version+1 WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
+                params![item.to_string(), task.to_string(), fence.seat.to_string()],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::QueueItemNotActive);
+            }
+            let queue_event_version = next_aggregate_version(
+                &transaction,
+                "queue_item",
+                &item.to_string(),
+            )?;
+            let close_cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::QueueItem(item),
+                queue_event_version,
+                command_id,
+                Actor::Seat(fence.seat),
+                DomainEvent::QueueItemClosed {
+                    task,
+                    item,
+                    reason: QueueItemCloseReason::Completed,
+                    successor: None,
+                },
+            )?;
+            first_cursor.get_or_insert(close_cursor);
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor,
+                last_cursor: Some(close_cursor),
+                task: Some(task),
+                queue_item: Some(item),
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Records the initiating User's acceptance of completed work at the expected revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the actor is not User, evidence differs, work is incomplete, or the
+    /// revision is stale.
+    pub fn accept_work(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        actor: Actor,
+        expected_work_revision: u64,
+        evidence: Vec<ArtifactRef>,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash(
+            "accept_work",
+            &(task, actor, expected_work_revision, &evidence),
+        )?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            if actor != Actor::User {
+                return Err(StoreError::WrongOwner);
+            }
+            if evidence.is_empty() {
+                return Err(StoreError::WorkEvidenceMismatch);
+            }
+            validate_work_revision(&transaction, task, expected_work_revision)?;
+            let scope = work_scope(&transaction, task)?;
+            let last_state: String = transaction
+                .query_row(
+                    "SELECT state FROM queue_items WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(StoreError::WorkObligationNotFound)?;
+            let has_pending_obligation: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND state='pending')",
+                [task.to_string()],
+                |row| row.get(0),
+            )?;
+            if last_state != "completed" || has_pending_obligation {
+                return Err(StoreError::WorkIncomplete);
+            }
+            let attached = load_work_artifacts(&transaction, task)?;
+            if attached != evidence {
+                return Err(StoreError::WorkEvidenceMismatch);
+            }
+            let revision = expected_work_revision
+                .checked_add(1)
+                .ok_or(StoreError::MalformedRecord)?;
+            let accepted_at = Timestamp::now();
+            transaction.execute(
+                "INSERT INTO work_acceptances(task_id,revision,actor_json,accepted_at,evidence_json) VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    task.to_string(),
+                    i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    serde_json::to_string(&actor)?,
+                    timestamp_text(accepted_at),
+                    serde_json::to_string(&evidence)?
+                ],
+            )?;
+            transaction.execute(
+                "UPDATE work_intents SET revision=?2 WHERE task_id=?1 AND revision=?3",
+                params![
+                    task.to_string(),
+                    i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(expected_work_revision).map_err(|_| StoreError::MalformedRecord)?
+                ],
+            )?;
+            let aggregate_version = next_aggregate_version(&transaction, "task", &task.to_string())?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Task(task),
+                aggregate_version,
+                command_id,
+                actor,
+                DomainEvent::WorkAccepted {
+                    task,
+                    revision,
+                    evidence,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: Some(task),
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Reads one coherent, bounded W2a work snapshot and event cursor.
+    ///
+    /// # Errors
+    ///
+    /// Returns `LimitExceeded` instead of a partial snapshot, or a typed missing-work error.
+    #[allow(clippy::too_many_lines)]
+    pub fn work_snapshot(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        limit: usize,
+    ) -> Result<WorkSnapshot, StoreError> {
+        if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
+            return Err(StoreError::LimitExceeded);
+        }
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let row: Option<WorkSnapshotHeaderRow> = transaction
+                .query_row(
+                    "SELECT t.project_id,t.title,w.mission_id,w.slice_id,w.source_revision_json,w.outcome,w.done_condition,w.revision FROM work_intents w JOIN tasks t ON t.id=w.task_id WHERE w.task_id=?1",
+                    [task.to_string()],
+                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
+                )
+                .optional()?;
+            let Some((project_text, title, mission_text, slice_text, _source_revision, outcome, done_condition, revision)) = row else {
+                return Err(StoreError::WorkNotFound);
+            };
+            if parse_id::<ProjectId>(&project_text)? != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let mission = mission_text.map(|value| parse_id::<MissionId>(&value)).transpose()?;
+            let slice = slice_text.map(|value| parse_id::<SliceId>(&value)).transpose()?;
+            let scope = Scope::new(project, mission, slice).map_err(|_| StoreError::MalformedRecord)?;
+            let mut statement = transaction.prepare(
+                "SELECT id,owner,state,version,predecessor,successor,blocked_reason FROM queue_items WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
+            )?;
+            let obligations = statement
+                .query_map(params![task.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?], |row| {
+                    let state: String = row.get(2)?;
+                    let version: i64 = row.get(3)?;
+                    Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,state,version,row.get::<_,Option<String>>(4)?,row.get::<_,Option<String>>(5)?,row.get::<_,Option<String>>(6)?))
+                })?
+                .map(|row| {
+                    let (id, owner, state, version, predecessor, successor, blocked_reason) = row?;
+                    Ok(WorkObligationRecord {
+                        id: parse_id(&id).map_err(to_sql_conversion_error)?,
+                        owner: parse_id(&owner).map_err(to_sql_conversion_error)?,
+                        state: parse_queue_item_state(&state).map_err(to_sql_conversion_error)?,
+                        queue_version: u64::try_from(version).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(3, version))?,
+                        predecessor: predecessor.map(|value| parse_id(&value).map_err(to_sql_conversion_error)).transpose()?,
+                        successor: successor.map(|value| parse_id(&value).map_err(to_sql_conversion_error)).transpose()?,
+                        blocked_reason,
+                    })
+                })
+                .collect::<Result<Vec<_>, rusqlite::Error>>()?;
+            if obligations.len() > limit {
+                return Err(StoreError::LimitExceeded);
+            }
+            drop(statement);
+            let mut evidence_statement = transaction.prepare(
+                "SELECT item_id,artifact_json,actor_json,attached_at FROM work_evidence WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
+            )?;
+            let evidence = evidence_statement
+                .query_map(params![task.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?], |row| {
+                    Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?))
+                })?
+                .map(|row| {
+                    let (item, artifact, actor, attached_at) = row?;
+                    Ok(WorkEvidenceRecord {
+                        task,
+                        item: parse_id(&item).map_err(to_sql_conversion_error)?,
+                        artifact: serde_json::from_str(&artifact).map_err(|error| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(error)))?,
+                        actor: serde_json::from_str(&actor).map_err(|error| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error)))?,
+                        attached_at: parse_timestamp(&attached_at).map_err(to_sql_conversion_error)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, rusqlite::Error>>()?;
+            drop(evidence_statement);
+            if obligations.len() + evidence.len() > limit {
+                return Err(StoreError::LimitExceeded);
+            }
+            let acceptance: Option<(i64, String, String, String)> = transaction
+                .query_row(
+                    "SELECT revision,actor_json,accepted_at,evidence_json FROM work_acceptances WHERE task_id=?1",
+                    [task.to_string()],
+                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+                )
+                .optional()?;
+            let acceptance = acceptance
+                .map(|(revision, actor, accepted_at, evidence)| -> Result<_, StoreError> {
+                    Ok(WorkAcceptanceRecord {
+                        revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                        actor: serde_json::from_str(&actor)?,
+                        accepted_at: parse_timestamp(&accepted_at)?,
+                        evidence: serde_json::from_str(&evidence)?,
+                    })
+                })
+                .transpose()?;
+            let cursor = current_cursor(&transaction)?;
+            transaction.commit()?;
+            Ok(WorkSnapshot {
+                task,
+                scope,
+                title,
+                outcome,
+                done_condition,
+                revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                obligations,
+                evidence,
+                acceptance,
+                cursor,
+            })
+        })
+    }
+
     /// Closes a pending queue item, creates its successor, emits ordered events and records a wake.
     ///
     /// # Errors
@@ -761,14 +1541,14 @@ impl Store {
                 return Ok(receipt);
             }
             validate_fence(&transaction, fence)?;
-            let row: Option<(String, String, String, Option<String>)> = transaction
+            let row: Option<HandoffQueueRow> = transaction
                 .query_row(
-                    "SELECT t.project_id, q.task_id, q.owner, q.successor FROM queue_items q JOIN tasks t ON t.id = q.task_id WHERE q.id = ?1 AND q.state = 'pending'",
+                    "SELECT t.project_id, q.task_id, q.owner, q.successor, q.blocked_reason FROM queue_items q JOIN tasks t ON t.id = q.task_id WHERE q.id = ?1 AND q.state = 'pending'",
                     [source.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                 )
                 .optional()?;
-            let Some((project_text, task_text, owner_text, old_successor)) = row else {
+            let Some((project_text, task_text, owner_text, old_successor, blocked_reason)) = row else {
                 let exists: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM queue_items WHERE id = ?1)",
                     [source.to_string()],
@@ -786,6 +1566,10 @@ impl Store {
             if old_successor.is_some() {
                 return Err(StoreError::QueueItemNotActive);
             }
+            if blocked_reason.is_some() {
+                return Err(StoreError::WorkBlocked);
+            }
+            validate_handoff_target_membership(&transaction, project, task, to_owner)?;
             let target_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects p JOIN tasks t ON t.project_id=p.id WHERE p.id=?1 AND t.id=?2)",
                 params![project.to_string(), task.to_string()],
@@ -802,21 +1586,31 @@ impl Store {
                 "INSERT INTO queue_items(id, task_id, owner, state, predecessor) VALUES (?1, ?2, ?3, 'pending', ?4)",
                 params![successor.to_string(), task.to_string(), to_owner.to_string(), source.to_string()],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = task_event_scope(&transaction, task, project)?;
+            let first_version = next_aggregate_version(
+                &transaction,
+                "queue_item",
+                &source.to_string(),
+            )?;
             let first = append_event(
                 &transaction,
                 &scope,
                 AggregateId::QueueItem(source),
-                2,
+                first_version,
                 command_id,
                 Actor::Seat(from_owner),
                 DomainEvent::QueueItemClosed { task, item: source, reason: QueueItemCloseReason::HandedOff, successor: Some(successor) },
+            )?;
+            let second_version = next_aggregate_version(
+                &transaction,
+                "queue_item",
+                &source.to_string(),
             )?;
             append_event(
                 &transaction,
                 &scope,
                 AggregateId::QueueItem(source),
-                3,
+                second_version,
                 command_id,
                 Actor::Seat(from_owner),
                 DomainEvent::QueueItemHandedOff { task, source, successor, from_owner, to_owner },
@@ -880,14 +1674,14 @@ impl Store {
                 return Ok(receipt);
             }
             validate_fence(&transaction, fence)?;
-            let row: Option<(String, String, String)> = transaction
+            let row: Option<(String, String, String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT t.project_id,q.task_id,q.owner FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1 AND q.state='pending' AND q.successor IS NULL",
+                    "SELECT t.project_id,q.task_id,q.owner,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1 AND q.state='pending' AND q.successor IS NULL",
                     [item.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            let Some((project_text, task_text, owner_text)) = row else {
+            let Some((project_text, task_text, owner_text, blocked_reason)) = row else {
                 let exists: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM queue_items WHERE id=?1)",
                     [item.to_string()],
@@ -906,16 +1700,24 @@ impl Store {
             if parse_id::<SeatId>(&owner_text)? != owner {
                 return Err(StoreError::WrongOwner);
             }
+            if blocked_reason.is_some() {
+                return Err(StoreError::WorkBlocked);
+            }
+            let scope = task_event_scope(&transaction, task, project)?;
             transaction.execute(
                 "UPDATE queue_items SET state=?2,version=version+1 WHERE id=?1 AND state='pending'",
                 params![item.to_string(), state],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let aggregate_version = next_aggregate_version(
+                &transaction,
+                "queue_item",
+                &item.to_string(),
+            )?;
             let cursor = append_event(
                 &transaction,
                 &scope,
                 AggregateId::QueueItem(item),
-                2,
+                aggregate_version,
                 command_id,
                 Actor::Seat(owner),
                 DomainEvent::QueueItemClosed {
@@ -1384,14 +2186,7 @@ impl Store {
                 owner,
                 Timestamp::now(),
             )?;
-            let owns_pending_task: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND owner=?2 AND state='pending')",
-                params![task.to_string(), owner.to_string()],
-                |row| row.get(0),
-            )?;
-            if !owns_pending_task {
-                return Err(StoreError::WrongOwner);
-            }
+            validate_unblocked_pending_obligation(&transaction, task, owner)?;
             let run_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
                 [run.to_string()],
@@ -1735,15 +2530,21 @@ impl Store {
             let task = parse_id::<TaskId>(&task_text)?;
             let seat = parse_id::<SeatId>(&seat_text)?;
             seat_view::ensure_automatic_admission(&transaction, project, seat, now)?;
-            let assigned_owner: Option<String> = transaction
+            let assigned_owner: Option<(String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT owner FROM queue_items WHERE task_id=?1 AND state='pending'",
+                    "SELECT owner,blocked_reason FROM queue_items WHERE task_id=?1 AND state='pending'",
                     [task.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            if assigned_owner.as_deref() != Some(&seat.to_string()) {
+            let Some((assigned_owner, blocked_reason)) = assigned_owner else {
                 return Err(StoreError::WakeNotEligible);
+            };
+            if assigned_owner != seat.to_string() {
+                return Err(StoreError::WakeNotEligible);
+            }
+            if blocked_reason.is_some() {
+                return Err(StoreError::WorkBlocked);
             }
             let prior_claim: Option<(String, String, i64, String)> = transaction
                 .query_row(
@@ -2951,14 +3752,7 @@ impl Store {
             if parse_id::<ProjectId>(&project_text)? != context.scope.project() {
                 return Err(StoreError::ProjectNotFound);
             }
-            let owns_pending_task: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND owner=?2 AND state='pending')",
-                params![context.task.to_string(), context.owner.seat.to_string()],
-                |row| row.get(0),
-            )?;
-            if !owns_pending_task {
-                return Err(StoreError::WrongOwner);
-            }
+            validate_unblocked_pending_obligation(&transaction, context.task, context.owner.seat)?;
             let existing: Option<String> = transaction
                 .query_row(
                     "SELECT context_json FROM runs WHERE id=?1",
@@ -3411,6 +4205,7 @@ impl Store {
                 fence.seat,
                 Timestamp::now(),
             )?;
+            validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
             let attempt_state: Option<String> = transaction
                 .query_row(
                     "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -3477,6 +4272,8 @@ impl Store {
                 fence.seat,
                 Timestamp::now(),
             )?;
+            let context = load_run_context(&transaction, run)?;
+            validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
             let attempt_state: String = transaction.query_row(
                 "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                 params![run.to_string(), attempt],
@@ -3898,6 +4695,7 @@ impl Store {
             )?;
             let context: RunContext = serde_json::from_str(&context_json)?;
             let record_scope = context.scope;
+            validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
             transaction.execute(
                 "INSERT INTO staged_writes(command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending')",
                 params![
@@ -3968,124 +4766,158 @@ impl Store {
             return Ok(record);
         }
         let root = canonical_project_root(project_root)?;
+        let outcome = self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let state: Option<String> = transaction
+                .query_row(
+                    "SELECT state FROM staged_writes WHERE command_id=?1",
+                    [command_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match state.as_deref() {
+                Some("settled") => {
+                    let record = load_staged_write_record(&transaction, command_id)?;
+                    transaction.commit()?;
+                    return Ok(StagedWriteInstallOutcome::Existing(record));
+                }
+                Some("pending") => {}
+                Some(_) => return Err(StoreError::MalformedRecord),
+                None => return Err(StoreError::StagedWriteNotFound),
+            }
+            Self::validate_staged_write_install_owner(
+                &transaction,
+                &intent,
+                fence,
+                use_recorded_owner,
+            )?;
+            let result = Self::dispatch_pending_staged_write(
+                &transaction,
+                &root,
+                command_id,
+                &intent,
+                fence,
+            )?;
+            transaction.commit()?;
+            Ok(result)
+        })?;
+        match outcome {
+            StagedWriteInstallOutcome::Existing(record) => Ok(record),
+            StagedWriteInstallOutcome::Settle {
+                status,
+                observed_hash,
+                conflict_reason,
+            } => self.settle_staged_write(
+                &intent,
+                fence,
+                status,
+                observed_hash,
+                conflict_reason,
+                use_recorded_owner,
+            ),
+        }
+    }
+
+    fn validate_staged_write_install_owner(
+        transaction: &Transaction<'_>,
+        intent: &StagedWriteIntent,
+        fence: OwnerFence,
+        use_recorded_owner: bool,
+    ) -> Result<(), StoreError> {
         if use_recorded_owner {
             if fence != intent.owner_fence {
                 return Err(StoreError::WrongOwner);
             }
-            self.with_connection(|connection| {
-                let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                ensure_no_project_human_control(&transaction, intent.project, Timestamp::now())?;
-                transaction.commit()?;
-                Ok(())
-            })?;
+            ensure_no_project_human_control(transaction, intent.project, Timestamp::now())
+        } else {
+            validate_fence(transaction, fence)?;
+            validate_run_owner(transaction, intent.run, intent.project, fence)
         }
-        if root.to_string_lossy() != intent.root_identity {
-            return self.settle_staged_write(
-                &intent,
-                fence,
-                FileWriteStatus::Conflict,
-                None,
-                Some(FileWriteConflictReason::ProjectRootChanged),
-                use_recorded_owner,
-            );
-        }
-        if !use_recorded_owner {
-            self.with_connection(|connection| {
-                let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                validate_fence(&transaction, fence)?;
-                validate_run_owner(&transaction, intent.run, intent.project, fence)?;
-                transaction.commit()?;
-                Ok(())
-            })?;
-        }
+    }
 
-        stage_directory(&root, false)?;
-        let stage = stage_path(&root, command_id);
-        let target = checked_target_path(&root, &intent.path, false)?;
+    fn dispatch_pending_staged_write(
+        transaction: &Transaction<'_>,
+        root: &Path,
+        command_id: CommandId,
+        intent: &StagedWriteIntent,
+        fence: OwnerFence,
+    ) -> Result<StagedWriteInstallOutcome, StoreError> {
+        if root.to_string_lossy() != intent.root_identity {
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Conflict,
+                observed_hash: None,
+                conflict_reason: Some(FileWriteConflictReason::ProjectRootChanged),
+            });
+        }
+        let target = checked_target_path(root, &intent.path, false)?;
         let target_hash = hash_file_if_present(&target)?;
         if target_hash.as_ref() == Some(&intent.new_hash) {
-            return self.settle_staged_write(
-                &intent,
-                fence,
-                FileWriteStatus::Installed,
-                target_hash,
-                None,
-                use_recorded_owner,
-            );
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Installed,
+                observed_hash: target_hash,
+                conflict_reason: None,
+            });
         }
+
+        let context = load_run_context(transaction, intent.run)?;
+        validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
+
+        let stage_directory = stage_directory(root, true)?;
+        let stage = stage_path(root, command_id);
+        let target = checked_target_path(root, &intent.path, true)?;
         let stage_bytes = match fs::read(&stage) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return self.settle_staged_write(
-                    &intent,
-                    fence,
-                    FileWriteStatus::MissingStage,
-                    target_hash,
-                    None,
-                    use_recorded_owner,
-                );
+                return Ok(StagedWriteInstallOutcome::Settle {
+                    status: FileWriteStatus::MissingStage,
+                    observed_hash: target_hash,
+                    conflict_reason: None,
+                });
             }
             Err(error) => return Err(error.into()),
         };
         if ContentHash::sha256(&stage_bytes) != intent.new_hash {
-            return self.settle_staged_write(
-                &intent,
-                fence,
-                FileWriteStatus::CorruptStage,
-                target_hash,
-                None,
-                use_recorded_owner,
-            );
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::CorruptStage,
+                observed_hash: target_hash,
+                conflict_reason: None,
+            });
         }
         if target_hash != intent.expected_hash {
-            return self.settle_staged_write(
-                &intent,
-                fence,
-                FileWriteStatus::Conflict,
-                target_hash,
-                Some(FileWriteConflictReason::TargetChanged),
-                use_recorded_owner,
-            );
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Conflict,
+                observed_hash: target_hash,
+                conflict_reason: Some(FileWriteConflictReason::TargetChanged),
+            });
         }
-
-        let target = checked_target_path(&root, &intent.path, true)?;
         if let Some(expected) = &intent.expected_hash
-            && !preserve_original(&root, command_id, &target, expected)?
+            && !preserve_original(root, command_id, &target, expected)?
         {
-            return self.settle_staged_write(
-                &intent,
-                fence,
-                FileWriteStatus::Conflict,
-                hash_file_if_present(&target)?,
-                Some(FileWriteConflictReason::TargetChanged),
-                use_recorded_owner,
-            );
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Conflict,
+                observed_hash: hash_file_if_present(&target)?,
+                conflict_reason: Some(FileWriteConflictReason::TargetChanged),
+            });
         }
         fs::rename(&stage, &target)?;
+        File::open(stage_directory)?.sync_all()?;
         if let Some(parent) = target.parent() {
             File::open(parent)?.sync_all()?;
         }
         let observed_hash = hash_file_if_present(&target)?;
         if observed_hash.as_ref() != Some(&intent.new_hash) {
-            return self.settle_staged_write(
-                &intent,
-                fence,
-                FileWriteStatus::Conflict,
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Conflict,
                 observed_hash,
-                Some(FileWriteConflictReason::PostInstallHashMismatch),
-                use_recorded_owner,
-            );
+                conflict_reason: Some(FileWriteConflictReason::PostInstallHashMismatch),
+            });
         }
-        self.settle_staged_write(
-            &intent,
-            fence,
-            FileWriteStatus::Installed,
+        Ok(StagedWriteInstallOutcome::Settle {
+            status: FileWriteStatus::Installed,
             observed_hash,
-            None,
-            use_recorded_owner,
-        )
+            conflict_reason: None,
+        })
     }
 
     /// Reconciles all writes for the project and returns their command/path-correlated outcomes.
@@ -4155,16 +4987,19 @@ impl Store {
             transaction.commit()?;
             Ok(commands)
         })?;
-        commands
-            .into_iter()
-            .map(|command| {
-                let intent = self.staged_write_intent(command)?;
-                if intent.project != project {
-                    return Err(StoreError::ProjectNotFound);
-                }
-                self.install_staged_write_internal(&root, command, intent.owner_fence, true)
-            })
-            .collect()
+        let mut reconciled = Vec::with_capacity(commands.len());
+        for command in commands {
+            let intent = self.staged_write_intent(command)?;
+            if intent.project != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            match self.install_staged_write_internal(&root, command, intent.owner_fence, true) {
+                Ok(record) => reconciled.push(record),
+                Err(StoreError::WorkBlocked | StoreError::WrongOwner) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(reconciled)
     }
 
     fn staged_write_intent(&self, command_id: CommandId) -> Result<StagedWriteIntent, StoreError> {
@@ -4426,7 +5261,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 12 {
+    if version > 13 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -4726,7 +5561,345 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         )?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 12 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE missions(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 name TEXT NOT NULL,
+                 UNIQUE(project_id,id)
+             );
+             CREATE TABLE slices(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 mission_id TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 UNIQUE(project_id,mission_id,id),
+                 FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id)
+             );
+             CREATE TABLE work_intents(
+                 task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 mission_id TEXT,
+                 slice_id TEXT,
+                 outcome TEXT NOT NULL,
+                 done_condition TEXT NOT NULL,
+                 source_revision_json TEXT,
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
+                 FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id)
+             );
+             CREATE TABLE work_evidence(
+                 task_id TEXT NOT NULL REFERENCES work_intents(task_id),
+                 item_id TEXT NOT NULL REFERENCES queue_items(id),
+                 artifact_json TEXT NOT NULL,
+                 actor_json TEXT NOT NULL,
+                 attached_at TEXT NOT NULL,
+                 PRIMARY KEY(task_id,item_id,artifact_json)
+             );
+             CREATE TABLE work_acceptances(
+                 task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 actor_json TEXT NOT NULL,
+                 accepted_at TEXT NOT NULL,
+                 evidence_json TEXT NOT NULL
+             );
+             ALTER TABLE queue_items ADD COLUMN blocked_reason TEXT;
+             PRAGMA user_version=13;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
+}
+
+fn validate_project_exists(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<(), StoreError> {
+    let exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+        [project.to_string()],
+        |row| row.get(0),
+    )?;
+    if exists {
+        Ok(())
+    } else {
+        Err(StoreError::ProjectNotFound)
+    }
+}
+
+fn validate_seat_membership(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    let exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id=?2)",
+        params![seat.to_string(), project.to_string()],
+        |row| row.get(0),
+    )?;
+    if exists {
+        Ok(())
+    } else {
+        Err(StoreError::SeatNotFound)
+    }
+}
+
+fn validate_scope_parents(transaction: &Transaction<'_>, scope: &Scope) -> Result<(), StoreError> {
+    validate_project_exists(transaction, scope.project())?;
+    if let Some(mission) = scope.mission() {
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM missions WHERE id=?1 AND project_id=?2)",
+            params![mission.to_string(), scope.project().to_string()],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(StoreError::MissionNotFound);
+        }
+    }
+    if let Some(slice) = scope.slice() {
+        let Some(mission) = scope.mission() else {
+            return Err(StoreError::SliceNotFound);
+        };
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM slices WHERE id=?1 AND project_id=?2 AND mission_id=?3)",
+            params![
+                slice.to_string(),
+                scope.project().to_string(),
+                mission.to_string()
+            ],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(StoreError::SliceNotFound);
+        }
+    }
+    Ok(())
+}
+
+fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<Scope, StoreError> {
+    let row: Option<(String, Option<String>, Option<String>)> = transaction
+        .query_row(
+            "SELECT project_id,mission_id,slice_id FROM work_intents WHERE task_id=?1",
+            [task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((project, mission, slice)) = row else {
+        return Err(StoreError::WorkNotFound);
+    };
+    Scope::new(
+        parse_id(&project)?,
+        mission.map(|value| parse_id(&value)).transpose()?,
+        slice.map(|value| parse_id(&value)).transpose()?,
+    )
+    .map_err(|_| StoreError::MalformedRecord)
+}
+
+fn task_event_scope(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    project: ProjectId,
+) -> Result<Scope, StoreError> {
+    match work_scope(transaction, task) {
+        Ok(scope) if scope.project() == project => Ok(scope),
+        Ok(_) => Err(StoreError::ProjectNotFound),
+        Err(StoreError::WorkNotFound) => {
+            Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn validate_handoff_target_membership(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    task: TaskId,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    let is_w2a_work: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_intents WHERE task_id=?1)",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    let seat_is_registered: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
+        [seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if is_w2a_work || seat_is_registered {
+        validate_seat_membership(transaction, project, seat)?;
+    }
+    Ok(())
+}
+
+fn validate_work_revision(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    expected_revision: u64,
+) -> Result<(), StoreError> {
+    let revision: Option<i64> = transaction
+        .query_row(
+            "SELECT revision FROM work_intents WHERE task_id=?1",
+            [task.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(revision) = revision else {
+        return Err(StoreError::WorkNotFound);
+    };
+    let accepted: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_acceptances WHERE task_id=?1)",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    if accepted {
+        return Err(StoreError::WorkAlreadyAccepted);
+    }
+    if u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)? != expected_revision {
+        return Err(StoreError::RevisionConflict);
+    }
+    Ok(())
+}
+
+fn validate_evidence_obligation(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    item: QueueItemId,
+    fence: OwnerFence,
+) -> Result<(), StoreError> {
+    let row: Option<(String, String, String, Option<String>)> = transaction
+        .query_row(
+            "SELECT task_id,owner,state,blocked_reason FROM queue_items WHERE id=?1",
+            [item.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((task_text, owner_text, state, blocked_reason)) = row else {
+        return Err(StoreError::WorkObligationNotFound);
+    };
+    if parse_id::<TaskId>(&task_text)? != task {
+        return Err(StoreError::WorkObligationNotFound);
+    }
+    if parse_id::<SeatId>(&owner_text)? != fence.seat {
+        return Err(StoreError::WrongOwner);
+    }
+    if state != "pending" {
+        return Err(StoreError::QueueItemNotActive);
+    }
+    if blocked_reason.is_some() {
+        return Err(StoreError::WorkBlocked);
+    }
+    Ok(())
+}
+
+fn validate_unblocked_pending_obligation(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    owner: SeatId,
+) -> Result<(), StoreError> {
+    let has_pending: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND owner=?2 AND state='pending')",
+        params![task.to_string(), owner.to_string()],
+        |row| row.get(0),
+    )?;
+    if !has_pending {
+        return Err(StoreError::WrongOwner);
+    }
+    let is_blocked: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND state='pending' AND blocked_reason IS NOT NULL)",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    if is_blocked {
+        return Err(StoreError::WorkBlocked);
+    }
+    Ok(())
+}
+
+fn increment_work_revision(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    expected_revision: u64,
+) -> Result<u64, StoreError> {
+    let revision = expected_revision
+        .checked_add(1)
+        .ok_or(StoreError::MalformedRecord)?;
+    let changed = transaction.execute(
+        "UPDATE work_intents SET revision=?2 WHERE task_id=?1 AND revision=?3 AND NOT EXISTS(SELECT 1 FROM work_acceptances WHERE task_id=?1)",
+        params![
+            task.to_string(),
+            i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+            i64::try_from(expected_revision).map_err(|_| StoreError::MalformedRecord)?
+        ],
+    )?;
+    if changed == 1 {
+        Ok(revision)
+    } else {
+        Err(StoreError::RevisionConflict)
+    }
+}
+
+fn insert_work_evidence(
+    transaction: &Transaction<'_>,
+    scope: &Scope,
+    command_id: CommandId,
+    task: TaskId,
+    item: QueueItemId,
+    artifact: &ArtifactRef,
+    actor: Actor,
+) -> Result<EventCursor, StoreError> {
+    let attached_at = Timestamp::now();
+    transaction.execute(
+        "INSERT INTO work_evidence(task_id,item_id,artifact_json,actor_json,attached_at) VALUES(?1,?2,?3,?4,?5)",
+        params![
+            task.to_string(),
+            item.to_string(),
+            serde_json::to_string(artifact)?,
+            serde_json::to_string(&actor)?,
+            timestamp_text(attached_at)
+        ],
+    )?;
+    let aggregate_version = next_aggregate_version(transaction, "task", &task.to_string())?;
+    append_event(
+        transaction,
+        scope,
+        AggregateId::Task(task),
+        aggregate_version,
+        command_id,
+        actor,
+        DomainEvent::WorkEvidenceAttached {
+            task,
+            item,
+            artifact: artifact.clone(),
+        },
+    )
+}
+
+fn load_work_artifacts(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+) -> Result<Vec<ArtifactRef>, StoreError> {
+    let mut statement = transaction
+        .prepare("SELECT artifact_json FROM work_evidence WHERE task_id=?1 ORDER BY rowid")?;
+    let rows = statement.query_map([task.to_string()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+fn parse_queue_item_state(value: &str) -> Result<QueueItemState, StoreError> {
+    match value {
+        "pending" => Ok(QueueItemState::Pending),
+        "completed" => Ok(QueueItemState::Completed),
+        "cancelled" => Ok(QueueItemState::Cancelled),
+        "handed_off" => Ok(QueueItemState::HandedOff),
+        _ => Err(StoreError::MalformedRecord),
+    }
+}
+
+fn to_sql_conversion_error(error: StoreError) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
 }
 
 fn payload_hash<T: Serialize>(kind: &'static str, data: &T) -> Result<ContentHash, StoreError> {

@@ -218,6 +218,16 @@ fn version_nine_projects_migrate_with_unknown_creation_time() {
         connection
             .execute_batch(
                 "CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+                 CREATE TABLE tasks(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL);
+                 CREATE TABLE queue_items(
+                     id TEXT PRIMARY KEY,
+                     task_id TEXT NOT NULL REFERENCES tasks(id),
+                     owner TEXT NOT NULL,
+                     state TEXT NOT NULL CHECK(state IN ('pending','completed','cancelled','handed_off')),
+                     predecessor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
+                     successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
+                     version INTEGER NOT NULL DEFAULT 1
+                 );
                  CREATE TABLE events(cursor INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL REFERENCES projects(id), payload TEXT NOT NULL);
                  INSERT INTO projects(id,name) VALUES ('PLACEHOLDER','Legacy');
                  PRAGMA user_version=9;",
