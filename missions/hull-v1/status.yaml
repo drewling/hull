@@ -3,7 +3,7 @@ generated_status: {
   "integration": {
     "hull": {
       "branch": "main",
-      "hash": "441988ea1784dfffceb00a427a3d6de635a78a35"
+      "hash": "a24efd0b42d2ba732aa67aa80ad95dd4cbdc7806"
     }
   },
   "slices": [
@@ -169,7 +169,10 @@ generated_status: {
         235,
         237,
         241,
-        249
+        249,
+        263,
+        274,
+        278
       ],
       "plan": [
         {
@@ -334,7 +337,10 @@ generated_status: {
             235,
             237,
             241,
-            249
+            249,
+            263,
+            274,
+            278
           ],
           "state": "done"
         },
@@ -415,7 +421,15 @@ generated_status: {
         250,
         251,
         254,
-        259
+        258,
+        259,
+        265,
+        266,
+        270,
+        275,
+        279,
+        283,
+        284
       ],
       "plan": [
         {
@@ -429,7 +443,10 @@ generated_status: {
           "id": "U0",
           "prs": [
             163,
-            167
+            167,
+            265,
+            266,
+            270
           ],
           "state": "done"
         },
@@ -489,7 +506,12 @@ generated_status: {
             250,
             251,
             254,
-            259
+            258,
+            259,
+            275,
+            279,
+            283,
+            284
           ],
           "state": "done"
         },
@@ -667,7 +689,12 @@ generated_status: {
         201,
         206,
         210,
-        255
+        255,
+        257,
+        260,
+        271,
+        276,
+        277
       ],
       "plan": [
         {
@@ -729,8 +756,14 @@ generated_status: {
         },
         {
           "id": "M6b",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            257,
+            260,
+            271,
+            276,
+            277
+          ],
+          "state": "done"
         },
         {
           "id": "M6c",
@@ -747,7 +780,9 @@ generated_status: {
       "merged_prs": [
         169,
         202,
-        203
+        203,
+        281,
+        282
       ],
       "plan": [
         {
@@ -759,8 +794,11 @@ generated_status: {
         },
         {
           "id": "A1",
-          "prs": [],
-          "state": "open"
+          "prs": [
+            281,
+            282
+          ],
+          "state": "done"
         },
         {
           "id": "A2",
@@ -801,14 +839,20 @@ generated_status: {
         195,
         200,
         204,
-        215
+        215,
+        256,
+        261,
+        280
       ],
       "plan": [
         {
           "id": "V0",
           "prs": [
             170,
-            195
+            195,
+            256,
+            261,
+            280
           ],
           "state": "done"
         },
@@ -859,9 +903,10 @@ generated_status: {
     125,
     238,
     239,
-    252
+    252,
+    267
   ],
-  "updated_at": "2026-10-23T07:34:06Z"
+  "updated_at": "2026-10-23T09:22:24Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.

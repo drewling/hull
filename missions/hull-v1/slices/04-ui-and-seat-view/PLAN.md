@@ -8,13 +8,13 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | Plan item | State | Delivery PRs |
 |---|---|---|
 | R10 | done | #192 |
-| U0 | done | #163, #167 |
+| U0 | done | #163, #167, #265, #266, #270 |
 | U1a | done | #181 |
 | U1b | done | #185 |
 | U1c | done | #214, #217 |
 | U2a | done | #132, #138 |
 | U2b | open | none recorded |
-| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232, #243, #245, #246, #250, #251, #254, #259 |
+| U3 | done | #130, #165, #209, #211, #212, #213, #221, #224, #226, #228, #229, #232, #243, #245, #246, #250, #251, #254, #258, #259, #275, #279, #283, #284 |
 | U4 | open | none recorded |
 | U5 | open | none recorded |
 | U6a | open | none recorded |
@@ -103,6 +103,7 @@ Lead assigns queue rows after slice 03 acceptance. A table row is an exclusive o
 | U3-8 / U3 | ui.impl: `crates/app/src/shell.rs` | Focus rings follow keyboard navigation only: hidden at launch and after mouse input, visible after keyboard navigation. Preserve keyboard traversal and detail shortcuts; verify launch, mouse, arrow, then mouse transitions plus native exact-head review. |
 | U3-9 / U3 | ui.impl: `crates/app/src/shell.rs` | At wide widths, Toggle sidebar and Cmd-\\ hide/show the sidebar without opening an overlay; main content fills the width. Preserve the narrow rail overlay behavior. Set the palette search icon to 16 px with the brief's 8 px spacing. Verify wide toggle by shortcut and palette, narrow overlay behavior, and native light/dark acceptance including the remaining U3-8 keyboard paths. |
 | U3-10 / U3 | design.architect: [settings scope](U3-10-SETTINGS.md). design.designer: command naming. ui.impl: later settings/palette implementation | Every supported user preference exposed through one shared setting registry and mutation/persistence owner. Explicit Light/Dark/System choices, contrast accessibility precedence, no parallel palette settings or Runtime authority bypass. Scope and naming first, no code in the scoping PR. |
+| U3-12 / U3 | ui.impl: `assets/icon/Hull.icon`, `scripts/macos/`, app About window | Compile the layered Icon Composer source with `actool` into `Assets.car` and the legacy `Hull.icns`, include the `.icon` source in a minimal `.app` bundle, set both icon plist keys to `Hull`, and expose a small About window from the macOS app menu. Verify bundle metadata and outputs, then obtain native Dock/About review in light and dark plus clear/tinted Icon Composer renders. |
 | R10 / U3 | ui.impl: `crates/app/src/shell.rs` detail shell only. design.designer: native grade evidence under `missions/hull-v1/slices/04-ui-and-seat-view/proof/r10/` | Static seat detail shell with the rail, tabs and Cmd-1/2, fixture data only. Keyboard path to the detail at every width, including below 960 px. Designer native grade with inline before and after captures, light and dark. |
 | U4 / U1b, U3 | ui.impl: new `crates/app/src/seats.rs`, `projections.rs`, shell wiring | All-seat list/detail and live independent state axes, costs/freshness/optional task context. Snapshot+cursor reconciliation and subscription disposal. Test project switch during streaming, reorder/removal, event gap and no accidental wake. |
 | U5 / U4 | ui.impl: new `crates/app/src/transcript.rs`, tests in that module | Variable-height paged transcript with background parsing, stable anchor, copy/select, follow-latest and bounded caches. Actual 10,000-block stream/resize workload, scrollback does not jump. No terminal implementation bundled here. |
