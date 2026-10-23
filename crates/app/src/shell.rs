@@ -55,6 +55,10 @@ struct RosterUiState {
     wide_focus_target: Option<WideFocusTarget>,
 }
 
+fn set_keyboard_navigation_active(roster: &mut RosterUiState, active: bool) {
+    roster.keyboard_navigation_active = active;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WideFocusTarget {
     ProjectSwitcher,
@@ -81,11 +85,16 @@ struct DetailLayout {
     rail_mode: bool,
 }
 
-fn toggle_sidebar_state(roster: &mut RosterUiState) -> PaletteFocusTarget {
+fn toggle_sidebar_state(
+    roster: &mut RosterUiState,
+    keyboard_navigation: bool,
+) -> PaletteFocusTarget {
     roster.sidebar_overlay = !roster.sidebar_overlay;
-    roster.keyboard_navigation_active = true;
-    roster.narrow_detail_focus_active = false;
-    roster.wide_focus_target = Some(WideFocusTarget::Roster);
+    if keyboard_navigation {
+        set_keyboard_navigation_active(roster, true);
+        roster.narrow_detail_focus_active = false;
+        roster.wide_focus_target = Some(WideFocusTarget::Roster);
+    }
     if roster.sidebar_overlay {
         PaletteFocusTarget::SidebarOverlay
     } else {
@@ -95,19 +104,19 @@ fn toggle_sidebar_state(roster: &mut RosterUiState) -> PaletteFocusTarget {
 
 fn focus_roster_seat(roster: &mut RosterUiState, rail_index: &mut usize, seat_index: usize) {
     *rail_index = seat_index;
-    roster.keyboard_navigation_active = true;
+    set_keyboard_navigation_active(roster, true);
     roster.narrow_detail_focus_active = false;
     roster.wide_focus_target = Some(WideFocusTarget::Roster);
 }
 
 fn focus_narrow_detail(roster: &mut RosterUiState) {
-    roster.keyboard_navigation_active = false;
+    set_keyboard_navigation_active(roster, true);
     roster.narrow_detail_focus_active = true;
     roster.wide_focus_target = Some(WideFocusTarget::Detail);
 }
 
 fn focus_narrow_roster(roster: &mut RosterUiState) {
-    roster.keyboard_navigation_active = true;
+    set_keyboard_navigation_active(roster, true);
     roster.narrow_detail_focus_active = false;
     roster.wide_focus_target = Some(WideFocusTarget::Roster);
 }
@@ -120,7 +129,11 @@ fn move_narrow_focus_for_tab(
     if reverse && roster.narrow_detail_focus_active {
         focus_narrow_roster(roster);
         true
-    } else if !reverse && roster.keyboard_navigation_active && has_selected_seat {
+    } else if !reverse
+        && roster.keyboard_navigation_active
+        && !roster.narrow_detail_focus_active
+        && has_selected_seat
+    {
         focus_narrow_detail(roster);
         true
     } else {
@@ -177,6 +190,29 @@ fn detail_focus_is_visible(
     } else {
         wide_focus_target_is_visible(false, wide_focus_target, WideFocusTarget::Detail)
     }
+}
+
+fn focus_ring_visibility(roster: &RosterUiState, narrow: bool) -> (bool, bool, bool) {
+    let keyboard_navigation_active = roster.keyboard_navigation_active;
+    let project_switcher = keyboard_navigation_active
+        && wide_focus_target_is_visible(
+            narrow,
+            roster.wide_focus_target,
+            WideFocusTarget::ProjectSwitcher,
+        );
+    let roster_focused = keyboard_navigation_active
+        && if narrow {
+            !roster.narrow_detail_focus_active
+        } else {
+            roster.sidebar_overlay || roster.wide_focus_target == Some(WideFocusTarget::Roster)
+        };
+    let detail = keyboard_navigation_active
+        && detail_focus_is_visible(
+            narrow,
+            roster.narrow_detail_focus_active,
+            roster.wide_focus_target,
+        );
+    (project_switcher, roster_focused, detail)
 }
 
 fn detail_tab_shortcut(
@@ -268,8 +304,8 @@ impl AppShell {
         self.restore_palette_focus(window);
     }
 
-    fn toggle_sidebar_overlay(&mut self, window: &mut Window) {
-        let focus_target = toggle_sidebar_state(&mut self.ui.roster);
+    fn toggle_sidebar_overlay(&mut self, window: &mut Window, keyboard_navigation: bool) {
+        let focus_target = toggle_sidebar_state(&mut self.ui.roster, keyboard_navigation);
         self.palette.close();
         self.palette_return_focus = None;
         match focus_target {
@@ -278,7 +314,12 @@ impl AppShell {
         }
     }
 
-    fn activate_palette_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn activate_palette_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        keyboard_navigation: bool,
+    ) {
         if let Some(PaletteResultId::Seat(seat_id)) = self.palette.selected_id()
             && let Some(reason) = selected_seat_unavailability(&self.snapshot, seat_id)
         {
@@ -300,17 +341,23 @@ impl AppShell {
                         .seats
                         .iter()
                         .position(|seat| seat.id == seat_id);
-                    if let Some(index) = self.selected_index {
+                    if keyboard_navigation && let Some(index) = self.selected_index {
                         focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
+                    } else if let Some(index) = self.selected_index {
+                        self.rail_index = index;
                     }
                     self.close_palette(window);
                 }
                 PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
                     self.close_palette(window);
+                    if keyboard_navigation {
+                        set_keyboard_navigation_active(&mut self.ui.roster, true);
+                        self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+                    }
                     self.focus_handle.focus(window);
                 }
                 PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
-                    self.toggle_sidebar_overlay(window);
+                    self.toggle_sidebar_overlay(window, keyboard_navigation);
                 }
                 PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
                     self.close_palette(window);
@@ -333,6 +380,9 @@ impl AppShell {
                             let index = (self.rail_index + offset) % count;
                             self.rail_index = index;
                             self.selected_index = Some(index);
+                            if keyboard_navigation {
+                                focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
+                            }
                         }
                     }
                     self.close_palette(window);
@@ -356,6 +406,13 @@ impl AppShell {
         cx.notify();
     }
 
+    fn clear_keyboard_navigation(&mut self, cx: &mut Context<Self>) {
+        if self.ui.roster.keyboard_navigation_active || self.ui.roster.narrow_detail_focus_active {
+            set_keyboard_navigation_active(&mut self.ui.roster, false);
+            cx.notify();
+        }
+    }
+
     fn handle_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -363,6 +420,15 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
+        let normalized_key = key.to_ascii_lowercase();
+        if matches!(
+            normalized_key.as_str(),
+            "tab" | "up" | "down" | "left" | "right" | "enter"
+        ) || (event.keystroke.modifiers.platform
+            && matches!(normalized_key.as_str(), "1" | "2" | "\\"))
+        {
+            set_keyboard_navigation_active(&mut self.ui.roster, true);
+        }
         if key.eq_ignore_ascii_case("enter") {
             let palette_open = self.palette.is_open();
             let swallow_repeat = swallow_held_palette_enter(
@@ -436,7 +502,7 @@ impl AppShell {
         let key = event.keystroke.key.as_str();
         if event.keystroke.modifiers.platform && key == TOGGLE_SIDEBAR_SHORTCUT.key {
             if !event.is_held {
-                self.toggle_sidebar_overlay(window);
+                self.toggle_sidebar_overlay(window, true);
                 cx.notify();
             }
             return;
@@ -504,7 +570,7 @@ impl AppShell {
                 self.palette_notice = None;
                 cx.notify();
             }
-            "enter" if !is_held => self.activate_palette_selection(window, cx),
+            "enter" if !is_held => self.activate_palette_selection(window, cx, true),
             "escape" => {
                 if matches!(
                     self.palette.handle_key(PaletteKey::Escape),
@@ -526,7 +592,7 @@ impl AppShell {
     }
 
     fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus_target = toggle_sidebar_state(&mut self.ui.roster);
+        let focus_target = toggle_sidebar_state(&mut self.ui.roster, true);
         match focus_target {
             PaletteFocusTarget::Shell => self.focus_handle.focus(window),
             PaletteFocusTarget::SidebarOverlay => self.overlay_focus_handle.focus(window),
@@ -553,7 +619,7 @@ impl AppShell {
             "up" if !self.snapshot.seats.is_empty() => {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), false);
-                self.ui.roster.keyboard_navigation_active = true;
+                set_keyboard_navigation_active(&mut self.ui.roster, true);
                 self.ui.roster.narrow_detail_focus_active = false;
                 if !self.ui.roster.sidebar_overlay || !wide_mode {
                     self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
@@ -566,7 +632,7 @@ impl AppShell {
             "down" if !self.snapshot.seats.is_empty() => {
                 self.rail_index =
                     step_roster_index(self.rail_index, self.snapshot.seats.len(), true);
-                self.ui.roster.keyboard_navigation_active = true;
+                set_keyboard_navigation_active(&mut self.ui.roster, true);
                 self.ui.roster.narrow_detail_focus_active = false;
                 if !self.ui.roster.sidebar_overlay || !wide_mode {
                     self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
@@ -583,7 +649,7 @@ impl AppShell {
                         self.snapshot.seats.len(),
                         !event.keystroke.modifiers.shift,
                     );
-                    self.ui.roster.keyboard_navigation_active = true;
+                    set_keyboard_navigation_active(&mut self.ui.roster, true);
                     self.overlay_focus_handle.focus(window);
                     cx.notify();
                 }
@@ -605,8 +671,7 @@ impl AppShell {
                     event.keystroke.modifiers.shift,
                     !self.snapshot.seats.is_empty(),
                 ));
-                self.ui.roster.keyboard_navigation_active =
-                    self.ui.roster.wide_focus_target == Some(WideFocusTarget::Roster);
+                set_keyboard_navigation_active(&mut self.ui.roster, true);
                 self.focus_handle.focus(window);
                 cx.notify();
             }
@@ -701,22 +766,8 @@ impl Render for AppShell {
             self.ui.increase_contrast,
         );
         let narrow = window.bounds().size.width < px(960.);
-        let project_switcher_focused = wide_focus_target_is_visible(
-            narrow,
-            self.ui.roster.wide_focus_target,
-            WideFocusTarget::ProjectSwitcher,
-        );
-        let roster_focused = if narrow {
-            self.ui.roster.keyboard_navigation_active
-        } else {
-            (self.ui.roster.sidebar_overlay && self.ui.roster.keyboard_navigation_active)
-                || self.ui.roster.wide_focus_target == Some(WideFocusTarget::Roster)
-        };
-        let detail_focused = detail_focus_is_visible(
-            narrow,
-            self.ui.roster.narrow_detail_focus_active,
-            self.ui.roster.wide_focus_target,
-        );
+        let (project_switcher_focused, roster_focused, detail_focused) =
+            focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -791,6 +842,9 @@ impl Render for AppShell {
             ));
         }
         root.track_focus(&self.focus_handle)
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.clear_keyboard_navigation(cx);
+            }))
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
                 this.handle_key_up(event, window);
             }))
@@ -1131,7 +1185,7 @@ fn palette_result_row(
             let _ = click_shell.update(cx, |shell, cx| {
                 if shell.palette.select_result(&click_result_id) {
                     shell.palette_notice = None;
-                    shell.activate_palette_selection(window, cx);
+                    shell.activate_palette_selection(window, cx, false);
                 }
             });
         });
@@ -1422,9 +1476,6 @@ fn sidebar(
                                     let _ = weak_shell.update(cx, |shell, cx| {
                                         shell.selected_index = Some(seat_index);
                                         shell.rail_index = seat_index;
-                                        shell.ui.roster.keyboard_navigation_active = false;
-                                        shell.ui.roster.narrow_detail_focus_active = false;
-                                        shell.ui.roster.wide_focus_target = None;
                                         cx.notify();
                                     });
                                 },
@@ -1479,7 +1530,6 @@ fn narrow_sidebar(
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
                             .focusable()
-                            .focus(|style| style.border_2().border_color(theme.focus))
                             .h(px(SEAT_ROW_HEIGHT))
                             .w(px(SIDEBAR_RAIL_WIDTH))
                             .flex()
@@ -1504,8 +1554,6 @@ fn narrow_sidebar(
                                 let _ = weak_shell.update(cx, |shell, cx| {
                                     shell.selected_index = Some(index);
                                     shell.rail_index = index;
-                                    shell.ui.roster.keyboard_navigation_active = false;
-                                    shell.ui.roster.wide_focus_target = None;
                                     cx.notify();
                                 });
                             })
@@ -2061,12 +2109,9 @@ fn detail_tab_button(
         })
         .when(active_tab == tab, |element| element.bg(theme.selected))
         .focusable()
-        .focus(|style| style.border_2().border_color(theme.focus))
         .on_click(move |_, _, cx| {
             let _ = shell.update(cx, |shell, cx| {
                 shell.ui.detail_tab = tab;
-                shell.ui.roster.wide_focus_target = Some(WideFocusTarget::Detail);
-                shell.ui.roster.keyboard_navigation_active = false;
                 cx.notify();
             });
         })
@@ -2191,7 +2236,6 @@ fn action_button(
     div()
         .id(label)
         .focusable()
-        .focus(|style| style.border_2().border_color(theme.focus))
         .on_click(on_click)
         .h(px(28.))
         .px(px(12.))
@@ -2211,7 +2255,6 @@ fn secondary_action_button(
     div()
         .id(label)
         .focusable()
-        .focus(|style| style.border_2().border_color(theme.focus))
         .on_click(on_click)
         .h(px(28.))
         .px(px(12.))
@@ -2269,10 +2312,10 @@ mod tests {
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
         appearance_override, consume_palette_enter_key_up, detail_empty_copy,
         detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
-        focus_narrow_detail, focus_roster_seat, increase_contrast_override,
-        keyboard_row_is_focused, move_narrow_focus_for_tab, palette_row_child_index,
-        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
-        selected_seat_unavailability, sidebar_entries, status_glyph_font_size,
+        focus_narrow_detail, focus_ring_visibility, focus_roster_seat, increase_contrast_override,
+        move_narrow_focus_for_tab, palette_row_child_index, roster_status_label,
+        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
+        set_keyboard_navigation_active, sidebar_entries, status_glyph_font_size,
         step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
         truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
     };
@@ -2380,10 +2423,27 @@ mod tests {
     }
 
     #[test]
-    fn roster_focus_ring_is_hidden_until_keyboard_navigation_starts() {
-        assert!(!keyboard_row_is_focused(false, 0, 0));
-        assert!(keyboard_row_is_focused(true, 0, 0));
-        assert!(!keyboard_row_is_focused(true, 0, 1));
+    fn focus_ring_follows_keyboard_navigation_not_mouse_input() {
+        let mut roster = RosterUiState::default();
+        assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
+        assert_eq!(focus_ring_visibility(&roster, true), (false, false, false));
+
+        // Mouse down clears keyboard modality before click handlers run.
+        set_keyboard_navigation_active(&mut roster, false);
+        roster.wide_focus_target = Some(WideFocusTarget::Roster);
+        roster.narrow_detail_focus_active = true;
+        assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
+        assert_eq!(focus_ring_visibility(&roster, true), (false, false, false));
+        assert!(roster.narrow_detail_focus_active);
+
+        // Arrow navigation opts into visible focus.
+        let mut rail_index = 0;
+        focus_roster_seat(&mut roster, &mut rail_index, 0);
+        assert_eq!(focus_ring_visibility(&roster, false), (false, true, false));
+
+        // A subsequent mouse down hides the ring until the next keyboard action.
+        set_keyboard_navigation_active(&mut roster, false);
+        assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
     }
 
     #[test]
@@ -2463,7 +2523,7 @@ mod tests {
 
         assert!(move_narrow_focus_for_tab(&mut roster, false, true));
 
-        assert!(!roster.keyboard_navigation_active);
+        assert!(roster.keyboard_navigation_active);
         assert!(detail_focus_is_visible(
             true,
             roster.narrow_detail_focus_active,
@@ -2690,14 +2750,17 @@ mod tests {
     fn toggling_sidebar_from_palette_targets_the_new_visible_surface() {
         let mut roster = RosterUiState::default();
         assert_eq!(
-            toggle_sidebar_state(&mut roster),
+            toggle_sidebar_state(&mut roster, true),
             PaletteFocusTarget::SidebarOverlay
         );
         assert!(roster.sidebar_overlay);
         assert!(roster.keyboard_navigation_active);
         assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
 
-        assert_eq!(toggle_sidebar_state(&mut roster), PaletteFocusTarget::Shell);
+        assert_eq!(
+            toggle_sidebar_state(&mut roster, true),
+            PaletteFocusTarget::Shell
+        );
         assert!(!roster.sidebar_overlay);
         assert!(roster.keyboard_navigation_active);
         assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
