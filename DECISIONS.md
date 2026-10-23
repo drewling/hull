@@ -270,3 +270,7 @@ ADR0004 selects the existing exact `gpui = "=0.2.2"` family on Rust 1.99.1 with 
 ## 2026-10-23 W3a implementation gate narrowed (main.lead)
 
 Slice 05 PLAN line 32 blocked all implementation until slices 03 and 04 were accepted. W1 and W2a already merged under planned contracts, and the architect confirms native 04 acceptance is not a technical dependency for the isolated Runtime facade. The gate for W3a coding is now: merged W2a plus the stable F5 and control API. Real F5 and guard behaviour acceptance stays mandatory before W3a merges. Native 04 acceptance stays a dependency for integrated slice 05 acceptance. REVISIT if the F5 or control API changes shape.
+
+## 2026-10-23 W3a acceptance form (main.lead)
+
+PLAN W3a asks for a public facade example. The public Runtime plus real SQLite integration test `crates/runtime/tests/work_routing.rs` exercises the same path with the real store and the normal Generate and tool broker (project.write_file), including replay, fencing, evidence and User-only acceptance, and it is run by QA and independently by the architect. It is accepted as the W3a facade acceptance, so no `crates/runtime/examples` file is required. The guard behaviour named in the W3a gate belongs to the W3b delivery surface and is checked there, W3a adds no guard path. REVISIT if the reviewer or Tayo wants a runnable example for documentation.

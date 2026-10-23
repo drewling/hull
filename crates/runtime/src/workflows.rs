@@ -1,0 +1,312 @@
+use crate::{Runtime, RuntimeCommand, RuntimeError};
+use hull_core::{ArtifactRef, CommandId, ContentHash, OwnerFence, ProjectId, QueueItemId, TaskId};
+use hull_store::{CommitReceipt, WorkSnapshot};
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::Path,
+};
+
+const WORK_SNAPSHOT_LIMIT: usize = 500;
+
+impl Runtime {
+    pub(super) async fn submit_workflow_command(
+        &self,
+        command: RuntimeCommand,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        match command {
+            RuntimeCommand::CreateMission { input } => {
+                self.store_call(move |store| store.create_mission(input))
+                    .await
+            }
+            RuntimeCommand::CreateSlice { input } => {
+                self.store_call(move |store| store.create_slice(input))
+                    .await
+            }
+            RuntimeCommand::CreateWork { input } => {
+                self.store_call(move |store| store.create_work(input)).await
+            }
+            RuntimeCommand::HandoffWork {
+                command_id,
+                task,
+                source,
+                successor,
+                from_owner,
+                to_owner,
+                fence,
+            } => {
+                self.store_call(move |store| {
+                    store.handoff(
+                        command_id, task, source, successor, from_owner, to_owner, fence,
+                    )
+                })
+                .await
+            }
+            RuntimeCommand::SetObligationBlocked {
+                command_id,
+                task,
+                item,
+                expected_queue_version,
+                fence,
+                reason,
+            } => {
+                self.store_call(move |store| {
+                    store.set_obligation_blocked(
+                        command_id,
+                        task,
+                        item,
+                        expected_queue_version,
+                        fence,
+                        reason,
+                    )
+                })
+                .await
+            }
+            RuntimeCommand::AttachWorkEvidence { .. }
+            | RuntimeCommand::CompleteWorkWithEvidence { .. } => {
+                self.submit_work_evidence_command(command).await
+            }
+            RuntimeCommand::AcceptWork {
+                command_id,
+                task,
+                actor,
+                expected_work_revision,
+                evidence,
+            } => {
+                self.store_call(move |store| {
+                    store.accept_work(command_id, task, actor, expected_work_revision, evidence)
+                })
+                .await
+            }
+            _ => unreachable!("non-workflow command reached workflow dispatcher"),
+        }
+    }
+
+    async fn submit_work_evidence_command(
+        &self,
+        command: RuntimeCommand,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        match command {
+            RuntimeCommand::AttachWorkEvidence {
+                command_id,
+                project,
+                task,
+                item,
+                expected_work_revision,
+                fence,
+                artifact,
+            } => {
+                self.attach_work_evidence(
+                    command_id,
+                    project,
+                    task,
+                    item,
+                    expected_work_revision,
+                    fence,
+                    artifact,
+                )
+                .await
+            }
+            RuntimeCommand::CompleteWorkWithEvidence {
+                command_id,
+                project,
+                task,
+                item,
+                expected_work_revision,
+                fence,
+                evidence,
+            } => {
+                self.complete_work_with_evidence(
+                    command_id,
+                    project,
+                    task,
+                    item,
+                    expected_work_revision,
+                    fence,
+                    evidence,
+                )
+                .await
+            }
+            _ => unreachable!("non-evidence command reached evidence dispatcher"),
+        }
+    }
+
+    /// Reads the durable work intent, obligation chain, evidence, and acceptance from one Store snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store or worker error when the task is absent, outside the project, over the bounded
+    /// snapshot limit, or the Runtime is shutting down.
+    pub async fn work_snapshot(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        limit: usize,
+    ) -> Result<WorkSnapshot, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.work_snapshot(project, task, limit))
+            .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
+    )]
+    pub(super) async fn attach_work_evidence(
+        &self,
+        command_id: CommandId,
+        project_hint: ProjectId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        artifact: ArtifactRef,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let replay_artifact = artifact.clone();
+        if let Some(receipt) = self
+            .store_call(move |store| {
+                store.attach_work_evidence_receipt(
+                    command_id,
+                    task,
+                    item,
+                    expected_work_revision,
+                    fence,
+                    &replay_artifact,
+                )
+            })
+            .await?
+        {
+            return Ok(receipt);
+        }
+
+        self.verify_work_artifacts(project_hint, task, vec![artifact.clone()])
+            .await?;
+        self.store_call(move |store| {
+            store.attach_work_evidence(
+                command_id,
+                task,
+                item,
+                expected_work_revision,
+                fence,
+                artifact,
+            )
+        })
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The helper preserves the canonical Store receipt tuple plus a non-authoritative project lookup hint."
+    )]
+    pub(super) async fn complete_work_with_evidence(
+        &self,
+        command_id: CommandId,
+        project_hint: ProjectId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        evidence: Vec<ArtifactRef>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let replay_evidence = evidence.clone();
+        if let Some(receipt) = self
+            .store_call(move |store| {
+                store.work_completion_receipt(
+                    command_id,
+                    task,
+                    item,
+                    expected_work_revision,
+                    fence,
+                    &replay_evidence,
+                )
+            })
+            .await?
+        {
+            return Ok(receipt);
+        }
+
+        self.verify_work_artifacts(project_hint, task, evidence.clone())
+            .await?;
+        self.store_call(move |store| {
+            store.complete_work_with_evidence(
+                command_id,
+                task,
+                item,
+                expected_work_revision,
+                fence,
+                evidence,
+            )
+        })
+        .await
+    }
+
+    async fn verify_work_artifacts(
+        &self,
+        project_hint: ProjectId,
+        task: TaskId,
+        artifacts: Vec<ArtifactRef>,
+    ) -> Result<(), RuntimeError> {
+        if artifacts.is_empty() {
+            return Ok(());
+        }
+        let snapshot = self
+            .store_call(move |store| store.work_snapshot(project_hint, task, WORK_SNAPSHOT_LIMIT))
+            .await?;
+        if snapshot.task != task || snapshot.scope.project() != project_hint {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        let project_namespace = project_hint.to_string();
+        if artifacts.iter().any(|artifact| {
+            artifact
+                .path
+                .as_str()
+                .split_once('/')
+                .is_none_or(|(namespace, _)| namespace != project_namespace)
+        }) {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            for artifact in artifacts {
+                verify_artifact_file(&artifact_root, &artifact)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+}
+
+fn verify_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<(), RuntimeError> {
+    let root = fs::canonicalize(root).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let mut candidate = root.clone();
+    for component in artifact.path.as_str().split('/') {
+        candidate.push(component);
+        let metadata = fs::symlink_metadata(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
+        if metadata.file_type().is_symlink() {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+    }
+    let resolved = fs::canonicalize(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if !resolved.starts_with(&root) {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let metadata = fs::metadata(&resolved).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if !metadata.is_file() || metadata.len() > super::MAX_PROJECT_FILE_BYTES as u64 {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let capacity = usize::try_from(metadata.len()).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let mut bytes = Vec::with_capacity(capacity);
+    File::open(resolved)
+        .and_then(|file| {
+            file.take((super::MAX_PROJECT_FILE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| RuntimeError::ArtifactWrite)?;
+    if bytes.len() > super::MAX_PROJECT_FILE_BYTES
+        || ContentHash::sha256(&bytes) != artifact.content_hash
+    {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    Ok(())
+}
