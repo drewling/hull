@@ -7,9 +7,10 @@ mod theme;
 use about::AboutWindow;
 use gpui::{
     App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType,
-    TitlebarOptions, WindowBounds, WindowOptions, actions, px, size,
+    TitlebarOptions, WindowBounds, WindowOptions, actions, point, px, size,
 };
 use shell::AppShell;
+use theme::TITLEBAR_LIGHT_POSITION;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
@@ -42,7 +43,10 @@ fn main() {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Hull".into()),
                     appears_transparent: true,
-                    ..Default::default()
+                    traffic_light_position: Some(point(
+                        px(TITLEBAR_LIGHT_POSITION),
+                        px(TITLEBAR_LIGHT_POSITION),
+                    )),
                 }),
                 window_min_size: Some(size(px(760.), px(480.))),
                 ..Default::default()
