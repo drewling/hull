@@ -16,6 +16,8 @@
 
 use crate::fixtures::{AppSeat, AppSeatStatus};
 
+pub mod seat_view;
+
 /// Expanded width. Close to gpui-component's 255 px, on our 4 px grid.
 pub const WIDTH: f32 = 248.0;
 /// Narrowest width the drag handle allows, matching Zed's thread list.
