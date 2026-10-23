@@ -2,7 +2,7 @@
 
 Status: **plan only, not test evidence**. No U7a acceptance tests have been added or run from this document. U7a is the headless public-Runtime proof owned by core.qa. Native-app walkthroughs, screenshots, accessibility, and visual review are U7b evidence and remain separate.
 
-Plan basis: Slice 04 `SPEC.md`, `PLAN.md`, and `U1-HANDOFF.md`, checked against `origin/main` `b552824262ba834d7974ea8fc758f6db789821b7` on 2026-10-22. The generated PLAN marks U1a (#181), U1b (#185), U1c (#214/#217), and U7a (#216) done; U6a remains open. This document is the U7a acceptance plan, not acceptance evidence: no U7a tests have been added or run from it. The handoff predates the merged facade work, so its “no public Runtime facade” statement is superseded by the exact current-main APIs listed below. No U7a result is inferred from source inspection.
+Plan basis: Slice 04 `SPEC.md`, `PLAN.md`, and `U1-HANDOFF.md`, checked against `origin/main` `d00b8145bd25c65d8e162e4af64982eda2568a95` on 2026-10-23. The generated PLAN marks U1a (#181), U1b (#185), U1c (#214/#217), and U7a (#216/#220) done; U6a remains open. This document is the U7a acceptance plan, not acceptance evidence: no U7a tests have been added or run from it. The handoff predates the merged facade work, so its “no public Runtime facade” statement is superseded by the exact current-main APIs listed below. The seat-view and control APIs below were checked against the current public Runtime implementation in `crates/runtime/src/seat_view.rs` and `crates/runtime/src/lib.rs` at this SHA. No U7a result is inferred from source inspection.
 
 ## Goal and acceptance boundary
 
@@ -12,7 +12,7 @@ U7a does not prove native focus, IME, VoiceOver, screenshots, GPUI rendering, ac
 
 ## Current public contract and blocked seams
 
-At plan-basis `1b468da`, the public Runtime exposes:
+At plan-basis `d00b814`, the public Runtime exposes:
 
 - `seat_view_snapshot(project, limit)`, returning a `SeatViewSnapshot` with project, event cursor, observed-at timestamp, completeness availability, and seats from one SQLite snapshot.
 - `events_after(project, cursor)`, returning a bounded `EventPage` with `events` and `next_cursor`. This is durable replay, not a live subscription API. Do not infer a history-gap/lag signal or assume numeric cursor holes indicate missing events.
@@ -25,7 +25,7 @@ At plan-basis `1b468da`, the public Runtime exposes:
 
 The `SeatViewSnapshot` DTO reports lifecycle, generation, task/run, route label, last activity, usage, and delivery-control dimensions. Delivery policy, control revision, and held count carry availability states. Effective guard, execution, and quiescence can be `Unknown` or `Unsupported` when Runtime lacks direct observation. Tests must preserve those states, not promote desired policy or a stored lease into proof of effective protection.
 
-The current mainline has public durable transcript paging/content, seat-control request/acquire/handback, and explicit held-delivery resubmission. It still has no PTY process metadata/output, arbitrary terminal-input gateway, project-scoped live subscription for committed domain events, or child-PTY control API. `subscribe_provisional()` remains limited to bounded provisional generation output and may omit lagged text. `submit_held_delivery()` is a new Generate admission path, not a PTY input gateway. U6a is still open in the Slice 04 plan; rows requiring its PTY/process/checkpoint seams remain **blocked until the Runtime owner publishes and acknowledges those exact APIs**. Do not add private substitutes or claim those rows passed.
+The current mainline has public durable transcript paging/content, seat-control request/acquire/handback, and explicit held-delivery resubmission. These declarations were verified in `crates/runtime/src/seat_view.rs`; `events_after`, `subscribe_provisional`, and durable human-control lease reads/writes are in `crates/runtime/src/lib.rs` at the plan-basis SHA. It still has no PTY process metadata/output, arbitrary terminal-input gateway, project-scoped live subscription for committed domain events, or child-PTY control API. `subscribe_provisional()` remains limited to bounded provisional generation output and may omit lagged text. `submit_held_delivery()` is a new Generate admission path, not a PTY input gateway. U6a is still open in the Slice 04 plan; rows requiring its PTY/process/checkpoint seams remain **blocked until the Runtime owner publishes and acknowledges those exact APIs**. Do not add private substitutes or claim those rows passed.
 
 ## Provider and fixture policy
 
