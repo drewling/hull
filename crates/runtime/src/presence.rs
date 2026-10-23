@@ -22,7 +22,8 @@ impl Runtime {
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.actor = Actor::User;
-        self.store_call(move |store| store.set_presence(input)).await
+        self.store_call(move |store| store.set_presence(input))
+            .await
     }
 
     /// Reads one bounded briefing page for the host-authorized local-user project scope.
