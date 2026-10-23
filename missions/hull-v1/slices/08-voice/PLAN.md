@@ -68,6 +68,10 @@ Proposed paths can be replaced by smaller existing modules after V0 acknowledgme
 | V5 / 4 | ui.impl: `crates/app/**` excluding any explicitly delegated V2 platform path | Push-to-talk and dictation across inventoried Hull inputs including inbox, editable review, destination conflict and undo. Depends V2/V3/V4. | Real native microphone-to-draft path in each input class, keyboard-only release/cancel/focus loss, stale inbox/target, existing text preservation, no terminal injection or auto answer. |
 | V6 / 5, matrix drafted earlier | core.qa: agreed product acceptance tests, `docs/qa/slice-08-acceptance.md`, corpus manifest/benchmark results and slice proof excluding designer review | Independent fixed-corpus measurement, privacy/resource check, native demo/screenshots and release packaging. Depends integrated V1-V5. | Record exact build/model/checksum/hardware/settings and all samples, including failures. Compare against V0's frozen targets and V4's reference criteria, not a unit-test count. |
 
+## Frozen V1 implementation boundary
+
+The [shared voice types and Transcriber signatures](../../../../docs/architecture/voice.md) freeze V1's source contract. core.impl-2 owns V1 after U2b by the lead's current assignment. Backend integration and native acceptance remain V2/V3 obligations, not proof supplied by this documentation.
+
 ## Acceptance matrix
 
 These are future product checks, not passing results. Follow the current [test plan](../../../../docs/qa/test-plan.md), local merge gates and main CI backstop. No new one-off process CI guard. Preserve raw measurements and consented corpus references without committing private recordings.
