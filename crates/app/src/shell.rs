@@ -839,7 +839,10 @@ fn render_titlebar(
         .flex_row()
         .flex_shrink_0()
         .border_b_1()
-        .border_color(theme.border);
+        .border_color(theme.border)
+        .text_color(theme.text)
+        .text_size(px(BODY_SIZE))
+        .font_family(".AppleSystemUIFont");
     if layout.narrow {
         titlebar = titlebar.child(
             div()
@@ -2434,7 +2437,7 @@ fn disconnected_banner(theme: &Theme) -> impl IntoElement {
     div()
         .h(px(28.))
         .w_full()
-        .pl(px(12.))
+        .pl(px(10.))
         .pr(px(12.))
         .border_l_2()
         .border_color(theme.status_waiting)

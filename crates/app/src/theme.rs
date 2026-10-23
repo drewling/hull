@@ -106,7 +106,7 @@ pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 
 #[cfg(test)]
 mod tests {
-    use super::{TITLEBAR_LIGHT_POSITION, Theme};
+    use super::Theme;
     use gpui::WindowAppearance;
 
     #[test]
@@ -122,7 +122,33 @@ mod tests {
     }
 
     #[test]
-    fn titlebar_light_position_matches_the_workbench_geometry() {
-        assert!((TITLEBAR_LIGHT_POSITION - 14.0).abs() < f32::EPSILON);
+    fn dark_titlebar_text_token_has_readable_contrast_on_both_surfaces() {
+        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
+
+        assert!(contrast_ratio(dark.text, dark.bg) >= 4.5);
+        assert!(contrast_ratio(dark.text, dark.surface) >= 4.5);
+    }
+
+    fn contrast_ratio(foreground: gpui::Rgba, background: gpui::Rgba) -> f32 {
+        let foreground = relative_luminance(foreground);
+        let background = relative_luminance(background);
+        let (lighter, darker) = if foreground > background {
+            (foreground, background)
+        } else {
+            (background, foreground)
+        };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    fn relative_luminance(color: gpui::Rgba) -> f32 {
+        fn linearize(channel: f32) -> f32 {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        }
+
+        0.2126 * linearize(color.r) + 0.7152 * linearize(color.g) + 0.0722 * linearize(color.b)
     }
 }
