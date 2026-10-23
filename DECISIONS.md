@@ -310,6 +310,7 @@ REVISIT: small usable holdout may fail the 06 minimum-size bar. If so the 06 acc
 
 ## 2026-10-23 Slice 06 source correction, labeller rules, polish wave 1 scope, cargo flock (main.lead)
 
+- Tayo ruling: keep the 50 scorable-lineage holdout bar; score the current 38 scorable lineages now; grow the holdout from Hull's own journal only, accept the slice when that journal reaches 50 scorable lineages, then re-score. No further labeling.
 - Slice 06 source: the advisor ruled that the first INSUFFICIENT result was a source bug, since the extractor read only journals and skipped session snapshots and Claude Code history. Those are now read, seat relays, system reminders, scheduled tasks and tool results are filtered, and secrets are redacted in place instead of dropping whole sessions. The 50 lineage bar is unchanged. Superseded metrics PRs were closed.
 - Slice 06 labelling: a Codex model labels the holdout from the written rubric. The 10 percent agreement check must use a different model family (Claude after its rate limit clears, else Gemini). One model never checks its own labels. Nothing is marked provisional. Derived text stays local under the 0700 proof directory.
 - Polish wave 1 scope: acceptance is the numeric targets graded natively on the current toolkit. Native drag and zoom is a named acceptance row of the toolkit migration (T2, gpui-pre 0.3.9), not a blocker for wave 1.
