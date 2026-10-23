@@ -27,17 +27,17 @@ jiff-tzdb = { version = "=0.1.9", default-features = false }
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["rust_crypto"] }
 keyring-core = "=1.0.1"
 reqwest = { version = "=0.13.5", default-features = false, features = ["form", "http2", "json", "rustls", "stream", "system-proxy"] }
-rmcp = { version = "=3.6.0", default-features = false, features = ["client", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "=3.7.0", default-features = false, features = ["client", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 sha2 = { version = "=0.11.1", default-features = false }
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
-tokio = { version = "=1.54.0", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "=0.7.20", default-features = false, features = ["codec", "rt"] }
 url = "=2.5.8"
-uuid = { version = "=1.26.1", features = ["serde", "v7"] }
+uuid = { version = "=1.29.0", features = ["serde", "v7"] }
 
 [workspace.lints.rust]
 unused = "deny"
