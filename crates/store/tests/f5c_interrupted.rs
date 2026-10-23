@@ -247,6 +247,15 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
             "PRAGMA foreign_keys=ON;
              CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
              CREATE TABLE tasks(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL);
+             CREATE TABLE queue_items(
+                 id TEXT PRIMARY KEY,
+                 task_id TEXT NOT NULL REFERENCES tasks(id),
+                 owner TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('pending','completed','cancelled','handed_off')),
+                 predecessor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
+                 successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
+                 version INTEGER NOT NULL DEFAULT 1
+             );
              CREATE TABLE runs(
                  id TEXT PRIMARY KEY,
                  project_id TEXT NOT NULL REFERENCES projects(id),
@@ -292,7 +301,7 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
     let version: i64 = migrated
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
     let run_state: String = migrated
         .query_row("SELECT state FROM runs WHERE id='run-1'", [], |row| {
             row.get(0)
