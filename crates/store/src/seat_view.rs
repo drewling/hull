@@ -1110,8 +1110,7 @@ impl Store {
                     None if !(0..=1).contains(&sequence) => {
                         return Err(StoreError::TranscriptGap);
                     }
-                    None => {}
-                    Some(_) => {}
+                    None | Some(_) => {}
                 }
                 let next_size = serialized_bytes
                     .checked_add(artifact_json.len())
@@ -1124,9 +1123,7 @@ impl Store {
                     break;
                 }
                 serialized_bytes = next_size;
-                expected_sequence = Some(
-                    sequence.checked_add(1).ok_or(StoreError::TranscriptGap)?,
-                );
+                expected_sequence = Some(sequence.checked_add(1).ok_or(StoreError::TranscriptGap)?);
                 records.push(TranscriptRecord {
                     run,
                     sequence: u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)?,

@@ -1045,7 +1045,7 @@ mod tests {
         };
         before
             .execute_batch(
-                "DROP TABLE user_model_revisions; DROP TABLE user_model_episodes; DROP TABLE user_model_sources; DROP TABLE user_model_aggregates; ALTER TABLE work_evidence DROP COLUMN event_cursor; PRAGMA user_version=16;",
+                "DROP TABLE user_model_revisions; DROP TABLE user_model_episodes; DROP TABLE user_model_sources; DROP TABLE user_model_aggregates; DROP INDEX projects_by_archive_order; ALTER TABLE projects DROP COLUMN archived_at; ALTER TABLE projects DROP COLUMN sort_order; ALTER TABLE projects DROP COLUMN root; ALTER TABLE work_evidence DROP COLUMN event_cursor; PRAGMA user_version=16;",
             )
             .unwrap();
         drop(before);

@@ -1,5 +1,9 @@
 mod bootstrap;
 pub(crate) use bootstrap::AnswerSubmissionError;
+#[expect(
+    unused_imports,
+    reason = "The projects-first sidebar consumes these adapters in its next UI step"
+)]
 pub(crate) use bootstrap::{ProjectCommandError, ProjectListLoadOutcome};
 pub(crate) use bootstrap::{SeatControlRequest, TerminalReadAvailability};
 

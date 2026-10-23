@@ -1902,6 +1902,10 @@ impl Store {
     }
 
     /// Creates a project with a canonical absolute workspace root.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the root is not absolute or UTF-8, or if persistence fails.
     pub fn create_project_with_root(
         &self,
         command_id: CommandId,
@@ -1968,7 +1972,7 @@ impl Store {
                 command_id,
                 Actor::User,
                 DomainEvent::ProjectCreated {
-                    name: name.to_owned(),
+                    name: name.clone(),
                     root,
                 },
             )?;
@@ -1986,6 +1990,10 @@ impl Store {
     }
 
     /// Reads a bounded project list in active-first, persisted order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the limit or offset is invalid, or if reading the database fails.
     pub fn list_projects(
         &self,
         offset: usize,
@@ -2048,6 +2056,10 @@ impl Store {
     }
 
     /// Renames a project with receipt and event committed atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the project does not exist, the name is invalid, or persistence fails.
     pub fn rename_project(
         &self,
         command_id: CommandId,
@@ -2085,6 +2097,10 @@ impl Store {
     }
 
     /// Archives or restores a project. Restoring appends it to the active list.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the project does not exist or persistence fails.
     pub fn set_project_archived(
         &self,
         command_id: CommandId,
@@ -2128,7 +2144,7 @@ impl Store {
                 "UPDATE projects SET archived_at=?2,sort_order=COALESCE(?3,sort_order) WHERE id=?1",
                 params![
                     project.to_string(),
-                    archived_at.map(|time| timestamp_text(time)),
+                    archived_at.map(timestamp_text),
                     order
                 ],
             )?;
@@ -2150,6 +2166,10 @@ impl Store {
     }
 
     /// Moves an active project before another active project, or to the end when `before` is None.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if either project is missing or archived, or if persistence fails.
     pub fn reorder_project(
         &self,
         command_id: CommandId,

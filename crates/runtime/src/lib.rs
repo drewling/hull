@@ -1109,6 +1109,11 @@ impl Runtime {
     }
 
     /// Reads a bounded page of projects, ordered by active status and explicit order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store error if the page limit or offset is invalid, and a Runtime error if
+    /// shutdown or Store worker admission prevents the read.
     pub async fn list_projects(
         &self,
         offset: usize,

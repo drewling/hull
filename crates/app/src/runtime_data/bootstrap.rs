@@ -85,11 +85,19 @@ pub struct ProjectLoadOutcome {
     pub result: Result<SeatViewSnapshot, ProjectLoadError>,
 }
 
+#[allow(
+    dead_code,
+    reason = "Consumed by the projects-first sidebar integration"
+)]
 pub struct ProjectListLoadOutcome {
     pub offset: usize,
     pub result: Result<ProjectListPage, ProjectLoadError>,
 }
 
+#[allow(
+    dead_code,
+    reason = "Consumed by the projects-first sidebar integration"
+)]
 #[derive(Debug)]
 pub enum ProjectCommandError {
     ExecutorStopped,
@@ -222,6 +230,10 @@ impl RuntimeProjectData {
 
     /// Returns a project-scoped view sharing the same Runtime and read/shutdown tracker.
     #[must_use]
+    #[allow(
+        dead_code,
+        reason = "Consumed by the projects-first sidebar integration"
+    )]
     pub fn for_project(&self, project: ProjectId, project_name: impl Into<String>) -> Self {
         Self {
             runtime: self.runtime.clone(),
@@ -263,6 +275,10 @@ impl RuntimeProjectData {
         ProjectLoadOutcome { selection, result }
     }
 
+    #[allow(
+        dead_code,
+        reason = "Consumed by the projects-first sidebar integration"
+    )]
     pub async fn load_projects(&self, offset: usize, limit: usize) -> ProjectListLoadOutcome {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
@@ -291,6 +307,10 @@ impl RuntimeProjectData {
         ProjectListLoadOutcome { offset, result }
     }
 
+    #[allow(
+        dead_code,
+        reason = "Consumed by the projects-first sidebar integration"
+    )]
     pub async fn submit_project_command(
         &self,
         command: RuntimeCommand,
