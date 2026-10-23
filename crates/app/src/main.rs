@@ -1,10 +1,9 @@
 mod about;
 mod assets;
-#[cfg(test)]
 mod decisions;
+mod decisions_view;
 mod fixtures;
 mod launch;
-#[cfg(test)]
 mod notices;
 mod palette;
 mod shell;

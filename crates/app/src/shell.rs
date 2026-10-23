@@ -25,13 +25,15 @@ use crate::{
 };
 
 #[path = "runtime_data/mod.rs"]
-mod runtime_data;
+pub(crate) mod runtime_data;
 use runtime_data::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeProjectData,
 };
 
 pub struct AppShell {
+    inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
+    inbox_open: bool,
     snapshot: AppSnapshot,
     capture_mode: bool,
     runtime_data_dir: Option<std::path::PathBuf>,
@@ -340,6 +342,8 @@ impl AppShell {
         focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(&snapshot, None));
         let mut shell = Self {
+            inbox: None,
+            inbox_open: false,
             snapshot,
             capture_mode,
             runtime_data_dir: launch.data_dir,
@@ -1077,6 +1081,12 @@ impl Render for AppShell {
             &theme,
         );
 
+        if self.inbox_open && self.inbox.is_none() {
+            if let Some(data) = self.runtime_data.clone() {
+                self.inbox =
+                    Some(cx.new(|cx| crate::decisions_view::DecisionsView::new(data, window, cx)));
+            }
+        }
         let body = self.render_body(layout, focus, &theme, cx);
 
         let mut root = div()
@@ -1085,6 +1095,20 @@ impl Render for AppShell {
             .flex_col()
             .bg(theme.bg)
             .child(titlebar)
+            .child(
+                div().h(px(32.)).flex().items_center().px_3().child(
+                    gpui_component::button::Button::new("inbox-navigation")
+                        .label(if self.inbox_open {
+                            "Back to seats"
+                        } else {
+                            "Inbox"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.inbox_open = !this.inbox_open;
+                            cx.notify();
+                        })),
+                ),
+            )
             .child(body);
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
@@ -1096,16 +1120,22 @@ impl Render for AppShell {
                 &self.palette_scroll_handle,
             ));
         }
-        root.track_focus(&self.focus_handle)
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                this.clear_keyboard_navigation(cx);
-            }))
-            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
-                this.handle_key_up(event, window);
-            }))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                this.handle_key_down(event, window, cx);
-            }))
+        root.on_action(
+            cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
+                this.inbox_open = true;
+                cx.notify();
+            }),
+        )
+        .track_focus(&self.focus_handle)
+        .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            this.clear_keyboard_navigation(cx);
+        }))
+        .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
+            this.handle_key_up(event, window);
+        }))
+        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            this.handle_key_down(event, window, cx);
+        }))
     }
 }
 
@@ -1175,6 +1205,20 @@ impl AppShell {
         detail_focused: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        if self.inbox_open {
+            if let Some(inbox) = &self.inbox {
+                return div()
+                    .flex_1()
+                    .h_full()
+                    .child(inbox.clone())
+                    .into_any_element();
+            }
+            return div()
+                .flex_1()
+                .p_6()
+                .child("Connecting to Runtime…")
+                .into_any_element();
+        }
         let content = if let Some(index) = self.selected_index {
             selected_seat_detail(
                 &self.snapshot,
