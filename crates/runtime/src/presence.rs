@@ -7,6 +7,10 @@ use crate::{DecisionReadContext, Runtime, RuntimeError};
 
 impl Runtime {
     /// Reads the current app-wide presence policy from the durable Store journal.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or
+    /// [`RuntimeError::Store`] if the policy cannot be read from the Store.
     pub async fn away_policy(&self) -> Result<AwayPolicy, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.away_policy()).await
@@ -16,6 +20,10 @@ impl Runtime {
     ///
     /// Runtime supplies the local-user actor rather than accepting an authority claim from the
     /// caller. Revision and interval validation remain owned by Store.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or [`RuntimeError::Store`]
+    /// if Store rejects the command or cannot persist the presence update.
     pub async fn set_presence(
         &self,
         mut input: SetPresenceInput,
@@ -30,6 +38,10 @@ impl Runtime {
     ///
     /// Store remains responsible for cursor validation, interval lookup, project authorization,
     /// and evidence boundaries.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or [`RuntimeError::Store`]
+    /// if Store rejects the cursor or interval, or cannot read the requested page.
     pub async fn briefing_page(
         &self,
         context: &DecisionReadContext,
