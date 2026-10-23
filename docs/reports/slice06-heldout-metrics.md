@@ -29,6 +29,8 @@ Plan item: `06-user-model/M6b`. Mechanics and counts only. No record text, answe
 | Labelled candidate lineages | 1 | 7 |
 | Excluded rows (no candidate) | | 898 across both splits |
 
+Records total 1086, which is 14 train plus 174 holdout plus 898 excluded. An earlier snapshot showed 894 excluded because the owner log has grown since.
+
 Labels, rule 1 (keyword rule, all candidate rows): reject 63, redirect 6, approve 11, ask-more 18. 90 candidate rows are unlabelled.
 
 ## Second pass
