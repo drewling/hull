@@ -184,22 +184,21 @@ fn move_narrow_focus_for_tab(
 fn step_wide_focus_target(
     current: Option<WideFocusTarget>,
     reverse: bool,
+    has_project_switcher: bool,
     has_roster: bool,
 ) -> WideFocusTarget {
-    let targets = if has_roster {
-        [
-            Some(WideFocusTarget::ProjectSwitcher),
-            Some(WideFocusTarget::Roster),
-            Some(WideFocusTarget::Detail),
-        ]
-    } else {
-        [
-            Some(WideFocusTarget::ProjectSwitcher),
-            Some(WideFocusTarget::Detail),
-            None,
-        ]
-    };
-    let length = if has_roster { 3 } else { 2 };
+    let mut targets = [None; 3];
+    let mut length = 0;
+    if has_project_switcher {
+        targets[length] = Some(WideFocusTarget::ProjectSwitcher);
+        length += 1;
+    }
+    if has_roster {
+        targets[length] = Some(WideFocusTarget::Roster);
+        length += 1;
+    }
+    targets[length] = Some(WideFocusTarget::Detail);
+    length += 1;
     let current_index = targets[..length]
         .iter()
         .position(|target| *target == current)
@@ -712,6 +711,11 @@ impl AppShell {
                 self.ui.roster.wide_focus_target = Some(step_wide_focus_target(
                     self.ui.roster.wide_focus_target,
                     event.keystroke.modifiers.shift,
+                    sidebar_is_visible(
+                        false,
+                        self.ui.roster.sidebar_overlay,
+                        self.ui.roster.wide_sidebar_visibility,
+                    ),
                     !self.snapshot.seats.is_empty()
                         && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible,
                 ));
@@ -2515,58 +2519,62 @@ mod tests {
     #[test]
     fn wide_focus_traversal_cycles_project_roster_detail_and_reverses() {
         assert_eq!(
-            step_wide_focus_target(None, false, true),
+            step_wide_focus_target(None, false, true, true),
             WideFocusTarget::ProjectSwitcher
         );
         assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, true),
+            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, true, true),
             WideFocusTarget::Roster
         );
         assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::Roster), false, true),
+            step_wide_focus_target(Some(WideFocusTarget::Roster), false, true, true),
             WideFocusTarget::Detail
         );
         assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::Detail), false, true),
+            step_wide_focus_target(Some(WideFocusTarget::Detail), false, true, true),
             WideFocusTarget::ProjectSwitcher
         );
         assert_eq!(
-            step_wide_focus_target(None, true, true),
+            step_wide_focus_target(None, true, true, true),
             WideFocusTarget::Detail
         );
         assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::Detail), true, true),
+            step_wide_focus_target(Some(WideFocusTarget::Detail), true, true, true),
             WideFocusTarget::Roster
         );
         assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), true, true),
+            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), true, true, true),
             WideFocusTarget::Detail
-        );
-        assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, false),
-            WideFocusTarget::Detail
-        );
-        assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::Detail), true, false),
-            WideFocusTarget::ProjectSwitcher
         );
     }
 
     #[test]
     fn wide_focus_skips_an_empty_roster_and_launch_has_no_target() {
         assert_eq!(
-            step_wide_focus_target(None, false, false),
+            step_wide_focus_target(None, false, true, false),
             WideFocusTarget::ProjectSwitcher
         );
         assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, false),
+            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, true, false),
             WideFocusTarget::Detail
         );
         assert_eq!(
-            step_wide_focus_target(Some(WideFocusTarget::Detail), false, false),
+            step_wide_focus_target(Some(WideFocusTarget::Detail), false, true, false),
             WideFocusTarget::ProjectSwitcher
         );
         assert_eq!(super::RosterUiState::default().wide_focus_target, None);
+    }
+
+    #[test]
+    fn wide_focus_skips_hidden_project_switcher_and_roster() {
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, false, false),
+            WideFocusTarget::Detail
+        );
+        assert_eq!(
+            step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), true, false, false),
+            WideFocusTarget::Detail
+        );
     }
 
     #[test]
