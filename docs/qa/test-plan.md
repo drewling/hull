@@ -37,6 +37,17 @@ CI runs the full workspace on every PR. Seats do not repeat that locally for eve
 
 The workspace declares Rust 1.99 in the root manifest and pins Rust 1.99.1 in `rust-toolchain.toml`. There is no separate MSRV toolchain gate. The full workspace run (`--workspace` fmt, Clippy, tests and doctests) is the lead's pre-merge check and CI's job. A seat runs it only for a change that touches shared manifests, the lockfile or a crate most of the workspace depends on. The build-load rules below still apply.
 
+## Merger checklist
+
+Whoever runs the merge also cleans up in the same step, because each worktree holds 6 to 33 GB of `target/` and merged ones piled up to 29.
+
+1. Merge the PR once CI is green and every required review is on the exact head.
+2. Run `git worktree remove <path>` for that PR's worktree. If it has uncommitted changes, ask the owning seat first.
+3. Delete the local branch with `git branch -D <branch>`. The remote branch goes with the merge.
+4. Run `docs/scripts/mission-status` on fresh main and commit the result as `chore: sync mission status`.
+
+Review worktrees follow the same rule. Reuse one per seat and delete its `target/` after each review.
+
 ## Mission and plan status workflow
 
 The merger runs `docs/scripts/mission-status` on fresh main after each merge and commits its generated changes as `chore: sync mission status`. Do not hand-tick SPEC proof boxes. Every new PR includes `Plan item: <slice>/<id>`; new scope adds the item to that slice's PLAN.md in the same PR. [Mission status workflow](../scripts/mission-status.md) explains the committed snapshot, activation boundary, historical mappings and exact commands. Mission status is a plain merger-run script, not a CI gate. Optional local `--check` compares with the committed snapshot only. CI remains fmt, clippy, tests and doctests.
