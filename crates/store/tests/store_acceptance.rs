@@ -700,6 +700,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
             hull_core::ToolCallId::new(),
             "send_message",
             ContentHash::sha256(b"args"),
+            hull_core::ToolEffectClass::ConstrainedOrdinary,
             fence,
         )
         .unwrap();

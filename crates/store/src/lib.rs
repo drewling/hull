@@ -3155,7 +3155,7 @@ impl Store {
             let Some((run_text, attempt_text, state, class_text)) = row else { return Err(StoreError::EffectNotFound); };
             if state != "intent" { return Err(StoreError::InvalidTransition); }
             let effect_class = parse_effect_class(&class_text)?;
-            if effect_class != input.effect_class { return Err(StoreError::IdempotencyConflict); }
+            if effect_class != input.effect_class { return Err(StoreError::CommandPayloadConflict); }
             let run = parse_id::<RunId>(&run_text)?;
             let project = validate_run_owner_fence(&transaction, run, input.fence)?;
             let (policy, _) = away::load_presence(&transaction)?;
