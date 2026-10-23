@@ -728,7 +728,8 @@ impl<'de> Deserialize<'de> for ModelRevision {
 }
 
 macro_rules! checked_counter {
-    ($name:ident) => {
+    ($name:ident, $doc:literal) => {
+        #[doc = $doc]
         #[derive(
             Clone,
             Copy,
@@ -764,10 +765,11 @@ macro_rules! checked_counter {
     };
 }
 
-/// Monotonic state revision for user-model mutations.
-checked_counter!(ModelStateRevision);
-/// Monotonic evidence-ingestion cursor.
-checked_counter!(EvidenceCursor);
+checked_counter!(
+    ModelStateRevision,
+    "Monotonic state revision for user-model mutations."
+);
+checked_counter!(EvidenceCursor, "Monotonic evidence-ingestion cursor.");
 
 /// An immutable candidate model revision.
 #[derive(Clone, Eq, PartialEq)]
