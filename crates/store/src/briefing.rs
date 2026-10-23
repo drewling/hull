@@ -1099,6 +1099,49 @@ mod tests {
     }
 
     #[test]
+    fn schema_17_opens_and_future_schema_is_rejected_without_mutation() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("schema-version.sqlite3");
+        drop(Store::open(&database).unwrap());
+        drop(Store::open(&database).unwrap());
+
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let before_version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let before_counts: (i64, i64) = connection
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM receipts)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 18).unwrap();
+        drop(connection);
+
+        assert!(matches!(
+            Store::open(&database),
+            Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery))
+        ));
+
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let after_version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let after_counts: (i64, i64) = connection
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM receipts)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(before_version, 17);
+        assert_eq!(before_counts, (0, 0));
+        assert_eq!(after_version, 18);
+        assert_eq!(after_counts, before_counts);
+    }
+
+    #[test]
     fn briefing_includes_pre_interval_waiting_from_its_source_event() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
