@@ -58,8 +58,10 @@ pub use user_model::{
     UserModelEvent, UserModelRevision, UserModelRevisionInput, UserModelValueError,
 };
 pub use voice::{
-    DraftRevision, InvalidTranscriptText, TranscriptText, VoiceCapability, VoiceFailure,
-    VoiceSession, VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUnavailable, VoiceUpdate,
+    AudioDisclosure, DraftRevision, InvalidTranscriptText, PcmChunk, PcmFormat, TranscribeError,
+    Transcriber, TranscriberKind, TranscriptText, TranscriptionRequest, TranscriptionSession,
+    VoiceCancellation, VoiceCapability, VoiceFailure, VoiceFuture, VoiceLimits, VoiceSession,
+    VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUnavailable, VoiceUpdate,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
