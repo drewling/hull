@@ -666,9 +666,8 @@ async fn valid_access_token_preserves_keychain_access_denial_without_exposing_de
         .unwrap();
     let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
 
-    let error = match sessions.valid_access_token(&reference).await {
-        Ok(_) => panic!("Keychain denial must reach the caller"),
-        Err(error) => error,
+    let Err(error) = sessions.valid_access_token(&reference).await else {
+        panic!("Keychain denial must reach the caller");
     };
     assert!(error.is_keychain_denied());
     assert_eq!(error.to_string(), "Anthropic sign-in failed");
@@ -694,9 +693,8 @@ async fn valid_access_token_does_not_classify_generic_keyring_failure_as_denial(
     let client = Client::builder().build().unwrap();
     let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
 
-    let error = match sessions.valid_access_token(&reference).await {
-        Ok(_) => panic!("generic Keychain failure must be returned"),
-        Err(error) => error,
+    let Err(error) = sessions.valid_access_token(&reference).await else {
+        panic!("generic Keychain failure must be returned");
     };
     assert!(!error.is_keychain_denied());
     assert_eq!(error.to_string(), "Anthropic sign-in failed");

@@ -1166,9 +1166,8 @@ async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details
         )));
     let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
 
-    let error = match sessions.begin_sign_in(None).await {
-        Ok(_) => panic!("Keychain denial must block sign-in"),
-        Err(error) => error,
+    let Err(error) = sessions.begin_sign_in(None).await else {
+        panic!("Keychain denial must block sign-in");
     };
     assert!(error.is_keychain_denied());
     assert_eq!(error.to_string(), "OpenAI sign-in failed");
@@ -1188,9 +1187,8 @@ async fn begin_sign_in_does_not_classify_generic_keyring_failure_as_denial() {
         )));
     let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
 
-    let error = match sessions.begin_sign_in(None).await {
-        Ok(_) => panic!("generic Keychain failure must block sign-in"),
-        Err(error) => error,
+    let Err(error) = sessions.begin_sign_in(None).await else {
+        panic!("generic Keychain failure must block sign-in");
     };
     assert!(!error.is_keychain_denied());
     assert_eq!(error.to_string(), "OpenAI sign-in failed");
