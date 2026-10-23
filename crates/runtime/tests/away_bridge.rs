@@ -48,7 +48,7 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
         .await
         .unwrap();
     assert_eq!(page.interval, interval);
-    assert!(page.items.is_empty());
+    assert_eq!(page.items, Vec::new());
     assert!(page.next.is_none());
 
     runtime
