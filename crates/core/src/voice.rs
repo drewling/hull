@@ -228,6 +228,8 @@ pub enum InvalidTranscriptText {
     Empty,
     #[error("transcript text exceeds its byte limit")]
     TooLong,
+    #[error("transcript byte limit cannot be represented on this platform")]
+    LimitUnrepresentable,
 }
 
 impl TranscriptText {
@@ -242,9 +244,8 @@ impl TranscriptText {
         if value.is_empty() {
             return Err(InvalidTranscriptText::Empty);
         }
-        let Ok(max_bytes) = usize::try_from(max_bytes) else {
-            return Ok(Self(value));
-        };
+        let max_bytes =
+            usize::try_from(max_bytes).map_err(|_| InvalidTranscriptText::LimitUnrepresentable)?;
         if value.len() > max_bytes {
             return Err(InvalidTranscriptText::TooLong);
         }
@@ -351,6 +352,24 @@ mod tests {
         let text = TranscriptText::new("private transcript", 32).unwrap();
         assert_eq!(text.as_str(), "private transcript");
         assert_eq!(format!("{text:?}"), "TranscriptText([REDACTED])");
+    }
+
+    #[test]
+    fn transcript_text_counts_utf8_bytes_at_the_exact_boundary() {
+        assert_eq!(TranscriptText::new("é", 2).unwrap().as_str(), "é");
+        assert_eq!(
+            TranscriptText::new("éa", 2),
+            Err(InvalidTranscriptText::TooLong)
+        );
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn transcript_text_rejects_unrepresentable_byte_limit() {
+        assert_eq!(
+            TranscriptText::new("x", u64::MAX),
+            Err(InvalidTranscriptText::LimitUnrepresentable)
+        );
     }
 
     #[test]
