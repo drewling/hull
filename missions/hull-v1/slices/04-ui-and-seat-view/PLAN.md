@@ -114,6 +114,10 @@ All ui.impl source rows are sequential PRs, not parallel work. U1b and U6a share
 
 ## Acceptance matrix and evidence
 
+Final mission-wide Zed and Zeron side-by-side acceptance is defined in the [mission close criterion](../../SPEC.md#mission-close-criterion-final-native-visual-grade), graded last by design.designer across all surfaces present at mission end, including slices 05 to 08.
+
+Polish proceeds in waves as small U3 rows: fix shared root causes first, including tokens, type, spacing and icons, then refine each area when feature work touches it. These waves serve the existing UI review process and the single mission close gate, not additional gates.
+
 This is planned verification, not a claim that product tests exist or passed. `docs/qa/slice-04-acceptance.md` will map each row to exact candidate SHA, commands, fixtures/live boundary, observed output and artifacts. Default workspace checks: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets`, and `cargo test --workspace --doc`. Also build and launch `cargo build --release -p hull-app` on macOS with actual selected native dependencies. Headless/GPUI tests supplement but cannot replace the native walkthrough.
 
 | SPEC / obligation | Production-path verification | Failure and integration evidence |
