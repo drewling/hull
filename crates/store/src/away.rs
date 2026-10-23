@@ -137,7 +137,7 @@ pub(super) fn load_presence(
     transaction: &Transaction<'_>,
 ) -> Result<(AwayPolicy, Vec<AwayInterval>), StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT cursor,CASE WHEN length(payload)<=?2 THEN payload END,length(payload) FROM events WHERE project_id IS NULL ORDER BY cursor ASC LIMIT ?1",
+        "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?2 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id IS NULL ORDER BY cursor ASC LIMIT ?1",
     )?;
     let rows = statement.query_map(
         [

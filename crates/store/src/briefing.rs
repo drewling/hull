@@ -94,7 +94,7 @@ impl Store {
                     .checked_sub(events.len())
                     .ok_or(StoreError::LimitExceeded)?;
                 let mut statement = transaction.prepare(
-                    "SELECT cursor,CASE WHEN length(payload)<=?5 THEN payload END,length(payload) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC LIMIT ?4",
+                    "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?5 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC LIMIT ?4",
                 )?;
                 let rows = statement.query_map(
                     params![
@@ -340,7 +340,7 @@ fn load_work_evidence(
     completion_cursor: EventCursor,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT CASE WHEN length(e.artifact_json)<=?6 THEN e.artifact_json END FROM work_evidence e JOIN tasks t ON t.id=e.task_id JOIN queue_items q ON q.id=e.item_id AND q.task_id=e.task_id WHERE e.task_id=?1 AND e.item_id=?2 AND t.project_id=?3 AND e.event_cursor IS NOT NULL AND e.event_cursor<=?4 ORDER BY e.artifact_json LIMIT ?5",
+        "SELECT CASE WHEN length(CAST(e.artifact_json AS BLOB))<=?6 THEN e.artifact_json END FROM work_evidence e JOIN tasks t ON t.id=e.task_id JOIN queue_items q ON q.id=e.item_id AND q.task_id=e.task_id WHERE e.task_id=?1 AND e.item_id=?2 AND t.project_id=?3 AND e.event_cursor IS NOT NULL AND e.event_cursor<=?4 ORDER BY e.artifact_json LIMIT ?5",
     )?;
     let rows = statement.query_map(
         params![
@@ -376,9 +376,9 @@ fn decision_evidence(
     if pinned.len() > MAX_BRIEFING_EVIDENCE {
         return Err(StoreError::LimitExceeded);
     }
-    let current: Option<String> = transaction
+    let current: Option<Option<String>> = transaction
         .query_row(
-            "SELECT CASE WHEN length(snapshot_json)<=?3 THEN snapshot_json END FROM decision_snapshots WHERE project_id=?1 AND decision_id=?2 ORDER BY cursor DESC LIMIT 1",
+            "SELECT CASE WHEN length(CAST(snapshot_json AS BLOB))<=?3 THEN snapshot_json END FROM decision_snapshots WHERE project_id=?1 AND decision_id=?2 ORDER BY cursor DESC LIMIT 1",
             params![
                 project.to_string(),
                 decision.to_string(),
@@ -532,6 +532,8 @@ mod tests {
             .unwrap();
         let later = create_work(&store, first_project, owner);
         complete_work(&store, later.0, later.1, owner, fence);
+        drop(store);
+        let store = Store::open(&path).unwrap();
         let second = store
             .briefing_page(BriefingPageInput {
                 interval,
@@ -545,6 +547,81 @@ mod tests {
         assert_eq!(second.items.len(), 1);
         assert_eq!(second.items[0].project, first_project);
         assert!(second.next.is_none());
+    }
+
+    #[test]
+    fn public_store_briefing_pages_one_hundred_items_and_rejects_limit_101() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("briefing-limit.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "briefing limit")
+            .unwrap();
+        let fence = store
+            .acquire_owner(
+                owner,
+                "briefing-limit-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .unwrap()
+            .fence;
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        for _ in 0..101 {
+            let (task, item) = create_work(&store, project, owner);
+            complete_work(&store, task, item, owner, fence);
+        }
+
+        let first = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 100,
+            })
+            .unwrap();
+        assert_eq!(first.items.len(), 100);
+        assert!(first.next.is_some());
+        assert!(
+            first
+                .items
+                .iter()
+                .all(|item| item.kind == BriefingKind::WorkCompleted)
+        );
+
+        let last = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: first.next,
+                limit: 100,
+            })
+            .unwrap();
+        assert_eq!(last.items.len(), 1);
+        assert!(last.next.is_none());
+
+        assert!(matches!(
+            store.briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 101,
+            }),
+            Err(StoreError::LimitExceeded)
+        ));
     }
 
     #[test]
@@ -628,6 +705,114 @@ mod tests {
             .unwrap();
         assert_eq!(completed.task, Some(task));
         assert_eq!(completed.evidence, vec![evidence]);
+    }
+
+    #[test]
+    fn public_store_evidence_limit_returns_32_and_rejects_33() {
+        let (_directory, store, project, interval, _task, expected) = evidence_briefing_fixture(32);
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let completed = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::WorkCompleted)
+            .unwrap();
+        assert_eq!(completed.evidence, expected);
+
+        let (_directory, store, project, interval, _task, _) = evidence_briefing_fixture(33);
+        assert!(matches!(
+            store.briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            }),
+            Err(StoreError::LimitExceeded)
+        ));
+    }
+
+    #[test]
+    fn migration_backfills_evidence_cursor_without_changing_event_rows_or_receipts() {
+        let (directory, store, _project, _interval, task, _) = evidence_briefing_fixture(1);
+        let database = directory.path().join("evidence-limit.sqlite3");
+        drop(store);
+        let before = rusqlite::Connection::open(&database).unwrap();
+        let events_before: Vec<(i64, String, String)> = {
+            let mut statement = before
+                .prepare("SELECT cursor,event_id,payload FROM events ORDER BY cursor")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let sequence_before: i64 = before
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name='events'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let receipts_before: i64 = before
+            .query_row("SELECT COUNT(*) FROM receipts", [], |row| row.get(0))
+            .unwrap();
+        before
+            .execute_batch(
+                "ALTER TABLE work_evidence DROP COLUMN event_cursor; PRAGMA user_version=16;",
+            )
+            .unwrap();
+        drop(before);
+
+        let reopened = Store::open(&database).unwrap();
+        drop(reopened);
+        let after = rusqlite::Connection::open(&database).unwrap();
+        let events_after: Vec<(i64, String, String)> = {
+            let mut statement = after
+                .prepare("SELECT cursor,event_id,payload FROM events ORDER BY cursor")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let sequence_after: i64 = after
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name='events'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let receipts_after: i64 = after
+            .query_row("SELECT COUNT(*) FROM receipts", [], |row| row.get(0))
+            .unwrap();
+        let evidence_cursor: i64 = after
+            .query_row(
+                "SELECT event_cursor FROM work_evidence WHERE task_id=?1",
+                [task.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let expected_cursor: i64 = after
+            .query_row(
+                "SELECT MIN(cursor) FROM events WHERE project_id=(SELECT project_id FROM tasks WHERE id=?1) AND json_extract(payload,'$.event.kind')='work_evidence_attached' AND json_extract(payload,'$.event.data.task')=?1",
+                [task.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(events_after, events_before);
+        assert_eq!(sequence_after, sequence_before);
+        assert_eq!(receipts_after, receipts_before);
+        assert_eq!(evidence_cursor, expected_cursor);
     }
 
     #[test]
@@ -723,5 +908,81 @@ mod tests {
                 fence,
             )
             .unwrap();
+    }
+
+    fn evidence_briefing_fixture(
+        evidence_count: usize,
+    ) -> (
+        tempfile::TempDir,
+        Store,
+        ProjectId,
+        AwayIntervalId,
+        TaskId,
+        Vec<ArtifactRef>,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("evidence-limit.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "evidence limit")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, owner, "owner", "worker")
+            .unwrap();
+        let fence = store
+            .acquire_owner(
+                owner,
+                "briefing-evidence-limit-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .unwrap()
+            .fence;
+        let task = TaskId::new();
+        let item = QueueItemId::new();
+        store
+            .create_work(crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "evidence limit task".to_owned(),
+                outcome: "completed".to_owned(),
+                done_condition: "verified".to_owned(),
+                first_obligation: item,
+                owner,
+                source_revision: None,
+            })
+            .unwrap();
+        let mut evidence = Vec::new();
+        for revision in 1..=evidence_count {
+            let reference = ArtifactRef {
+                path: ProjectRelativePath::new(format!("proof/{revision}.txt")).unwrap(),
+                content_hash: ContentHash::sha256(revision.to_string().as_bytes()),
+                media_type: Some("text/plain".to_owned()),
+            };
+            store
+                .attach_work_evidence(
+                    CommandId::new(),
+                    task,
+                    item,
+                    u64::try_from(revision).unwrap(),
+                    fence,
+                    reference.clone(),
+                )
+                .unwrap();
+            evidence.push(reference);
+        }
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        complete_work(&store, task, item, owner, fence);
+        (directory, store, project, interval, task, evidence)
     }
 }
