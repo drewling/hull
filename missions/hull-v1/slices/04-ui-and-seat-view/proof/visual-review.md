@@ -19,7 +19,26 @@ These are the U3 findings that are still open after #130. Each one closes only w
 | U3-7 | At 760 x 480 the disconnected banner text starts under the third traffic light. Already on main 686c4f8. Fix: in rail mode, start the banner after the traffic-light inset (about 72 px) | Workbench 6, C6 | [u36-rail-overlap-dark-760x480.png](u36/u36-rail-overlap-dark-760x480.png) | Fixed in #243, Pass at 4361fb3 ([grade](#u3-7-rail-banner-inset-pr-243-at-4361fb3-native-grade-2026-10-23)) |
 | U3-8 | Mouse clicks draw the 2 px focus ring around the whole detail pane and the Terminal tab. The ring should be focus-visible: none on launch, none after a click, shown after arrow keys, hidden again by the next click | Workbench C4, focus ring is keyboard-only | Owner report on signed 7d41edd, populated, wide. Posted clicks cannot reach the parked capture window, so the grade uses one on-screen session on the fix head | Fixed in #229, Pass at 2bb9d2d ([grade](#u3-8-focus-visible-ring-pr-229-at-2bb9d2d-native-grade-2026-10-23)) |
 | U3-11 | Stale seat detail header has the "Stale" pill but no "Last updated {age} ago" line. Seen on main 7d41edd in light and dark at 1280 x 800 and 760 x 480, 2 runs each with identical hashes: open `seat-010` (Stale, 1h) with `stale.scn`. Fix: add the line under the header title for Stale seats, using the seat's age | Workbench 6, seat stale | [u311-stale-header-4configs.png](u7b/u311-stale-header-4configs.png) | Open |
+| U3-12 | About window has no app icon. Dock icon and bundle pass | macOS About convention | [u312-about-light.png](u312/u312-about-light.png) | Open, Fail at 171c8d3 ([grade](#u3-12-app-icon-and-about-pr-258-at-171c8d3-native-grade-2026-10-23)) |
 | R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
+
+## U3-12 app icon and About, PR #258 at 171c8d3, native grade, 2026-10-23
+
+Exact head 171c8d3, Rust 1.99.1 release build, packaged with the PR's `scripts/macos/package-app.sh` and signed with `docs/scripts/sign-dev app` (codesign valid, meets its designated requirement). Launched in the background with the lead's GO, 08:24 to 08:26Z. About was opened with an Accessibility menu press, so Hull never took focus. Both windows were captured by window id, 2 runs each with identical hashes. The app was then quit from its menu. No provider, Keychain or live-proof path was touched. The system appearance was light during the session.
+
+**Verdict: Fail.** The About window shows no app icon.
+
+| Check | Result | Grade |
+|---|---|---|
+| Source fidelity | bundled `Hull.icon` is byte-identical to the Hull-Icon source | Pass |
+| Build outputs | `Assets.car` has the same 27 assets and appearances as a reference `actool` compile (light, dark and tintable stacks, 7 icon images). Only the flattened PNG names and digests differ. `Hull.icns` is byte-identical to the reference. `CFBundleIconName` and `CFBundleIconFile` are both `Hull` | Pass |
+| Dock, native | Liquid Glass icon in the Dock, same shape, H, chevron bands and orange to dark gradient as the ictool render. The board upscales the 2x Dock crop, so it looks softer than on screen | Pass |
+| About, light | window opens from the Hull menu with name, one-line description and "Version 0.1.0", all legible. No app icon. The standard macOS About panel leads with the icon | Fail |
+| About, dark | release builds ignore `HULL_APPEARANCE`, a relaunch with `-AppleInterfaceStyle Dark` gave frames hash-identical to light, and the system appearance was not changed | Not graded |
+| Dock in dark, tinted and clear | needs a system icon-style change, which the designer does not make | Not graded natively |
+| Tinted and clear renders | ictool renders of the identical source, all six renditions read correctly | Pass (render only) |
+
+Fix: show the app icon at the top of About. The simplest route is the system About panel (`orderFrontStandardAboutPanel:`), which pulls the icon, name and version from the bundle and follows light and dark on its own. Boards: [Dock vs ictool](u312/u312-dock.png), [About light](u312/u312-about-light.png), [ictool renditions](u312/u312-renditions.png) (Default, Dark, ClearLight, ClearDark, TintedLight, TintedDark).
 
 ## U3-9 re-grade, PR #246 at 2a597a1, native grade, 2026-10-23
 
