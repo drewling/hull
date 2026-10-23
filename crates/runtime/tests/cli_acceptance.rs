@@ -84,6 +84,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
             command_id: CommandId::new(),
             project,
             name: "CLI acceptance".into(),
+            root: None,
         })
         .await
         .unwrap();
