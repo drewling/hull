@@ -17,7 +17,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | M5a | open | none recorded |
 | M5b | open | none recorded |
 | M6a | done | #206 |
-| M6b | open | none recorded |
+| M6b | done | #257, #260, #271 |
 | M6c | open | none recorded |
 <!-- mission-status:end -->
 
