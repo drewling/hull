@@ -371,6 +371,7 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();
@@ -838,7 +839,7 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
         store.events_after(project, EventCursor::ZERO, 100).unwrap(),
         before_events
     );
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 
     store
         .set_obligation_blocked(

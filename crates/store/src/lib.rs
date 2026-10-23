@@ -34,6 +34,18 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
+type WorkSnapshotHeaderRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    i64,
+);
+type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
+
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("database coordinator is already running")]
@@ -1046,6 +1058,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for a stale receipt payload, fence, owner, obligation, or queue version.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn set_obligation_blocked(
         &self,
         command_id: CommandId,
@@ -1143,6 +1156,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if work or obligation ownership, revision, or state is invalid.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn attach_work_evidence(
         &self,
         command_id: CommandId,
@@ -1194,6 +1208,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the work revision, owner fence, obligation, or evidence is invalid.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn complete_work_with_evidence(
         &self,
         command_id: CommandId,
@@ -1378,6 +1393,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns `LimitExceeded` instead of a partial snapshot, or a typed missing-work error.
+    #[allow(clippy::too_many_lines)]
     pub fn work_snapshot(
         &self,
         project: ProjectId,
@@ -1389,7 +1405,7 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let row: Option<(String, String, Option<String>, Option<String>, Option<String>, String, String, i64)> = transaction
+            let row: Option<WorkSnapshotHeaderRow> = transaction
                 .query_row(
                     "SELECT t.project_id,t.title,w.mission_id,w.slice_id,w.source_revision_json,w.outcome,w.done_condition,w.revision FROM work_intents w JOIN tasks t ON t.id=w.task_id WHERE w.task_id=?1",
                     [task.to_string()],
@@ -1525,7 +1541,7 @@ impl Store {
                 return Ok(receipt);
             }
             validate_fence(&transaction, fence)?;
-            let row: Option<(String, String, String, Option<String>, Option<String>)> = transaction
+            let row: Option<HandoffQueueRow> = transaction
                 .query_row(
                     "SELECT t.project_id, q.task_id, q.owner, q.successor, q.blocked_reason FROM queue_items q JOIN tasks t ON t.id = q.task_id WHERE q.id = ?1 AND q.state = 'pending'",
                     [source.to_string()],
