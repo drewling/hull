@@ -1379,10 +1379,7 @@ fn notification_for_event(
     let Some(recipient) = recipient else {
         return Ok(None);
     };
-    let project = event
-        .scope
-        .project()
-        .ok_or(StoreError::MalformedRecord)?;
+    let project = event.scope.project().ok_or(StoreError::MalformedRecord)?;
     let latest = load_decision_record(transaction, project, snapshot.request.id)?;
     let is_current_event = latest.updated_cursor == event.cursor;
     let eligibility = if !is_current_event {
