@@ -1,5 +1,13 @@
 use crate::{DecisionId, DecisionRevision, Generation, ProjectId, SeatId};
-use std::fmt;
+use std::{
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use uuid::Uuid;
 
 macro_rules! voice_id {
@@ -290,6 +298,273 @@ pub enum VoiceUpdate {
     },
 }
 
+/// PCM sample layout passed from an app-owned capture boundary to a transcriber.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PcmFormat {
+    sample_rate_hz: u32,
+    channels: u16,
+}
+
+impl PcmFormat {
+    /// Creates a PCM format with a positive sample rate and channel count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TranscribeError::UnsupportedFormat`] if either value is zero.
+    pub fn new(sample_rate_hz: u32, channels: u16) -> Result<Self, TranscribeError> {
+        if sample_rate_hz == 0 || channels == 0 {
+            return Err(TranscribeError::UnsupportedFormat);
+        }
+        Ok(Self {
+            sample_rate_hz,
+            channels,
+        })
+    }
+
+    #[must_use]
+    pub const fn sample_rate_hz(self) -> u32 {
+        self.sample_rate_hz
+    }
+
+    #[must_use]
+    pub const fn channels(self) -> u16 {
+        self.channels
+    }
+}
+
+/// Interleaved signed 16-bit PCM with an enforced complete-frame boundary.
+#[derive(Clone, Eq, PartialEq)]
+pub struct PcmChunk {
+    format: PcmFormat,
+    samples: Vec<i16>,
+    frames: u64,
+}
+
+impl PcmChunk {
+    /// Creates a non-empty chunk whose sample count is divisible by channel count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TranscribeError::InvalidAudio`] for empty or misaligned samples, or
+    /// [`TranscribeError::LimitExceeded`] if the frame count cannot be represented.
+    pub fn new(format: PcmFormat, samples: Vec<i16>) -> Result<Self, TranscribeError> {
+        if samples.is_empty() || !samples.len().is_multiple_of(usize::from(format.channels)) {
+            return Err(TranscribeError::InvalidAudio);
+        }
+        let frames = samples.len() / usize::from(format.channels);
+        let frames = u64::try_from(frames).map_err(|_| TranscribeError::LimitExceeded)?;
+        Ok(Self {
+            format,
+            samples,
+            frames,
+        })
+    }
+
+    #[must_use]
+    pub const fn format(&self) -> PcmFormat {
+        self.format
+    }
+
+    #[must_use]
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    #[must_use]
+    pub fn samples(&self) -> &[i16] {
+        &self.samples
+    }
+}
+
+impl fmt::Debug for PcmChunk {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("PcmChunk([REDACTED])")
+    }
+}
+
+/// Hard upper bounds applied to one transcription request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VoiceLimits {
+    audio_frames: u64,
+    chunk_frames: u64,
+    transcript_bytes: u64,
+}
+
+impl VoiceLimits {
+    /// Creates positive limits with a chunk cap no greater than the total audio cap.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TranscribeError::LimitExceeded`] if any limit is zero or the chunk cap
+    /// exceeds the total audio cap.
+    pub fn new(
+        max_audio_frames: u64,
+        max_chunk_frames: u64,
+        max_transcript_bytes: u64,
+    ) -> Result<Self, TranscribeError> {
+        if max_audio_frames == 0
+            || max_chunk_frames == 0
+            || max_transcript_bytes == 0
+            || max_chunk_frames > max_audio_frames
+        {
+            return Err(TranscribeError::LimitExceeded);
+        }
+        Ok(Self {
+            audio_frames: max_audio_frames,
+            chunk_frames: max_chunk_frames,
+            transcript_bytes: max_transcript_bytes,
+        })
+    }
+
+    #[must_use]
+    pub const fn max_audio_frames(self) -> u64 {
+        self.audio_frames
+    }
+
+    #[must_use]
+    pub const fn max_chunk_frames(self) -> u64 {
+        self.chunk_frames
+    }
+
+    #[must_use]
+    pub const fn max_transcript_bytes(self) -> u64 {
+        self.transcript_bytes
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AudioDisclosure {
+    LocalOnly,
+    ExplicitCloudConsent,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TranscriberKind {
+    LocalParakeet,
+    AppleSpeechAnalyzer,
+    CloudRealtime,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum TranscribeError {
+    #[error("transcriber is unavailable: {0:?}")]
+    Unavailable(VoiceUnavailable),
+    #[error("transcription was cancelled")]
+    Cancelled,
+    #[error("PCM format is unsupported")]
+    UnsupportedFormat,
+    #[error("voice request exceeded a configured limit")]
+    LimitExceeded,
+    #[error("transcription transport failed")]
+    TransportFailed,
+    #[error("transcription inference failed")]
+    InferenceFailed,
+    #[error("audio chunk is empty or malformed")]
+    InvalidAudio,
+    #[error("this transcriber requires explicit cloud consent")]
+    ConsentRequired,
+    #[error("transcription session is already closed")]
+    ClosedSession,
+}
+
+/// Shared, idempotent cancellation signal. Dropping a clone does not cancel work.
+#[derive(Clone, Default)]
+pub struct VoiceCancellation(Arc<AtomicBool>);
+
+impl VoiceCancellation {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl fmt::Debug for VoiceCancellation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("VoiceCancellation([REDACTED])")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TranscriptionRequest {
+    session: VoiceSessionId,
+    format: PcmFormat,
+    limits: VoiceLimits,
+    disclosure: AudioDisclosure,
+    cancellation: VoiceCancellation,
+}
+
+impl TranscriptionRequest {
+    #[must_use]
+    pub const fn new(
+        session: VoiceSessionId,
+        format: PcmFormat,
+        limits: VoiceLimits,
+        disclosure: AudioDisclosure,
+        cancellation: VoiceCancellation,
+    ) -> Self {
+        Self {
+            session,
+            format,
+            limits,
+            disclosure,
+            cancellation,
+        }
+    }
+
+    #[must_use]
+    pub const fn session(&self) -> VoiceSessionId {
+        self.session
+    }
+
+    #[must_use]
+    pub const fn format(&self) -> PcmFormat {
+        self.format
+    }
+
+    #[must_use]
+    pub const fn limits(&self) -> VoiceLimits {
+        self.limits
+    }
+
+    #[must_use]
+    pub const fn disclosure(&self) -> AudioDisclosure {
+        self.disclosure
+    }
+
+    #[must_use]
+    pub const fn cancellation(&self) -> &VoiceCancellation {
+        &self.cancellation
+    }
+}
+
+pub type VoiceFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub trait Transcriber: Send + Sync {
+    fn kind(&self) -> TranscriberKind;
+
+    fn start(
+        &self,
+        request: TranscriptionRequest,
+    ) -> VoiceFuture<'_, Result<Box<dyn TranscriptionSession>, TranscribeError>>;
+}
+
+pub trait TranscriptionSession: Send {
+    fn push(&mut self, chunk: PcmChunk) -> VoiceFuture<'_, Result<(), TranscribeError>>;
+
+    fn finish(&mut self) -> VoiceFuture<'_, Result<TranscriptText, TranscribeError>>;
+
+    fn cancel(&mut self) -> VoiceFuture<'_, ()>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::VoiceTargetId;
@@ -381,5 +656,52 @@ mod tests {
         let debug = format!("{update:?}");
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains("do not leak this"));
+    }
+
+    #[test]
+    fn pcm_format_and_chunks_reject_invalid_alignment() {
+        use super::{PcmChunk, PcmFormat, TranscribeError};
+
+        let mono = PcmFormat::new(16_000, 1).unwrap();
+        assert_eq!(mono.sample_rate_hz(), 16_000);
+        assert_eq!(mono.channels(), 1);
+        assert_eq!(PcmChunk::new(mono, vec![0_i16; 320]).unwrap().frames(), 320);
+
+        let stereo = PcmFormat::new(16_000, 2).unwrap();
+        assert_eq!(
+            PcmChunk::new(stereo, vec![0_i16; 3]),
+            Err(TranscribeError::InvalidAudio)
+        );
+        assert_eq!(
+            PcmFormat::new(0, 1),
+            Err(TranscribeError::UnsupportedFormat)
+        );
+    }
+
+    #[test]
+    fn voice_limits_require_positive_consistent_bounds() {
+        use super::{TranscribeError, VoiceLimits};
+
+        assert!(VoiceLimits::new(1_000, 320, 512).is_ok());
+        assert_eq!(
+            VoiceLimits::new(0, 1, 1),
+            Err(TranscribeError::LimitExceeded)
+        );
+        assert_eq!(
+            VoiceLimits::new(100, 101, 1),
+            Err(TranscribeError::LimitExceeded)
+        );
+    }
+
+    #[test]
+    fn cancellation_is_idempotent_and_debug_does_not_expose_state() {
+        use super::VoiceCancellation;
+
+        let cancellation = VoiceCancellation::new();
+        assert!(!cancellation.is_cancelled());
+        cancellation.cancel();
+        cancellation.cancel();
+        assert!(cancellation.is_cancelled());
+        assert_eq!(format!("{cancellation:?}"), "VoiceCancellation([REDACTED])");
     }
 }

@@ -2,8 +2,6 @@
 
 Historical source and dependency research. This is not a per-PR or per-item update requirement. The single inspiration list is in [README](../README.md). Current policy is [CONVENTIONS](CONVENTIONS.md): preserve required legal notices once with copied code and distributed dependencies, without a parallel attribution ledger. Dated rows below describe earlier inspections, not current dependency selection or restrictions on reading public source.
 
-The generated macOS Samantha WAVs under `docs/qa/fixtures/voice-v0/` are private-repository test fixtures. Redistribution rights have not been reviewed.
-
 | Source | Licence | Use |
 |---|---|---|
 | jcode (upstream `1jehuang/jcode`, MIT; study checkout `tayoonabule/jcode`) | MIT | Study only for protocol and design ideas. Hull may implement compatible public protocols independently, but has no runtime dependency on jcode files, environment, binaries, branding, or tool identity. |
@@ -13,7 +11,7 @@ The generated macOS Samantha WAVs under `docs/qa/fixtures/voice-v0/` are private
 | jiff-tzdb 0.1.9 / IANA 2026e | Unlicense OR MIT for crate; retain bundled IANA notices | Selected exact `=0.1.9` data pin for explicit bundled-only Jiff lookup, not system TZDIR fallback. Declared Rust minimum 1.70, observed with Rust 1.88.0. [Published crate](https://docs.rs/crate/jiff-tzdb/0.1.9), [bundled data API](https://docs.rs/jiff-tzdb/0.1.9/jiff_tzdb/). W1 must carry selected pins in Cargo.lock and preserve past occurrence instants/revisions on future data updates. |
 | Zed app code | GPL/AGPL | Visual study only. Never copy application code or add a runtime dependency. |
 | Zeron (`zeronsh/zeron`, `4cd15917561a4d91a763e05356afd45ea6d37fff`) | MIT at repository root | Visual study only. Never copy application code or add a runtime dependency. Keep look-only pending a separate licence check of `crates/ui`. The root MIT notice does not establish that subtree's licence. Root [LICENSE](https://github.com/zeronsh/zeron/blob/4cd15917561a4d91a763e05356afd45ea6d37fff/LICENSE) checked 2026-10-23. |
-| Omnigel bundle 2026-10-22 (Crews 0.2.5, Instant-SME 2.0.3, Iterative Plan Improvement 0.1.2, Omnigel 0.1.3) | No licence granted | Concepts only. No code or prompt text ported. Mapping in `docs/reports/omnigel-concepts.md`. |
+| Omnigel bundle 2026-10-22 (Crews 0.2.5, Instant-SME 2.0.3, Iterative Plan Improvement 0.1.2, Omnigel 0.1.3) | No licence granted | Concepts only. No code or prompt text ported. |
 | Lucide icons (`lucide-icons/lucide`, tag `1.61.0`) | ISC | Planned for slice 04 (workbench brief 3.4). Vendor the listed SVGs into `crates/app/assets/icons/` with `LICENSE.lucide`. Hull changes only `stroke-width`. |
 | keyring-core 1.0.1 + apple-native-keyring-store 1.0.2 | MIT OR Apache-2.0 | Hull-owned provider API-key storage. `keyring-core` Entry API plus the Apple `keychain` feature, target-specific to macOS. Latest versions and licences checked 2026-10-22. Rust 1.85 minimum for both. [keyring-core](https://crates.io/crates/keyring-core), [Apple store](https://crates.io/crates/apple-native-keyring-store), [Apple keychain API](https://docs.rs/apple-native-keyring-store/1.0.2/apple_native_keyring_store/keychain/). |
 | sha2 0.11.1 | MIT OR Apache-2.0 | PKCE S256 challenge for Hull's OpenAI Sign in with ChatGPT flow. Version and licence checked 2026-10-22. [Crate](https://crates.io/crates/sha2), [release metadata](https://docs.rs/crate/sha2/0.11.1). |
