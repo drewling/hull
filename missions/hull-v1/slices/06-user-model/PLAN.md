@@ -18,7 +18,7 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 | M5b | open | none recorded |
 | M6a | done | #206, #294, #295, #302 |
 | M6b | done | #257, #260, #271, #276, #277, #297, #315 |
-| M6c | done | #322 |
+| M6c | open | none recorded |
 <!-- mission-status:end -->
 
 Design owner: design.architect. Routing/merge owner: main.lead. Date: 2026-10-21. Documentation only. [SPEC](SPEC.md) and [GOAL](../../../../GOAL.md) are acceptance authority. This plan names proposed payloads, not implemented public APIs.

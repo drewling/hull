@@ -3619,34 +3619,12 @@
       "number": 322,
       "plan_items": [
         {
-          "item": "W5a",
-          "slice": "05-doing-the-work"
-        },
-        {
-          "item": "W5b",
-          "slice": "05-doing-the-work"
-        },
-        {
-          "item": "W5c",
-          "slice": "05-doing-the-work"
-        },
-        {
-          "item": "V1",
-          "slice": "08-voice"
-        },
-        {
-          "item": "V6",
-          "slice": "08-voice"
-        },
-        {
-          "item": "M6c",
-          "slice": "06-user-model"
+          "item": "F7",
+          "slice": "03-foundation"
         }
       ],
       "slices": [
-        "05-doing-the-work",
-        "06-user-model",
-        "08-voice"
+        "03-foundation"
       ]
     },
     {
@@ -3882,6 +3860,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T16:28:56Z",
+  "updated_at": "2026-10-23T16:31:50Z",
   "version": 1
 }

@@ -4,7 +4,7 @@
 ## Generated mission status
 
 Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
-Updated: 2026-10-23T16:28:56Z. Observed main: `a482c26379278402f95c878672a1d88ea326cacc`.
+Updated: 2026-10-23T16:31:50Z. Observed main: `a482c26379278402f95c878672a1d88ea326cacc`.
 State: **not-ready**. Proof: **0/2 accepted**.
 Merged PRs: #169, #202, #203, #281, #282, #299, #303, #308, #319.
 Plan: 4/7 items done (merged delivery, not slice acceptance).

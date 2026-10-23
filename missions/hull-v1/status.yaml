@@ -179,6 +179,7 @@ generated_status: {
         305,
         306,
         317,
+        322,
         323
       ],
       "plan": [
@@ -353,6 +354,7 @@ generated_status: {
             305,
             306,
             317,
+            322,
             323
           ],
           "state": "done"
@@ -661,8 +663,7 @@ generated_status: {
         311,
         313,
         314,
-        318,
-        322
+        318
       ],
       "plan": [
         {
@@ -742,24 +743,18 @@ generated_status: {
         },
         {
           "id": "W5a",
-          "prs": [
-            322
-          ],
-          "state": "done"
+          "prs": [],
+          "state": "open"
         },
         {
           "id": "W5b",
-          "prs": [
-            322
-          ],
-          "state": "done"
+          "prs": [],
+          "state": "open"
         },
         {
           "id": "W5c",
-          "prs": [
-            322
-          ],
-          "state": "done"
+          "prs": [],
+          "state": "open"
         },
         {
           "id": "W6a",
@@ -804,8 +799,7 @@ generated_status: {
         302,
         314,
         315,
-        321,
-        322
+        321
       ],
       "plan": [
         {
@@ -888,10 +882,8 @@ generated_status: {
         },
         {
           "id": "M6c",
-          "prs": [
-            322
-          ],
-          "state": "done"
+          "prs": [],
+          "state": "open"
         }
       ],
       "proof_items": 2,
@@ -979,8 +971,7 @@ generated_status: {
         298,
         307,
         312,
-        320,
-        322
+        320
       ],
       "plan": [
         {
@@ -1001,8 +992,7 @@ generated_status: {
           "id": "V1",
           "prs": [
             307,
-            320,
-            322
+            320
           ],
           "state": "done"
         },
@@ -1031,10 +1021,8 @@ generated_status: {
         },
         {
           "id": "V6",
-          "prs": [
-            322
-          ],
-          "state": "done"
+          "prs": [],
+          "state": "open"
         }
       ],
       "proof_items": 2,
@@ -1053,7 +1041,7 @@ generated_status: {
     252,
     267
   ],
-  "updated_at": "2026-10-23T16:28:56Z"
+  "updated_at": "2026-10-23T16:31:50Z"
 }
 # mission-status:end
 # Hand-written historical notes. generated_status above owns current facts.
