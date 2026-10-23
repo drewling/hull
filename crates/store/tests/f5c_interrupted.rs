@@ -3,7 +3,7 @@ use hull_core::{
     ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
     SourceRevision, TaskId, Timestamp,
 };
-use hull_store::{Store, StoreError};
+use hull_store::{CURRENT_SCHEMA_VERSION, Store, StoreError};
 use tempfile::TempDir;
 
 fn setup(store: &Store) -> (ProjectId, RunId, OwnerFence, AttemptRouteSnapshot) {
@@ -307,7 +307,7 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
     let version: i64 = migrated
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
     let run_state: String = migrated
         .query_row("SELECT state FROM runs WHERE id='run-1'", [], |row| {
             row.get(0)

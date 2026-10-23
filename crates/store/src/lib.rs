@@ -24,6 +24,7 @@ mod away;
 mod briefing;
 mod decision;
 mod seat_view;
+mod user_model;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
@@ -38,8 +39,15 @@ pub use seat_view::{
 use seat_view::{
     current_control_revision, timestamp_text, validate_expected_generation, validate_project_seat,
 };
+pub use user_model::{
+    EvidenceEpisodePage, EvidencePageCursor, ModelSourcePage, ModelSourcePageCursor,
+    RecordEvidenceInput, RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput,
+    UserModelSnapshot,
+};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
+/// Current SQLite schema version used by the Store.
+pub const CURRENT_SCHEMA_VERSION: i64 = 18;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -184,6 +192,14 @@ pub enum StoreError {
     InvalidBriefingCursor,
     #[error("briefings require the user actor")]
     BriefingNotAuthorized,
+    #[error("user-model mutation is not authorized for this actor or fence")]
+    UserModelNotAuthorized,
+    #[error("user model does not exist")]
+    UserModelNotFound,
+    #[error("user-model identity is already bound to a different scope")]
+    UserModelScopeConflict,
+    #[error("user-model page cursor is invalid for this model, scope, or pinned boundary")]
+    InvalidUserModelCursor,
 }
 
 #[derive(Clone)]
@@ -5358,7 +5374,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 17 {
+    if version > CURRENT_SCHEMA_VERSION {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -5823,6 +5839,7 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         )?;
         transaction.commit()?;
     }
+    user_model::migrate(connection)?;
     Ok(())
 }
 
