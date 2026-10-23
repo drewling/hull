@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "decisions.rs"]
+mod decisions;
+
 use hull_core::{CommandId, ProjectId, SeatViewSnapshot};
 use hull_runtime::{Runtime, RuntimeCommand, RuntimeError, ShutdownMode};
 use hull_store::{Store, StoreError};
@@ -437,7 +441,7 @@ mod tests {
         }
     }
 
-    fn block_on_without_tokio<F: Future>(future: F) -> F::Output {
+    pub(super) fn block_on_without_tokio<F: Future>(future: F) -> F::Output {
         let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
         let mut context = Context::from_waker(&waker);
         let mut future = pin!(future);

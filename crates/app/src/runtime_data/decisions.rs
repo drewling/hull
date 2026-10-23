@@ -1,0 +1,351 @@
+//! Decisions use the same bounded Tokio driver as project reads.
+use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
+use hull_core::{CommandId, DecisionId, ProjectId};
+use hull_runtime::{DecisionReadContext, RuntimeCommand};
+use hull_store::{
+    AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
+    DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
+    DecisionOutboxPage,
+};
+
+pub struct InboxLoadOutcome {
+    pub request: CommandId,
+    pub result: Result<DecisionInboxPage, ProjectLoadError>,
+}
+impl RuntimeProjectData {
+    pub async fn load_inbox(
+        &self,
+        request: CommandId,
+        projects: Vec<ProjectId>,
+        filter: DecisionInboxFilter,
+        cursor: Option<DecisionInboxCursor>,
+    ) -> InboxLoadOutcome {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(g) => g,
+            ReadAdmission::Busy => {
+                return InboxLoadOutcome {
+                    request,
+                    result: Err(ProjectLoadError::Busy),
+                };
+            }
+            ReadAdmission::Closed => {
+                return InboxLoadOutcome {
+                    request,
+                    result: Err(ProjectLoadError::ExecutorStopped),
+                };
+            }
+        };
+        let runtime = self.runtime.clone();
+        let result = self
+            .executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(projects)?;
+                runtime
+                    .decision_inbox_page(&context, filter, cursor, 100)
+                    .await
+            })
+            .await
+            .map_err(super::map_join_error)
+            .and_then(|r| r.map_err(ProjectLoadError::from));
+        InboxLoadOutcome { request, result }
+    }
+    pub async fn load_decision_history(
+        &self,
+        projects: Vec<ProjectId>,
+        project: ProjectId,
+        decision: DecisionId,
+        cursor: Option<DecisionHistoryCursor>,
+    ) -> Result<DecisionHistoryPage, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(g) => g,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(projects)?;
+                runtime
+                    .decision_history_page(&context, project, decision, cursor, 100)
+                    .await
+            })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+    pub async fn load_decision_notifications(
+        &self,
+        projects: Vec<ProjectId>,
+        cursor: Option<DecisionOutboxCursor>,
+    ) -> Result<DecisionOutboxPage, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(g) => g,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(projects)?;
+                runtime.decision_outbox_page(&context, cursor, 100).await
+            })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+    /// Retry must pass the identical command. Dropping a waiter does not cancel an admitted write.
+    pub async fn answer_decision(
+        &self,
+        input: AnswerDecisionInput,
+    ) -> Result<CommitReceipt, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(g) => g,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.submit(RuntimeCommand::AnswerDecision(input)).await
+            })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::super::tests::block_on_without_tokio;
+    use super::super::{MAX_ACTIVE_READS, RuntimeHost};
+    use super::*;
+
+    #[test]
+    fn routed_question_answer_and_replay_use_public_runtime_and_sqlite() {
+        use hull_core::*;
+        use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, Store};
+        let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
+        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
+        let data = host.data();
+        let runtime = data.runtime.clone();
+        let project = data.project();
+        let store = Store::open(root.join("hull.sqlite")).unwrap();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let item = QueueItemId::new();
+        let (mut snapshot, mut answer) = crate::decisions::tests::fixture();
+        let setup = data.executor.spawn(async move {
+            runtime
+                .submit(RuntimeCommand::CreateSeat {
+                    command_id: CommandId::new(),
+                    project,
+                    seat,
+                    name: "Requester".into(),
+                    role: "worker".into(),
+                })
+                .await
+                .unwrap();
+            store
+                .create_work(CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    title: "Choose a route".into(),
+                    outcome: "Continue work".into(),
+                    done_condition: "Answer received".into(),
+                    first_obligation: item,
+                    owner: seat,
+                    source_revision: None,
+                })
+                .unwrap();
+            let now = Timestamp::now();
+            let fence = store
+                .acquire_owner(
+                    seat,
+                    "app-answer-test",
+                    Timestamp::from_utc(now.as_utc() + std::time::Duration::from_secs(300)),
+                )
+                .unwrap()
+                .fence;
+            snapshot.request.scope = Scope::new(project, None, None).unwrap();
+            snapshot.request.origin = DecisionOrigin {
+                task: Some(task),
+                obligation: Some(item),
+                requester: seat,
+                requester_generation: fence.generation,
+            };
+            snapshot.request.route = vec![
+                DecisionRouteHop {
+                    holder: Actor::Seat(seat),
+                    entered_at: now,
+                    state: DecisionHopState::Current,
+                },
+                DecisionRouteHop {
+                    holder: Actor::User,
+                    entered_at: now,
+                    state: DecisionHopState::Waiting,
+                },
+            ];
+            let id = snapshot.request.id;
+            runtime
+                .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+                    command_id: CommandId::new(),
+                    actor: Actor::Seat(seat),
+                    fence,
+                    request: snapshot.request,
+                }))
+                .await
+                .unwrap();
+            runtime
+                .submit(RuntimeCommand::AdvanceDecisionRoute(
+                    AdvanceDecisionRouteInput {
+                        command_id: CommandId::new(),
+                        decision: id,
+                        expected_revision: DecisionRevision::FIRST,
+                        actor: Actor::Seat(seat),
+                        fence: Some(fence),
+                        user_override_reason: None,
+                    },
+                ))
+                .await
+                .unwrap();
+            store.release_owner(fence, "app-answer-test").unwrap();
+            answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
+            answer
+        });
+        let answer = block_on_without_tokio(setup).unwrap();
+        let inbox = block_on_without_tokio(data.load_inbox(
+            CommandId::new(),
+            vec![project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+        ))
+        .result
+        .unwrap();
+        assert_eq!(inbox.decisions.len(), 1);
+        assert_eq!(inbox.decisions[0].request.id, answer.answer.decision);
+        let receipt = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
+        let replay = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
+        assert_eq!(receipt, replay);
+        assert!(
+            block_on_without_tokio(data.load_inbox(
+                CommandId::new(),
+                vec![project],
+                DecisionInboxFilter::WaitingOnYou,
+                None
+            ))
+            .result
+            .unwrap()
+            .decisions
+            .is_empty()
+        );
+        assert_eq!(
+            block_on_without_tokio(data.load_inbox(
+                CommandId::new(),
+                vec![project],
+                DecisionInboxFilter::Answered,
+                None
+            ))
+            .result
+            .unwrap()
+            .decisions
+            .len(),
+            1
+        );
+        assert!(
+            !block_on_without_tokio(data.load_decision_history(
+                vec![project],
+                project,
+                answer.answer.decision,
+                None
+            ))
+            .unwrap()
+            .events
+            .is_empty()
+        );
+        assert!(
+            !block_on_without_tokio(data.load_decision_notifications(vec![project], None))
+                .unwrap()
+                .notifications
+                .is_empty()
+        );
+        drop(data);
+        host.shutdown_and_join();
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn real_sqlite_bridge_runs_without_tokio_on_ui_thread() {
+        let root = std::env::temp_dir().join(format!("hull-decisions-{}", uuid::Uuid::now_v7()));
+        let mut host = RuntimeHost::start_at(root.clone()).unwrap();
+        let data = host.data();
+        let projects = vec![data.project()];
+        let request = CommandId::new();
+        let outcome = block_on_without_tokio(data.load_inbox(
+            request,
+            projects.clone(),
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+        ));
+        assert_eq!(outcome.request, request);
+        assert!(outcome.result.unwrap().decisions.is_empty());
+        let invalid = block_on_without_tokio(data.load_inbox(
+            request,
+            vec![],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+        ));
+        assert!(matches!(invalid.result, Err(ProjectLoadError::Runtime)));
+        assert!(
+            block_on_without_tokio(data.load_decision_notifications(projects.clone(), None))
+                .unwrap()
+                .notifications
+                .is_empty()
+        );
+        assert!(
+            block_on_without_tokio(data.load_decision_history(
+                projects.clone(),
+                data.project(),
+                DecisionId::new(),
+                None
+            ))
+            .unwrap()
+            .events
+            .is_empty()
+        );
+        let (_, input) = crate::decisions::tests::fixture();
+        assert!(block_on_without_tokio(data.answer_decision(input)).is_err());
+        let guards: Vec<_> = (0..MAX_ACTIVE_READS)
+            .map(|_| match data.tracker.begin() {
+                ReadAdmission::Acquired(g) => g,
+                _ => panic!("slot should be free"),
+            })
+            .collect();
+        let busy = block_on_without_tokio(data.load_inbox(
+            request,
+            projects.clone(),
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+        ));
+        assert_eq!(busy.request, request);
+        assert!(matches!(busy.result, Err(ProjectLoadError::Busy)));
+        drop(guards);
+        host.shutdown_and_join();
+        let stopped = block_on_without_tokio(data.load_inbox(
+            request,
+            projects,
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+        ));
+        assert!(matches!(
+            stopped.result,
+            Err(ProjectLoadError::ExecutorStopped)
+        ));
+        drop(data);
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
