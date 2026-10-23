@@ -6,10 +6,12 @@ Owner: design.designer. Date: 2026-10-23. Prep for the [side-by-side checklist](
 
 | Reference | Pin | How checked |
 | --- | --- | --- |
-| Zed app | 1.25.2 (stable, released 2026-10-21) | installed app version, zed.dev stable releases page |
-| Zed source | tag `v1.25.2`, commit `d25fa01` | read-only shallow fetch. GPL, so numbers only, no code or images copied |
-| Zeron app | 0.2.119 | installed app version |
-| Zeron fixture screenshots | `c04487045e5f` (v0.2.119) | read-only clone. `origin/HEAD` `dfc38967` is one commit later, cloud and edge only, no UI change |
+| Zed app | 1.25.2 (stable, released 2026-10-21) | `CFBundleShortVersionString` of `/Applications/Zed.app`, and the [stable releases page](https://zed.dev/releases/stable) read 2026-10-23 |
+| Zed source | tag `v1.25.2`, commit `d25fa01ccd788d812f236810b71af4feff6b2e38` | read-only shallow fetch. GPL, so numbers only, no code or images copied |
+| Zeron app | 0.2.119 | `CFBundleShortVersionString` of `/Applications/Zeron.app` |
+| Zeron fixture screenshots | `c04487045e5f934818ab21bf5b7b7fbed16ef3d6` (v0.2.119) | read-only clone. `origin/HEAD` `dfc38967db72f59f271d5924a40e7dd466839928` is one commit later, cloud and edge only, no UI change |
+
+The Zeron fixture images are preparatory references only. They show what to compare against. They do not stand in for the required native side-by-side grade, which still needs release Hull captures paired at mission close per the checklist rules.
 
 Zeron is the reference for agent surfaces, through its fixture screenshots. Zed is the reference for general chrome, through the live app (look only). Zed is not re-captured into this repo.
 
@@ -33,6 +35,11 @@ Paths are relative to Zeron `docs/screenshots/` at the pin. Sizes are in points.
 | 12 | Increase Contrast | none | n/a | system controls |
 | 13 | About and Dock | none | n/a | Zed About |
 | 14 | Work, inbox, routines | `todo-panel/collapsed-headline.png`, `done-compact.png`, `expanded-folded.png`, plus sidebar sections | 926 x 210 | none |
+| 15 | User model (slice 06) | pending, chosen once the surface exists | n/a | settings density |
+| 16 | Autonomy (slice 07) | pending, chosen once the surface exists | n/a | none yet |
+| 17 | Voice (slice 08) | `appshots/appshots-settings-recording.png` (candidate, confirm once the surface exists) | 1100 x 816 | none yet |
+
+Rows 15 to 17 are still in final scope. Only the reference choice is pending, because the Hull surfaces do not exist yet.
 
 ## Numbers read at the pins
 
@@ -52,6 +59,19 @@ Zed 1.25.2, from `assets/settings/default.json` and `crates/ui/src/utils/constan
 - Default UI font size 16, buffer font size 15.
 - Panel default widths: project panel 240, threads sidebar 300 (left), outline panel 300, git panel 360, collaboration panel 240.
 - Project panel indent 20.
+
+## How to reproduce the numbers
+
+No raw captures are committed. Each number above comes from these read-only steps.
+
+1. Versions: `defaults read /Applications/<App>.app/Contents/Info.plist CFBundleShortVersionString`.
+2. Zeron images: `git archive c04487045e5f934818ab21bf5b7b7fbed16ef3d6 docs/screenshots | tar -x` in a clone of `github.com/zeronsh/zeron`.
+3. Zeron pixels, with Python and Pillow on those files:
+   - Sidebar width: the first x where the column color changes at one third, one half and two thirds of the height. Divide by 2 for the `appshots/` 2x frames.
+   - Title divider: scan down from y 10 to y 200 at three quarters of the width for a row that is uniform across the main pane and differs from the row above. None was found.
+   - Fills: pixel at (100, 600) for the sidebar, (700, 400) for the main pane, and the middle of the selected row.
+   - Selected row: the y range where x 12 differs from x 3. Compact is y 407 to 435, detailed is y 669 to 713. The inset is the first x change at y 421 in `compact.png`.
+4. Zed numbers: `git show d25fa01ccd788d812f236810b71af4feff6b2e38:assets/settings/default.json` (keys `default_width`, `indent_size`, `ui_font_size`, `buffer_font_size`) and `git show d25fa01ccd788d812f236810b71af4feff6b2e38:crates/ui/src/utils/constants.rs` (`platform_title_bar_height`).
 
 ## Gaps
 
