@@ -11,6 +11,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - [Seat-view module boundaries](../../../../docs/architecture/seat-view-ui.md): transcript and terminal/control in separate child entities, ui-impl owns shell and module wiring. Terminal transport ownership in terminal.md is aligned to core-impl, with app terminal UI owned by core-impl-3.
 - Seat-view UI modules: typed selection epoch, header and tab state, bounded `TranscriptView` composition, explicit control request/acquire/handback flow with lease confined to the control owner. Terminal view reports Runtime transport unavailability distinctly; session rendering awaits the Runtime facade.
 - `AppSeat::current_task` carries the available runtime task title into seat rows, ahead of the role, with a `No current task` fallback.
+- Bounded transcript adapter and virtualized variable-height view with explicit snapshot position, paged continuation, and GPUI tail-follow scroll state.
 
 ## Next, in order
 
