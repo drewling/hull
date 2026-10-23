@@ -225,6 +225,7 @@ def body_of(text: str) -> str:
     first = text.splitlines()[0] if text.strip() else ""
     rest = text[len(first):].strip()
     head = re.sub(r"^(#+ *|- *|\* *)?\**\[?20\d{2}-\d{2}-\d{2}[^\s\]]*\]?\**[:\s-]*", "", first).strip()
+    head = re.sub(r"^\**tayo\**\s*(\([^)]*\))?\s*[:\-]?\s*", "", head, flags=re.IGNORECASE).strip()
     return (head + ("\n" + rest if rest else "")).strip()
 
 
