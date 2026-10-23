@@ -85,6 +85,20 @@ fn fixture(
     (endpoint, receive, thread)
 }
 
+fn stalled_stream_fixture(data: &str) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalled fixture");
+    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
+    let data = data.to_owned();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("accept request");
+        let _request = read_request(&mut socket);
+        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: keep-alive\r\n\r\n{:X}\r\n{data}\r\n", data.len()).expect("write SSE chunk");
+        socket.flush().expect("flush SSE chunk");
+        thread::sleep(Duration::from_millis(250));
+    });
+    (endpoint, server)
+}
+
 fn read_request(socket: &mut TcpStream) -> Vec<u8> {
     socket
         .set_read_timeout(Some(Duration::from_secs(3)))
@@ -165,6 +179,29 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
             .contains("authorization: bearer fixture-key")
     );
     assert!(request.contains("POST /v1/responses HTTP/1.1"));
+}
+
+#[tokio::test]
+async fn idle_read_timeout_maps_to_transient_error() {
+    let (endpoint, server) = stalled_stream_fixture(&sse(&json!({"type":"response.created"})));
+    let adapter = OpenAiAdapter::with_timeouts(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+        Duration::from_secs(2),
+        Duration::from_millis(50),
+    );
+    let stream = adapter
+        .stream(
+            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("fixture response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("stalled fixture joins");
+
+    assert!(matches!(events.as_slice(), [Err(ProviderError::Transient)]));
 }
 
 #[tokio::test]

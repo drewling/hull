@@ -1,7 +1,7 @@
 use super::{CredentialSource, EnvCredentialSource};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderRequest, ProviderStream, SseDecoder,
+    ProviderId, ProviderRequest, ProviderStream, SseDecoder,
 };
 use futures_util::{
     StreamExt,
@@ -14,16 +14,20 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::Arc,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use tokio_util::sync::CancellationToken;
 
 /// Anthropic Messages API adapter using HTTP and server-sent events.
 pub struct AnthropicAdapter {
     client: Client,
+    provider_id: ProviderId,
     base_url: String,
     credentials: Arc<dyn CredentialSource>,
 }
+
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl AnthropicAdapter {
     /// Creates an adapter with an injected credential source and a transport base URL.
@@ -31,12 +35,35 @@ impl AnthropicAdapter {
     /// # Panics
     /// Panics only if the static HTTP client configuration cannot be initialized.
     #[must_use]
-    pub fn new(base_url: impl Into<String>, credentials: Arc<dyn CredentialSource>) -> Self {
+    pub fn new(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+    ) -> Self {
+        Self::with_timeouts(
+            provider_id,
+            base_url,
+            credentials,
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_IDLE_TIMEOUT,
+        )
+    }
+
+    pub(super) fn with_timeouts(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+        connect_timeout: Duration,
+        idle_timeout: Duration,
+    ) -> Self {
         Self {
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(connect_timeout)
+                .read_timeout(idle_timeout)
                 .build()
                 .expect("static reqwest client configuration is valid"),
+            provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
         }
@@ -44,8 +71,12 @@ impl AnthropicAdapter {
 
     /// Creates a development adapter that reads `ANTHROPIC_API_KEY` when a request is made.
     #[must_use]
-    pub fn from_env(base_url: impl Into<String>) -> Self {
-        Self::new(base_url, Arc::new(EnvCredentialSource::anthropic()))
+    pub fn from_env(provider_id: ProviderId, base_url: impl Into<String>) -> Self {
+        Self::new(
+            provider_id,
+            base_url,
+            Arc::new(EnvCredentialSource::anthropic()),
+        )
     }
 
     fn messages_url(base_url: &str) -> String {
@@ -71,6 +102,7 @@ impl Provider for AnthropicAdapter {
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let client = self.client.clone();
+        let provider_id = self.provider_id.clone();
         let configured_base_url = self.base_url.clone();
         let credentials = Arc::clone(&self.credentials);
 
@@ -79,7 +111,7 @@ impl Provider for AnthropicAdapter {
                 return Err(ProviderError::Cancelled);
             }
             let route = request.route();
-            if route.provider != crate::ProviderId::from("anthropic")
+            if route.provider != provider_id
                 || route.endpoint().trim_end_matches('/') != configured_base_url
             {
                 return Err(ProviderError::InvalidRequest);
@@ -285,6 +317,7 @@ struct AnthropicStreamState {
     usage: TokenUsage,
     done: bool,
     completed: bool,
+    incomplete: bool,
 }
 
 impl AnthropicStreamState {
@@ -301,6 +334,7 @@ impl AnthropicStreamState {
             usage: TokenUsage::default(),
             done: false,
             completed: false,
+            incomplete: false,
         }
     }
 
@@ -378,11 +412,33 @@ impl AnthropicStreamState {
             "content_block_delta" => self.content_block_delta(&event)?,
             "content_block_stop" => self.stop_content_block(&event)?,
             "message_delta" => {
+                if event
+                    .pointer("/delta/stop_reason")
+                    .and_then(Value::as_str)
+                    == Some("max_tokens")
+                {
+                    self.incomplete = true;
+                }
+                if let Some(input) = event.pointer("/usage/input_tokens").and_then(Value::as_u64) {
+                    self.usage.input = input;
+                }
                 if let Some(output) = event
                     .pointer("/usage/output_tokens")
                     .and_then(Value::as_u64)
                 {
                     self.usage.output = output;
+                }
+                if let Some(cache_read) = event
+                    .pointer("/usage/cache_read_input_tokens")
+                    .and_then(Value::as_u64)
+                {
+                    self.usage.cache_read = cache_read;
+                }
+                if let Some(cache_write) = event
+                    .pointer("/usage/cache_creation_input_tokens")
+                    .and_then(Value::as_u64)
+                {
+                    self.usage.cache_write = cache_write;
                 }
             }
             "message_stop" => {
@@ -391,7 +447,11 @@ impl AnthropicStreamState {
                 }
                 self.completed = true;
                 self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-                self.pending.push_back(Ok(ProviderEvent::Completed));
+                self.pending.push_back(Ok(if self.incomplete {
+                    ProviderEvent::Incomplete
+                } else {
+                    ProviderEvent::Completed
+                }));
             }
             "error" => {
                 let error_type = event
