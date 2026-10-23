@@ -974,7 +974,9 @@ mod tests {
 
     #[test]
     fn public_store_evidence_limit_returns_32_and_rejects_33() {
-        let (_directory, store, project, interval, _task, expected) = evidence_briefing_fixture(32);
+        let (_directory, store, project, interval, _task, mut expected) =
+            evidence_briefing_fixture(32);
+        expected.sort_by_key(|artifact| artifact.path.to_string());
         let page = store
             .briefing_page(BriefingPageInput {
                 interval,
@@ -1150,6 +1152,9 @@ mod tests {
             .create_project(CommandId::new(), project, "waiting")
             .unwrap();
         let owner = SeatId::new();
+        store
+            .create_seat(CommandId::new(), project, owner, "owner", "worker")
+            .unwrap();
         let fence = store
             .acquire_owner(
                 owner,
@@ -1161,7 +1166,17 @@ mod tests {
         let task = TaskId::new();
         let item = QueueItemId::new();
         store
-            .create_task(CommandId::new(), project, task, "blocked task", item, owner)
+            .create_work(crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: hull_core::Scope::new(project, None, None).unwrap(),
+                title: "blocked task".to_owned(),
+                outcome: "complete the task".to_owned(),
+                done_condition: "obligation is unblocked".to_owned(),
+                first_obligation: item,
+                owner,
+                source_revision: None,
+            })
             .unwrap();
         let blocked = store
             .set_obligation_blocked(
