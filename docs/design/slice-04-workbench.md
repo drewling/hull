@@ -315,7 +315,7 @@ Rejected after inspection:
 - [PlanetScale console](https://mobbin.com/screens/a1fa1590-52b6-4554-b83c-03e998fe6537). Query: "embedded terminal shell pane inside app with command output". Shows an empty dark console with a branch picker. Rejected: no output, gap or ended states to learn from.
 - Plain AI agent (`284e6b56`) and Emergent (`0d515547`) were dropped because their IDs did not come back for their original queries on the 07:40Z re-run. Plain did appear for a different query, but its original provenance could not be shown, so it stays out.
 
-**Takeover gap:** no inspected screen shows an agent's input being taken over by a human with the agent paused at a safe point. The control states in 5.4 are Hull's own design, derived from the [seat view research](../research/seat-view-takeover.md). The recorded native run in U7b is what proves them, not a reference.
+**Takeover gap:** no inspected screen shows an agent's input being taken over by a human with the agent paused at a safe point. The control states in 5.4 are Hull's own design. The recorded native run in U7b is what proves them, not a reference.
 
 ## 10. Hand-off to ui.impl
 

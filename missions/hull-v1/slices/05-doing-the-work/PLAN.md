@@ -37,7 +37,7 @@ In scope: project and optional mission/slice management needed to create and fin
 
 ## Evidence and design direction
 
-Use the merged research on [work structure](../../../../docs/research/missions-adhoc-work.md), [inbox](../../../../docs/research/decision-inbox.md) and [scheduling](../../../../docs/research/routines-scheduling.md). These are inspected examples and proposals, not implementation evidence. Source dates below are inspection dates, not claims of latest releases.
+Use the current workbench and architecture contracts for work structure, inbox and scheduling behavior. Source dates below are inspection dates, not claims of latest releases.
 
 | Primary/reference source, checked 2026-10-21 | Applicable lesson and boundary |
 |---|---|

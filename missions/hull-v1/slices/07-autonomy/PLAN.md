@@ -28,7 +28,7 @@ The [domain model](../../../../docs/architecture/domain.md) settles app-wide pre
 
 ## Evidence and design direction
 
-Use [away-mode research](../../../../docs/research/away-mode-briefing.md), inspected 2026-10-21, as dated source evidence, not product acceptance or a claim of current versions. A0 refreshes source and capability checks before choosing implementation details.
+Use the accepted autonomy contract as product scope, not as a claim of current capabilities. A0 refreshes source and capability checks before choosing implementation details.
 
 | Source | Applicable lesson and limit |
 |---|---|

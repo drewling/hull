@@ -1,5 +1,5 @@
 {
-  "main_hash": "70d012ac27ab8e9114b9336e4efd3b5db15ff5c6",
+  "main_hash": "38679f639c8226dd0e37ba0f31e605d110f0d5ab",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -3730,6 +3730,13 @@
       "number": 335,
       "plan_items": [],
       "slices": []
+    },
+    {
+      "merge_commit": "38679f639c8226dd0e37ba0f31e605d110f0d5ab",
+      "merged_at": "2026-10-23T19:51:18Z",
+      "number": 339,
+      "plan_items": [],
+      "slices": []
     }
   ],
   "mission": "hull:hull-v1",
@@ -3741,8 +3748,8 @@
   "proof_inputs": {
     "docs/reports/slice-01.md": "ad485f751bc6d9c664b2569f27824970d48a1e0cc119976091c0048d05b92841",
     "docs/reports/slice-02.md": "671c51523f411c736e20ea3981cc6ed719cb266450b6c828943f78c572819343",
-    "docs/reports/slice-03-item1-evidence.md": "efeeb770789a7af0855b57f412755c42bc20887912060efbe2b9be15078ee397",
-    "docs/reports/slice-03.md": "9da8e9b5f591f17513e1e1ce3fe32c2a3f638f396e9d03f0e5571f2e506b88c7",
+    "docs/reports/slice-03-item1-evidence.md": "e00a661caba809e936291948463f7bf2e1b7c45050166946d649b713e3a7f717",
+    "docs/reports/slice-03.md": "1dfcfb6a1d665e8a3e668aff07f65f90134746211ad251d2a0830aeb59a9c444",
     "missions/hull-v1/mission.yaml": "ac815cfaa9a10bfb8ebfee3691fab04d1e5c185b92a9bf1510326ed9cba6d5c4",
     "missions/hull-v1/slices/01-research-and-spec/SPEC.md": "a5a9d678096b8c6848f3f8eff9677b315b65a9b25a29a1bfddf8e599a614366b",
     "missions/hull-v1/slices/01-research-and-spec/proof/judgments/00000001.md": "846970aed2c677fc345b403b97b6c05149acc80130261a38544efddf00aa8d56",
@@ -3950,6 +3957,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T19:41:48Z",
+  "updated_at": "2026-10-23T20:36:34Z",
   "version": 1
 }
