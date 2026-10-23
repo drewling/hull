@@ -31,7 +31,7 @@ Exact head 4361fb3, `crates/app` tree 76074f0, debug build. Before is main tree 
 | Rail: banner still reads as one line with a seat open | single line, no truncation | single line, ends at x 1154 of 1520, no truncation | Pass |
 | Wide 1280 x 800 unchanged | banner at the 12 pt inset | every frame hash-identical to main in light and dark (launch, opened, C29 sidebar) | Pass |
 
-The only pixels that changed at 760 x 480 are the banner text row (diff box x 126 to 1156, y 19 to 43). Boards: [rail before and after](u37/u37-rail-760x480.png), [wide unchanged](u37/u37-wide-unchanged.png).
+The only pixels that changed at 760 x 480 are the banner text row (diff box x 126 to 1156, y 19 to 43). Measures, all from the window's left edge in points (2x px / 2): the third traffic light ends at 68.5 pt, so the brief's "about 72 pt" is that inset plus a few points. The banner starts after the 48 pt rail and its 2 pt left border, and the code adds an 80 pt leading pad from there. The first text pixel lands at 131 pt, past the 72 pt inset and 62 pt past the third light. Boards: [rail before and after](u37/u37-rail-760x480.png), [wide unchanged](u37/u37-wide-unchanged.png).
 
 ## U3-8 focus-visible ring, PR #229 at 2bb9d2d, native grade, 2026-10-23
 
