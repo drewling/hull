@@ -39,6 +39,46 @@ from pathlib import Path
 
 HOLDOUT_START = "2026-10-20T00:00:00Z"
 REVISION = "s06-2026-10-23-v1"
+REFERENCE_RE = re.compile(r"(?i)\b(slice[- ]?0?\d{1,2}|PR ?#?\d{2,4}|M\d[a-c]?|W\d[a-z]?)\b")
+# Rubric buckets for the owner's next reply. Keyword rules are frozen here so
+# labels are mechanical, not model guesses. Order matters: first match wins.
+LABEL_RULES = [
+    ("reject", re.compile(r"(?i)\b(no|don't|do not|reject|stop|never)\b")),
+    ("redirect", re.compile(r"(?i)\b(instead|rather|change|switch|use .* instead|prefer)\b")),
+    ("ask-more", re.compile(r"(?i)\?|\b(why|what|how|explain|clarify)\b")),
+    ("approve", re.compile(r"(?i)\b(yes|ok|okay|approved?|go|do it|sounds good|lgtm|fine)\b")),
+]
+
+
+def label_for(reply: str) -> str | None:
+    for name, rx in LABEL_RULES:
+        if rx.search(reply):
+            return name
+    return None
+
+
+# Second, independent rule set. It keys on the reply's opening word and sentence
+# form, not on the keyword lists above, so agreement between the two is a real
+# check rather than the same rule run twice.
+OPENING_RULES = {
+    "approve": {"yes", "ok", "okay", "approved", "go", "lgtm", "fine", "sure"},
+    "reject": {"no", "dont", "stop", "reject", "never"},
+    "redirect": {"instead", "rather", "change", "switch", "prefer", "use"},
+    "ask-more": {"why", "what", "how", "explain", "clarify", "can", "could"},
+}
+
+
+def label2_for(reply: str) -> str | None:
+    words = re.findall(r"[a-z']+", reply.lower())
+    if not words:
+        return None
+    first = words[0].replace("'", "")
+    for name, opens in OPENING_RULES.items():
+        if first in opens:
+            return name
+    if reply.strip().endswith("?"):
+        return "ask-more"
+    return None
 REDACTION_VERSION = "r1"
 MAX_INPUT_CHARS = 1200
 
@@ -180,6 +220,14 @@ def parse_session(path: Path):
 REPLY_WINDOW_MIN = 60
 
 
+def body_of(text: str) -> str:
+    """Entry text with its leading date prefix removed, keeping the owner's words."""
+    first = text.splitlines()[0] if text.strip() else ""
+    rest = text[len(first):].strip()
+    head = re.sub(r"^(#+ *|- *|\* *)?\**\[?20\d{2}-\d{2}-\d{2}[^\s\]]*\]?\**[:\s-]*", "", first).strip()
+    return (head + ("\n" + rest if rest else "")).strip()
+
+
 def parse_ts(ts: str):
     from datetime import datetime
     return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
@@ -187,6 +235,13 @@ def parse_ts(ts: str):
 
 def split_for(ts: str) -> str:
     return "holdout" if ts >= HOLDOUT_START else "train"
+
+
+def owner_lineage(ts: str, text: str) -> str:
+    """Date plus first referenced slice/PR/milestone, else date alone."""
+    m = REFERENCE_RE.search(text)
+    ref = re.sub(r"\s+|-", "", m.group(0).lower()) if m else ""
+    return sha16(f"owner|{ts[:10]}|{ref}")
 
 
 def build(home: Path, out: Path, dry_run: bool):
@@ -199,6 +254,7 @@ def build(home: Path, out: Path, dry_run: bool):
         "records": 0,
         "holdout": 0,
         "train": 0,
+        "excluded": 0,
         "dropped_secret_records": 0,
     }
     records: list[dict] = []
@@ -218,22 +274,23 @@ def build(home: Path, out: Path, dry_run: bool):
             nts, _, ntext = entries[i + 1]
             gap = (parse_ts(nts) - parse_ts(ts)).total_seconds() / 60
             if 0 < gap <= REPLY_WINDOW_MIN and not has_secret(ntext):
-                answer = redact(ntext)[:MAX_INPUT_CHARS]
+                answer = redact(body_of(ntext))[:MAX_INPUT_CHARS]
                 stats["paired"] = stats.get("paired", 0) + 1
         records.append(
             {
                 "dataset_revision": REVISION,
                 "record_id": sha16(f"owner_log|{ts}|{clean[:80]}"),
-                "group_id": sha16(ts[:10]),
+                "group_id": owner_lineage(ts, clean),
                 "item_id": sha16(clean),
                 "timestamp": ts,
                 "source_family": "owner_log",
                 "policy_lineage": [],
                 "input": clean,
                 "context_tags": [],
-                "allowed_answers": [],
+                "allowed_answers": [label_for(answer)] if answer and label_for(answer) else [],
+                "label2": label2_for(answer) if answer else None,
                 "recorded_answer": answer,
-                "split": split_for(ts),
+                "split": "pending",
                 "redaction_version": REDACTION_VERSION,
                 "scan_passed": True,
             }
@@ -273,15 +330,33 @@ def build(home: Path, out: Path, dry_run: bool):
                     "context_tags": [],
                     "allowed_answers": [],
                     "recorded_answer": None,
-                    "split": split_for(ts),
+                    "split": "pending",
                     "redaction_version": REDACTION_VERSION,
                     "scan_passed": True,
                 }
             )
 
+    # Split by lineage, never row by row. A lineage takes its earliest
+    # timestamp, so every row of one decision thread lands in the same split.
+    earliest: dict[str, str] = {}
+    for rec in records:
+        g = rec["group_id"]
+        if g not in earliest or rec["timestamp"] < earliest[g]:
+            earliest[g] = rec["timestamp"]
+    for rec in records:
+        rec["split"] = split_for(earliest[rec["group_id"]])
+
+    # Rows without a candidate answer are not scorable. Keep them counted as
+    # excluded, and never let their text reach a training file.
+    for rec in records:
+        if rec["recorded_answer"] is None:
+            rec["split"] = "excluded"
+
     for rec in records:
         stats["records"] += 1
         stats[rec["split"]] += 1
+    stats["lineages"] = len(earliest)
+    stats["lineages_holdout"] = sum(1 for t in earliest.values() if split_for(t) == "holdout")
 
     if dry_run:
         return stats, records
