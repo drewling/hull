@@ -22,9 +22,12 @@ pub enum AppSeatStatus {
     Idle,
     Failed,
     Stale,
-    #[expect(
-        dead_code,
-        reason = "Runtime snapshots do not yet identify the local user as a roster seat"
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Runtime snapshots do not yet identify the local user as a roster seat"
+        )
     )]
     Human,
     Unknown,

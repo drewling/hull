@@ -353,7 +353,6 @@ mod tests {
         ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     };
     use hull_core::{CommandId, ProjectId};
-    use hull_runtime::RuntimeError;
     use std::{
         fs,
         future::Future,
