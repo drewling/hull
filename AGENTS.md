@@ -15,7 +15,7 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 1. Take the next step from the slice `PROGRESS.md`.
 2. Branch from main, in your own `.worktrees/<seat>` worktree. One worktree per seat, named for the seat. Never create other worktrees (no per-slice, per-task, scratch or /tmp ones). Switch branches inside your worktree instead.
 3. Build it. While iterating use `cargo check -p <crate>` or one targeted test. Once per PR, just before opening it, run `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` through `scripts/cargo-gate`. Run `cargo fmt` without the gate. No build or test on a branch with no change since its last green run.
-4. Open one PR per working slice of code, tests and docs together (no docs-only PRs unless a design blocks someone). CI is fmt only. One reviewer OK, then merge to main. Update that slice's `PROGRESS.md` in the same PR.
+4. Open one PR per working slice of code, tests and docs together (no docs-only PRs unless a design blocks someone). CI is fmt only. Every PR shows what it built: a screenshot if it is visible, otherwise a clear list of what was added and the command or test that demonstrates it (see the PR template). One reviewer OK, then merge to main. Update that slice's `PROGRESS.md` in the same PR.
 5. Delete the branch. Take the next step.
 
 No other gates, status PRs, proof files or grade records. Never force-push or rebase. Merge `origin/main` into your branch if it moves.
