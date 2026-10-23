@@ -108,15 +108,40 @@ impl Theme {
     }
 }
 
-pub const SIDEBAR_WIDTH: f32 = 248.0;
-pub const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
-pub const SEAT_ROW_HEIGHT: f32 = 28.0;
-pub const GROUP_LABEL_HEIGHT: f32 = 28.0;
+// Mapping onto gpui-component / gpui-kit tokens for the T2 port. Learned from
+// gpui-component `crates/base/src/theme_tokens.rs` and Zed `crates/ui/src/styles`
+// (read only, nothing copied):
+//
+//   kit background          <- bg              kit foreground        <- text
+//   kit surface / sidebar   <- surface         kit muted_foreground  <- text_muted
+//   kit popover             <- raised          kit border            <- border
+//   kit sidebar_accent      <- selected        kit list_hover        <- hover
+//   kit primary / ring      <- accent / focus  kit primary_foreground <- on_accent
+//   kit success / warning / danger <- status_running / status_waiting / status_error
+//
+// The kit type defaults (14/16 px) are web sized. Keep Hull on the macOS scale
+// below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
+pub const SIDEBAR_WIDTH: f32 = crate::sidebar::WIDTH;
+pub const SIDEBAR_RAIL_WIDTH: f32 = crate::sidebar::RAIL_WIDTH;
+pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
+pub const GROUP_LABEL_HEIGHT: f32 = crate::sidebar::GROUP_HEIGHT;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
+
+/// Tokens staged for the T2 kit wiring. Promote each one when a view uses it.
+#[allow(dead_code)]
+pub mod staged {
+    pub const BODY_LINE: f32 = 18.0;
+    pub const META_LINE: f32 = 16.0;
+    pub const LABEL_LINE: f32 = 14.0;
+    pub const TITLE_LINE: f32 = 20.0;
+    /// 4 px grid, same steps as the kit spacing tokens xxs to xxl.
+    pub const SPACE: [f32; 7] = [2.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0];
+    pub const POPOVER_RADIUS: f32 = 8.0;
+}
 pub const TITLEBAR_HEIGHT: f32 = 38.0;
 pub const TITLEBAR_TOP_PAD: f32 = 4.0;
 pub const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
