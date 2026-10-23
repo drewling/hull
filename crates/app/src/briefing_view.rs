@@ -4,7 +4,7 @@ use gpui::{AnyElement, FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{Disableable, Sizable, button::Button};
 use hull_core::{AwayPolicy, BriefingItem, BriefingKind, BriefingPage, PresenceMode};
 
-use crate::{runtime_data::BriefingLoadError, theme::Theme};
+use super::{runtime_data::BriefingLoadError, theme::Theme};
 
 #[derive(Default)]
 pub(crate) struct AwayBriefingState {
