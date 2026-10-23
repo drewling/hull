@@ -129,6 +129,11 @@ impl SeatView {
         cx.notify();
     }
 
+    pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
+        self.theme = *theme;
+        cx.notify();
+    }
+
     pub(crate) fn take_control(&mut self, cx: &mut Context<Self>) {
         if let Some(pending) = self.control_request {
             if let Some(request_id) = pending.request_id {
