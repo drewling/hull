@@ -10,6 +10,20 @@ Selection only. No build, download wiring or dependency change. Policy, not a cl
 - LICENSE-DOCS.md (repo root) licenses documentation prose and illustrations in website/ under CC BY 4.0. It does not cover the crate's code.
 - Dependencies (declared): gpui, gpui-base, gpui-component, gpui-fast, gpui-kit-assets, gpui_macros. These carry their own licences and must be checked before adoption.
 
+## Pinned dependencies of gpui-kit 0.8.0 (exact versions it resolves)
+Read from the published gpui-kit 0.8.0 .crate Cargo.toml, not from latest releases.
+
+| Dependency in gpui-kit 0.8.0 | Pinned version | Licence (crates.io record) | Notes |
+|---|---|---|---|
+| gpui | =0.3.9 | Apache-2.0 (gpui-pre 0.3.9 record, above) | |
+| gpui-base | 0.8.0 | Apache-2.0 (crates.io record) | |
+| gpui-component | 0.8.0 | Apache-2.0 (crates.io record) | has an optional `speech` feature that pulls platform crates |
+| gpui-fast | 0.1.10 | Apache-2.0 (crates.io record) | |
+| gpui-kit-assets | 0.8.0 | Apache-2.0 (crates.io record) | |
+| gpui_macros | =0.3.9 | Apache-2.0, from the published tarball (`gpui-pre-macros` 0.3.9) | Renamed in gpui-kit's Cargo.toml: `package = "gpui-pre-macros"`. The tarball declares `license = "Apache-2.0"` and ships `LICENSE-APACHE`. Registry checksum not compared (crates.io returned 403). |
+
+Scope of these checks: crates.io records and published tarballs for the exact pinned versions. These are metadata-level checks. File-level licence headers inside each crate were not read.
+
 ## gpui-pre 0.3.9
 - crates.io: https://crates.io/api/v1/crates/gpui-pre/0.3.9. Published 2026-10-12. Not yanked. Licence "Apache-2.0". Repository https://github.com/zed-industries/zed. Description: a snapshot of zed@93d7456.
 - Published .crate sha256 34f61c1cfd36fc9c... matches the crates.io checksum (full value 34f61c1cfd36fc9c436af09308c963822ae27a45a84feb21a77ba5c9e051f1c0).
