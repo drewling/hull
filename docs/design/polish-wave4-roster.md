@@ -28,7 +28,7 @@ Zeron's session row is the cleaner model: name on the left, one corner slot on t
 | | 2. otherwise, held messages: "⏸ 2 held", `type_meta` `text_muted` | brief 4 |
 | | 3. otherwise: the age, `type_meta` `text_faint`, tabular digits | brief 4 |
 | Two-line mode, second line | everything the right slot dropped, joined by " · ": held count, "paused", age. `text_muted`, truncates at the end | brief 3.3 second metadata line |
-| Fills | rest `surface`, mouse hover `hover`, selected `selected` (hover never changes a selected row), keyboard focus 2 pt `focus` ring. Hover fade 120 ms, instant with Reduce Motion | brief 3.3, Zeron row hover rule |
+| Fills | rest `surface`, mouse hover `hover`, selected `selected` (hover never changes a selected row), keyboard focus 2 pt `focus` ring. Hover fade 120 ms ease-out (interaction feedback, allowed by brief 3.3), instant with Reduce Motion. Selection changes are instant | brief 3.3, Zeron row hover rule |
 | Selected name | weight 600 | brief 4 |
 | Rail | rail rows take the same 29 pt height and 2 pt gap, so a seat sits at the same y in rail and roster | one pitch |
 

@@ -34,7 +34,7 @@ Owner: design.designer. Date: 2026-10-23. This is the capture list for the [miss
 
 Rows 14 to 17 cover only what exists at mission end. Not graded is allowed only for a surface that genuinely does not exist at mission end or that the SPEC puts out of scope, and the lead records the reason in the proof. It never waives a surface the SPEC requires. A required surface that cannot be captured is a Fail with the blocker named, not Not graded.
 
-Theme on the release app follows the macOS appearance setting, because `HULL_APPEARANCE` is read only in debug builds. Dark captures of the release app therefore need the system set to Dark for the run (lead GO, restored afterwards). Debug-build captures through `docs/scripts/ui-capture` are fine for PR before and after, but not for this final grade.
+Theme on the release app follows the macOS appearance setting, because `HULL_APPEARANCE` is read only in debug builds. Dark captures of the release app therefore need the system set to Dark for the run (lead GO, restored afterwards). Debug-build captures through `docs/scripts/ui-capture` are preparation only (PR before and after, layout checks). They are never U7b or mission-close evidence, which must come from the release app built at the exact accepted or candidate SHA.
 
 ## Fixed comparisons per pair
 

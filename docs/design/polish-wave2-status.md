@@ -34,7 +34,7 @@ Apply the alpha in one place: a `Theme::status_mark_color(status, increase_contr
 
 ## 3. Out of scope
 
-Row height, right slots and status words are wave 4. The detail status pill and any chip are wave 3. No spinner or animation for Running: the brief allows no motion except the caret.
+Row height, right slots and status words are wave 4. The detail status pill and any chip are wave 3. No spinner or animation for Running. Status marks never animate. The only motion the brief allows is the text caret plus interaction feedback (hover fades and the palette opening, at most 120 ms ease-out, instant with Reduce Motion, brief 3.3), and a status mark is not interaction feedback.
 
 ## 4. Acceptance
 
