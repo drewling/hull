@@ -6,7 +6,7 @@ Authority:
 - The [slice 06 plan](../../missions/hull-v1/slices/06-user-model/PLAN.md) owns scope and behavior. [GOAL](../../GOAL.md) is product authority.
 - [PRODUCT.md](../../PRODUCT.md), the accepted [slice 04 workbench brief](slice-04-workbench.md) (U2a), the [palette brief](slice-04-palette.md) and the [slice 05 workflows brief](slice-05-workflows.md) (W4) are the visual authority. Inbox layout, rows, the decision detail, answer states and Back come from W4. This brief only adds to them.
 - This brief adds no new tokens, sizes or colors. Every visual value below is a U2a token name or a W4 layout value.
-- Native visual review goes in the slice `proof/visual-review.md`.
+- Native visual review is recorded with the relevant PR review.
 
 ## 1. Design read
 
@@ -194,7 +194,7 @@ Gap: no inspected screen shows calibrated confidence words or a reviewed-but-not
 
 ## 10. Acceptance checklist (M4, graded before and during M5)
 
-These rows apply the U2a checklist (C1-C14 in [slice-04-workbench.md](slice-04-workbench.md#8-visual-acceptance-checklist)) to the slice 06 surfaces, plus the checks specific to this slice. A failing row is a finding in `proof/visual-review.md`.
+These rows apply the U2a checklist (C1-C14 in [slice-04-workbench.md](slice-04-workbench.md#8-visual-acceptance-checklist)) to the slice 06 surfaces, plus the checks specific to this slice. A failing row is a finding in the relevant PR review.
 
 | # | Check | Pass rule |
 | --- | --- | --- |

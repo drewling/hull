@@ -1,5 +1,5 @@
 {
-  "main_hash": "cd0899b496fd9bd08bc71969254dc298ad9ba7a1",
+  "main_hash": "61a6977c8ab6a9b6936ef5a327607df1ef2f1d0c",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -3654,6 +3654,59 @@
       "slices": [
         "07-autonomy"
       ]
+    },
+    {
+      "merge_commit": "709dac7e3287eccff45aaa1ca67ca999995f6ee0",
+      "merged_at": "2026-10-23T17:28:39Z",
+      "number": 327,
+      "plan_items": [
+        {
+          "item": "U4",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "da8099e01350f87e25f3f98c7ed73b697d154d09",
+      "merged_at": "2026-10-23T17:28:45Z",
+      "number": 328,
+      "plan_items": [],
+      "slices": []
+    },
+    {
+      "merge_commit": "f90c22c9fb387726169f42e6e7246d16868fa642",
+      "merged_at": "2026-10-23T17:37:00Z",
+      "number": 329,
+      "plan_items": [],
+      "slices": []
+    },
+    {
+      "merge_commit": "f6cf50cae0b2857a4188894a16b0c01e8bc68349",
+      "merged_at": "2026-10-23T18:08:00Z",
+      "number": 330,
+      "plan_items": [],
+      "slices": [
+        "05-doing-the-work"
+      ]
+    },
+    {
+      "merge_commit": "aa9be5ac797e1f51383de85ff6c153ddd4fdd3f2",
+      "merged_at": "2026-10-23T18:24:27Z",
+      "number": 332,
+      "plan_items": [],
+      "slices": []
+    },
+    {
+      "merge_commit": "61a6977c8ab6a9b6936ef5a327607df1ef2f1d0c",
+      "merged_at": "2026-10-23T18:34:50Z",
+      "number": 333,
+      "plan_items": [],
+      "slices": [
+        "05-doing-the-work"
+      ]
     }
   ],
   "mission": "hull:hull-v1",
@@ -3874,6 +3927,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T17:16:38Z",
+  "updated_at": "2026-10-23T19:09:32Z",
   "version": 1
 }

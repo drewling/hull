@@ -4,7 +4,7 @@
 ## Generated mission status
 
 Source: committed `status-snapshot.json`. Narrative below is hand-written history, not the current status projection.
-Updated: 2026-10-23T17:16:38Z. Observed main: `cd0899b496fd9bd08bc71969254dc298ad9ba7a1`.
+Updated: 2026-10-23T19:09:32Z. Observed main: `61a6977c8ab6a9b6936ef5a327607df1ef2f1d0c`.
 State: **accepted**. Proof: **3/3 accepted**.
 Merged PRs: #14, #16, #19, #20, #21, #22, #23, #24, #25, #27, #28, #29, #30, #31, #32, #33, #34, #35, #36, #37, #38, #39, #40, #42, #43, #45, #46, #53, #54, #55, #56, #57, #58, #59, #60, #61, #62, #63, #64, #66, #68, #71, #73, #75, #76, #77, #79, #86, #89, #92, #93, #95, #96, #98, #99, #100, #101, #105, #106, #109, #110, #112, #114, #115, #116, #117, #118, #119, #120, #122, #124, #126, #128, #133, #134, #135, #137, #139, #140, #141, #142, #143, #144, #145, #146, #147, #148, #150, #151, #152, #153, #154, #155, #156, #157, #158, #159, #160, #161, #162, #164, #166, #171, #172, #174, #176, #178, #179, #182, #183, #184, #186, #187, #189, #190, #191, #219, #223, #225, #227, #231, #233, #234, #235, #237, #241, #249, #263, #274, #278, #285, #287, #301, #305, #306, #317, #322, #323.
 Plan: 16/16 items done (merged delivery, not slice acceptance).
@@ -40,5 +40,5 @@ Next action: land #96, integrate into #93, then F6. Estimate to close: about 3 t
 
 ## Outcomes
 
-- 2026-10-21: foundation crates and runtime facade merged, proof pending. See [slice 03 status](../../../../docs/reports/slice-03-status.md) and [acceptance](../../../../docs/qa/foundation-acceptance.md).
+- 2026-10-21: foundation crates and runtime facade merged, proof pending. See [slice 03 report](../../../../docs/reports/slice-03.md) and [acceptance](../../../../docs/qa/foundation-acceptance.md).
 - No end-to-end restart proof, footprint numbers or live-provider proof exists yet.

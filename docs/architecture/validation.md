@@ -60,7 +60,7 @@ Checked 2026-10-21. A source revision or published version confirms inspected te
 
 | Input | Inspected state | Remaining acceptance action |
 | --- | --- | --- |
-| Toolkit | `docs/research/toolkit.md`, PR #1 `bccd089`, now in local main | GPUI remains conditional. Choose one coherent published/git API family and run native spike. Do not mix Zeron zui, upstream stable and gpui-pre components. |
+| Toolkit | `docs/architecture/toolkit-migration.md`, PR #1 `bccd089`, now in local main | GPUI remains conditional. Choose one coherent published/git API family and run native spike. Do not mix Zeron zui, upstream stable and gpui-pre components. |
 | Shell, takeover, inbox | PR #2, merged `05444ab`; all three docs read | Incorporated effective guard before writable control, quiescence, no held replay, revisioned answers and distinct receipt/delivery states. Reviewer checks join against runtime contracts. |
 | Harness, optional work, user model | Final PR #5 merged `e014de3`, all three docs read | Join complete: files own authored intent, SQLite operational history. Source hashes pinned at run start. No checkpoint can regress lifecycle/effect/acceptance. Independent domain review remains. |
 | Providers, MCP, routines, away, persistence, voice | Final PR #3 merged `eb1e7af`, all six docs read | Join complete: independent primary checks confirmed the RMCP 3.6.0 planning baseline/modern protocol vs removed old SSE and SQLite WAL fixes. T1a later updated RMCP to 3.7.0 and passed locked Rust 1.99.1 workspace check, strict Clippy, tests and docs; this is compile and existing-suite evidence, not a claim of external-server or live-provider acceptance. App-wide away presence with scoped authority, no invented mandatory expiry. |
