@@ -3,59 +3,58 @@
 Plan item: `06-user-model/M6b`. Mechanics and counts only. No record text, answers or item content is in this file.
 
 ## Status
-**Bar not yet met on labels.** The holdout has 54 decision lineages, which clears the rubric's 50 minimum on lineage count. Only 7 of those lineages carry a label, and those labels are keyword buckets, not owner-approved. Labels are not an evaluation set. No accuracy claim is made. No model, baseline or metric has run.
+**INSUFFICIENT.** The scored holdout has 10 candidate lineages with 174 rows, and 7 of those lineages carry a label. The rubric requires at least 50 independently scorable decision lineages. The bar is not met, and this stands. No accuracy claim is made. No model, baseline or metric has run.
 
 ## Run
-- Extractor: `docs/scripts/slice06-extract` with the lineage change (branch `docs/slice06-lineage-labels`, not yet merged). Built on the 257 extractor tip `3dab038`.
+- Extractor: `docs/scripts/slice06-extract` on branch `feat/slice06-lineage-labels` (PR 271, head `c7d1a8c`), built on current `origin/main`.
 - Dataset revision: `s06-2026-10-23-v1`. Holdout start: `2026-10-20T00:00:00Z`.
 - Output: local proof dir only, outside the repository (0700 dir, 0600 files). Not in Git.
 - Counts are a live snapshot of the owner log and session folder. The owner log grows, so counts can differ between runs.
 
 ## Lineage key and split
 - Session rows: the session file id.
-- Owner-log rows: the calendar date plus the first referenced slice, PR or milestone token in the entry. Entries with no such token fall back to the date alone.
+- Owner-log rows: the calendar date plus the first referenced slice, PR or milestone token. Entries with no such token fall back to the date alone.
 - The split is by lineage, using the lineage's earliest timestamp. Every row of a lineage lands in one split.
+
+## Scoring rule
+- Rows with no candidate answer are `excluded`. They are counted and not scored. Their text is not written to any training file.
+- Candidate answers are the owner's next recorded reply, with the date prefix and speaker tag removed.
 
 ## Counts
 
-| Measure | Train | Holdout | Total |
-|---|---|---|---|
-| Rows | 666 | 416 | 1082 |
-| Distinct lineages | 268 | 54 | 322 |
-| Lineages carrying a label | 1 | 7 | 8 |
-| Rows with a candidate `recorded_answer` | 14 | 174 | 188 |
-| Owner-log rows | 20 | 236 | 256 |
-| Session rows | 646 | 180 | 826 |
+| Measure | Train | Holdout |
+|---|---|---|
+| Candidate rows | 14 | 174 |
+| Candidate lineages | 1 | 10 |
+| Labelled candidate lineages | 1 | 7 |
+| Excluded rows (no candidate) | | 898 across both splits |
 
-Labels (keyword bucket, count of rows):
-- Train: reject 7, redirect 1.
-- Holdout: reject 56, approve 11, redirect 5, ask-more 18.
+Labels, rule 1 (keyword rule, all candidate rows): reject 63, redirect 6, approve 11, ask-more 18. 90 candidate rows are unlabelled.
 
-Session-level: 421 session files had a role-field check pass. 43 session files were dropped whole for a secret pattern. No record was dropped for a secret at record level.
+## Second pass
+- Rule 2 (opening-word rule) labels 16 candidate rows: approve 5, ask-more 8, reject 3.
+- 15 rows are labelled by both rules. They agree on 10 and disagree on 5, which is 67 percent agreement.
+- The rubric asks for every 10th labelled item. The labelled set is too small for a 10 percent sample to be meaningful, so this agreement is reported only as a rough check.
 
 ## Against the rubric bar
-- Lineage count: 54 holdout lineages against a minimum of 50. Met on count only.
-- Labelled lineages: 7 holdout lineages carry a label, far below the 50 that an evaluation would need. This is the real gap.
-- The labels come from fixed keyword rules applied to the owner's next recorded reply. They are mechanical and they are not reviewed. The rubric's 10 percent second pass has not been run.
+- Scorable lineages: 7 labelled holdout lineages. The bar is 50. Not met.
+- The labels are keyword rules applied to the owner's next reply. They are not owner-approved.
 
 ## Leakage
-- Lineage crossing between splits: 0. Each lineage sits in one split.
-- Item IDs in both splits: 6. These are session rows whose user text repeats across different sessions. All 58 affected holdout rows are session rows with no candidate answer, and they sit in 27 holdout lineages. The rubric's dedup rule covers this case. The lead needs to set how repeated text is handled before any evaluation.
-
-## Per-label counts
-Holdout labels are listed above. They are keyword buckets, not owner-approved, and they are not used for any metric yet.
+- Lineages crossing splits: 0.
+- Item IDs repeated across splits were found in an earlier run as repeated session text. The lead has set that rows with no candidate are excluded, so the repeated text in those rows does not reach scoring or training.
 
 ## Metrics
 Exact agreement, accepted-equivalent agreement, answered-only agreement, coverage, correction rate, policy violations, calibration and segments are all `NOT_MEASURED`. No system has been run.
 
 ## Limits
-- The owner-log lineage key is weak. Only 17 of 256 owner entries carry a slice, PR or milestone token, so most owner rows fall back to the date.
-- The keyword buckets are a first pass. They are not checked against the owner's intent.
-- The 60-minute pairing window is a provisional choice, flagged REVISIT for the lead.
+- The owner-log lineage key is weak. Most owner rows fall back to the date.
+- The keyword and opening-word rules are first-pass rules, and the second rule set covers little of the data.
+- The 60-minute pairing window is provisional, flagged REVISIT for the lead.
 - Client-term stripping was not applied. No client-term file was loaded.
 - Cargo was not run. This is a docs-only report.
 
 ## Next
-1. The lead decides the repeated-text dedup rule and confirms the 60-minute window.
-2. Run the 10 percent second labelling pass on the holdout and report agreement.
-3. Label beyond the 7 holdout lineages, or report the shortfall as the blocker.
+1. The lead confirms the 60-minute pairing window and the labelling rules.
+2. Label the unlabelled candidates under an agreed rule, or report them as unlabelable.
+3. Grow the holdout past the 50-lineage bar, or report INSUFFICIENT as the result.
