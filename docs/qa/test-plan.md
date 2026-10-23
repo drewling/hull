@@ -31,11 +31,11 @@ For any PR that changes visible app output, the screenshots come before the merg
 
 CI runs the full workspace on every PR. Seats do not repeat that locally for every change. Before pushing, run only what the change touches, on the pinned toolchain:
 
-- `cargo fmt --all -- --check`
-- `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate> --all-targets` for each touched crate, plus any crate that depends on a changed public API
-- `cargo +1.88 clippy -p <crate> --all-targets -- -D warnings` for each touched crate, which keeps the MSRV honest
+- `python3 docs/scripts/cargo-gate cargo fmt --all -- --check`
+- `python3 docs/scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings` and `python3 docs/scripts/cargo-gate cargo test -p <crate> --all-targets` for each touched crate, plus any crate that depends on a changed public API
+- Use the repository's single Rust 1.99 toolchain for touched-crate checks. There is no second 1.88 gate or lower-version support promise.
 
-The full workspace run (`--workspace` fmt, Clippy, tests and doctests) is the lead's pre-merge check and CI's job. A seat runs it only for a change that touches shared manifests, the lockfile or a crate most of the workspace depends on. The build-load rules below still apply.
+The workspace declares Rust 1.99 in the root manifest and pins Rust 1.99.1 in `rust-toolchain.toml`. There is no separate MSRV toolchain gate. The full workspace run (`--workspace` fmt, Clippy, tests and doctests) is the lead's pre-merge check and CI's job. A seat runs it only for a change that touches shared manifests, the lockfile or a crate most of the workspace depends on. The build-load rules below still apply.
 
 ## Mission and plan status workflow
 
@@ -68,9 +68,9 @@ Checked 2026-10-21. The workflow pins `actions/checkout` v7.0.1 to `3d3c42e5aac5
 
 Several seats building at once pushed host load above 200 and starved CI and the daemon. Rules:
 - Set `CARGO_BUILD_JOBS=4` at most, and `2` while another build is running.
-- One heavy cargo command (test, clippy, check) at a time outside CI. Serialize with `until mkdir /tmp/hull-cargo.lock 2>/dev/null; do sleep 5; done; <cmd>; rmdir /tmp/hull-cargo.lock`.
-- Do not start a build while load is above 60. Review, read and write docs while someone else builds.
-- A lock with no live holder is stale. Anyone may remove it.
+- One heavy Cargo command (test, Clippy, check or docs) at a time outside CI. Serialize every local Cargo invocation through `python3 docs/scripts/cargo-gate cargo ...`; it uses a kernel advisory lock on `/tmp/hull-cargo.lock`. The lock file is persistent and must not be removed, because waiters lock the same inode.
+- Do not start a build while host load is above 60. GitHub Actions runner processes are outside the local seat mutex and do not own its lock.
+- If `/tmp/hull-cargo.lock` is a directory from the retired mkdir protocol, verify no local Cargo work is active before removing that legacy directory once. The gate refuses to reinterpret or remove it automatically.
 
 ## Integration bugs: read the reference first (2026-10-22)
 
@@ -82,7 +82,7 @@ When judging a slice item with `rig proof judge`, cite only files under `proof/`
 
 
 ## Obvious defaults
-Obvious defaults: when a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records it in `DECISIONS.md` and `docs/PROVENANCE.md`, and proceeds. Do not wait for the owner. Escalate only for paid or irreversible choices, or ones that change product direction.
+Obvious defaults: when a choice has a clear modern open-source default (icons, fonts, small crates, formats), the seat picks the current maintained option, checks the licence and latest release, records the decision in `DECISIONS.md`, preserves required legal notices once, and proceeds. There is no per-item PROVENANCE or per-PR learned-from step. Do not wait for the owner. Escalate only for paid or irreversible choices, or ones that change product direction.
 
 
 ## Reference repos are study-only
