@@ -130,6 +130,20 @@ fn load_jsonl(path: &Path) -> Result<Vec<HoldoutRecord>, &'static str> {
     Ok(records)
 }
 
+fn aggregate_summary(aggregate: &Aggregate) -> String {
+    format!(
+        "SLICE06_HELDOUT_MECHANICS candidates={} labelled={} skipped_unlabelled={} labelled_groups={} labelled_items={} minimum_50_labelled_items_met={} source_families={} policy_lineages={} accuracy=NOT_RUN",
+        aggregate.candidates,
+        aggregate.labelled_records,
+        aggregate.skipped_unlabelled,
+        aggregate.labelled_groups,
+        aggregate.labelled_items,
+        aggregate.minimum_labelled_items_met,
+        aggregate.source_families,
+        aggregate.policy_lineages
+    )
+}
+
 #[test]
 fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
     let Some(path) = std::env::var_os("HULL_SLICE06_EVAL_DATASET") else {
@@ -143,17 +157,7 @@ fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
         .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
     let aggregate = validate_records(&records)
         .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
-    println!(
-        "SLICE06_HELDOUT_MECHANICS candidates={} labelled={} skipped_unlabelled={} labelled_groups={} labelled_items={} minimum_50_labelled_items_met={} source_families={} policy_lineages={} accuracy=NOT_RUN",
-        aggregate.candidates,
-        aggregate.labelled_records,
-        aggregate.skipped_unlabelled,
-        aggregate.labelled_groups,
-        aggregate.labelled_items,
-        aggregate.minimum_labelled_items_met,
-        aggregate.source_families,
-        aggregate.policy_lineages
-    );
+    println!("{}", aggregate_summary(&aggregate));
 }
 
 #[cfg(test)]
@@ -333,6 +337,23 @@ mod mechanics_tests {
         assert_eq!(aggregate.skipped_unlabelled, 2);
         assert_eq!(aggregate.labelled_items, 48);
         assert!(!aggregate.minimum_labelled_items_met);
+    }
+
+    #[test]
+    fn aggregate_output_contains_only_counts_and_explicit_not_run_status() {
+        let record = synthetic_record(
+            "SYNTHETIC_RECORD_SECRET".into(),
+            "SYNTHETIC_GROUP_SECRET".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        let aggregate = validate_records(&[record]).unwrap();
+        let output = aggregate_summary(&aggregate);
+        assert!(output.contains("candidates=1 labelled=1 skipped_unlabelled=0"));
+        assert!(output.contains("accuracy=NOT_RUN"));
+        assert!(!output.contains("SYNTHETIC_RECORD_SECRET"));
+        assert!(!output.contains("SYNTHETIC_GROUP_SECRET"));
+        assert!(!output.contains("synthetic-answer"));
+        assert!(!output.contains("synthetic fixture"));
     }
 
     #[test]
