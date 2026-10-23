@@ -2,6 +2,16 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-23 Owner conventions and committed implementation policy (accepted)
+
+The owner's latest direction supersedes older process rules below. [CONVENTIONS](docs/CONVENTIONS.md) defines naming and clean-as-you-go review: every PR removes dead code, stale tests and unused fixtures in the touched area while retaining real product coverage. No new process CI checks are required.
+
+README contains one Inspired by list. Per-PR learned-from citations and per-item PROVENANCE steps are removed. Existing research is historical evidence, not a mandatory reporting ledger. Copied MIT/Apache code retains its required licence, copyright and applicable NOTICE text once, mechanically, with the source or distribution. Existing legal notices are preserved.
+
+Specs and plans commit to selected implementations. Toolkit alternatives, timebox-then-drop and fallback implementation clauses are withdrawn. Fix the chosen path. This does not remove approved provider failover or typed product failure behavior.
+
+Use latest stable dependencies, the owner-selected `gpui-pre` and `gpui-kit` 0.8.0 family, and one Rust 1.99 toolchain (current pin 1.99.1). Older 1.88 support and stable-GPUI-0.2.2 policy are superseded. Manifest and lockfile integration belongs to dependency owners and is not claimed complete by this docs change. REVISIT: none.
+
 ## 2026-10-22 Slice 05 W2a explicit User acceptance (main.lead accepted)
 
 For v1 of work acceptance, only an explicit `Actor::User` action may accept work. main.lead accepted this policy at 23:47 UTC. An owning seat, a valid owner fence, completed run or obligation, attached evidence, and authored prose do not grant acceptance authority. Reject seat or system acceptance rather than treating task ownership as permission to self-accept.

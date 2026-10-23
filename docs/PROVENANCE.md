@@ -1,6 +1,8 @@
 # Provenance
 
-Every source Hull ports or studies, with its licence. Update when code is ported.
+Historical source and dependency research. This is not a per-PR or per-item update requirement. The single inspiration list is in [README](../README.md). Current policy is [CONVENTIONS](CONVENTIONS.md): preserve required legal notices once with copied code and distributed dependencies, without a parallel attribution ledger. Dated rows below describe earlier inspections, not current dependency selection or restrictions on reading public source.
+
+The generated macOS Samantha WAVs under `docs/qa/fixtures/voice-v0/` are private-repository test fixtures; redistribution rights have not been reviewed.
 
 | Source | Licence | Use |
 |---|---|---|
