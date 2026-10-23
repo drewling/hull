@@ -8,7 +8,7 @@ Plan item: `08-voice/V0`.
 
 - [Slice 08 SPEC](../../missions/hull-v1/slices/08-voice/SPEC.md) and [GOAL.md](../../GOAL.md) define what the product must prove.
 - [Slice 08 PLAN](../../missions/hull-v1/slices/08-voice/PLAN.md), especially its V0 selection gate and acceptance matrix, supplies the required benchmark dimensions and safety boundaries.
-- [Voice research](../research/voice.md) and [ADR 0006](../adr/0006-native-dependencies-and-voice.md) identify candidates and architecture constraints, not measured winners.
+- [ADR 0006](../adr/0006-native-dependencies-and-voice.md) identifies architecture constraints, not measured winners.
 - [Slice 05 PLAN](../../missions/hull-v1/slices/05-doing-the-work/PLAN.md), especially its W1 acceptance row and integrated matrix, is the format reference for traceable cases: setup and real boundary, expected observation, and adversarial/failure evidence. Slice 05 workflow behavior is not imported into voice acceptance.
 - [Hull test plan](test-plan.md) defines fixture, integration, hardware-smoke, and per-PR evidence boundaries used here.
 - The merged V0 planning PR #170 added the Slice 08 PLAN only. It did not record a benchmark result, freeze a model, or add a separate voice architecture/selection record. PR #200 merged the candidate-source research to main (merge commit `db85517`); those pins and license notes remain attributed research, not a merged selection decision or independent QA verification.
@@ -26,7 +26,7 @@ The owners must record and acknowledge these values before collecting candidate 
 5. **Acceptance targets:** put numeric quality, latency, resource, and cancellation thresholds in `DECISIONS.md` before running the benchmark. This plan intentionally supplies no invented thresholds.
 6. **Run protocol:** freeze repetition count, warmup/cold-start definition, measurement windows, summary statistics, failure handling, and output artifact layout. Preserve every sample and failure; do not discard outliers or hide strata in a pooled average.
 
-Candidate shortlist from the existing research, not a selection: Candle Whisper as a Rust inference candidate; official sherpa-onnx Rust API examples as a native-runtime candidate; canonical whisper-rs as an alternate comparison if needed. The following initial pins and metadata are reported in `docs/research/voice-benchmark-inputs.md` (initial source commit `d4c8721`); PR #200 merged candidate-source research to main at `db85517`. They remain research inputs, not a model selection or benchmark result:
+Candidate shortlist, not a selection: Candle Whisper as a Rust inference candidate; official sherpa-onnx Rust API examples as a native-runtime candidate; canonical whisper-rs as an alternate comparison if needed. PR #200 merged candidate-source research to main at `db85517`. These remain research inputs, not a model selection or benchmark result:
 
 | Candidate | Reported source pin / package | Reported engine license and MSRV | V0 status |
 |---|---|---|---|
@@ -53,7 +53,6 @@ Create a versioned manifest before scoring. Each entry should have:
 
 Use the same immutable sample set and preprocessing for each candidate where the candidate accepts the same audio format. If a candidate needs a conversion, record it and do not compare unlike inputs as if identical. Do not commit corpus audio unless rights explicitly permit redistribution. Store private corpus and recordings outside operational SQLite and ordinary logs.
 
-A small pinned mechanics-only synthetic set is available at [voice V0 fixtures](fixtures/voice-v0/README.md), with three committed en-US TTS WAVs and hashes. It is suitable as repeatable fixed-audio input when a candidate boundary becomes available, but it is not the full V0 corpus: it has no noise/accent strata, no engine result, no WER/latency/resource measurement and no candidate-selection authority. Review voice-asset redistribution rights before publishing these fixtures outside the repository.
 
 ## Measurement definitions and protocol
 
