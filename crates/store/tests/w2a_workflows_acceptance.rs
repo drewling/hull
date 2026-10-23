@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, Scope, SeatId,
-    SliceId, SourceRevision, TaskId, Timestamp,
+    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope,
+    SeatId, SliceId, SourceRevision, TaskId, Timestamp,
 };
 use hull_store::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, GeneratePayloadHashV1, Store, StoreError,
@@ -43,6 +43,53 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
             title: "Implement a feature".to_owned(),
             outcome: "Feature is usable".to_owned(),
             done_condition: "Public behavior is verified".to_owned(),
+            first_obligation: item,
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    (task, item)
+}
+
+fn create_mission_and_slice(store: &Store, project: ProjectId) -> (MissionId, SliceId) {
+    let mission = MissionId::new();
+    store
+        .create_mission(CreateMissionInput {
+            command_id: CommandId::new(),
+            project,
+            mission,
+            name: "Mission".to_owned(),
+        })
+        .unwrap();
+    let slice = SliceId::new();
+    store
+        .create_slice(CreateSliceInput {
+            command_id: CommandId::new(),
+            parent: Scope::new(project, Some(mission), None).unwrap(),
+            slice,
+            name: "Slice".to_owned(),
+        })
+        .unwrap();
+    (mission, slice)
+}
+
+fn create_scoped_work(
+    store: &Store,
+    project: ProjectId,
+    mission: MissionId,
+    slice: SliceId,
+    owner: SeatId,
+) -> (TaskId, QueueItemId) {
+    let task = TaskId::new();
+    let item = QueueItemId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, Some(mission), Some(slice)).unwrap(),
+            title: "Scoped task".to_owned(),
+            outcome: "Outcome".to_owned(),
+            done_condition: "Done".to_owned(),
             first_obligation: item,
             owner,
             source_revision: None,
@@ -746,4 +793,274 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
         .unwrap();
     assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(std::fs::read(target).unwrap(), b"result");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(database(&directory)).unwrap();
+    let (project, owner) = create_project_and_owner(&store);
+    let next_owner = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, next_owner, "Next", "worker")
+        .unwrap();
+    let other_project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), other_project, "Other project")
+        .unwrap();
+    let foreign_owner = SeatId::new();
+    store
+        .create_seat(
+            CommandId::new(),
+            other_project,
+            foreign_owner,
+            "Foreign",
+            "worker",
+        )
+        .unwrap();
+    let (mission, slice) = create_mission_and_slice(&store, project);
+    let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
+    let fence = owner_fence(&store, owner);
+    let command = CommandId::new();
+    let successor = QueueItemId::new();
+
+    let before_snapshot = store.work_snapshot(project, task, 10).unwrap();
+    let before_events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let foreign_handoff =
+        store.handoff(command, task, item, successor, owner, foreign_owner, fence);
+    assert!(matches!(foreign_handoff, Err(StoreError::SeatNotFound)));
+    assert_eq!(
+        store.work_snapshot(project, task, 10).unwrap(),
+        before_snapshot
+    );
+    assert_eq!(
+        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
+        before_events
+    );
+    assert!(store.pending_wakes(project).unwrap().is_empty());
+
+    store
+        .set_obligation_blocked(
+            CommandId::new(),
+            task,
+            item,
+            1,
+            fence,
+            Some("blocked".to_owned()),
+        )
+        .unwrap();
+    store
+        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+        .unwrap();
+    store
+        .handoff(command, task, item, successor, owner, next_owner, fence)
+        .unwrap();
+
+    let events = store
+        .events_after(project, EventCursor::ZERO, 100)
+        .unwrap()
+        .events;
+    let source_events: Vec<_> = events
+        .iter()
+        .filter(|event| event.aggregate == hull_core::AggregateId::QueueItem(item))
+        .collect();
+    assert!(source_events.len() >= 5);
+    assert!(
+        source_events
+            .windows(2)
+            .all(|pair| pair[0].aggregate_version < pair[1].aggregate_version)
+    );
+    assert!(
+        source_events
+            .iter()
+            .all(|event| event.scope.mission() == Some(mission)
+                && event.scope.slice() == Some(slice))
+    );
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+}
+
+#[test]
+fn close_after_blocker_preserves_scope_and_allocates_next_aggregate_version() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(database(&directory)).unwrap();
+    let (project, owner) = create_project_and_owner(&store);
+    let (mission, slice) = create_mission_and_slice(&store, project);
+    let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
+    let fence = owner_fence(&store, owner);
+    store
+        .set_obligation_blocked(
+            CommandId::new(),
+            task,
+            item,
+            1,
+            fence,
+            Some("blocked".to_owned()),
+        )
+        .unwrap();
+    store
+        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+        .unwrap();
+
+    store
+        .close_queue_item(
+            CommandId::new(),
+            task,
+            item,
+            owner,
+            QueueItemCloseReason::Completed,
+            fence,
+        )
+        .unwrap();
+    let events = store
+        .events_after(project, EventCursor::ZERO, 100)
+        .unwrap()
+        .events;
+    let source_events: Vec<_> = events
+        .iter()
+        .filter(|event| event.aggregate == hull_core::AggregateId::QueueItem(item))
+        .collect();
+    assert!(source_events.len() >= 4);
+    assert!(
+        source_events
+            .windows(2)
+            .all(|pair| pair[0].aggregate_version < pair[1].aggregate_version)
+    );
+    assert!(
+        source_events
+            .iter()
+            .all(|event| event.scope.mission() == Some(mission)
+                && event.scope.slice() == Some(slice))
+    );
+}
+
+#[test]
+fn empty_evidence_cannot_complete_or_accept_work() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(database(&directory)).unwrap();
+    let (project, owner) = create_project_and_owner(&store);
+    let (task, item) = create_work(&store, project, owner);
+    let fence = owner_fence(&store, owner);
+
+    assert!(matches!(
+        store.complete_work_with_evidence(CommandId::new(), task, item, 1, fence, Vec::new()),
+        Err(StoreError::WorkEvidenceMismatch)
+    ));
+    store
+        .close_queue_item(
+            CommandId::new(),
+            task,
+            item,
+            owner,
+            QueueItemCloseReason::Completed,
+            fence,
+        )
+        .unwrap();
+    assert!(matches!(
+        store.accept_work(CommandId::new(), task, Actor::User, 1, Vec::new()),
+        Err(StoreError::WorkEvidenceMismatch)
+    ));
+    assert!(
+        store
+            .work_snapshot(project, task, 10)
+            .unwrap()
+            .acceptance
+            .is_none()
+    );
+}
+
+#[test]
+fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
+    let directory = TempDir::new().unwrap();
+    let root = directory.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let (project, owner) = create_project_and_owner(&store);
+    let fence = owner_fence(&store, owner);
+    let (blocked_task, blocked_item) = create_work(&store, project, owner);
+    let (normal_task, _) = create_work(&store, project, owner);
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("source.txt").unwrap(),
+        ContentHash::sha256(b"source"),
+    );
+
+    let blocked_run = RunId::new();
+    store
+        .begin_run(
+            CommandId::new(),
+            RunContext::new(
+                blocked_run,
+                blocked_task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                vec![source.clone()],
+            ),
+        )
+        .unwrap();
+    let blocked_command = CommandId::new();
+    store
+        .prepare_staged_write(
+            blocked_command,
+            &root,
+            project,
+            blocked_run,
+            ProjectRelativePath::new("blocked.txt").unwrap(),
+            None,
+            b"blocked result",
+            fence,
+        )
+        .unwrap();
+
+    let normal_run = RunId::new();
+    store
+        .begin_run(
+            CommandId::new(),
+            RunContext::new(
+                normal_run,
+                normal_task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                vec![source],
+            ),
+        )
+        .unwrap();
+    let normal_command = CommandId::new();
+    store
+        .prepare_staged_write(
+            normal_command,
+            &root,
+            project,
+            normal_run,
+            ProjectRelativePath::new("normal.txt").unwrap(),
+            None,
+            b"normal result",
+            fence,
+        )
+        .unwrap();
+    store
+        .set_obligation_blocked(
+            CommandId::new(),
+            blocked_task,
+            blocked_item,
+            1,
+            fence,
+            Some("wait for review".to_owned()),
+        )
+        .unwrap();
+
+    let reconciled = store
+        .reconcile_staged_writes_for_project(&root, project, 10)
+        .unwrap();
+    assert_eq!(reconciled.len(), 1);
+    assert_eq!(reconciled[0].command_id, normal_command);
+    assert_eq!(reconciled[0].status, hull_core::FileWriteStatus::Installed);
+    assert_eq!(
+        std::fs::read(root.join("normal.txt")).unwrap(),
+        b"normal result"
+    );
+    assert!(!root.join("blocked.txt").exists());
+    let startup = store.startup_snapshot(project, 100).unwrap();
+    assert_eq!(startup.staged_writes.len(), 1);
+    assert_eq!(startup.staged_writes[0].command_id, blocked_command);
 }

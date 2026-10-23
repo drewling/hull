@@ -1213,6 +1213,9 @@ impl Store {
                 return Ok(receipt);
             }
             validate_fence(&transaction, fence)?;
+            if evidence.is_empty() {
+                return Err(StoreError::WorkEvidenceMismatch);
+            }
             validate_work_revision(&transaction, task, expected_work_revision)?;
             validate_evidence_obligation(&transaction, task, item, fence)?;
             let scope = work_scope(&transaction, task)?;
@@ -1295,6 +1298,9 @@ impl Store {
             }
             if actor != Actor::User {
                 return Err(StoreError::WrongOwner);
+            }
+            if evidence.is_empty() {
+                return Err(StoreError::WorkEvidenceMismatch);
             }
             validate_work_revision(&transaction, task, expected_work_revision)?;
             let scope = work_scope(&transaction, task)?;
@@ -1547,6 +1553,7 @@ impl Store {
             if blocked_reason.is_some() {
                 return Err(StoreError::WorkBlocked);
             }
+            validate_handoff_target_membership(&transaction, project, task, to_owner)?;
             let target_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects p JOIN tasks t ON t.project_id=p.id WHERE p.id=?1 AND t.id=?2)",
                 params![project.to_string(), task.to_string()],
@@ -1563,21 +1570,31 @@ impl Store {
                 "INSERT INTO queue_items(id, task_id, owner, state, predecessor) VALUES (?1, ?2, ?3, 'pending', ?4)",
                 params![successor.to_string(), task.to_string(), to_owner.to_string(), source.to_string()],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = task_event_scope(&transaction, task, project)?;
+            let first_version = next_aggregate_version(
+                &transaction,
+                "queue_item",
+                &source.to_string(),
+            )?;
             let first = append_event(
                 &transaction,
                 &scope,
                 AggregateId::QueueItem(source),
-                2,
+                first_version,
                 command_id,
                 Actor::Seat(from_owner),
                 DomainEvent::QueueItemClosed { task, item: source, reason: QueueItemCloseReason::HandedOff, successor: Some(successor) },
+            )?;
+            let second_version = next_aggregate_version(
+                &transaction,
+                "queue_item",
+                &source.to_string(),
             )?;
             append_event(
                 &transaction,
                 &scope,
                 AggregateId::QueueItem(source),
-                3,
+                second_version,
                 command_id,
                 Actor::Seat(from_owner),
                 DomainEvent::QueueItemHandedOff { task, source, successor, from_owner, to_owner },
@@ -1670,16 +1687,21 @@ impl Store {
             if blocked_reason.is_some() {
                 return Err(StoreError::WorkBlocked);
             }
+            let scope = task_event_scope(&transaction, task, project)?;
             transaction.execute(
                 "UPDATE queue_items SET state=?2,version=version+1 WHERE id=?1 AND state='pending'",
                 params![item.to_string(), state],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let aggregate_version = next_aggregate_version(
+                &transaction,
+                "queue_item",
+                &item.to_string(),
+            )?;
             let cursor = append_event(
                 &transaction,
                 &scope,
                 AggregateId::QueueItem(item),
-                2,
+                aggregate_version,
                 command_id,
                 Actor::Seat(owner),
                 DomainEvent::QueueItemClosed {
@@ -4949,16 +4971,19 @@ impl Store {
             transaction.commit()?;
             Ok(commands)
         })?;
-        commands
-            .into_iter()
-            .map(|command| {
-                let intent = self.staged_write_intent(command)?;
-                if intent.project != project {
-                    return Err(StoreError::ProjectNotFound);
-                }
-                self.install_staged_write_internal(&root, command, intent.owner_fence, true)
-            })
-            .collect()
+        let mut reconciled = Vec::with_capacity(commands.len());
+        for command in commands {
+            let intent = self.staged_write_intent(command)?;
+            if intent.project != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            match self.install_staged_write_internal(&root, command, intent.owner_fence, true) {
+                Ok(record) => reconciled.push(record),
+                Err(StoreError::WorkBlocked | StoreError::WrongOwner) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(reconciled)
     }
 
     fn staged_write_intent(&self, command_id: CommandId) -> Result<StagedWriteIntent, StoreError> {
@@ -5655,6 +5680,43 @@ fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<Scope, Stor
         slice.map(|value| parse_id(&value)).transpose()?,
     )
     .map_err(|_| StoreError::MalformedRecord)
+}
+
+fn task_event_scope(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    project: ProjectId,
+) -> Result<Scope, StoreError> {
+    match work_scope(transaction, task) {
+        Ok(scope) if scope.project() == project => Ok(scope),
+        Ok(_) => Err(StoreError::ProjectNotFound),
+        Err(StoreError::WorkNotFound) => {
+            Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn validate_handoff_target_membership(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    task: TaskId,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    let is_w2a_work: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_intents WHERE task_id=?1)",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    let seat_is_registered: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
+        [seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if is_w2a_work || seat_is_registered {
+        validate_seat_membership(transaction, project, seat)?;
+    }
+    Ok(())
 }
 
 fn validate_work_revision(
