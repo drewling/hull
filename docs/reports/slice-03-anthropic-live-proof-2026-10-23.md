@@ -2,7 +2,7 @@
 
 Plan item: 03-foundation/F7
 
-**Status:** Supplemental pinned evidence for one advisor-run live Anthropic generation and tool-call proof on `main` at `2eacd11d5d33b3abb273edc4b1658bf4b1cc5840`. It closes the known Slice 03 Anthropic-generation evidence gap for this path only. The advisor performed the live run; QA did not invoke the provider. The report is based on the advisor's run facts and redacted stdout. QA verified the supplied binary and output-file hashes locally.
+**Status:** Supplemental pinned evidence for one advisor-run live Anthropic generation and tool-call proof. The advisor reports the run used `main` at `2eacd11d5d33b3abb273edc4b1658bf4b1cc5840`; QA has not independently verified the binary-to-source build linkage. It closes the known Slice 03 Anthropic-generation evidence gap for this path only. The advisor performed the live run; QA did not invoke the provider. The report is based on the advisor's run facts and redacted stdout. QA verified the supplied binary and output-file hashes locally.
 
 No access tokens, authorization URLs, headers, private prompts, transcript contents, or credential values are included. No retained SQLite database was provided for independent QA inspection, so database state is not claimed as independently verified here.
 
@@ -11,7 +11,7 @@ No access tokens, authorization URLs, headers, private prompts, transcript conte
 | Field | Evidence and source |
 |---|---|
 | Run attribution | **Supplied by advisor:** live Anthropic run by advisor-lead. |
-| Source revision | **Supplied by advisor and resolved by QA:** `main` commit `2eacd11d5d33b3abb273edc4b1658bf4b1cc5840`. |
+| Source revision | **Supplied by advisor and resolved by QA:** `main` commit `2eacd11d5d33b3abb273edc4b1658bf4b1cc5840`. The reported association between this revision and the binary is advisor-supplied; the hashes establish artifact identity, not a cryptographic build link. |
 | Binary | **Supplied by advisor; SHA-256 verified by QA:** `$HOME/.hull-proof/live_proof_231`, digest listed below. |
 | Run time and exit | **Supplied by advisor:** `2026-10-23T00:10:45Z` to `2026-10-23T00:10:50Z`, exit code `0`. |
 | Invocation | **Partially supplied:** binary and provider/model are identified; exact argument string was not included in the handoff. No command line is inferred. |
