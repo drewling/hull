@@ -1,4 +1,5 @@
 mod about;
+mod assets;
 mod fixtures;
 mod launch;
 mod palette;
@@ -28,47 +29,49 @@ fn main() {
             std::process::exit(2);
         }
     };
-    Application::new().run(move |cx: &mut App| {
-        cx.on_action(show_about);
-        cx.on_action(quit);
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-        cx.set_menus(vec![Menu {
-            name: "Hull".into(),
-            items: vec![
-                MenuItem::action("About Hull", ShowAbout),
-                MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Quit Hull", Quit),
-            ],
-        }]);
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+    Application::new()
+        .with_assets(assets::AppAssets)
+        .run(move |cx: &mut App| {
+            cx.on_action(show_about);
+            cx.on_action(quit);
+            cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+            cx.set_menus(vec![Menu {
+                name: "Hull".into(),
+                items: vec![
+                    MenuItem::action("About Hull", ShowAbout),
+                    MenuItem::separator(),
+                    MenuItem::os_submenu("Services", SystemMenuType::Services),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Hull", Quit),
+                ],
+            }]);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
 
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        let window_launch = launch.clone();
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Hull".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(
-                        px(TITLEBAR_LIGHT_POSITION),
-                        px(TITLEBAR_LIGHT_POSITION),
-                    )),
-                }),
-                window_min_size: Some(size(px(760.), px(480.))),
-                ..Default::default()
-            },
-            move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
-        )
-        .expect("open Hull window");
-    });
+            let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            let window_launch = launch.clone();
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Hull".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(
+                            px(TITLEBAR_LIGHT_POSITION),
+                            px(TITLEBAR_LIGHT_POSITION),
+                        )),
+                    }),
+                    window_min_size: Some(size(px(760.), px(480.))),
+                    ..Default::default()
+                },
+                move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
+            )
+            .expect("open Hull window");
+        });
 }
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
