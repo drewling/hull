@@ -1,7 +1,10 @@
 use gpui::{Rgba, WindowAppearance, rgb};
 
+use crate::fixtures::SeatStatus;
+
 #[derive(Clone, Copy)]
 pub struct Theme {
+    pub increase_contrast: bool,
     pub bg: Rgba,
     pub surface: Rgba,
     pub raised: Rgba,
@@ -30,6 +33,7 @@ impl Theme {
 
         if dark {
             Self {
+                increase_contrast,
                 bg: rgb(0x000f_0f10),
                 surface: rgb(0x0016_1618),
                 raised: rgb(0x001c_1c1f),
@@ -58,6 +62,7 @@ impl Theme {
             }
         } else {
             Self {
+                increase_contrast,
                 bg: rgb(0x00ff_ffff),
                 surface: rgb(0x00f4_f4f5),
                 raised: rgb(0x00ff_ffff),
@@ -86,6 +91,21 @@ impl Theme {
             }
         }
     }
+
+    pub fn status_mark_color(self, status: SeatStatus, increase_contrast: bool) -> Rgba {
+        match status {
+            SeatStatus::Running if !increase_contrast => {
+                let mut color = self.status_running;
+                color.a *= 0.7;
+                color
+            }
+            SeatStatus::Running => self.status_running,
+            SeatStatus::Waiting | SeatStatus::Stale => self.status_waiting,
+            SeatStatus::Idle => self.text_faint,
+            SeatStatus::Failed => self.status_error,
+            SeatStatus::Human => self.status_human,
+        }
+    }
 }
 
 pub const SIDEBAR_WIDTH: f32 = 248.0;
@@ -107,6 +127,7 @@ pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 #[cfg(test)]
 mod tests {
     use super::Theme;
+    use crate::fixtures::SeatStatus;
     use gpui::WindowAppearance;
 
     #[test]
@@ -127,6 +148,75 @@ mod tests {
 
         assert!(contrast_ratio(dark.text, dark.bg) >= 4.5);
         assert!(contrast_ratio(dark.text, dark.surface) >= 4.5);
+    }
+
+    #[test]
+    fn status_mark_colors_hold_back_running_and_keep_attention_states_full_strength() {
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let theme = Theme::for_appearance(appearance, false);
+            let running = theme.status_mark_color(SeatStatus::Running, false);
+            assert_eq!(running.r, theme.status_running.r);
+            assert_eq!(running.g, theme.status_running.g);
+            assert_eq!(running.b, theme.status_running.b);
+            assert!((running.a - 0.7).abs() < f32::EPSILON);
+
+            let increased = Theme::for_appearance(appearance, true);
+            for (status, expected) in [
+                (SeatStatus::Running, increased.status_running),
+                (SeatStatus::Waiting, increased.status_waiting),
+                (SeatStatus::Stale, increased.status_waiting),
+                (SeatStatus::Failed, increased.status_error),
+                (SeatStatus::Human, increased.status_human),
+                (SeatStatus::Idle, increased.text_faint),
+            ] {
+                assert_eq!(increased.status_mark_color(status, true), expected);
+            }
+            assert_eq!(
+                theme.status_mark_color(SeatStatus::Waiting, false),
+                theme.status_waiting
+            );
+            assert_eq!(
+                theme.status_mark_color(SeatStatus::Stale, false),
+                theme.status_waiting
+            );
+            assert_eq!(
+                theme.status_mark_color(SeatStatus::Failed, false),
+                theme.status_error
+            );
+            assert_eq!(
+                theme.status_mark_color(SeatStatus::Human, false),
+                theme.status_human
+            );
+            assert_eq!(
+                theme.status_mark_color(SeatStatus::Idle, false),
+                theme.text_faint
+            );
+        }
+    }
+
+    #[test]
+    fn status_marks_keep_three_to_one_contrast_on_roster_surfaces() {
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            for increase_contrast in [false, true] {
+                let theme = Theme::for_appearance(appearance, increase_contrast);
+                for status in [
+                    SeatStatus::Running,
+                    SeatStatus::Waiting,
+                    SeatStatus::Idle,
+                    SeatStatus::Failed,
+                    SeatStatus::Stale,
+                    SeatStatus::Human,
+                ] {
+                    let color = theme.status_mark_color(status, increase_contrast);
+                    for background in [theme.surface, theme.hover, theme.selected] {
+                        assert!(
+                            contrast_ratio(composite(color, background), background) >= 3.0,
+                            "{status:?} on {background:?} in {appearance:?}, increased={increase_contrast}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn contrast_ratio(foreground: gpui::Rgba, background: gpui::Rgba) -> f32 {
@@ -150,5 +240,15 @@ mod tests {
         }
 
         0.2126 * linearize(color.r) + 0.7152 * linearize(color.g) + 0.0722 * linearize(color.b)
+    }
+
+    fn composite(foreground: gpui::Rgba, background: gpui::Rgba) -> gpui::Rgba {
+        let alpha = foreground.a;
+        gpui::Rgba {
+            r: foreground.r * alpha + background.r * (1.0 - alpha),
+            g: foreground.g * alpha + background.g * (1.0 - alpha),
+            b: foreground.b * alpha + background.b * (1.0 - alpha),
+            a: 1.0,
+        }
     }
 }

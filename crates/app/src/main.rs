@@ -1,4 +1,5 @@
 mod about;
+mod assets;
 mod fixtures;
 mod palette;
 mod shell;
@@ -15,7 +16,8 @@ use theme::TITLEBAR_LIGHT_POSITION;
 actions!(hull_app, [ShowAbout, Quit]);
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    let application = Application::new().with_assets(assets::AppAssets);
+    application.run(|cx: &mut App| {
         cx.on_action(show_about);
         cx.on_action(quit);
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);

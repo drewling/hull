@@ -44,17 +44,6 @@ impl SeatStatus {
             Self::Human => "You",
         }
     }
-
-    pub fn glyph(self) -> &'static str {
-        match self {
-            Self::Running => "●",
-            Self::Waiting => "◐",
-            Self::Idle => "○",
-            Self::Failed => "×",
-            Self::Stale => "◌",
-            Self::Human => "■",
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
