@@ -91,6 +91,7 @@ enum DetailTab {
 struct DetailLayout {
     name_limit: usize,
     rail_mode: bool,
+    sidebar_visible: bool,
 }
 
 fn toggle_sidebar_state(
@@ -822,6 +823,12 @@ impl Render for AppShell {
             SIDEBAR_WIDTH
         };
 
+        let sidebar_visible = sidebar_is_visible(
+            narrow,
+            self.ui.roster.sidebar_overlay,
+            self.ui.roster.wide_sidebar_visibility,
+        );
+
         let mut root = div()
             .size_full()
             .flex()
@@ -832,11 +839,7 @@ impl Render for AppShell {
             .font_family(".AppleSystemUIFont");
 
         if self.snapshot.screen == FixtureScreen::NoProject {
-            if sidebar_is_visible(
-                narrow,
-                self.ui.roster.sidebar_overlay,
-                self.ui.roster.wide_sidebar_visibility,
-            ) {
+            if sidebar_visible {
                 root = root.child(project_switcher_only(
                     sidebar_width,
                     &self.snapshot,
@@ -844,11 +847,7 @@ impl Render for AppShell {
                     project_switcher_focused,
                 ));
             }
-        } else if sidebar_is_visible(
-            narrow,
-            self.ui.roster.sidebar_overlay,
-            self.ui.roster.wide_sidebar_visibility,
-        ) {
+        } else if sidebar_visible {
             root = root.child(sidebar(
                 sidebar_width,
                 narrow,
@@ -872,6 +871,7 @@ impl Render for AppShell {
                 32
             },
             rail_mode: narrow,
+            sidebar_visible,
         };
         let content = self.render_main_content(&theme, detail_focused, detail_layout, cx);
         let mut root = root.child(content);
@@ -942,7 +942,11 @@ impl AppShell {
                 .flex()
                 .flex_col()
                 .bg(theme.bg)
-                .child(disconnected_banner(theme, layout.rail_mode))
+                .child(disconnected_banner(
+                    theme,
+                    layout.rail_mode,
+                    layout.sidebar_visible,
+                ))
                 .child(content)
                 .into_any_element()
         } else {
@@ -955,8 +959,12 @@ fn disconnected_banner_visible(snapshot: &FixtureSnapshot) -> bool {
     matches!(snapshot.screen, FixtureScreen::Disconnected)
 }
 
-fn traffic_light_safe_leading_padding(rail_mode: bool, default: f32) -> f32 {
-    if rail_mode { 80.0 } else { default }
+fn traffic_light_safe_leading_padding(rail_mode: bool, sidebar_visible: bool, default: f32) -> f32 {
+    if rail_mode || !sidebar_visible {
+        80.0
+    } else {
+        default
+    }
 }
 
 fn app_shell_palette_overlay(
@@ -2070,6 +2078,7 @@ fn detail_header(seat: &SeatFixture, layout: DetailLayout, theme: &Theme) -> imp
         .w_full()
         .pl(px(traffic_light_safe_leading_padding(
             layout.rail_mode,
+            layout.sidebar_visible,
             16.,
         )))
         .pr(px(16.))
@@ -2338,11 +2347,15 @@ fn secondary_action_button(
         .child(label)
 }
 
-fn disconnected_banner(theme: &Theme, rail_mode: bool) -> impl IntoElement {
+fn disconnected_banner(theme: &Theme, rail_mode: bool, sidebar_visible: bool) -> impl IntoElement {
     div()
         .h(px(28.))
         .w_full()
-        .pl(px(traffic_light_safe_leading_padding(rail_mode, 12.)))
+        .pl(px(traffic_light_safe_leading_padding(
+            rail_mode,
+            sidebar_visible,
+            12.,
+        )))
         .pr(px(12.))
         .border_l_2()
         .border_color(theme.status_waiting)
@@ -2783,11 +2796,28 @@ mod tests {
     }
 
     #[test]
-    fn all_rail_headers_share_traffic_light_clearance() {
-        assert!((traffic_light_safe_leading_padding(false, 12.0) - 12.0).abs() < f32::EPSILON);
-        assert!((traffic_light_safe_leading_padding(false, 16.0) - 16.0).abs() < f32::EPSILON);
-        assert!((traffic_light_safe_leading_padding(true, 12.0) - 80.0).abs() < f32::EPSILON);
-        assert!((traffic_light_safe_leading_padding(true, 16.0) - 80.0).abs() < f32::EPSILON);
+    fn headers_clear_traffic_lights_when_sidebar_is_hidden() {
+        let wide_sidebar_visible = sidebar_is_visible(false, false, WideSidebarVisibility::Visible);
+        let wide_sidebar_hidden = sidebar_is_visible(false, false, WideSidebarVisibility::Hidden);
+
+        assert!(
+            (traffic_light_safe_leading_padding(false, wide_sidebar_visible, 12.0) - 12.0).abs()
+                < f32::EPSILON
+        );
+        assert!(
+            (traffic_light_safe_leading_padding(false, wide_sidebar_visible, 16.0) - 16.0).abs()
+                < f32::EPSILON
+        );
+        assert!((traffic_light_safe_leading_padding(true, true, 12.0) - 80.0).abs() < f32::EPSILON);
+        assert!((traffic_light_safe_leading_padding(true, true, 16.0) - 80.0).abs() < f32::EPSILON);
+        assert!(
+            (traffic_light_safe_leading_padding(false, wide_sidebar_hidden, 12.0) - 80.0).abs()
+                < f32::EPSILON
+        );
+        assert!(
+            (traffic_light_safe_leading_padding(false, wide_sidebar_hidden, 16.0) - 80.0).abs()
+                < f32::EPSILON
+        );
     }
 
     #[test]
