@@ -4,6 +4,7 @@ mod fixtures;
 mod launch;
 mod palette;
 mod shell;
+mod sidebar;
 mod theme;
 
 use about::AboutWindow;
