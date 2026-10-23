@@ -66,8 +66,8 @@ pub struct PcmFormat { pub sample_rate_hz: u32, pub channels: u16 }
 pub struct VoiceLimits {
     pub max_audio_frames: u64,
     // Max bytes derived with checked frames * channels * size_of::<i16>().
-    pub max_chunk_frames: usize,
-    pub max_transcript_bytes: usize,
+    pub max_chunk_frames: u64,
+    pub max_transcript_bytes: u64,
 }
 pub struct TranscriptionRequest {
     pub session: VoiceSessionId,
@@ -81,7 +81,7 @@ pub struct PcmChunk {
     // Owned interleaved signed 16-bit PCM, redacted Debug, no sample logging.
     samples: Vec<i16>,
 }
-pub struct TranscriptText(String); // validated nonempty final text and byte cap, redacted Debug
+pub struct TranscriptText(String); // nonempty partial/final text within byte cap, redacted Debug
 pub enum TranscribeError {
     Unavailable(VoiceUnavailable), Cancelled, UnsupportedFormat,
     LimitExceeded, TransportFailed, InferenceFailed, InvalidAudio,
@@ -103,7 +103,7 @@ pub trait TranscriptionSession: Send {
 }
 ```
 
-A backend checks format, limits and disclosure before admitting a session. PcmChunk::new(format, samples) validates positive sample rate/channel count, frame alignment and checked sizes. push additionally requires exact request format and enforces both per-chunk frame limit and cumulative max_audio_frames across all pushes, with derived cumulative byte limit. All maxima are positive and arithmetic checked. Raw PCM is shared only across this necessary inference seam, never events, Debug or Store. One push in flight per session. finish closes audio input exactly once, subsequent push/finish returns ClosedSession. VoiceCancellation is allocated by the caller and cloned before start, so cancellation remains possible during initialization, push and finish. cancel is nonblocking/idempotent and invalidates any later result, implementations check before output publication and the app independently fences session IDs. Cancellation does not promise to interrupt an uncooperative native inference call, but capture stops and its stale result cannot insert.
+A backend checks format, limits and disclosure before admitting a session. PcmChunk::new(format, samples) validates positive sample rate/channel count, frame alignment and checked sizes. push additionally requires exact request format and enforces both per-chunk frame limit and cumulative max_audio_frames across all pushes, with derived cumulative byte limit. All maxima are positive and arithmetic checked. Limits use u64. Convert to allocation/index usize only with checked conversions, rejecting unrepresentable sizes. Suppress empty partial updates rather than constructing empty TranscriptText. Raw PCM is shared only across this necessary inference seam, never events, Debug or Store. One push in flight per session. finish closes audio input exactly once, subsequent push/finish returns ClosedSession. VoiceCancellation is allocated by the caller and cloned before start, so cancellation remains possible during initialization, push and finish. cancel is nonblocking/idempotent and invalidates any later result, implementations check before output publication and the app independently fences session IDs. Cancellation does not promise to interrupt an uncooperative native inference call, but capture stops and its stale result cannot insert.
 
 LocalParakeet and AppleSpeechAnalyzer require LocalOnly and reject ExplicitCloudConsent with ConsentRequired. CloudRealtime rejects LocalOnly with ConsentRequired and requires both selected cloud route and explicit audio disclosure consent at Runtime admission, never derives authorization from the enum alone. start/capability do not start a microphone. Model download/verification is a separate explicit operation, not hidden in capability or a missing-model start retry. Engine initialization must not start recording. Partial updates are optional coalesced VoiceUpdate display, final result is returned once by finish. A backend without true streaming may buffer only within frozen limits.
 
@@ -114,7 +114,6 @@ Error mapping: Unavailable(x) becomes VoiceCapability::Unavailable(x) before sta
 Before any download wiring, verify the sherpa-onnx engine and exact Parakeet v3 model artefact licences, redistribution and attribution requirements. Preserve required licence notices once under docs/CONVENTIONS.md. Selection alone is not that verification or consent. Nari source verification remains research-owned.
 
 Capture owner begin/stop/cancel APIs are V2-private and bind VoiceSession to a cancellation handle and bounded update channel. No backend-specific settings enter the shared session identity. Implement the selected Apple native bridge behind this same trait. Record integration findings without silently substituting a cloud backend or dropping the selected path.
-
 
 Only explicit begin after the user action starts capture. Capability is a side-effect-free cached readiness read and cannot request permission or activate microphone. One active session, second begin returns Busy, no overlap. Stop means stop microphone and transcribe, never submit or inject into a PTY. Cancel terminates capture immediately and invalidates all later results for that session even if engine inference cannot be interrupted. Stop/cancel races must have deterministic terminal ownership and idempotent cancellation, stale IDs cannot affect the current session. Device loss, app deactivation, lost key-up/focus and shutdown are explicit cancellation/failure paths, not continuing recording.
 
