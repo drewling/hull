@@ -22,6 +22,7 @@ Phase 3: Doing the work from GOAL.md, working end to end and verified before the
 2. Decision inbox: questions escalate seat to lead to advisor to user; each item shows who asks, what is blocked and a suggested answer; one-tap answer routes back.
 3. Routines (recurring) and one-off schedules that wake dormant seats and deliver results to the inbox or briefing.
 4. Inbox and notifications designed so remote delivery can be added later.
+5. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
 
 ## Proof contract
 
