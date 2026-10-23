@@ -58,6 +58,7 @@ opaque_id!(
     DecisionOptionId,
     RoutineId,
     OccurrenceId,
+    AwayIntervalId,
 );
 
 /// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.
