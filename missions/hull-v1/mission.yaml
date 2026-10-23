@@ -16,6 +16,9 @@ composition:
     - ref: slices/04-ui-and-seat-view/slice.yaml
       order: 40
       active: true
+    - ref: slices/09-headless-cli/slice.yaml
+      order: 45
+      active: true
     - ref: slices/05-doing-the-work/slice.yaml
       order: 50
       active: true
