@@ -78,9 +78,12 @@ pub enum CliCommand {
 }
 
 /// Parses the small, stable command grammar without adding an argument-parsing dependency.
+///
+/// # Errors
+/// Returns an error when arguments do not match the command grammar.
 pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
     let mut args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let json_output = args.iter().any(|arg| *arg == "--json");
+    let json_output = args.contains(&"--json");
     args.retain(|arg| *arg != "--json");
     let command = match args.as_slice() {
         ["run"] => CliCommand::Run {
@@ -144,11 +147,15 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
         .map_err(|_| CliError(format!("{label} must be a non-negative integer")))
 }
 
+#[must_use]
 pub fn usage() -> &'static str {
     "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID --source FILE] TEXT | seat ID stop | projects | inbox [answer DECISION OPTION [RESPONSE]]"
 }
 
 /// Resolves the same per-user data directory used by the app host.
+///
+/// # Errors
+/// Returns an error when the home directory cannot be resolved.
 pub fn default_data_dir() -> Result<PathBuf, CliError> {
     #[cfg(target_os = "macos")]
     {
@@ -166,6 +173,9 @@ pub fn default_data_dir() -> Result<PathBuf, CliError> {
 }
 
 /// Opens the app-compatible Store and Runtime for one CLI process.
+///
+/// # Errors
+/// Returns an error when the data directory, Store, or Runtime cannot be opened.
 pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
     fs::create_dir_all(data_dir)
         .map_err(|error| CliError(format!("create data directory: {error}")))?;
@@ -206,6 +216,9 @@ fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, CliError> {
 }
 
 /// Executes a request against the same Runtime methods available to the desktop app.
+///
+/// # Errors
+/// Returns an error when Runtime cannot load or submit the requested operation.
 pub async fn execute(
     runtime: &Runtime,
     project: ProjectId,
@@ -348,6 +361,7 @@ async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Va
     Ok(json!({ "seat": seat_id, "run": run, "stopped": true }))
 }
 
+#[allow(clippy::too_many_lines)]
 async fn send(
     runtime: &Runtime,
     project: ProjectId,
@@ -364,17 +378,13 @@ async fn send(
         .iter()
         .find(|seat| seat.seat == seat_id)
         .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let generation = match seat.generation {
-        ViewAvailability::Available(generation) => generation,
-        _ => {
-            return Err(CliError(
-                "seat generation is unknown; refresh the seat projection".into(),
-            ));
-        }
+    let ViewAvailability::Available(generation) = seat.generation else {
+        return Err(CliError(
+            "seat generation is unknown; refresh the seat projection".into(),
+        ));
     };
-    let control_revision = match seat.delivery.control_revision {
-        ViewAvailability::Available(revision) => revision,
-        _ => return Err(CliError("seat control revision is unknown".into())),
+    let ViewAvailability::Available(control_revision) = seat.delivery.control_revision else {
+        return Err(CliError("seat control revision is unknown".into()));
     };
     let now = Timestamp::now();
     let human_control = runtime
@@ -575,12 +585,16 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T,
         .map_err(|_| CliError(format!("invalid {label} ID")))
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn json_error(error: serde_json::Error) -> CliError {
     CliError(format!("JSON encoding failed: {error}"))
 }
 
 /// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
 /// when interrupted. A zero idle timeout leaves shutdown disabled.
+///
+/// # Errors
+/// Returns an error when Runtime startup, lifecycle reconciliation, or shutdown fails.
 pub async fn run_foreground(
     runtime: &Runtime,
     project: ProjectId,
@@ -620,9 +634,11 @@ pub async fn run_foreground(
                 if idle_policy.enabled {
                     for seat in snapshot.seats {
                         let expires = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(30));
-                        let lease = match runtime.acquire_owner(seat.seat, holder.clone(), expires).await {
-                            Ok(lease) => lease,
-                            Err(_) => continue,
+                        let Ok(lease) = runtime
+                            .acquire_owner(seat.seat, holder.clone(), expires)
+                            .await
+                        else {
+                            continue;
                         };
                         let decision = runtime.reconcile_seat_idle(
                             CommandId::new(), project, seat.seat, lease.fence,
@@ -644,6 +660,9 @@ pub async fn run_foreground(
 }
 
 /// Serializes command output as JSON or a readable pretty-printed value.
+///
+/// # Errors
+/// Returns an error when serialization fails.
 pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliError> {
     if json_output {
         serde_json::to_string(value).map_err(json_error)

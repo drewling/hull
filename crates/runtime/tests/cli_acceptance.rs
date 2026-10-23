@@ -115,7 +115,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         "--json".into(),
     ])
     .unwrap();
-    let sent = cli::execute(
+    let send_result = cli::execute(
         &runtime,
         project,
         &directory.path().join("artifacts"),
@@ -123,7 +123,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
     )
     .await
     .unwrap();
-    assert_eq!(sent["held"], true);
+    assert_eq!(send_result["held"], true);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
     let projection = runtime.seat_view_snapshot(project, 500).await.unwrap();
@@ -132,13 +132,11 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         .iter()
         .find(|item| item.seat == seat)
         .unwrap();
-    let generation = match seat_view.generation {
-        ViewAvailability::Available(generation) => generation,
-        _ => panic!("new seat has a known generation"),
+    let ViewAvailability::Available(generation) = seat_view.generation else {
+        panic!("new seat has a known generation");
     };
-    let revision = match seat_view.delivery.control_revision {
-        ViewAvailability::Available(revision) => revision,
-        _ => panic!("new seat has a known control revision"),
+    let ViewAvailability::Available(revision) = seat_view.delivery.control_revision else {
+        panic!("new seat has a known control revision");
     };
     runtime
         .set_seat_delivery_policy(
@@ -151,7 +149,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         )
         .await
         .unwrap();
-    let sent = cli::execute(
+    let send_result = cli::execute(
         &runtime,
         project,
         &directory.path().join("artifacts"),
@@ -159,7 +157,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
     )
     .await
     .unwrap();
-    assert_eq!(sent["held"], false);
+    assert_eq!(send_result["held"], false);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);

@@ -26,7 +26,7 @@ async fn run() -> Result<(), (String, bool)> {
     let json_output = request.json;
     let data_dir = env::var_os("HULL_DATA_DIR")
         .map(PathBuf::from)
-        .map_or_else(|| cli::default_data_dir(), Ok)
+        .map_or_else(cli::default_data_dir, Ok)
         .map_err(|error| (error.to_string(), json_output))?;
     let artifact_root = data_dir.join("artifacts");
     let (runtime, project) = cli::open_runtime(&data_dir)
