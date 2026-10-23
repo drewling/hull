@@ -14,8 +14,12 @@ pub use seat_view::{
 };
 mod tools;
 pub use hull_store::{
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, RetireHeldDeliveryInput, WorkSnapshot,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
+    CreateMissionInput, CreateSliceInput, CreateWorkInput, DecisionHistoryCursor,
+    DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
+    DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
+    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, HeldDeliveryCursor,
+    HeldDeliveryInput, HeldDeliveryPage, RetireHeldDeliveryInput, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -24,10 +28,10 @@ pub use tools::{
 
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails,
-    CommandId, ContentBlock, ContentHash, EffectId, EventCursor, McpCall, Message, MessageId,
-    OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
-    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    CommandId, ContentBlock, ContentHash, DecisionId, EffectId, EventCursor, McpCall, Message,
+    MessageId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId,
+    RunState, Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage,
+    ToolCall, ToolCallId, ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
@@ -323,6 +327,38 @@ pub enum RuntimeError {
     CommandPayloadEncoding,
     #[error("provisional event subscribers lagged behind the bounded stream")]
     SubscriberLagged,
+    #[error("decision read context must contain 1 to 100 authorized projects")]
+    InvalidDecisionReadContext,
+}
+
+/// Host-constructed read scope for local-user decision pages.
+///
+/// The application must derive this project allowlist from its current local-owner/project
+/// authorization before constructing the context. This is a trusted local-host boundary, not an
+/// authentication token and not a value to deserialize from provider or tool input.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DecisionReadContext {
+    authorized_projects: Vec<ProjectId>,
+}
+
+impl DecisionReadContext {
+    /// Creates a local-user read context from an application-authorized project set.
+    ///
+    /// Project IDs are canonicalized so cursor context is stable across calls. Runtime and Store
+    /// verify that each requested project still exists when a page is read.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::InvalidDecisionReadContext`] for an empty or over-limit set.
+    pub fn for_local_user(mut authorized_projects: Vec<ProjectId>) -> Result<Self, RuntimeError> {
+        authorized_projects.sort_unstable();
+        authorized_projects.dedup();
+        if authorized_projects.is_empty() || authorized_projects.len() > 100 {
+            return Err(RuntimeError::InvalidDecisionReadContext);
+        }
+        Ok(Self {
+            authorized_projects,
+        })
+    }
 }
 
 /// Commands implemented by the Runtime facade.
@@ -398,6 +434,10 @@ pub enum RuntimeCommand {
         expected_work_revision: u64,
         evidence: Vec<ArtifactRef>,
     },
+    CreateDecision(CreateDecisionInput),
+    AdvanceDecisionRoute(AdvanceDecisionRouteInput),
+    AnswerDecision(AnswerDecisionInput),
+    CancelDecision(CancelDecisionInput),
     Generate {
         command_id: CommandId,
         run: RunId,
@@ -835,39 +875,13 @@ impl Runtime {
     pub async fn submit(&self, command: RuntimeCommand) -> Result<CommandReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         match command {
-            RuntimeCommand::CreateProject {
-                command_id,
-                project,
-                name,
-            } => {
-                self.store_call(move |store| store.create_project(command_id, project, &name))
-                    .await
-            }
-            RuntimeCommand::CreateSeat {
-                command_id,
-                project,
-                seat,
-                name,
-                role,
-            } => {
-                self.store_call(move |store| {
-                    store.create_seat(command_id, project, seat, &name, &role)
-                })
-                .await
-            }
-            RuntimeCommand::CreateTask {
-                command_id,
-                project,
-                task,
-                title,
-                queue_item,
-                owner,
-            } => {
-                self.store_call(move |store| {
-                    store.create_task(command_id, project, task, &title, queue_item, owner)
-                })
-                .await
-            }
+            command @ (RuntimeCommand::CreateProject { .. }
+            | RuntimeCommand::CreateSeat { .. }
+            | RuntimeCommand::CreateTask { .. }
+            | RuntimeCommand::CreateDecision(_)
+            | RuntimeCommand::AdvanceDecisionRoute(_)
+            | RuntimeCommand::AnswerDecision(_)
+            | RuntimeCommand::CancelDecision(_)) => self.submit_store_command(command).await,
             command @ (RuntimeCommand::CreateMission { .. }
             | RuntimeCommand::CreateSlice { .. }
             | RuntimeCommand::CreateWork { .. }
@@ -927,6 +941,64 @@ impl Runtime {
         }
     }
 
+    async fn submit_store_command(
+        &self,
+        command: RuntimeCommand,
+    ) -> Result<CommandReceipt, RuntimeError> {
+        match command {
+            RuntimeCommand::CreateProject {
+                command_id,
+                project,
+                name,
+            } => {
+                self.store_call(move |store| store.create_project(command_id, project, &name))
+                    .await
+            }
+            RuntimeCommand::CreateSeat {
+                command_id,
+                project,
+                seat,
+                name,
+                role,
+            } => {
+                self.store_call(move |store| {
+                    store.create_seat(command_id, project, seat, &name, &role)
+                })
+                .await
+            }
+            RuntimeCommand::CreateTask {
+                command_id,
+                project,
+                task,
+                title,
+                queue_item,
+                owner,
+            } => {
+                self.store_call(move |store| {
+                    store.create_task(command_id, project, task, &title, queue_item, owner)
+                })
+                .await
+            }
+            RuntimeCommand::CreateDecision(input) => {
+                self.store_call(move |store| store.create_decision(input))
+                    .await
+            }
+            RuntimeCommand::AdvanceDecisionRoute(input) => {
+                self.store_call(move |store| store.advance_decision_route(input))
+                    .await
+            }
+            RuntimeCommand::AnswerDecision(input) => {
+                self.store_call(move |store| store.answer_decision(input))
+                    .await
+            }
+            RuntimeCommand::CancelDecision(input) => {
+                self.store_call(move |store| store.cancel_decision(input))
+                    .await
+            }
+            _ => unreachable!("submit_store_command only receives direct Store commands"),
+        }
+    }
+
     /// Reads a bounded, coherent project roster through the blocking Store boundary.
     ///
     /// # Errors
@@ -941,6 +1013,69 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_roster(project, limit))
             .await
+    }
+
+    /// Reads one bounded decision inbox page for the host-authorized local-user context.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store error for an invalid page/cursor or missing authorized project, and a
+    /// Runtime error if shutdown or Store worker admission prevents the read.
+    pub async fn decision_inbox_page(
+        &self,
+        context: &DecisionReadContext,
+        filter: DecisionInboxFilter,
+        cursor: Option<DecisionInboxCursor>,
+        limit: usize,
+    ) -> Result<DecisionInboxPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let projects = context.authorized_projects.clone();
+        self.store_call(move |store| {
+            store.decision_inbox_page(Actor::User, &projects, filter, cursor, limit)
+        })
+        .await
+    }
+
+    /// Reads one bounded, project-scoped decision event history page.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store error for an invalid page/cursor, an unauthorized project, or a missing
+    /// decision, and a Runtime error if shutdown or Store worker admission prevents the read.
+    pub async fn decision_history_page(
+        &self,
+        context: &DecisionReadContext,
+        project: ProjectId,
+        decision: DecisionId,
+        cursor: Option<DecisionHistoryCursor>,
+        limit: usize,
+    ) -> Result<DecisionHistoryPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let projects = context.authorized_projects.clone();
+        self.store_call(move |store| {
+            store.decision_history_page(Actor::User, &projects, project, decision, cursor, limit)
+        })
+        .await
+    }
+
+    /// Reads one bounded metadata-only notification page for the host-authorized local-user context.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store error for an invalid page/cursor or missing authorized project, and a
+    /// Runtime error if shutdown or Store worker admission prevents the read.
+    pub async fn decision_outbox_page(
+        &self,
+        context: &DecisionReadContext,
+        cursor: Option<DecisionOutboxCursor>,
+        limit: usize,
+    ) -> Result<DecisionOutboxPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let projects = context.authorized_projects.clone();
+        self.store_call(move |store| {
+            store.decision_outbox_page(Actor::User, &projects, cursor, limit)
+        })
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
