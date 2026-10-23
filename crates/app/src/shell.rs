@@ -3,6 +3,7 @@ use gpui::{
     ScrollHandle, StyledText, Subscription, Task, Window, WindowAppearance, div, prelude::*, px,
     svg, uniform_list,
 };
+use gpui_component::{h_flex, list::ListItem, tooltip::Tooltip};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1028,6 +1029,7 @@ impl Render for AppShell {
             fixture_appearance(window.appearance()),
             self.ui.increase_contrast,
         );
+        theme.apply_to_kit(cx);
         let narrow = window.bounds().size.width < px(960.);
         let (project_switcher, roster, detail) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
@@ -1993,85 +1995,70 @@ fn seat_row(
         held,
         pod: _,
     } = seat;
-    let row_theme = *theme;
-    let status_color = row_theme.status_mark_color(status, row_theme.increase_contrast);
+    let status_color = theme.status_mark_color(status, theme.increase_contrast);
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
-    let age_column = div()
-        .w(px(40.))
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_faint)
-        .flex_shrink_0()
-        .text_right()
-        .font_features(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
+    let status_word = roster_status_label(status);
+    let held = held.filter(|count| *count > 0);
+    let muted = theme.text_muted;
+    let faint = theme.text_faint;
 
-    let mut row = div()
+    // gpui-component ListItem owns hover, the selected highlight and the
+    // accessible name. Learned from gpui-component `src/list/list_item.rs` and
+    // Zed `crates/ui/src/components/list/list_item.rs` (read only).
+    let mut row = ListItem::new(("seat-row", index))
         .h(px(SEAT_ROW_HEIGHT))
         .w_full()
         .px(px(8.))
-        .flex()
-        .flex_row()
-        .items_center()
+        .py_0()
+        .gap_x(px(8.))
         .rounded(px(6.))
-        .bg(if selected {
-            theme.selected
-        } else if keyboard_focused {
-            theme.hover
-        } else {
-            theme.surface
-        })
+        .text_size(px(BODY_SIZE))
+        .selected(selected)
+        .accessibility_label(tooltip_text.clone())
         .child(
-            div()
-                .w(px(16.))
-                .flex_shrink_0()
-                .flex()
-                .justify_center()
-                .mr(px(6.))
-                .child(status_mark(status, status_color)),
-        )
-        .child(
-            div()
-                .flex_1()
+            h_flex()
+                .w_full()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .mr(px(8.))
-                .text_size(px(BODY_SIZE))
-                .child(name),
-        );
-    if let Some(status_label) = roster_status_label(status) {
-        row = row.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
+                .gap(px(6.))
+                .child(
+                    div()
+                        .w(px(16.))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_center()
+                        .child(status_mark(status, status_color)),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(name)),
+        )
+        .suffix(move |_, _| {
+            h_flex()
                 .flex_shrink_0()
-                .mr(px(8.))
-                .child(status_label),
-        );
-    }
-    if let Some(held) = held.filter(|count| *count > 0) {
-        row = row.child(
-            div()
+                .gap(px(8.))
                 .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .flex_shrink_0()
-                .text_right()
-                .mr(px(8.))
-                .child(format!("{held} held")),
-        );
-    }
-    row = row.child(age_column.child(age));
+                .when_some(status_word, |this, word| {
+                    this.child(div().text_color(muted).child(word))
+                })
+                .when_some(held, |this, held| {
+                    this.child(div().text_color(muted).child(format!("{held} held")))
+                })
+                .child(
+                    div()
+                        .w(px(crate::sidebar::AGE_COLUMN))
+                        .text_right()
+                        .text_color(faint)
+                        .font_features(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
+                        .child(age.clone()),
+                )
+        })
+        .on_click(on_click)
+        .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx));
     if keyboard_focused {
         row = row.border_2().border_color(theme.focus);
     }
     if let Some(focus_handle) = focus_handle {
         row = row.track_focus(focus_handle);
     }
-    let row = row.id(("seat-row", index)).on_click(on_click);
-    row.tooltip(move |_window, cx| {
-        cx.new(|_| TooltipText(tooltip_text.clone(), row_theme))
-            .into()
-    })
+    row
 }
 
 fn truncate_seat_name(name: &str, max_chars: usize) -> String {
