@@ -7,6 +7,7 @@ pub mod paths;
 pub mod scope;
 pub mod seat_view;
 pub mod usage;
+pub mod user_model;
 pub mod workflows;
 
 pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
@@ -16,9 +17,10 @@ pub use events::{
 };
 pub use ids::{
     AttemptId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId, EventCursor,
-    EventId, Generation, HeldDeliveryId, InvalidGeneration, InvalidProviderCallId, MessageId,
-    MissionId, OccurrenceId, PodId, ProjectId, ProviderCallId, QueueItemId, RigId, RoutineId,
-    RunId, SeatId, SliceId, TaskId, Timestamp, ToolCallId, WakeId,
+    EventId, EvidenceEpisodeId, Generation, HeldDeliveryId, InvalidGeneration,
+    InvalidProviderCallId, MessageId, MissionId, ModelSourceId, OccurrenceId, PodId, ProjectId,
+    ProviderCallId, QueueItemId, RigId, RoutineId, RunId, SeatId, SliceId, TaskId, Timestamp,
+    ToolCallId, UserModelId, UserModelRevisionId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -40,6 +42,12 @@ pub use seat_view::{
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, TerminalReason, TokenUsage,
     UsageRecord, UsageRoute, UsageStatus,
+};
+pub use user_model::{
+    BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceCursor, EvidenceEpisode,
+    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension, ModelRevision,
+    ModelScope, ModelSource, ModelStateRevision, SourcePermissions, SourceStatus, UserModelChange,
+    UserModelEvent, UserModelRevision, UserModelRevisionInput, UserModelValueError,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,

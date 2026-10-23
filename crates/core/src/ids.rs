@@ -58,6 +58,10 @@ opaque_id!(
     DecisionOptionId,
     RoutineId,
     OccurrenceId,
+    ModelSourceId,
+    EvidenceEpisodeId,
+    UserModelId,
+    UserModelRevisionId,
 );
 
 /// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.
