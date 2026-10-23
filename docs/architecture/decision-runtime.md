@@ -42,9 +42,14 @@ pub struct ContinueDecisionInput {
     pub decision: DecisionId,
     pub answer_command: CommandId,
     pub wake: WakeId,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    pub holder: String,
+    pub now: Timestamp,
+    pub expires_at: Timestamp,
 }
 pub enum DecisionContinuationOutcome {
-    Admitted { receipt: CommitReceipt },
+    Admitted { receipt: CommitReceipt, claim: WakeClaim },
     Held { receipt: CommitReceipt },
 }
 async fn continue_decision(&self, input: ContinueDecisionInput)
@@ -57,7 +62,11 @@ This explicit operation admits the exact persisted wake through existing F5 wake
 
 Add a nullable typed hold to the existing wake state, not a new held-Generate artifact row or second queue. `DecisionContinuationHold { decision: DecisionId, answer_command: CommandId, control_revision: u64, generation: Option<Generation> }` binds the committed identity and the observed control state. Use the existing u64 control revision convention without introducing a new revision alias. Hold reason is HumanControl. Store owner core.impl implements the wake-row extension and corresponding event/receipt transaction after M1 Store, with Runtime owner core.impl-3 consuming it. A persisted held wake is excluded from every automatic pending/due/claim admission query, including startup recovery. Existing public wake claim must reject it, not just the new facade.
 
-Store adds `admit_decision_continuation(input: AdmitDecisionContinuationInput) -> Result<CommitReceipt, StoreError>` with fields from ContinueDecisionInput plus current validated owner fence, optional occupant generation and control revision. Runtime serializes against live control admission, Store transaction replays first, verifies committed answer/wake/task/obligation linkage, current project membership, generation/control revision and claim state, then either records the hold or claims the existing wake. The transaction and Runtime admission fence must remain held through the existing F5 admission boundary. Never claim quiescence from a Store-only check. Exact replay returns the original result without second claim/run. A changed payload conflicts.
+When answer_decision creates a ResolveBlock wake, it must atomically attach its decision/answer linkage and mark that wake AwaitingAdmission before the answer transaction commits. Ordinary pending/due/claim paths exclude these linked wakes from the outset, not only after the first human-control check. This closes the answer-commit-to-hold race. W3b claims only through the specialized continuation transaction.
+
+Store adds `admit_decision_continuation(input: AdmitDecisionContinuationInput) -> Result<DecisionContinuationAdmission, StoreError>`. Its exact fields are identical to ContinueDecisionInput. All fields, including holder and captured times, are immutable command payload, supplied once by the trusted host. Runtime must not regenerate them on replay. Holder is Runtime-owned with the same bounds as existing wake claim. Do not require a pre-existing OwnerFence: existing claim_wake creates/acquires the OwnerLease, so requiring its output as input would be circular. Return `DecisionContinuationAdmission { receipt: CommitReceipt, outcome: DecisionContinuationAdmissionOutcome }`, where outcome is `Held` or `Claimed(WakeClaim)`, using existing Store WakeClaim unchanged. Persist this complete result under the command receipt so exact replay reconstructs its original outcome without fresh state checks.
+
+Runtime serializes against live control admission. The Store Immediate transaction replays first, verifies committed answer/wake/task/obligation linkage, membership, current generation/control revision and eligibility, then records HumanControl hold or performs the existing wake claim body and saves the composite result atomically. Never hold a SQLite transaction open across an await. Runtime retains its live admission fence through the separate existing F5 begin_run/effect admission, and those transactions recheck durable control/owner facts. A successful claim is not a run or dispatch. Never claim quiescence from a Store-only check. A changed payload conflicts.
 
 Restart retains the hold. Handback never clears it. Explicit `continue_decision` with a new CommandId after acknowledged handback revalidates the persisted answer and current guard, then clears the hold and claims atomically. Retiring a held continuation stops its existing wake with an audited explicit User action, never deletes the answer. No stale actor or lease is resurrected after reopen. Once dispatch might have occurred, preserve effect uncertainty and do not blindly retry.
 
