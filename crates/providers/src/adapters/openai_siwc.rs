@@ -254,7 +254,10 @@ impl OpenAiSiwcSessionManager {
     ) -> Result<OpenAiSiwcSignInAttempt, OpenAiSiwcError> {
         let (saved, epoch) = if let Some(reference) = existing.as_ref() {
             let guard = profile_lock(reference).lock_owned().await;
-            let saved = self.load_profile(reference).await?.ok_or(OpenAiSiwcError::Other)?;
+            let saved = self
+                .load_profile(reference)
+                .await?
+                .ok_or(OpenAiSiwcError::Other)?;
             (Some(saved), *guard)
         } else {
             (None, 0)
@@ -409,8 +412,7 @@ impl OpenAiSiwcSessionManager {
         &self,
         reference: &CredentialRef,
     ) -> Result<Secret, OpenAiSiwcError> {
-        self.valid_access_token_inner(reference)
-            .await
+        self.valid_access_token_inner(reference).await
     }
 
     async fn valid_access_token_inner(
@@ -418,7 +420,10 @@ impl OpenAiSiwcSessionManager {
         reference: &CredentialRef,
     ) -> Result<Secret, OpenAiSiwcError> {
         let guard = profile_lock(reference).lock_owned().await;
-        let profile = self.load_profile(reference).await?.ok_or(OpenAiSiwcError::Other)?;
+        let profile = self
+            .load_profile(reference)
+            .await?
+            .ok_or(OpenAiSiwcError::Other)?;
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
             return Ok(Secret::new(profile.access_token));
@@ -609,8 +614,8 @@ impl OpenAiSiwcSessionManager {
         validation.validate_exp = true;
         validation.validate_nbf = true;
         validation.leeway = 0;
-        let data =
-            decode::<IdTokenClaims>(token, &key, &validation).map_err(|_| OpenAiSiwcError::Other)?;
+        let data = decode::<IdTokenClaims>(token, &key, &validation)
+            .map_err(|_| OpenAiSiwcError::Other)?;
         if data.claims.nonce != nonce || data.claims.subject.trim().is_empty() {
             return Err(OpenAiSiwcError::Other);
         }
@@ -637,7 +642,8 @@ impl OpenAiSiwcSessionManager {
             .json::<Discovery>()
             .await
             .map_err(|_| OpenAiSiwcError::Other)?;
-        let endpoint = Url::parse(&discovery.revocation_endpoint).map_err(|_| OpenAiSiwcError::Other)?;
+        let endpoint =
+            Url::parse(&discovery.revocation_endpoint).map_err(|_| OpenAiSiwcError::Other)?;
         if endpoint.scheme() != "https" || endpoint.host_str() != Some("auth.openai.com") {
             return Err(OpenAiSiwcError::Other);
         }
@@ -843,7 +849,10 @@ async fn wait_for_callback(
 ) -> Result<Callback, OpenAiSiwcError> {
     timeout(CALLBACK_TIMEOUT, async move {
         for _ in 0..MAX_CALLBACK_ATTEMPTS {
-            let (stream, address) = listener.accept().await.map_err(|_| OpenAiSiwcError::Other)?;
+            let (stream, address) = listener
+                .accept()
+                .await
+                .map_err(|_| OpenAiSiwcError::Other)?;
             if !address.ip().is_loopback() {
                 continue;
             }
@@ -906,7 +915,8 @@ async fn parse_callback_request(
     if header_end + 4 != headers.len() {
         return Err(OpenAiSiwcError::Other);
     }
-    let request = std::str::from_utf8(&headers[..header_end]).map_err(|_| OpenAiSiwcError::Other)?;
+    let request =
+        std::str::from_utf8(&headers[..header_end]).map_err(|_| OpenAiSiwcError::Other)?;
     let mut lines = request.split("\r\n");
     let parts: Vec<_> = lines
         .next()
@@ -943,7 +953,9 @@ async fn parse_callback_request(
     if host.is_none() || parts[1].starts_with("//") {
         return Err(OpenAiSiwcError::Other);
     }
-    let callback_url = redirect.join(parts[1]).map_err(|_| OpenAiSiwcError::Other)?;
+    let callback_url = redirect
+        .join(parts[1])
+        .map_err(|_| OpenAiSiwcError::Other)?;
     if callback_url.scheme() != redirect.scheme()
         || callback_url.host_str() != redirect.host_str()
         || callback_url.port() != redirect.port()

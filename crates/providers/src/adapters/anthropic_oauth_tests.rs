@@ -664,11 +664,7 @@ async fn valid_access_token_preserves_keychain_access_denial_without_exposing_de
         .user_agent(HULL_USER_AGENT)
         .build()
         .unwrap();
-    let sessions = AnthropicOAuthSessionManager::with_parts(
-        client,
-        store,
-        Endpoints::production(),
-    );
+    let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
 
     let error = match sessions.valid_access_token(&reference).await {
         Ok(_) => panic!("Keychain denial must reach the caller"),
@@ -696,11 +692,7 @@ async fn valid_access_token_does_not_classify_generic_keyring_failure_as_denial(
 
     let store = Arc::new(KeychainAnthropicOAuthStore::with_store(backend));
     let client = Client::builder().build().unwrap();
-    let sessions = AnthropicOAuthSessionManager::with_parts(
-        client,
-        store,
-        Endpoints::production(),
-    );
+    let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
 
     let error = match sessions.valid_access_token(&reference).await {
         Ok(_) => panic!("generic Keychain failure must be returned"),

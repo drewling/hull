@@ -255,7 +255,9 @@ impl AnthropicOAuthSessionManager {
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|_| AnthropicOAuthError::Other)?;
-        let address = listener.local_addr().map_err(|_| AnthropicOAuthError::Other)?;
+        let address = listener
+            .local_addr()
+            .map_err(|_| AnthropicOAuthError::Other)?;
         let redirect_uri = format!("http://localhost:{}{CALLBACK_PATH}", address.port());
         let state = random_value(32)?;
         let verifier = random_value(64)?;
@@ -338,7 +340,10 @@ impl AnthropicOAuthSessionManager {
     ) -> Result<Secret, AnthropicOAuthError> {
         let lock = profile_lock(reference);
         let guard = Arc::clone(&lock).lock_owned().await;
-        let tokens = self.load(reference).await?.ok_or(AnthropicOAuthError::Other)?;
+        let tokens = self
+            .load(reference)
+            .await?
+            .ok_or(AnthropicOAuthError::Other)?;
         validate_tokens(&tokens)?;
         if !tokens.scopes.iter().any(|scope| scope == "user:inference") {
             return Err(AnthropicOAuthError::Other);
@@ -532,7 +537,10 @@ async fn checked_response(response: Response) -> Result<Vec<u8>, AnthropicOAuthE
     let mut response = response;
     let mut body = Vec::new();
     while body.len() < MAX_TOKEN_RESPONSE_BYTES {
-        let chunk = response.chunk().await.map_err(|_| AnthropicOAuthError::Other)?;
+        let chunk = response
+            .chunk()
+            .await
+            .map_err(|_| AnthropicOAuthError::Other)?;
         let Some(chunk) = chunk else { break };
         let remaining = MAX_TOKEN_RESPONSE_BYTES.saturating_sub(body.len());
         if chunk.len() > remaining {
@@ -610,7 +618,8 @@ async fn parse_callback_request(
     if header_end + 4 != request.len() {
         return Err(AnthropicOAuthError::Other);
     }
-    let headers = std::str::from_utf8(&request[..header_end]).map_err(|_| AnthropicOAuthError::Other)?;
+    let headers =
+        std::str::from_utf8(&request[..header_end]).map_err(|_| AnthropicOAuthError::Other)?;
     let mut lines = headers.split("\r\n");
     let first: Vec<_> = lines
         .next()
@@ -621,7 +630,10 @@ async fn parse_callback_request(
         return Err(AnthropicOAuthError::Other);
     }
     let redirect = Url::parse(redirect_uri).map_err(|_| AnthropicOAuthError::Other)?;
-    let expected_host = format!("localhost:{}", redirect.port().ok_or(AnthropicOAuthError::Other)?);
+    let expected_host = format!(
+        "localhost:{}",
+        redirect.port().ok_or(AnthropicOAuthError::Other)?
+    );
     let mut host_seen = false;
     let mut content_length_seen = false;
     for line in lines {
@@ -644,8 +656,8 @@ async fn parse_callback_request(
     if !host_seen || first[1].starts_with("//") {
         return Err(AnthropicOAuthError::Other);
     }
-    let request_url =
-        Url::parse(&format!("http://localhost{}", first[1])).map_err(|_| AnthropicOAuthError::Other)?;
+    let request_url = Url::parse(&format!("http://localhost{}", first[1]))
+        .map_err(|_| AnthropicOAuthError::Other)?;
     if request_url.path() != CALLBACK_PATH {
         return Err(AnthropicOAuthError::Other);
     }
