@@ -1,0 +1,452 @@
+//! Bounded, virtualized transcript for one selected seat run.
+use gpui::{
+    Context, FollowMode, ListAlignment, ListState, Render, Task, Window, div, list, prelude::*, px,
+};
+use gpui_component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+};
+use hull_core::{
+    ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TranscriptCursor,
+    ViewAvailability,
+};
+use hull_runtime::{TranscriptContentPage, TranscriptMessageBlock};
+
+use crate::{
+    seat_view::SeatViewTarget,
+    shell::runtime_data::{ProjectLoadError, RuntimeProjectData},
+    theme::Theme,
+};
+
+const LIST_OVERDRAW: f32 = 180.0;
+
+pub(crate) struct TranscriptView {
+    data: RuntimeProjectData,
+    target: SeatViewTarget,
+    run: Option<RunId>,
+    blocks: Vec<TranscriptMessageBlock>,
+    next_cursor: Option<TranscriptCursor>,
+    list: ListState,
+    _load_task: Option<Task<()>>,
+    request_generation: u64,
+    loading: bool,
+    error: Option<&'static str>,
+    first_page_loaded: bool,
+}
+
+impl TranscriptView {
+    pub(crate) fn new(
+        data: RuntimeProjectData,
+        target: SeatViewTarget,
+        seat: RuntimeSeatView,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let selection_matches = selection_matches(data.project(), target, &seat);
+        let run = selection_matches.then(|| current_run(&seat)).flatten();
+        let mut view = Self {
+            data,
+            target,
+            run,
+            blocks: Vec::new(),
+            next_cursor: None,
+            list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
+            _load_task: None,
+            request_generation: 0,
+            loading: false,
+            error: (!selection_matches)
+                .then_some("Selected seat data does not match this transcript."),
+            first_page_loaded: false,
+        };
+        view.list.set_follow_mode(FollowMode::Tail);
+        view.load_next_page(cx);
+        view
+    }
+
+    pub(crate) fn set_target(
+        &mut self,
+        data: RuntimeProjectData,
+        target: SeatViewTarget,
+        seat: RuntimeSeatView,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection_matches = selection_matches(data.project(), target, &seat);
+        let run = selection_matches.then(|| current_run(&seat)).flatten();
+        if selection_matches && self.target == target && self.run == run {
+            self.data = data;
+            return;
+        }
+
+        self.request_generation = self.request_generation.wrapping_add(1);
+        self._load_task = None;
+        self.data = data;
+        self.target = target;
+        self.run = run;
+        self.blocks.clear();
+        self.next_cursor = None;
+        self.list.reset(0);
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.loading = false;
+        self.error =
+            (!selection_matches).then_some("Selected seat data does not match this transcript.");
+        self.first_page_loaded = false;
+        self.load_next_page(cx);
+        cx.notify();
+    }
+
+    fn load_next_page(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(run) = self.run else {
+            self.loading = false;
+            return;
+        };
+        if self.first_page_loaded && self.next_cursor.is_none() {
+            return;
+        }
+
+        let cursor = self.next_cursor;
+        let target = self.target;
+        let request_generation = self.request_generation;
+        let data = self.data.clone();
+        self.loading = true;
+        self.error = None;
+        self._load_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.load_transcript_content_page(run, cursor).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target
+                    || this.run != Some(run)
+                    || this.request_generation != request_generation
+                {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(page) => this.accept_page(page),
+                    Err(error) => this.error = Some(transcript_error_copy(&error)),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn accept_page(&mut self, page: TranscriptContentPage) {
+        if page.project != self.target.project || Some(page.run) != self.run {
+            self.error = Some("This transcript page no longer matches the selected seat.");
+            return;
+        }
+        let start = self.blocks.len();
+        let count = page.blocks.len();
+        self.blocks.extend(page.blocks);
+        if count > 0 {
+            self.list.splice(start..start, count);
+        }
+        self.next_cursor = page.next_cursor;
+        self.first_page_loaded = true;
+    }
+
+    fn follow_latest(&mut self, cx: &mut Context<Self>) {
+        self.list.scroll_to_end();
+        self.list.set_follow_mode(FollowMode::Tail);
+        cx.notify();
+    }
+
+    fn page_label(&self) -> String {
+        if !self.first_page_loaded {
+            return if self.run.is_some() {
+                "Loading transcript".to_owned()
+            } else {
+                "No current run".to_owned()
+            };
+        }
+        if self.blocks.is_empty() {
+            return "No transcript entries yet".to_owned();
+        }
+        if self.blocks.first().is_some_and(|block| block.sequence == 0) {
+            format!(
+                "Showing the beginning of this transcript through entry {}",
+                self.blocks
+                    .last()
+                    .map_or(0, |block| block.sequence.saturating_add(1))
+            )
+        } else {
+            format!(
+                "Showing entries through {} in this transcript snapshot",
+                self.blocks
+                    .last()
+                    .map_or(0, |block| block.sequence.saturating_add(1))
+            )
+        }
+    }
+
+    fn render_toolbar(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut toolbar = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(self.page_label()),
+            );
+
+        if !self.list.is_following_tail() && !self.blocks.is_empty() {
+            toolbar = toolbar.child(
+                Button::new("transcript-follow-latest")
+                    .label("Follow latest")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx))),
+            );
+        }
+
+        if self.next_cursor.is_some() && !self.loading {
+            toolbar = toolbar.child(
+                Button::new("transcript-load-next-page")
+                    .label("Load next page")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+            );
+        } else if self.loading && self.first_page_loaded {
+            toolbar = toolbar.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child("Loading next page"),
+            );
+        }
+        if let Some(error) = self.error {
+            toolbar = toolbar.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.status_error)
+                    .child(error),
+            );
+            if self.run.is_some() {
+                toolbar = toolbar.child(
+                    Button::new("transcript-retry-page")
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+                );
+            }
+        }
+        toolbar
+    }
+
+    fn render_content(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        if self.run.is_none() {
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme.text_muted)
+                .child(self.error.unwrap_or(
+                    "No transcript is available because this seat has no current run.",
+                ));
+        }
+        if self.blocks.is_empty() && self.loading {
+            return div()
+                .flex_1()
+                .p_4()
+                .text_color(theme.text_muted)
+                .child("Loading transcript entries…");
+        }
+        if self.blocks.is_empty() {
+            let mut empty = div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(theme.text_muted)
+                .child(self.error.unwrap_or("No transcript entries yet."));
+            if self.error.is_some() {
+                empty = empty.child(
+                    Button::new("transcript-retry")
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+                );
+            }
+            return empty;
+        }
+
+        let blocks = self.blocks.clone();
+        let row_theme = theme;
+        div().flex_1().min_h_0().child(
+            list(self.list.clone(), move |index, _, _| {
+                blocks.get(index).map_or_else(
+                    || div().into_any(),
+                    |block| render_block(block, row_theme).into_any(),
+                )
+            })
+            .w_full()
+            .h_full(),
+        )
+    }
+}
+
+impl Render for TranscriptView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::for_appearance(window.appearance(), false);
+        div()
+            .id("transcript-view")
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(theme.bg)
+            .child(self.render_toolbar(theme, cx))
+            .child(self.render_content(theme, cx))
+    }
+}
+
+fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
+    match &seat.current_run {
+        ViewAvailability::Available(Some(run)) => Some(*run),
+        ViewAvailability::Available(None)
+        | ViewAvailability::Unavailable
+        | ViewAvailability::Unsupported
+        | ViewAvailability::Unknown => None,
+    }
+}
+
+fn selection_matches(
+    project: hull_core::ProjectId,
+    target: SeatViewTarget,
+    seat: &RuntimeSeatView,
+) -> bool {
+    project == target.project && seat.project == target.project && seat.seat == target.seat
+}
+
+fn transcript_error_copy(error: &ProjectLoadError) -> &'static str {
+    match error {
+        ProjectLoadError::Busy => "Transcript is busy. Try again in a moment.",
+        ProjectLoadError::Runtime | ProjectLoadError::ExecutorStopped => {
+            "Transcript could not be loaded. Try again."
+        }
+    }
+}
+
+fn render_block(block: &TranscriptMessageBlock, theme: Theme) -> gpui::Div {
+    let role = role_label(block.message.role());
+    let body = message_text(&block.message);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child(format!("{role} · {}", block.sequence.saturating_add(1))),
+        )
+        .child(
+            div()
+                .w_full()
+                .text_size(px(13.))
+                .text_color(theme.text)
+                .child(body),
+        )
+}
+
+fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::System => "System",
+        Role::User => "You",
+        Role::Assistant => "Assistant",
+        Role::Tool => "Tool",
+    }
+}
+
+fn message_text(message: &Message) -> String {
+    let mut parts = Vec::new();
+    append_content(&mut parts, message.content());
+    if parts.is_empty() {
+        "No text content".to_owned()
+    } else {
+        parts.join("\n")
+    }
+}
+
+fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
+    for block in content {
+        match block {
+            ContentBlock::Text { text } => parts.push(text.clone()),
+            ContentBlock::Image { .. } => parts.push("Image attachment".to_owned()),
+            ContentBlock::ToolCall(call) => parts.push(format!("Tool call: {}", call.name())),
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                hull_core::ToolOutcome::Success { content } => append_content(parts, content),
+                hull_core::ToolOutcome::Error { message, .. } => {
+                    parts.push(format!("Tool error: {message}"));
+                }
+                hull_core::ToolOutcome::Denied { reason } => {
+                    parts.push(format!("Tool denied: {reason}"));
+                }
+                hull_core::ToolOutcome::Unknown { reason } => {
+                    parts.push(format!("Tool result unavailable: {reason}"));
+                }
+                hull_core::ToolOutcome::Cancelled => parts.push("Tool call cancelled".to_owned()),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{message_text, role_label};
+    use hull_core::{ContentBlock, Message, MessageId, Role};
+
+    #[test]
+    fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![
+                ContentBlock::Text {
+                    text: "first line\nsecond line".to_owned(),
+                },
+                ContentBlock::Image {
+                    artifact: hull_core::ArtifactRef {
+                        path: hull_core::ProjectRelativePath::new("images/test.png")
+                            .expect("valid project-relative path"),
+                        content_hash: hull_core::ContentHash::sha256(b"image"),
+                        media_type: Some("image/png".to_owned()),
+                    },
+                },
+            ],
+        );
+        assert_eq!(
+            message_text(&message),
+            "first line\nsecond line\nImage attachment"
+        );
+    }
+
+    #[test]
+    fn transcript_role_labels_are_plain_and_user_facing() {
+        assert_eq!(role_label(Role::User), "You");
+        assert_eq!(role_label(Role::Assistant), "Assistant");
+    }
+}
