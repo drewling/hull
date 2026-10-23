@@ -32,6 +32,15 @@ The sidebar holds Inbox at the top, then **projects**. Pods are not a nav level.
 - The Inbox without a count.
 - Attention states hidden inside pods. Needs you sits at the top of each project and the counts roll up.
 
+## Reference shots
+
+All are in-app screenshots, not docs pages. Mobbin shots are public curated captures.
+
+- [sidebar.png](ia/sidebar.png): Linear. Teams expand like a dropdown into their contents. Hull projects copy this, with Needs you, Active work and Seats as the children.
+- [inbox.png](ia/inbox.png): Linear Inbox. Count in the sidebar, list and detail side by side, title plus a one-line reason plus age on each row.
+- [project-home.png](ia/project-home.png): Linear project overview. Header properties, latest update, progress and activity.
+- [new-work.png](ia/new-work.png): Cursor agents. The composer sits on top, then recent agents with status, model and repo. The sidebar has New Agent and Automations.
+
 ## Data gaps (from design.architect)
 
 These rows need adapter plumbing before ui-impl can show them.
