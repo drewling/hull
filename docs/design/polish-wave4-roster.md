@@ -46,7 +46,7 @@ Status mark color (wave 2), chips (wave 3), drag to reorder, group collapse stat
 
 ## 4. Acceptance
 
-Capture the PR head and its main base with `docs/scripts/ui-capture`: light and dark at 1280 x 800 and 760 x 480, 2 runs with identical hashes. Default fixture for layout, `HULL_FIXTURE_SEAT_COUNT=100` for C14, and the two-line fixture switch for checks 2 and 6. Hover needs one on-screen pass with a lead GO. Measurements are in points at 2x.
+Capture the PR head and its main base with `docs/scripts/ui-capture`: light and dark at 1280 x 800 and 760 x 480, 2 runs with identical hashes. Use `--capture-fixture populated` for layout, add `--seat-count 100` for C14, and use the two-line fixture switch for checks 2 and 6. Every fixture launch requires an existing scratch `--data-dir`. Hover needs one on-screen pass with a lead GO. Measurements are in points at 2x.
 
 | # | Check | Pass when |
 |---|---|---|

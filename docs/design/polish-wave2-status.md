@@ -38,7 +38,7 @@ Row height, right slots and status words are wave 4. The detail status pill and 
 
 ## 4. Acceptance
 
-Capture the PR head and its main base with `docs/scripts/ui-capture`: light and dark at 1280 x 800 and 760 x 480, 2 runs with identical hashes, default fixture plus `HULL_FIXTURE_SEAT_COUNT=100`. Measurements are in points at 2x, colors sampled from the capture.
+Capture the PR head and its main base with `docs/scripts/ui-capture`: light and dark at 1280 x 800 and 760 x 480, 2 runs with identical hashes, explicit `--capture-fixture populated` plus `--seat-count 100` for density. Fixture mode requires an existing scratch `--data-dir`. Measurements are in points at 2x, colors sampled from the capture.
 
 | # | Check | Pass when |
 |---|---|---|

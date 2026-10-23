@@ -4,11 +4,15 @@ Native screenshots of the built app, taken any time. The app launches in the bac
 
 ```sh
 cargo build -p hull-app
-docs/scripts/ui-capture/capture.sh target/shots/light light 1280x800 docs/scripts/ui-capture/workbench.scn
-docs/scripts/ui-capture/capture.sh target/shots/dark dark 1280x800 docs/scripts/ui-capture/workbench.scn
-docs/scripts/ui-capture/capture.sh target/shots/rail light 760x480 docs/scripts/ui-capture/workbench.scn
-docs/scripts/ui-capture/capture.sh target/shots/noproj light 1280x800 docs/scripts/ui-capture/states.scn HULL_FIXTURE_STATE=no-project
+CAPTURE_DATA="$JCODE_SCRATCH_DIR/ui-capture-data"
+mkdir -p "$CAPTURE_DATA"
+docs/scripts/ui-capture/capture.sh target/shots/light light 1280x800 docs/scripts/ui-capture/workbench.scn -- --capture-fixture populated --data-dir "$CAPTURE_DATA"
+docs/scripts/ui-capture/capture.sh target/shots/dark dark 1280x800 docs/scripts/ui-capture/workbench.scn -- --capture-fixture populated --data-dir "$CAPTURE_DATA"
+docs/scripts/ui-capture/capture.sh target/shots/rail light 760x480 docs/scripts/ui-capture/workbench.scn -- --capture-fixture populated --data-dir "$CAPTURE_DATA"
+docs/scripts/ui-capture/capture.sh target/shots/noproj light 1280x800 docs/scripts/ui-capture/states.scn -- --capture-fixture no-project --data-dir "$CAPTURE_DATA"
 ```
+
+Use `--capture-fixture` only for an intentional visual fixture. The data directory is required, must already exist, and must be scratch space outside `~/Library/Application Support/Hull`. Fixture mode starts no Runtime and writes nothing. For real Runtime capture against scratch storage, omit `--capture-fixture` and pass `--data-dir "$CAPTURE_DATA"` after `--`.
 
 Limits:
 
