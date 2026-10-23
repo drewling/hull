@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
+mod away;
+mod briefing;
 mod decision;
 mod seat_view;
 pub use decision::{
@@ -172,6 +174,16 @@ pub enum StoreError {
     InvalidDecisionCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
+    #[error("away policy transition conflicts with the current state")]
+    AwayPolicyConflict,
+    #[error("presence changes require the user actor")]
+    PresenceNotAuthorized,
+    #[error("away interval does not exist")]
+    AwayIntervalNotFound,
+    #[error("briefing cursor is invalid for this interval and authorization")]
+    InvalidBriefingCursor,
+    #[error("briefings require the user actor")]
+    BriefingNotAuthorized,
 }
 
 #[derive(Clone)]
@@ -5346,7 +5358,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 15 {
+    if version > 17 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -5785,6 +5797,32 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
             return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
         }
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 15 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE INDEX events_by_project_cursor ON events(project_id,cursor); PRAGMA user_version=16;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 16 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE work_evidence ADD COLUMN event_cursor INTEGER REFERENCES events(cursor);
+             UPDATE work_evidence
+                SET event_cursor=(
+                    SELECT MIN(e.cursor) FROM events e
+                     WHERE e.project_id=(SELECT t.project_id FROM tasks t WHERE t.id=work_evidence.task_id)
+                       AND json_extract(e.payload,'$.event.kind')='work_evidence_attached'
+                       AND json_extract(e.payload,'$.event.data.task')=work_evidence.task_id
+                       AND json_extract(e.payload,'$.event.data.item')=work_evidence.item_id
+                       AND json(json_extract(e.payload,'$.event.data.artifact'))=json(work_evidence.artifact_json)
+                );
+             PRAGMA user_version=17;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }
 
@@ -6027,7 +6065,7 @@ fn insert_work_evidence(
 ) -> Result<EventCursor, StoreError> {
     let attached_at = Timestamp::now();
     transaction.execute(
-        "INSERT INTO work_evidence(task_id,item_id,artifact_json,actor_json,attached_at) VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO work_evidence(task_id,item_id,artifact_json,actor_json,attached_at,event_cursor) VALUES(?1,?2,?3,?4,?5,NULL)",
         params![
             task.to_string(),
             item.to_string(),
@@ -6037,7 +6075,7 @@ fn insert_work_evidence(
         ],
     )?;
     let aggregate_version = next_aggregate_version(transaction, "task", &task.to_string())?;
-    append_event(
+    let cursor = append_event(
         transaction,
         scope,
         AggregateId::Task(task),
@@ -6049,7 +6087,15 @@ fn insert_work_evidence(
             item,
             artifact: artifact.clone(),
         },
-    )
+    )?;
+    let updated = transaction.execute(
+        "UPDATE work_evidence SET event_cursor=?4 WHERE task_id=?1 AND item_id=?2 AND artifact_json=?3 AND event_cursor IS NULL",
+        params![task.to_string(), item.to_string(), serde_json::to_string(artifact)?, i64::try_from(cursor.get()).map_err(|_| StoreError::LimitExceeded)?],
+    )?;
+    if updated != 1 {
+        return Err(StoreError::MalformedRecord);
+    }
+    Ok(cursor)
 }
 
 fn load_work_artifacts(
