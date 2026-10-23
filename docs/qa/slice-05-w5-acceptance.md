@@ -2,7 +2,7 @@
 
 **Plan item:** 05-doing-the-work/W5a-W5c
 **Status:** acceptance plan only. No W5 native acceptance is claimed.
-**Source basis:** `missions/hull-v1/slices/05-doing-the-work/SPEC.md` and `PLAN.md` at `12344016ba87c8149d627eea62bde640e72c23bc`; the SPEC and PLAN remain authoritative if this matrix conflicts with them.
+**Source basis:** `missions/hull-v1/slices/05-doing-the-work/SPEC.md` and `PLAN.md` at `4c2c46786807e49f0d7dbf0f2a18dc2c738e15d9`; the SPEC and PLAN remain authoritative if this matrix conflicts with them.
 
 ## Entry gates and evidence rules
 

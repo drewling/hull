@@ -2,7 +2,7 @@
 
 **Plan item:** 06-user-model/M6c
 **Status:** ahead-of-code acceptance plan only. No native user-model, owner-agreement, or footprint acceptance is claimed.
-**Source basis:** `missions/hull-v1/slices/06-user-model/SPEC.md` and `PLAN.md` at `12344016ba87c8149d627eea62bde640e72c23bc`; [canonical footprint protocol](footprint-baseline.md). The source documents and owner-approved DECISIONS remain authoritative.
+**Source basis:** `missions/hull-v1/slices/06-user-model/SPEC.md` and `PLAN.md` at `4c2c46786807e49f0d7dbf0f2a18dc2c738e15d9`; [canonical footprint protocol](footprint-baseline.md). The source documents and owner-approved DECISIONS remain authoritative.
 
 ## Entry gates and evidence classes
 

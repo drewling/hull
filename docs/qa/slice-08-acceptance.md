@@ -2,7 +2,7 @@
 
 **Plan items:** 08-voice/V1 and 08-voice/V6
 **Status:** ahead-of-code acceptance plan only. No engine comparison, audio run, model download, consent, or product acceptance is claimed.
-**Source basis:** `missions/hull-v1/slices/08-voice/SPEC.md` and `PLAN.md` at `12344016ba87c8149d627eea62bde640e72c23bc`; [ADR 0006](../adr/0006-native-dependencies-and-voice.md), [V0 benchmark plan](voice-benchmark.md), and [voice research inputs](../research/voice-benchmark-inputs.md) remain the applicable source records. If they conflict, SPEC/DECISIONS and owner-approved V0 targets control.
+**Source basis:** `missions/hull-v1/slices/08-voice/SPEC.md` and `PLAN.md` at `4c2c46786807e49f0d7dbf0f2a18dc2c738e15d9`; [ADR 0006](../adr/0006-native-dependencies-and-voice.md), [V0 benchmark plan](voice-benchmark.md), and [voice research inputs](../research/voice-benchmark-inputs.md) remain the applicable source records. If they conflict, SPEC/DECISIONS and owner-approved V0 targets control.
 
 ## Entry gates
 
