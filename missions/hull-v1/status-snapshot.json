@@ -1,5 +1,5 @@
 {
-  "main_hash": "5bf3ee98a7f132acc412be3c96338ec9cf38549e",
+  "main_hash": "a24efd0b42d2ba732aa67aa80ad95dd4cbdc7806",
   "merged_prs": [
     {
       "merge_commit": "da9af7d0629a232f0ac56a7f05abc73c3feb2883",
@@ -2786,6 +2786,20 @@
       ]
     },
     {
+      "merge_commit": "449f7de026365b55f9ac31d3f941306b21cef3ac",
+      "merged_at": "2026-10-23T09:17:39Z",
+      "number": 258,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
       "merge_commit": "2c8961a0127f5e85b98c2cc98c6d69898a8faf70",
       "merged_at": "2026-10-23T07:33:02Z",
       "number": 259,
@@ -2936,6 +2950,132 @@
       "merge_commit": "56996f4048b9193dd0df202b98652c19ed472767",
       "merged_at": "2026-10-23T08:36:56Z",
       "number": 275,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "34ccfa40a2fe92bef7cb32cb4f0c44d50bad286f",
+      "merged_at": "2026-10-23T08:46:54Z",
+      "number": 276,
+      "plan_items": [
+        {
+          "item": "M6b",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "cf6cc8a67e15e28524fa663bab5c227503d3d53f",
+      "merged_at": "2026-10-23T09:07:04Z",
+      "number": 277,
+      "plan_items": [
+        {
+          "item": "M6b",
+          "slice": "06-user-model"
+        }
+      ],
+      "slices": [
+        "06-user-model"
+      ]
+    },
+    {
+      "merge_commit": "551f9f530cff61d4e363960e8c3a5c76de8b4dbf",
+      "merged_at": "2026-10-23T08:57:28Z",
+      "number": 278,
+      "plan_items": [
+        {
+          "item": "F7",
+          "slice": "03-foundation"
+        }
+      ],
+      "slices": [
+        "03-foundation"
+      ]
+    },
+    {
+      "merge_commit": "84ed637ab3c9adbd0e6694fa037faa90ff3c1cf6",
+      "merged_at": "2026-10-23T08:50:20Z",
+      "number": 279,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "fbd607bd414cf74c0e0087a44f86d9b573079b61",
+      "merged_at": "2026-10-23T09:01:16Z",
+      "number": 280,
+      "plan_items": [
+        {
+          "item": "V0",
+          "slice": "08-voice"
+        }
+      ],
+      "slices": [
+        "08-voice"
+      ]
+    },
+    {
+      "merge_commit": "2ebcdcc5cdef83b9ea2868a7ac33143a60f2edcc",
+      "merged_at": "2026-10-23T09:04:45Z",
+      "number": 281,
+      "plan_items": [
+        {
+          "item": "A1",
+          "slice": "07-autonomy"
+        }
+      ],
+      "slices": [
+        "07-autonomy"
+      ]
+    },
+    {
+      "merge_commit": "163c9d45cedf63c86b5c2819bf04921e9cff3dc3",
+      "merged_at": "2026-10-23T09:06:59Z",
+      "number": 282,
+      "plan_items": [
+        {
+          "item": "A1",
+          "slice": "07-autonomy"
+        }
+      ],
+      "slices": [
+        "07-autonomy"
+      ]
+    },
+    {
+      "merge_commit": "4cb398ab817866c5574c33270688b19ac2135b54",
+      "merged_at": "2026-10-23T09:10:25Z",
+      "number": 283,
+      "plan_items": [
+        {
+          "item": "U3",
+          "slice": "04-ui-and-seat-view"
+        }
+      ],
+      "slices": [
+        "04-ui-and-seat-view"
+      ]
+    },
+    {
+      "merge_commit": "a24efd0b42d2ba732aa67aa80ad95dd4cbdc7806",
+      "merged_at": "2026-10-23T09:21:43Z",
+      "number": 284,
       "plan_items": [
         {
           "item": "U3",
@@ -3165,6 +3305,6 @@
       "state": "not-ready"
     }
   },
-  "updated_at": "2026-10-23T08:43:11Z",
+  "updated_at": "2026-10-23T09:22:24Z",
   "version": 1
 }
