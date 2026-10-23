@@ -1,6 +1,6 @@
 mod bootstrap;
 
 pub use bootstrap::{
-    LoadedProjectSnapshot, PROJECT_SEAT_LIMIT, ProjectSelection, ProjectSelectionEpoch,
+    PROJECT_SEAT_LIMIT, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
     RuntimeProjectData,
 };

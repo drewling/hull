@@ -66,36 +66,43 @@ impl RuntimeProjectData {
 
     /// Reads the complete bounded project seat snapshot without waking or mutating seats.
     ///
-    /// Callers must apply the result only when `selection` is still current. This protects a
-    /// project switch, including switching away and back to the same ProjectId, from late reads.
-    /// A missing project, oversized roster, or Runtime failure is returned as an error so the UI
-    /// can render its real load-error state instead of fixture data.
-    pub async fn load_project(
-        &self,
-        selection: ProjectSelection,
-    ) -> Result<LoadedProjectSnapshot, RuntimeError> {
-        let snapshot = self
+    /// The request token is retained for both success and failure so callers can apply the
+    /// current-selection check before rendering either outcome. A missing project, oversized
+    /// roster, or Runtime failure is returned as an error so the UI can render its real load-error
+    /// state instead of fixture data.
+    pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
+        let result = self
             .runtime
             .seat_view_snapshot(selection.project(), PROJECT_SEAT_LIMIT)
-            .await?;
-        Ok(LoadedProjectSnapshot {
-            selection,
-            snapshot,
-        })
+            .await;
+        ProjectLoadOutcome { selection, result }
     }
 }
 
-/// Snapshot result tagged with the request identity that produced it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LoadedProjectSnapshot {
+/// Result of a Runtime read, tagged with the request identity that produced it.
+pub struct ProjectLoadOutcome {
     pub selection: ProjectSelection,
-    pub snapshot: SeatViewSnapshot,
+    pub result: Result<SeatViewSnapshot, RuntimeError>,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ProjectSelectionEpoch;
+    use super::{ProjectLoadOutcome, ProjectSelectionEpoch};
     use hull_core::ProjectId;
+    use hull_runtime::RuntimeError;
+
+    #[test]
+    fn failed_reads_keep_the_selection_token_for_staleness_checks() {
+        let mut selections = ProjectSelectionEpoch::default();
+        let selection = selections.select(ProjectId::new());
+        let failed = ProjectLoadOutcome {
+            selection,
+            result: Err(RuntimeError::ShuttingDown),
+        };
+
+        assert_eq!(failed.selection, selection);
+        assert!(failed.result.is_err());
+    }
 
     #[test]
     fn old_project_reads_are_stale_after_switch_and_reselect() {
