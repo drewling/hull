@@ -1,4 +1,5 @@
 use fs4::{FileExt, TryLockError};
+pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
@@ -19,7 +20,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
+mod decision;
 mod seat_view;
+pub use decision::{
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
+    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
+    DecisionInboxFilter, DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
+    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord,
+};
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, HeldDeliveryCursor, HeldDeliveryInput,
     HeldDeliveryPage, HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
@@ -150,6 +158,20 @@ pub enum StoreError {
     ControlBlocked,
     #[error("seat has active work, a pending obligation, reconciliation, or live control claim")]
     LifecycleBlocked,
+    #[error("decision request is invalid for initial persistence")]
+    InvalidDecisionState,
+    #[error("decision does not exist in the authorized project scope")]
+    DecisionNotFound,
+    #[error("decision ID already exists")]
+    DecisionAlreadyExists,
+    #[error("decision route or answer actor is not authorized")]
+    DecisionNotAuthorized,
+    #[error("decision blocker pin is stale")]
+    DecisionBlockerChanged,
+    #[error("decision inbox/history/outbox cursor is invalid for this query context")]
+    InvalidDecisionCursor,
+    #[error("decision payload is invalid")]
+    InvalidDecision,
 }
 
 #[derive(Clone)]
@@ -5324,7 +5346,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 13 {
+    if version > 14 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -5671,6 +5693,29 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              );
              ALTER TABLE queue_items ADD COLUMN blocked_reason TEXT;
              PRAGMA user_version=13;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 13 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE decision_snapshots(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 decision_id TEXT NOT NULL,
+                 cursor INTEGER NOT NULL REFERENCES events(cursor),
+                 urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
+                 created_at TEXT NOT NULL,
+                 current_holder_json TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
+                 snapshot_json TEXT NOT NULL,
+                 PRIMARY KEY(decision_id,cursor)
+             );
+             CREATE INDEX decision_snapshots_by_project_cursor
+                 ON decision_snapshots(project_id,cursor,decision_id);
+             CREATE INDEX decision_snapshots_by_inbox
+                 ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
+             PRAGMA user_version=14;",
         )?;
         transaction.commit()?;
     }

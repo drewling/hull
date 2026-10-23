@@ -738,6 +738,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              DROP TABLE work_intents;
              DROP TABLE slices;
              DROP TABLE missions;
+             DROP TABLE decision_snapshots;
              ALTER TABLE queue_items DROP COLUMN blocked_reason;
              PRAGMA user_version=10;",
             )
