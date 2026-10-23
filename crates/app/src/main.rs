@@ -8,6 +8,7 @@ mod launch;
 mod notices;
 mod palette;
 mod shell;
+mod sidebar;
 mod theme;
 
 use about::AboutWindow;
