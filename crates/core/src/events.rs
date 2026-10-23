@@ -120,18 +120,17 @@ impl<'de> Deserialize<'de> for JournalScope {
         }
 
         let value = ScopeValue::deserialize(deserializer)?.0;
-        if let Some(object) = value.as_object() {
-            if object.contains_key("kind") {
-                if object.len() == 1
-                    && object.get("kind").and_then(serde_json::Value::as_str)
-                        == Some("owner_global")
-                {
-                    return Ok(Self::OwnerGlobal);
-                }
-                return Err(serde::de::Error::custom(
-                    "malformed or ambiguous journal scope marker",
-                ));
+        if let Some(object) = value.as_object()
+            && object.contains_key("kind")
+        {
+            if object.len() == 1
+                && object.get("kind").and_then(serde_json::Value::as_str) == Some("owner_global")
+            {
+                return Ok(Self::OwnerGlobal);
             }
+            return Err(serde::de::Error::custom(
+                "malformed or ambiguous journal scope marker",
+            ));
         }
         Scope::deserialize(value)
             .map(Self::Project)
