@@ -448,9 +448,12 @@ fn parse_task(value: &str) -> Result<TaskId, StoreError> {
 mod tests {
     use super::*;
     use hull_core::{
-        AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, OwnerFence, PresenceMode,
-        ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, Scope, SeatId,
-        Timestamp,
+        AnswerOrigin, AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, DecisionAnswer,
+        DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+        DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+        DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
+        OwnerFence, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason,
+        QueueItemId, Scope, SeatId, TaskId, Timestamp,
     };
 
     #[test]
@@ -625,6 +628,288 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
+    fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("decision-briefing.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        let requester = SeatId::new();
+        let task = TaskId::new();
+        let obligation = QueueItemId::new();
+        store
+            .create_project(CommandId::new(), project, "decision")
+            .unwrap();
+        store
+            .create_project(CommandId::new(), other_project, "other project")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, requester, "requester", "worker")
+            .unwrap();
+        store
+            .create_work(crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "decision task".to_owned(),
+                outcome: "choose".to_owned(),
+                done_condition: "answered".to_owned(),
+                first_obligation: obligation,
+                owner: requester,
+                source_revision: None,
+            })
+            .unwrap();
+        let fence = store
+            .acquire_owner(
+                requester,
+                "decision-briefing-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .unwrap()
+            .fence;
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        let pinned = ArtifactRef {
+            path: ProjectRelativePath::new("decision/pinned.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"pinned"),
+            media_type: Some("text/plain".to_owned()),
+        };
+        let later = ArtifactRef {
+            path: ProjectRelativePath::new("decision/later.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"later"),
+            media_type: Some("text/plain".to_owned()),
+        };
+        let decision = DecisionId::new();
+        let option = DecisionOptionId::new();
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let request = DecisionRequest {
+            id: decision,
+            revision: DecisionRevision::FIRST,
+            scope: Scope::new(project, None, None).unwrap(),
+            created_at: now,
+            origin: DecisionOrigin {
+                task: Some(task),
+                obligation: Some(obligation),
+                requester,
+                requester_generation: fence.generation,
+            },
+            route: vec![
+                DecisionRouteHop {
+                    holder: Actor::Seat(requester),
+                    entered_at: now,
+                    state: DecisionHopState::Current,
+                },
+                DecisionRouteHop {
+                    holder: Actor::User,
+                    entered_at: now,
+                    state: DecisionHopState::Waiting,
+                },
+            ],
+            current_hop: Some(0),
+            state: DecisionState::Open,
+            urgency: DecisionUrgency::Normal,
+            blocked: hull_core::BlockedWorkContext {
+                count: 0,
+                items: Vec::new(),
+                summary: String::new(),
+            },
+            question_kind: DecisionQuestionKind::Choose,
+            question: "Which option?".to_owned(),
+            response_options: vec![DecisionOption {
+                id: option,
+                response: DecisionResponseKind::Choose,
+                label: "Use pinned evidence".to_owned(),
+                constraints: Vec::new(),
+                action: None,
+            }],
+            evidence: vec![pinned.clone()],
+            proposal: None,
+        };
+        store
+            .create_decision(crate::CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                fence,
+                request,
+            })
+            .unwrap();
+        store
+            .advance_decision_route(crate::AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(requester),
+                fence: Some(fence),
+                user_override_reason: None,
+            })
+            .unwrap();
+        let answer = DecisionAnswer {
+            decision,
+            expected_revision: DecisionRevision::new(2).unwrap(),
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: option,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("pinned".to_owned()),
+            },
+            proposal: None,
+            note: None,
+        };
+        store
+            .answer_decision(crate::AnswerDecisionInput {
+                answer,
+                fence: None,
+                continuation_wake: None,
+            })
+            .unwrap();
+        drop(store);
+
+        // Simulate metadata that contains a later/cross-project ref absent from the answered event.
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let mut snapshot: serde_json::Value = connection
+            .query_row(
+                "SELECT snapshot_json FROM decision_snapshots WHERE decision_id=?1 ORDER BY cursor DESC LIMIT 1",
+                [decision.to_string()],
+                |row| row.get::<_, String>(0),
+            )
+            .map(|json| serde_json::from_str(&json).unwrap())
+            .unwrap();
+        snapshot["request"]["evidence"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::to_value(&later).unwrap());
+        connection
+            .execute(
+                "UPDATE decision_snapshots SET snapshot_json=?1 WHERE decision_id=?2 AND cursor=(SELECT MAX(cursor) FROM decision_snapshots WHERE decision_id=?2)",
+                params![serde_json::to_string(&snapshot).unwrap(), decision.to_string()],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&database).unwrap();
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project, other_project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let answered = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::DecisionAnswered)
+            .unwrap();
+        assert_eq!(answered.evidence, vec![pinned]);
+        assert!(!answered.evidence.contains(&later));
+    }
+
+    #[test]
+    fn public_store_scan_limit_is_per_authorized_project_and_errors_at_max_plus_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("briefing-scan-limit.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let authorized = ProjectId::new();
+        let unauthorized = ProjectId::new();
+        store
+            .create_project(CommandId::new(), authorized, "authorized")
+            .unwrap();
+        store
+            .create_project(CommandId::new(), unauthorized, "unauthorized")
+            .unwrap();
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        drop(store);
+
+        append_duplicate_project_events(&database, unauthorized, 10_000);
+        let store = Store::open(&database).unwrap();
+        let input = BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![authorized],
+            cursor: None,
+            limit: 10,
+        };
+        assert!(store.briefing_page(input.clone()).unwrap().items.is_empty());
+        drop(store);
+
+        // The authorized project already has one committed project-created event.
+        append_duplicate_project_events(&database, authorized, 9_999);
+        let store = Store::open(&database).unwrap();
+        assert!(store.briefing_page(input.clone()).unwrap().items.is_empty());
+        drop(store);
+
+        append_duplicate_project_events(&database, authorized, 1);
+        let store = Store::open(&database).unwrap();
+        assert!(matches!(
+            store.briefing_page(input),
+            Err(StoreError::LimitExceeded)
+        ));
+    }
+
+    #[test]
+    fn public_store_rejects_multibyte_event_payload_over_byte_ceiling() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("briefing-payload-limit.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "payload limit")
+            .unwrap();
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        drop(store);
+
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let oversized = "é".repeat(600_000);
+        connection
+            .execute(
+                "UPDATE events SET payload=json_set(payload,'$.oversize',?1) WHERE project_id=?2",
+                params![oversized, project.to_string()],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&database).unwrap();
+        let result = store.briefing_page(BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+            cursor: None,
+            limit: 10,
+        });
+        assert!(matches!(result, Err(StoreError::LimitExceeded)));
+    }
+
+    #[test]
     fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("evidence.sqlite3")).unwrap();
@@ -762,9 +1047,18 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        let receipts_before: i64 = before
-            .query_row("SELECT COUNT(*) FROM receipts", [], |row| row.get(0))
-            .unwrap();
+        let receipts_before: Vec<(String, String, String)> = {
+            let mut statement = before
+                .prepare(
+                    "SELECT command_id,payload_hash,receipt_json FROM receipts ORDER BY command_id",
+                )
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
         before
             .execute_batch(
                 "ALTER TABLE work_evidence DROP COLUMN event_cursor; PRAGMA user_version=16;",
@@ -792,9 +1086,18 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        let receipts_after: i64 = after
-            .query_row("SELECT COUNT(*) FROM receipts", [], |row| row.get(0))
-            .unwrap();
+        let receipts_after: Vec<(String, String, String)> = {
+            let mut statement = after
+                .prepare(
+                    "SELECT command_id,payload_hash,receipt_json FROM receipts ORDER BY command_id",
+                )
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
         let evidence_cursor: i64 = after
             .query_row(
                 "SELECT event_cursor FROM work_evidence WHERE task_id=?1",
@@ -984,5 +1287,38 @@ mod tests {
             .unwrap();
         complete_work(&store, task, item, owner, fence);
         (directory, store, project, interval, task, evidence)
+    }
+
+    fn append_duplicate_project_events(
+        database: &std::path::Path,
+        project: ProjectId,
+        count: usize,
+    ) {
+        let mut connection = rusqlite::Connection::open(database).unwrap();
+        let (payload, stored_project): (String, String) = connection
+            .query_row(
+                "SELECT payload,project_id FROM events WHERE project_id=?1 ORDER BY cursor LIMIT 1",
+                [project.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let highest_cursor: i64 = connection
+            .query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let transaction = connection.transaction().unwrap();
+        {
+            let mut statement = transaction
+                .prepare("INSERT INTO events(cursor,event_id,project_id,payload) VALUES(?1,lower(hex(randomblob(16))),?2,json_set(?3,'$.cursor',?1))")
+                .unwrap();
+            for offset in 1..=count {
+                let offset = i64::try_from(offset).unwrap();
+                statement
+                    .execute(params![highest_cursor + offset, stored_project, payload])
+                    .unwrap();
+            }
+        }
+        transaction.commit().unwrap();
     }
 }
