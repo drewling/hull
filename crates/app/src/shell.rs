@@ -1935,6 +1935,8 @@ fn seat_row(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .mr(px(8.))
                 .text_size(px(BODY_SIZE))
                 .child(visible_name),
@@ -2577,6 +2579,19 @@ mod tests {
         let truncated = truncate_seat_name("a-very-long-display-name", 12);
         assert_eq!(truncated, "a-very-long…");
         assert_eq!(truncate_seat_name("短い名前", 24), "短い名前");
+    }
+
+    #[test]
+    fn longest_populated_fixture_name_is_ellipsized_for_a_single_line_roster_row() {
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let seat = snapshot
+            .seats
+            .iter()
+            .find(|seat| seat.name == "provider-smoke-20261021-a3f9")
+            .expect("populated fixture should include the long provider seat");
+
+        assert_eq!(seat.status, AppSeatStatus::Stale);
+        assert_eq!(truncate_seat_name(&seat.name, 18), "provider-smoke-20…");
     }
 
     #[test]
