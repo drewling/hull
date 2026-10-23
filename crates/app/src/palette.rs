@@ -31,6 +31,7 @@ pub enum PaletteCommandId {
     SwitchProject,
     OpenProject,
     ClearSearch,
+    ShowAwayBriefing,
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -262,6 +263,15 @@ fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
 
 fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec<PaletteResult> {
     vec![
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ShowAwayBriefing),
+            "Activity",
+            "Show away briefing".to_owned(),
+            "Review the current away period activity".to_owned(),
+            &["briefing", "away", "activity", "updates"],
+            None,
+            Availability::Available,
+        ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
             "Actions",

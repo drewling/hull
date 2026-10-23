@@ -10,6 +10,7 @@ use std::time::Duration;
 use objc2_app_kit::NSWorkspace;
 
 use crate::{
+    briefing_view::{self, AwayBriefingState},
     fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
     launch::AppLaunch,
     palette::{
@@ -26,9 +27,11 @@ use crate::{
 
 #[path = "runtime_data/mod.rs"]
 mod runtime_data;
+#[path = "briefing_view.rs"]
+mod briefing_view;
 use runtime_data::{
-    ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
-    RuntimeProjectData,
+    BriefingLoadError, BriefingLoadOutcome, BriefingPageOutcome, ProjectLoadError,
+    ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
 };
 
 pub struct AppShell {
@@ -54,6 +57,8 @@ pub struct AppShell {
     selected_index: Option<usize>,
     palette: PaletteState,
     palette_notice: Option<String>,
+    briefing_visible: bool,
+    away_briefing: AwayBriefingState,
 }
 
 #[derive(Default)]
@@ -365,6 +370,8 @@ impl AppShell {
             selected_index: None,
             palette,
             palette_notice: None,
+            briefing_visible: false,
+            away_briefing: AwayBriefingState::default(),
         };
         if !shell.capture_mode {
             shell.start_runtime_host(cx);
@@ -400,6 +407,9 @@ impl AppShell {
                     shell.runtime_data = Some(host.data());
                     shell.runtime_host = Some(host);
                     shell.request_project_load(cx);
+                    if shell.briefing_visible {
+                        shell.request_active_briefing(cx);
+                    }
                 } else {
                     shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
                     cx.notify();
@@ -562,6 +572,7 @@ impl AppShell {
             PaletteEffect::Unavailable(reason) => self.palette_notice = Some(reason),
             PaletteEffect::Execute(id) => match id {
                 PaletteResultId::Seat(seat_id) => {
+                    self.briefing_visible = false;
                     self.palette.remember_seat(&seat_id);
                     self.selected_index = self
                         .snapshot
@@ -576,6 +587,7 @@ impl AppShell {
                     self.close_palette(window, cx);
                 }
                 PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
+                    self.briefing_visible = false;
                     self.close_palette(window, cx);
                     if keyboard_navigation {
                         set_keyboard_navigation_active(&mut self.ui.roster, true);
@@ -587,6 +599,12 @@ impl AppShell {
                     self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
                 }
                 PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
+                    self.briefing_visible = false;
+                    self.close_palette(window, cx);
+                }
+                PaletteResultId::Command(PaletteCommandId::ShowAwayBriefing) => {
+                    self.briefing_visible = true;
+                    self.request_active_briefing(cx);
                     self.close_palette(window, cx);
                 }
                 PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
@@ -594,6 +612,7 @@ impl AppShell {
                     self.palette_notice = None;
                 }
                 PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
+                    self.briefing_visible = false;
                     if !self.snapshot.seats.is_empty() {
                         let count = self.snapshot.seats.len();
                         if let Some(offset) = (1..=count).find(|offset| {
@@ -1175,6 +1194,16 @@ impl AppShell {
         detail_focused: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        if self.briefing_visible {
+            let retry = briefing_view::retry_button(cx.listener(|this, _, _, cx| {
+                this.request_active_briefing(cx);
+            }));
+            let more = briefing_view::more_button(
+                self.away_briefing.loading_more,
+                cx.listener(|this, _, _, cx| this.request_next_briefing_page(cx)),
+            );
+            return briefing_view::render(&self.away_briefing, theme, retry, more);
+        }
         let content = if let Some(index) = self.selected_index {
             selected_seat_detail(
                 &self.snapshot,
@@ -1202,6 +1231,88 @@ impl AppShell {
         } else {
             content
         }
+    }
+
+    fn request_active_briefing(&mut self, cx: &mut Context<Self>) {
+        self.away_briefing.loading = true;
+        self.away_briefing.loading_more = false;
+        self.away_briefing.error = None;
+        self.away_briefing.policy = None;
+        self.away_briefing.page = None;
+        let Some(data) = self.runtime_data.clone() else {
+            self.start_runtime_host(cx);
+            cx.notify();
+            return;
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = data.load_active_briefing().await;
+            let _ = this.update(cx, |shell, cx| shell.finish_active_briefing(outcome, cx));
+        })
+        .detach();
+    }
+
+    fn finish_active_briefing(&mut self, outcome: BriefingLoadOutcome, cx: &mut Context<Self>) {
+        self.away_briefing.loading = false;
+        match outcome.result {
+            Ok((policy, page)) => {
+                self.away_briefing.policy = Some(policy);
+                self.away_briefing.page = page;
+                self.away_briefing.error = None;
+            }
+            Err(error) => self.away_briefing.error = Some(error),
+        }
+        cx.notify();
+    }
+
+    fn request_next_briefing_page(&mut self, cx: &mut Context<Self>) {
+        if self.away_briefing.loading_more {
+            return;
+        }
+        let Some((interval, cursor)) = self
+            .away_briefing
+            .page
+            .as_ref()
+            .and_then(|page| page.next.clone().map(|cursor| (page.interval, cursor)))
+        else {
+            return;
+        };
+        let Some(data) = self.runtime_data.clone() else {
+            self.away_briefing.error = Some(BriefingLoadError::ExecutorStopped);
+            cx.notify();
+            return;
+        };
+        self.away_briefing.loading_more = true;
+        self.away_briefing.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = data.load_briefing_page(interval, cursor).await;
+            let _ = this.update(cx, |shell, cx| shell.finish_briefing_page(outcome, cx));
+        })
+        .detach();
+    }
+
+    fn finish_briefing_page(&mut self, outcome: BriefingPageOutcome, cx: &mut Context<Self>) {
+        self.away_briefing.loading_more = false;
+        match outcome.result {
+            Ok(mut next) => {
+                if let Some(page) = &mut self.away_briefing.page {
+                    const MAX_VISIBLE_BRIEFING_ITEMS: usize = 250;
+                    let remaining = MAX_VISIBLE_BRIEFING_ITEMS.saturating_sub(page.items.len());
+                    next.items.truncate(remaining);
+                    page.items.extend(next.items);
+                    page.high_water = next.high_water;
+                    page.next = if page.items.len() < MAX_VISIBLE_BRIEFING_ITEMS {
+                        next.next
+                    } else {
+                        None
+                    };
+                }
+                self.away_briefing.error = None;
+            }
+            Err(error) => self.away_briefing.error = Some(error),
+        }
+        cx.notify();
     }
 }
 

@@ -80,19 +80,19 @@ struct Reads {
     active: usize,
 }
 
-enum ReadAdmission {
+pub(super) enum ReadAdmission {
     Acquired(ReadGuard),
     Busy,
     Closed,
 }
 
-struct ReadTracker {
+pub(super) struct ReadTracker {
     reads: Mutex<Reads>,
     changed: Notify,
 }
 
 impl ReadTracker {
-    fn begin(self: &Arc<Self>) -> ReadAdmission {
+    pub(super) fn begin(self: &Arc<Self>) -> ReadAdmission {
         let mut reads = self
             .reads
             .lock()
@@ -157,7 +157,7 @@ impl ReadTracker {
     }
 }
 
-struct ReadGuard(Arc<ReadTracker>);
+pub(super) struct ReadGuard(Arc<ReadTracker>);
 
 impl Drop for ReadGuard {
     fn drop(&mut self) {
@@ -173,10 +173,10 @@ impl Drop for ReadGuard {
 
 #[derive(Clone)]
 pub struct RuntimeProjectData {
-    runtime: Runtime,
-    executor: Handle,
-    tracker: Arc<ReadTracker>,
-    project: ProjectId,
+    pub(super) runtime: Runtime,
+    pub(super) executor: Handle,
+    pub(super) tracker: Arc<ReadTracker>,
+    pub(super) project: ProjectId,
     project_name: String,
 }
 
