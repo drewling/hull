@@ -162,6 +162,8 @@ pub enum StoreError {
     InvalidDecisionState,
     #[error("decision does not exist in the authorized project scope")]
     DecisionNotFound,
+    #[error("decision ID already exists")]
+    DecisionAlreadyExists,
     #[error("decision route or answer actor is not authorized")]
     DecisionNotAuthorized,
     #[error("decision blocker pin is stale")]

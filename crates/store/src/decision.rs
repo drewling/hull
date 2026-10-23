@@ -168,6 +168,14 @@ impl Store {
                 return Ok(receipt);
             }
             let request = &input.request;
+            let decision_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM decision_snapshots WHERE decision_id=?1)",
+                [request.id.to_string()],
+                |row| row.get(0),
+            )?;
+            if decision_exists {
+                return Err(StoreError::DecisionAlreadyExists);
+            }
             if request.validate().is_err()
                 || request.state != DecisionState::Open
                 || request.revision != DecisionRevision::FIRST
@@ -214,9 +222,6 @@ impl Store {
                 (_, None, None) => None,
                 _ => return Err(StoreError::InvalidDecision),
             };
-            if request.route[0].holder != input.actor {
-                return Err(StoreError::DecisionNotAuthorized);
-            }
             let snapshot = DecisionSnapshot {
                 request: request.clone(),
                 blocker_pin: pin,

@@ -356,7 +356,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
         request,
     });
 
-    assert!(duplicate.is_err());
+    assert!(matches!(duplicate, Err(StoreError::DecisionAlreadyExists)));
     assert_eq!(
         store
             .get_decision(Actor::User, &[project], project, decision)
