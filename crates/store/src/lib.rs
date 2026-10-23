@@ -1,5 +1,4 @@
 use fs4::{FileExt, TryLockError};
-pub use hull_core::{DecisionContinuationHold, DecisionContinuationHoldReason, ToolEffectClass};
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::TranscriptRecord;
@@ -11,6 +10,7 @@ use hull_core::{
     QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SliceId, SourceRevision, TaskId,
     Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
+pub use hull_core::{DecisionContinuationHold, DecisionContinuationHoldReason, ToolEffectClass};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -5807,9 +5807,13 @@ fn claim_wake_in_transaction(
             None => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
         };
         set_owner_lease(transaction, seat, holder, expires_at, next)?;
-        let generation = Generation::new(u64::try_from(next).map_err(|_| StoreError::MalformedRecord)?)
-            .map_err(|_| StoreError::MalformedRecord)?;
-        let lease = OwnerLease { fence: OwnerFence::new(seat, generation), expires_at };
+        let generation =
+            Generation::new(u64::try_from(next).map_err(|_| StoreError::MalformedRecord)?)
+                .map_err(|_| StoreError::MalformedRecord)?;
+        let lease = OwnerLease {
+            fence: OwnerFence::new(seat, generation),
+            expires_at,
+        };
         transaction.execute(
             "UPDATE wake_claims SET command_id=?3,holder=?4,generation=?5,expires_at=?6
              WHERE project_id=?1 AND wake_id=?2",
@@ -5833,7 +5837,11 @@ fn claim_wake_in_transaction(
             DomainEvent::OwnershipGenerationChanged { seat, generation },
         )?;
         return Ok((
-            WakeClaim { lease, wake, newly_claimed: false },
+            WakeClaim {
+                lease,
+                wake,
+                newly_claimed: false,
+            },
             CommitReceipt {
                 command_id,
                 first_cursor: Some(cursor),
@@ -5861,7 +5869,10 @@ fn claim_wake_in_transaction(
     set_owner_lease(transaction, seat, holder, expires_at, next)?;
     let generation = Generation::new(u64::try_from(next).map_err(|_| StoreError::MalformedRecord)?)
         .map_err(|_| StoreError::MalformedRecord)?;
-    let lease = OwnerLease { fence: OwnerFence::new(seat, generation), expires_at };
+    let lease = OwnerLease {
+        fence: OwnerFence::new(seat, generation),
+        expires_at,
+    };
     transaction.execute(
         "INSERT INTO wake_claims(project_id,wake_id,command_id,seat_id,holder,generation,expires_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7)",
@@ -5886,7 +5897,11 @@ fn claim_wake_in_transaction(
         DomainEvent::OwnershipGenerationChanged { seat, generation },
     )?;
     Ok((
-        WakeClaim { lease, wake, newly_claimed: true },
+        WakeClaim {
+            lease,
+            wake,
+            newly_claimed: true,
+        },
         CommitReceipt {
             command_id,
             first_cursor: Some(cursor),
@@ -7643,7 +7658,13 @@ fn parse_wake_continuation(
     decision: Option<String>,
     answer_command: Option<String>,
     hold_json: Option<String>,
-) -> Result<(Option<DecisionContinuation>, Option<DecisionContinuationHold>), StoreError> {
+) -> Result<
+    (
+        Option<DecisionContinuation>,
+        Option<DecisionContinuationHold>,
+    ),
+    StoreError,
+> {
     let continuation = match (decision, answer_command) {
         (Some(decision), Some(answer_command)) => Some(DecisionContinuation {
             decision: parse_id(&decision)?,

@@ -560,7 +560,9 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             effect,
             hull_core::ToolCallId::new(),
             "fixture-tool",
-            ContentHash::sha256(b"arguments"), hull_core::ToolEffectClass::ConstrainedOrdinary, fence,
+            ContentHash::sha256(b"arguments"),
+            hull_core::ToolEffectClass::ConstrainedOrdinary,
+            fence,
         )
         .unwrap();
     store

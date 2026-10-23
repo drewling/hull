@@ -716,8 +716,19 @@ fn resolve_block_wake_is_not_automatically_pending_before_explicit_admission() {
         .unwrap();
 
     assert!(store.pending_wakes(project).unwrap().is_empty());
-    assert!(store.pending_wakes_due(project, Timestamp::now(), 10).unwrap().is_empty());
-    assert!(store.startup_snapshot(project, 100).unwrap().wakes.is_empty());
+    assert!(
+        store
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .startup_snapshot(project, 100)
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
 }
 
 #[test]

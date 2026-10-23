@@ -632,7 +632,9 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             effect,
             hull_core::ToolCallId::new(),
             "write_file",
-            ContentHash::sha256(b"arguments"), hull_core::ToolEffectClass::ConstrainedOrdinary, fence,
+            ContentHash::sha256(b"arguments"),
+            hull_core::ToolEffectClass::ConstrainedOrdinary,
+            fence,
         )
         .unwrap();
     store
