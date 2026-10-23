@@ -3,7 +3,7 @@
 use hull_core::{AwayIntervalId, AwayPolicy, BriefingCursor, BriefingPage, PresenceMode};
 use hull_runtime::{DecisionReadContext, Runtime};
 
-use super::{bootstrap::ReadAdmission, ProjectLoadError, RuntimeProjectData};
+use super::{ProjectLoadError, RuntimeProjectData, bootstrap::ReadAdmission};
 
 const BRIEFING_PAGE_LIMIT: usize = 50;
 
@@ -60,7 +60,10 @@ impl RuntimeProjectData {
             .executor
             .spawn(async move {
                 let _guard = guard;
-                let policy = runtime.away_policy().await.map_err(BriefingLoadError::from)?;
+                let policy = runtime
+                    .away_policy()
+                    .await
+                    .map_err(BriefingLoadError::from)?;
                 let page = match (policy.mode, policy.active_interval) {
                     (PresenceMode::Away, Some(interval)) => {
                         let context = DecisionReadContext::for_local_user(vec![project])

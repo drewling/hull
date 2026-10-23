@@ -10,7 +10,6 @@ use std::time::Duration;
 use objc2_app_kit::NSWorkspace;
 
 use crate::{
-    briefing_view::{self, AwayBriefingState},
     fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
     launch::AppLaunch,
     palette::{
@@ -25,10 +24,11 @@ use crate::{
     },
 };
 
-#[path = "runtime_data/mod.rs"]
-pub(crate) mod runtime_data;
 #[path = "briefing_view.rs"]
 mod briefing_view;
+#[path = "runtime_data/mod.rs"]
+pub(crate) mod runtime_data;
+use self::briefing_view::AwayBriefingState;
 use runtime_data::{
     BriefingLoadError, BriefingLoadOutcome, BriefingPageOutcome, ProjectLoadError,
     ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,

@@ -1,10 +1,11 @@
 //! Runtime-backed away activity, presented as a durable page rather than a toast.
 
 use gpui::{AnyElement, FontWeight, IntoElement, div, prelude::*, px};
-use gpui_component::{Disableable, Sizable, button::Button};
+use gpui_component::{Disableable, Sizable, button::Button, scroll::ScrollableElement};
 use hull_core::{AwayPolicy, BriefingItem, BriefingKind, BriefingPage, PresenceMode};
 
-use super::{runtime_data::BriefingLoadError, theme::Theme};
+use super::runtime_data::BriefingLoadError;
+use crate::theme::Theme;
 
 #[derive(Default)]
 pub(crate) struct AwayBriefingState {
