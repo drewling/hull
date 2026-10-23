@@ -1,13 +1,14 @@
 use fs4::{FileExt, TryLockError};
+pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
     ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
-    FileWriteConflictReason, FileWriteStatus, Generation, MissionId, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
-    SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord,
-    UsageStatus, WakeId,
+    FileWriteConflictReason, FileWriteStatus, Generation, JournalScope, MissionId, OwnerFence,
+    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState,
+    Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -19,7 +20,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
+mod decision;
 mod seat_view;
+pub use decision::{
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
+    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
+    DecisionInboxFilter, DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
+    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord,
+};
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, HeldDeliveryCursor, HeldDeliveryInput,
     HeldDeliveryPage, HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
@@ -150,6 +158,20 @@ pub enum StoreError {
     ControlBlocked,
     #[error("seat has active work, a pending obligation, reconciliation, or live control claim")]
     LifecycleBlocked,
+    #[error("decision request is invalid for initial persistence")]
+    InvalidDecisionState,
+    #[error("decision does not exist in the authorized project scope")]
+    DecisionNotFound,
+    #[error("decision ID already exists")]
+    DecisionAlreadyExists,
+    #[error("decision route or answer actor is not authorized")]
+    DecisionNotAuthorized,
+    #[error("decision blocker pin is stale")]
+    DecisionBlockerChanged,
+    #[error("decision inbox/history/outbox cursor is invalid for this query context")]
+    InvalidDecisionCursor,
+    #[error("decision payload is invalid")]
+    InvalidDecision,
 }
 
 #[derive(Clone)]
@@ -1151,6 +1173,32 @@ impl Store {
         })
     }
 
+    /// Looks up an existing exact attach-evidence receipt without checking current work state.
+    ///
+    /// This is a read-only replay preflight, not authorization to attach evidence. The writer's
+    /// transaction remains authoritative and repeats the receipt check before mutation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CommandPayloadConflict`] if the command ID is bound to another
+    /// operation or payload, or a database/serialization error occurs.
+    pub fn attach_work_evidence_receipt(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        artifact: &ArtifactRef,
+    ) -> Result<Option<CommitReceipt>, StoreError> {
+        let payload_hash =
+            attach_work_evidence_payload_hash(task, item, expected_work_revision, fence, artifact)?;
+        self.with_connection(|connection| {
+            let connection: &Connection = connection;
+            replay_receipt(connection, command_id, &payload_hash)
+        })
+    }
+
     /// Attaches a verified immutable artifact reference before its obligation is closed.
     ///
     /// # Errors
@@ -1166,9 +1214,12 @@ impl Store {
         fence: OwnerFence,
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "attach_work_evidence",
-            &(task, item, expected_work_revision, fence, &artifact),
+        let payload_hash = attach_work_evidence_payload_hash(
+            task,
+            item,
+            expected_work_revision,
+            fence,
+            &artifact,
         )?;
         self.with_connection(|connection| {
             let transaction =
@@ -1203,6 +1254,37 @@ impl Store {
         })
     }
 
+    /// Looks up an existing exact work-completion receipt without checking current work state.
+    ///
+    /// This is a read-only replay preflight, not authorization to complete work. The writer's
+    /// transaction remains authoritative and repeats the receipt check before mutation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::CommandPayloadConflict`] if the command ID is bound to another
+    /// operation or payload, or a database/serialization error occurs.
+    pub fn work_completion_receipt(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        item: QueueItemId,
+        expected_work_revision: u64,
+        fence: OwnerFence,
+        evidence: &[ArtifactRef],
+    ) -> Result<Option<CommitReceipt>, StoreError> {
+        let payload_hash = complete_work_with_evidence_payload_hash(
+            task,
+            item,
+            expected_work_revision,
+            fence,
+            evidence,
+        )?;
+        self.with_connection(|connection| {
+            let connection: &Connection = connection;
+            replay_receipt(connection, command_id, &payload_hash)
+        })
+    }
+
     /// Attaches final evidence and completes its active obligation in one transaction.
     ///
     /// # Errors
@@ -1218,9 +1300,12 @@ impl Store {
         fence: OwnerFence,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "complete_work_with_evidence",
-            &(task, item, expected_work_revision, fence, &evidence),
+        let payload_hash = complete_work_with_evidence_payload_hash(
+            task,
+            item,
+            expected_work_revision,
+            fence,
+            &evidence,
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -5261,7 +5346,7 @@ fn load_unsettled_effects(
 #[allow(clippy::too_many_lines)]
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 13 {
+    if version > 15 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
     if version == 0 {
@@ -5611,6 +5696,95 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         )?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 13 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE decision_snapshots(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 decision_id TEXT NOT NULL,
+                 cursor INTEGER NOT NULL REFERENCES events(cursor),
+                 urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
+                 created_at TEXT NOT NULL,
+                 current_holder_json TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
+                 snapshot_json TEXT NOT NULL,
+                 PRIMARY KEY(decision_id,cursor)
+             );
+             CREATE INDEX decision_snapshots_by_project_cursor
+                 ON decision_snapshots(project_id,cursor,decision_id);
+             CREATE INDEX decision_snapshots_by_inbox
+                 ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
+             PRAGMA user_version=14;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 14 {
+        let prior_event_sequence: Option<i64> = connection
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name='events'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        connection.pragma_update(None, "foreign_keys", "OFF")?;
+        let migration_result = (|| -> Result<(), StoreError> {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            transaction.execute_batch(
+                r#"CREATE TABLE events_with_global_scope(
+                     cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+                     event_id TEXT NOT NULL UNIQUE,
+                     project_id TEXT REFERENCES projects(id),
+                     payload TEXT NOT NULL,
+                     CHECK(
+                         COALESCE(
+                             (project_id IS NULL
+                                 AND json_type(payload,'$.scope')='object'
+                                 AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
+                             OR
+                             (project_id IS NOT NULL
+                                 AND json_type(payload,'$.scope')='object'
+                                 AND json_type(payload,'$.scope.kind') IS NULL
+                                 AND json_type(payload,'$.scope.project')='text'
+                                 AND json_extract(payload,'$.scope.project')=project_id),
+                             0
+                         )
+                     )
+                 );
+                 INSERT INTO events_with_global_scope(cursor,event_id,project_id,payload)
+                     SELECT cursor,event_id,project_id,payload FROM events ORDER BY cursor;
+                 DROP TABLE events;
+                 ALTER TABLE events_with_global_scope RENAME TO events;"#,
+            )?;
+            let maximum_cursor: i64 =
+                transaction.query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
+                    row.get(0)
+                })?;
+            let event_sequence = prior_event_sequence.unwrap_or_default().max(maximum_cursor);
+            transaction.execute("DELETE FROM sqlite_sequence WHERE name='events'", [])?;
+            if prior_event_sequence.is_some() || maximum_cursor > 0 {
+                transaction.execute(
+                    "INSERT INTO sqlite_sequence(name,seq) VALUES('events',?1)",
+                    [event_sequence],
+                )?;
+            }
+            transaction.execute_batch("PRAGMA user_version=15;")?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        migration_result?;
+        let has_foreign_key_violations: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_foreign_key_violations {
+            return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
+        }
+    }
     Ok(())
 }
 
@@ -5907,12 +6081,38 @@ fn payload_hash<T: Serialize>(kind: &'static str, data: &T) -> Result<ContentHas
     Ok(ContentHash::sha256(&encoded))
 }
 
+fn attach_work_evidence_payload_hash(
+    task: TaskId,
+    item: QueueItemId,
+    expected_work_revision: u64,
+    fence: OwnerFence,
+    artifact: &ArtifactRef,
+) -> Result<ContentHash, StoreError> {
+    payload_hash(
+        "attach_work_evidence",
+        &(task, item, expected_work_revision, fence, artifact),
+    )
+}
+
+fn complete_work_with_evidence_payload_hash(
+    task: TaskId,
+    item: QueueItemId,
+    expected_work_revision: u64,
+    fence: OwnerFence,
+    evidence: &[ArtifactRef],
+) -> Result<ContentHash, StoreError> {
+    payload_hash(
+        "complete_work_with_evidence",
+        &(task, item, expected_work_revision, fence, evidence),
+    )
+}
+
 fn replay_receipt<T: DeserializeOwned>(
-    transaction: &Transaction<'_>,
+    connection: &Connection,
     command_id: CommandId,
     payload_hash: &ContentHash,
 ) -> Result<Option<T>, StoreError> {
-    let stored: Option<(String, String)> = transaction
+    let stored: Option<(String, String)> = connection
         .query_row(
             "SELECT payload_hash,receipt_json FROM receipts WHERE command_id=?1",
             [command_id.to_string()],
@@ -6435,12 +6635,32 @@ fn append_event(
     actor: Actor,
     event: DomainEvent,
 ) -> Result<EventCursor, StoreError> {
+    append_event_with_scope(
+        transaction,
+        JournalScope::Project(scope.clone()),
+        aggregate,
+        aggregate_version,
+        command_id,
+        actor,
+        event,
+    )
+}
+
+fn append_event_with_scope(
+    transaction: &Transaction<'_>,
+    scope: JournalScope,
+    aggregate: AggregateId,
+    aggregate_version: u64,
+    command_id: CommandId,
+    actor: Actor,
+    event: DomainEvent,
+) -> Result<EventCursor, StoreError> {
     let event_id = EventId::new();
     let event = EventEnvelope {
         id: event_id,
         cursor: EventCursor::ZERO,
         schema_version: 1,
-        scope: scope.clone(),
+        scope,
         aggregate,
         aggregate_version,
         correlation: command_id,
@@ -6449,18 +6669,51 @@ fn append_event(
         occurred_at: Timestamp::now(),
         event,
     };
+    match &event.scope {
+        JournalScope::Project(scope) => append_project_event(transaction, &event, scope.project()),
+        JournalScope::OwnerGlobal => append_owner_global_event(transaction, &event),
+    }
+}
+
+fn append_project_event(
+    transaction: &Transaction<'_>,
+    event: &EventEnvelope,
+    project: ProjectId,
+) -> Result<EventCursor, StoreError> {
+    if event.scope.project() != Some(project) {
+        return Err(StoreError::MalformedRecord);
+    }
+    append_event_envelope(transaction, event, Some(project))
+}
+
+fn append_owner_global_event(
+    transaction: &Transaction<'_>,
+    event: &EventEnvelope,
+) -> Result<EventCursor, StoreError> {
+    if event.scope != JournalScope::OwnerGlobal {
+        return Err(StoreError::MalformedRecord);
+    }
+    append_event_envelope(transaction, event, None)
+}
+
+fn append_event_envelope(
+    transaction: &Transaction<'_>,
+    event: &EventEnvelope,
+    project: Option<ProjectId>,
+) -> Result<EventCursor, StoreError> {
+    let event_id = event.id;
     transaction.execute(
         "INSERT INTO events(event_id,project_id,payload) VALUES(?1,?2,?3)",
         params![
             event_id.to_string(),
-            scope.project().to_string(),
-            serde_json::to_string(&event)?
+            project.map(|project| project.to_string()),
+            serde_json::to_string(event)?
         ],
     )?;
     let cursor = EventCursor::new(
         u64::try_from(transaction.last_insert_rowid()).map_err(|_| StoreError::MalformedRecord)?,
     );
-    let mut event = event;
+    let mut event = event.clone();
     event.cursor = cursor;
     transaction.execute(
         "UPDATE events SET payload=?2 WHERE cursor=?1",
@@ -6802,4 +7055,121 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
     Ok(serde_json::from_value(serde_json::Value::String(
         value.to_owned(),
     ))?)
+}
+
+#[cfg(test)]
+mod receipt_preflight_hash_tests {
+    use super::*;
+
+    #[test]
+    fn preflight_helpers_preserve_existing_writer_hash_encoding() {
+        let task = TaskId::new();
+        let item = QueueItemId::new();
+        let fence = OwnerFence::new(SeatId::new(), Generation::FIRST);
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"verified"),
+            media_type: Some("text/plain".to_owned()),
+        };
+
+        let existing_attach_hash = payload_hash(
+            "attach_work_evidence",
+            &(task, item, 7_u64, fence, &artifact),
+        )
+        .unwrap();
+        assert_eq!(
+            attach_work_evidence_payload_hash(task, item, 7, fence, &artifact).unwrap(),
+            existing_attach_hash
+        );
+
+        let evidence = vec![artifact];
+        let existing_completion_hash = payload_hash(
+            "complete_work_with_evidence",
+            &(task, item, 7_u64, fence, &evidence),
+        )
+        .unwrap();
+        assert_eq!(
+            complete_work_with_evidence_payload_hash(task, item, 7, fence, &evidence).unwrap(),
+            existing_completion_hash
+        );
+    }
+}
+
+#[cfg(test)]
+mod journal_scope_store_tests {
+    use super::*;
+    use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision};
+
+    #[test]
+    fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("journal.sqlite3");
+        let project = ProjectId::new();
+        let store = Store::open(&path).unwrap();
+        let project_receipt = store
+            .create_project(CommandId::new(), project, "Journal scope test")
+            .unwrap();
+
+        let revision = AwayPolicyRevision::new(2).unwrap();
+        let interval = AwayIntervalId::new();
+        let global_cursor = store
+            .with_connection(|connection| {
+                let transaction = connection.transaction()?;
+                let cursor = append_event_with_scope(
+                    &transaction,
+                    JournalScope::OwnerGlobal,
+                    AggregateId::AwayPolicy,
+                    revision.get(),
+                    CommandId::new(),
+                    Actor::System,
+                    DomainEvent::AwayPolicyChanged {
+                        change: AwayPolicyEvent::AwayStarted {
+                            interval,
+                            policy_revision: revision,
+                        },
+                    },
+                )?;
+                transaction.commit()?;
+                Ok(cursor)
+            })
+            .unwrap();
+        assert!(global_cursor > project_receipt.last_cursor.unwrap());
+        drop(store);
+
+        let reopened = Store::open(&path).unwrap();
+        let page = reopened
+            .events_after(project, EventCursor::ZERO, 100)
+            .unwrap();
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0].cursor, project_receipt.last_cursor.unwrap());
+        assert_eq!(page.next_cursor, project_receipt.last_cursor.unwrap());
+        assert!(matches!(&page.events[0].scope, JournalScope::Project(_)));
+
+        reopened
+            .with_connection(|connection| {
+                let (project_id, payload): (Option<String>, String) = connection.query_row(
+                    "SELECT project_id,payload FROM events WHERE cursor=?1",
+                    [i64::try_from(global_cursor.get()).unwrap()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(project_id, None);
+                let envelope: EventEnvelope = serde_json::from_str(&payload)?;
+                assert_eq!(envelope.cursor, global_cursor);
+                assert_eq!(envelope.scope, JournalScope::OwnerGlobal);
+                assert_eq!(envelope.actor, Actor::System);
+                assert_eq!(envelope.aggregate, AggregateId::AwayPolicy);
+                assert_eq!(envelope.aggregate_version, revision.get());
+                assert_eq!(
+                    envelope.event,
+                    DomainEvent::AwayPolicyChanged {
+                        change: AwayPolicyEvent::AwayStarted {
+                            interval,
+                            policy_revision: revision,
+                        },
+                    }
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
 }

@@ -7,12 +7,12 @@ Done means all listed delivery PRs merged. It is not proof-contract acceptance. 
 
 | Plan item | State | Delivery PRs |
 |---|---|---|
-| W0 | done | #168, #175, #177, #180, #199, #218, #230 |
+| W0 | done | #168, #175, #177, #180, #199, #218, #230, #253 |
 | W1 | done | #222 |
-| W2a | done | #240 |
-| W2b | open | none recorded |
+| W2a | done | #240, #244 |
+| W2b | done | #262 |
 | W2c | open | none recorded |
-| W3a | open | none recorded |
+| W3a | done | #242, #247, #248 |
 | W3b | open | none recorded |
 | W3c | open | none recorded |
 | W4 | open | none recorded |
@@ -49,7 +49,7 @@ Use the merged research on [work structure](../../../../docs/research/missions-a
 | [Asana follow-up task, Mobbin](https://mobbin.com/screens/db36d60c-32d6-44b8-8aa7-a68f1112bbb2) | New query and high-resolution inspection: explicit assignee/project chips, original task context and Create task in a compact modal. Useful for capture/routing context, not evidence of project-only validation or keyboard behavior. |
 | [Lemni inbox](https://mobbin.com/screens/a51199fe-5119-4d13-aac6-c93247c6071e), [Asana approval](https://mobbin.com/screens/e94342b0-adf8-4b9e-85ce-c01c0909cf9a), [Snowflake scheduling](https://mobbin.com/screens/e6095f0b-0414-4032-a454-9cd3b351edb9) | Previously inspected high-resolution screens in the merged research: list/detail actor attribution, explicit response alternatives and timezone/ownership summary. Reinspect in W4's board before styling. Static screens do not prove reliable delivery or execution. |
 
-The designer uses /impeccable and /design-taste-frontend to extend the accepted slice 04 surface brief/token authority, not start a second theme. [PRODUCT.md](../../../../PRODUCT.md) records only confirmed product intent and defers visual authority to the accepted U2a brief; GOAL.md stays the source of truth. The dated designer TODO in PRODUCT.md remains an explicit W5/W6 gate until the brief is accepted. W4 resolves and extends that brief, not an invented visual authority. After slice 04 ships, designer-owned root DESIGN.md documents the shipped system. This is a scoped workflow plan, not a visual design deliverable. Do not redistribute Mobbin imagery or copy AGPL application source. Any permitted code adaptation gets exact source/path/license attribution in PROVENANCE before acceptance.
+The designer uses /impeccable and /design-taste-frontend to extend the accepted slice 04 surface brief/token authority, not start a second theme. [PRODUCT.md](../../../../PRODUCT.md) records only confirmed product intent and defers visual authority to the accepted U2a brief; GOAL.md stays the source of truth. The dated designer TODO in PRODUCT.md remains an explicit W5/W6 gate until the brief is accepted. W4 resolves and extends that brief, not an invented visual authority. After slice 04 ships, designer-owned root DESIGN.md documents the shipped system. This is a scoped workflow plan, not a visual design deliverable. Do not redistribute Mobbin imagery or copy AGPL application source. Retain required legal notices once for copied code, following docs/CONVENTIONS.md. No per-item PROVENANCE step is required.
 
 The author visually inspected the downloaded high-resolution Todoist/Asana images; the independent PR41 reviewer verified their pages/titles but could not independently verify image contents. W4 reinspection remains required before using these references as visual acceptance authority. Static references do not prove Hull behavior.
 

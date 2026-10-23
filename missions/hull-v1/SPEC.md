@@ -16,10 +16,10 @@ Build Hull as described in `../../GOAL.md`: a net-new, fully Rust, lightweight d
 
 ## Rules for this mission
 
-- **Research first, every feature.** Before designing a feature: Mobbin for UX patterns, web research for the best current open-source implementations, and the sources listed in GOAL.md. Cite them in the slice. Do not design from memory when a proven, current example exists.
+- **Research first, every feature.** Before designing a feature, inspect real UX patterns and current open-source implementations, including the sources in GOAL.md. Read the implementation, then build Hull's own coherent version. README keeps the single inspiration list. No per-PR learned-from or per-item source ledger is required.
 - **Phases in order.** Each phase works end to end and is verified before the next starts. Do not scaffold later phases early, but keep the architecture ready for them.
 - **One architecture.** Port useful code into Hull's shape, not a patchwork. Rewrite only where needed.
-- **Licences.** jcode is MIT and OpenRig is Apache-2.0, so both can be ported with attribution. Zed's app code is GPL/AGPL: study it, do not copy it. GPUI is Apache-2.0 and may be used. Record every ported source and its licence in `docs/PROVENANCE.md`.
+- **Licences and conventions.** Read public source freely. Copy and depend on code only under its actual licence. Keep required notices once with copied code or distributed dependencies. README has one Inspired by list, with no per-item PROVENANCE or per-PR learned-from requirement. Follow `docs/CONVENTIONS.md` for naming, touched-area cleanup, committed decisions and the single Rust 1.99 toolchain.
 - **Git.** Private repo `tayoonabule/hull`. Branch per slice task, PR to `main`, CI green (fmt, clippy -D warnings, tests) and an independent review approval before merge. The Hull lead may merge. Never force-push.
 - **Unattended.** Do not wait for the owner. Make the call he would make, log it in `../../DECISIONS.md` with reasoning, mark `REVISIT` if he should look again, and keep going.
 - **Self-verifying.** Every slice ends with build and tests passing and a check against its spec, evidence in `proof/`. UI work is screenshotted and reviewed against Zed, Zeron and Mobbin references, and fixed before moving on.
@@ -43,6 +43,12 @@ Slices 01 and 02 may overlap once 01's harness and domain findings are written, 
 ## Out of scope for v1
 
 The plugin system and remote/mobile access (GOAL.md "Future goals"). Keep clean extension points and a remotely deliverable inbox/notification model, but build neither.
+
+## Mission close criterion: final native visual grade
+
+The mission cannot close until design.designer gives a passing final visual grade against both Zed and Zeron (zeron.sh). Zed is the bar for general chrome. Zeron is the bar for agent-specific surfaces, including the session list, agent detail and subagents. Grade this last, over every main surface that exists at mission end, including surfaces added by slices 05 to 08. Match those references in visual quality and workbench craft while preserving Hull's product behavior.
+
+Use native side-by-side captures of the actual release Hull app against Zed and Zeron for their respective surfaces, covering light and dark themes in both wide and rail layouts. The inventory includes roster, seat view, palette, settings, banners, overlay and About, plus every main work, inbox, routine, user-model, autonomy and voice surface implemented by mission end. Record the exact Hull candidate SHA, Zed version and Zeron reference version or capture date, capture dimensions, paired evidence, designer findings and final Pass or Fail. Fix failed surfaces and regrade before mission closure. This is one mission-level close gate, not a new per-slice implementation gate. Zed and Zeron are visual references only. Do not copy application code or add a runtime dependency on either.
 
 ## Status
 

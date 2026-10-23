@@ -718,6 +718,130 @@ fn completed_work_can_be_user_accepted_after_reopen_and_replayed() {
 }
 
 #[test]
+fn attach_work_evidence_receipt_preflight_is_read_only_and_payload_bound() {
+    let directory = TempDir::new().unwrap();
+    let path = database(&directory);
+    let store = Store::open(&path).unwrap();
+    let (project, owner) = create_project_and_owner(&store);
+    let (task, item) = create_work(&store, project, owner);
+    let fence = owner_fence(&store, owner);
+    let command_id = CommandId::new();
+    let evidence_ref = artifact("evidence/attach.txt", b"verified attachment");
+
+    assert_eq!(
+        store
+            .attach_work_evidence_receipt(command_id, task, item, 1, fence, &evidence_ref)
+            .unwrap(),
+        None
+    );
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap().revision, 1);
+
+    let receipt = store
+        .attach_work_evidence(command_id, task, item, 1, fence, evidence_ref.clone())
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        reopened
+            .attach_work_evidence_receipt(command_id, task, item, 1, fence, &evidence_ref)
+            .unwrap(),
+        Some(receipt)
+    );
+    let before_conflict = reopened.work_snapshot(project, task, 10).unwrap();
+    assert!(matches!(
+        reopened.attach_work_evidence_receipt(
+            command_id,
+            task,
+            item,
+            1,
+            fence,
+            &artifact("evidence/changed.txt", b"different attachment"),
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        reopened.work_completion_receipt(
+            command_id,
+            task,
+            item,
+            1,
+            fence,
+            std::slice::from_ref(&evidence_ref),
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    let changed_fence = OwnerFence::new(owner, fence.generation.next().unwrap());
+    assert!(matches!(
+        reopened.attach_work_evidence_receipt(
+            command_id,
+            task,
+            item,
+            1,
+            changed_fence,
+            &evidence_ref,
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert_eq!(
+        reopened.work_snapshot(project, task, 10).unwrap(),
+        before_conflict
+    );
+}
+
+#[test]
+fn work_completion_receipt_preflight_is_read_only_and_payload_bound() {
+    let directory = TempDir::new().unwrap();
+    let path = database(&directory);
+    let store = Store::open(&path).unwrap();
+    let (project, owner) = create_project_and_owner(&store);
+    let (task, item) = create_work(&store, project, owner);
+    let fence = owner_fence(&store, owner);
+    let command_id = CommandId::new();
+    let evidence = vec![artifact("evidence/complete.txt", b"verified completion")];
+
+    assert_eq!(
+        store
+            .work_completion_receipt(command_id, task, item, 1, fence, &evidence)
+            .unwrap(),
+        None
+    );
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap().revision, 1);
+
+    let receipt = store
+        .complete_work_with_evidence(command_id, task, item, 1, fence, evidence.clone())
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        reopened
+            .work_completion_receipt(command_id, task, item, 1, fence, &evidence)
+            .unwrap(),
+        Some(receipt)
+    );
+    let before_conflict = reopened.work_snapshot(project, task, 10).unwrap();
+    let changed_evidence = vec![artifact("evidence/changed.txt", b"different completion")];
+    assert!(matches!(
+        reopened.work_completion_receipt(command_id, task, item, 1, fence, &changed_evidence),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        reopened.attach_work_evidence_receipt(command_id, task, item, 1, fence, &evidence[0]),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    let changed_fence = OwnerFence::new(owner, fence.generation.next().unwrap());
+    assert!(matches!(
+        reopened.work_completion_receipt(command_id, task, item, 1, changed_fence, &evidence),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert_eq!(
+        reopened.work_snapshot(project, task, 10).unwrap(),
+        before_conflict
+    );
+}
+
+#[test]
 fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
     let database_dir = TempDir::new().unwrap();
     let project_root = TempDir::new().unwrap();
@@ -875,8 +999,10 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
     assert!(
         source_events
             .iter()
-            .all(|event| event.scope.mission() == Some(mission)
-                && event.scope.slice() == Some(slice))
+            .all(
+                |event| event.scope.project_scope().unwrap().mission() == Some(mission)
+                    && event.scope.project_scope().unwrap().slice() == Some(slice)
+            )
     );
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
 }
@@ -930,8 +1056,10 @@ fn close_after_blocker_preserves_scope_and_allocates_next_aggregate_version() {
     assert!(
         source_events
             .iter()
-            .all(|event| event.scope.mission() == Some(mission)
-                && event.scope.slice() == Some(slice))
+            .all(
+                |event| event.scope.project_scope().unwrap().mission() == Some(mission)
+                    && event.scope.project_scope().unwrap().slice() == Some(slice)
+            )
     );
 }
 

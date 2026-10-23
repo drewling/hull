@@ -2,6 +2,16 @@
 
 Calls made without asking the owner, newest first. Each entry: date, decision, reasoning, and whether the owner should revisit it (`REVISIT`).
 
+## 2026-10-23 Owner conventions and committed implementation policy (accepted)
+
+The owner's latest direction supersedes older process rules below. [CONVENTIONS](docs/CONVENTIONS.md) defines naming and clean-as-you-go review: every PR removes dead code, stale tests and unused fixtures in the touched area while retaining real product coverage. No new process CI checks are required.
+
+README contains one Inspired by list. Per-PR learned-from citations and per-item PROVENANCE steps are removed. Existing research is historical evidence, not a mandatory reporting ledger. Copied MIT/Apache code retains its required licence, copyright and applicable NOTICE text once, mechanically, with the source or distribution. Existing legal notices are preserved.
+
+Specs and plans commit to selected implementations. Toolkit alternatives, timebox-then-drop and fallback implementation clauses are withdrawn. Fix the chosen path. This does not remove approved provider failover or typed product failure behavior.
+
+Use latest stable dependencies, the owner-selected `gpui-pre` and `gpui-kit` 0.8.0 family, and one Rust 1.99 toolchain (current pin 1.99.1). Older 1.88 support and stable-GPUI-0.2.2 policy are superseded. Manifest and lockfile integration belongs to dependency owners and is not claimed complete by this docs change. REVISIT: none.
+
 ## 2026-10-22 Slice 05 W2a explicit User acceptance (main.lead accepted)
 
 For v1 of work acceptance, only an explicit `Actor::User` action may accept work. main.lead accepted this policy at 23:47 UTC. An owning seat, a valid owner fence, completed run or obligation, attached evidence, and authored prose do not grant acceptance authority. Reject seat or system acceptance rather than treating task ownership as permission to self-accept.
@@ -96,7 +106,7 @@ Both providers use OAuth sign-in written in Hull's own code, with tokens in Hull
 **2026-10-22 request-shape probe:** The first Hull-owned Claude subscription request reached `/v1/messages` but returned HTTP 429 `rate_limit_error`. Try the minimal protocol markers identified in the pinned source: the Agent SDK identity as the first OAuth system block plus `claude-code-20250219` alongside the existing `oauth-2025-04-20` beta. Keep Hull's user agent, omit billing markers, and verify with the existing live proof before claiming these markers are sufficient. See `docs/PROVENANCE.md` for source attribution and the dated outcome update.
 
 ## 2026-10-22 PR2 provider API keys use Hull's Keychain namespace
-Use `keyring-core` 1.0.1 with `apple-native-keyring-store` 1.0.2 for the Hull-owned provider API-key store. `keyring-core` exposes the Entry/store API and platform-independent mock store; the Apple backend's `keychain` feature uses the macOS login Keychain. Keep the Apple dependency target-specific, disable default features, and use only the `keychain` feature. Both crates declare MIT OR Apache-2.0 and Rust 1.85 minimum, compatible with Hull's Rust 1.88 MSRV. Checked the latest crates.io releases and metadata on 2026-10-22: keyring-core 1.0.1 published 2026-10-13; apple-native-keyring-store 1.0.2 published 2026-08-06. The API-key store is an adapter-injected `CredentialSource`, keyed by Hull `CredentialRef`, and maps backend failures to redacted Hull errors. This PR is the API-key fallback surface only; future sign-in flows remain separate work. Sources: [keyring-core crate](https://crates.io/crates/keyring-core), [keyring-core API](https://docs.rs/keyring-core/1.0.1/keyring_core/), [keyring-core mock store](https://docs.rs/keyring-core/1.0.1/keyring_core/mock/), [Apple-native store crate](https://crates.io/crates/apple-native-keyring-store), [Apple keychain store API](https://docs.rs/apple-native-keyring-store/1.0.2/apple_native_keyring_store/keychain/), [Apple Cargo manifest](https://github.com/open-source-cooperative/apple-native-keyring-store/blob/main/Cargo.toml). REVISIT if Hull adopts a different platform credential backend or deployment target.
+Use `keyring-core` 1.0.1 with `apple-native-keyring-store` 1.0.2 for the Hull-owned provider API-key store. `keyring-core` exposes the Entry/store API and platform-independent mock store; the Apple backend's `keychain` feature uses the macOS login Keychain. Keep the Apple dependency target-specific, disable default features, and use only the `keychain` feature. Both crates declare MIT OR Apache-2.0 and Rust 1.85 minimum. That package metadata was compatible with the then-current Rust 1.88 policy; Hull's current declared minimum is Rust 1.99. Checked the latest crates.io releases and metadata on 2026-10-22: keyring-core 1.0.1 published 2026-10-13; apple-native-keyring-store 1.0.2 published 2026-08-06. The API-key store is an adapter-injected `CredentialSource`, keyed by Hull `CredentialRef`, and maps backend failures to redacted Hull errors. This PR is the API-key fallback surface only; future sign-in flows remain separate work. Sources: [keyring-core crate](https://crates.io/crates/keyring-core), [keyring-core API](https://docs.rs/keyring-core/1.0.1/keyring_core/), [keyring-core mock store](https://docs.rs/keyring-core/1.0.1/keyring_core/mock/), [Apple-native store crate](https://crates.io/crates/apple-native-keyring-store), [Apple keychain store API](https://docs.rs/apple-native-keyring-store/1.0.2/apple_native_keyring_store/keychain/), [Apple Cargo manifest](https://github.com/open-source-cooperative/apple-native-keyring-store/blob/main/Cargo.toml). REVISIT if Hull adopts a different platform credential backend or deployment target.
 
 ## 2026-10-22 No one-off CI checks or tests (owner standing rule)
 Tayo, verbatim: "i don't want all these unnecessary CI checks that we've added for 1 off reasons, same with tests, and that's a standing rule ygm. it ads bloat and mess". CI is fmt, clippy, test and doctest only. Keep tests that cover real product behaviour. Do not add checks or tests that exist only to pin a one-off incident or a process rule. mission-status stays a plain script the merger runs to keep docs in sync, not a CI gate. The planned reference-dependency CI guard is cancelled, the study-only rule below is enforced by review. Cleanup of the existing mission-status CI step, its hardening and one-off tests is a separate PR. REVISIT only if the owner says otherwise.
@@ -184,8 +194,11 @@ Advisor directive: no idle seats. core.impl starts hull-core and hull-store from
 ## 2026-10-21 Merge rule (advisor, owner not paying for protection)
 Branch protection is unavailable on a private free-plan repo. Rule: merge only when `gh pr checks` is green AND the reviewer's written verdict says Merge OK. Never merge on red or missing CI. Docs-only PRs before CI existed were merged on reviewer verdict alone. Proof evidence stays in slice PROGRESS and docs/reports until the rig proof workspace bug is fixed, then it is judged with rig proof.
 
-## 2026-10-21 Workspace MSRV raised to 1.88
-RMCP 3.6.0 (required by ADR 0005) declares rust-version 1.88, the scaffold declared 1.85. The pinned toolchain is 1.99.1, so the declared minimum is raised to 1.88 (the highest MSRV among dependencies, recompute as deps are added). ADR 0005 stays as is. REVISIT: none.
+## 2026-10-21 Previous workspace minimum (superseded 2026-10-23)
+RMCP 3.6.0 (required by ADR 0005) declared rust-version 1.88, so the scaffold minimum was raised from 1.85 to 1.88 at that time. This historical decision is superseded by the single-toolchain policy below. Keep the record as history, not as a current support or validation requirement.
+
+## 2026-10-23 Single supported Rust toolchain and Cargo serialization (main-lead)
+The workspace declares Rust 1.99 and pins Rust 1.99.1 in `rust-toolchain.toml`. CI and local project gates use that toolchain only. Do not maintain a separate 1.88 MSRV or run `+1.88` compatibility gates. Local Cargo commands are serialized by `docs/scripts/cargo-gate`, which holds a kernel advisory lock on the persistent `/tmp/hull-cargo.lock` file for the full child-command lifetime. Never unlink that file while processes may be waiting on it, since doing so could split waiters across lock inodes. REVISIT: if the project explicitly changes its supported Rust policy.
 
 ## 2026-10-21 ADR 0007 accepted as provisional
 Lead accepts ADR 0007 (U0 numeric performance targets) as merged in PR #26. All budgets are Hull choices, provisional and unmeasured. They become binding only after U0 timings on the 1.99.1 pin, and any change after that needs an ADR update. REVISIT: after U0 measurement.
@@ -270,3 +283,29 @@ ADR0004 selects the existing exact `gpui = "=0.2.2"` family on Rust 1.99.1 with 
 ## 2026-10-23 W3a implementation gate narrowed (main.lead)
 
 Slice 05 PLAN line 32 blocked all implementation until slices 03 and 04 were accepted. W1 and W2a already merged under planned contracts, and the architect confirms native 04 acceptance is not a technical dependency for the isolated Runtime facade. The gate for W3a coding is now: merged W2a plus the stable F5 and control API. Real F5 and guard behaviour acceptance stays mandatory before W3a merges. Native 04 acceptance stays a dependency for integrated slice 05 acceptance. REVISIT if the F5 or control API changes shape.
+
+## 2026-10-23 W3a acceptance form (main.lead)
+
+PLAN W3a asks for a public facade example. The public Runtime plus real SQLite integration test `crates/runtime/tests/work_routing.rs` exercises the same path with the real store and the normal Generate and tool broker (project.write_file), including replay, fencing, evidence and User-only acceptance, and it is run by QA and independently by the architect. It is accepted as the W3a facade acceptance, so no `crates/runtime/examples` file is required. The guard behaviour named in the W3a gate belongs to the W3b delivery surface and is checked there, W3a adds no guard path. REVISIT if the reviewer or Tayo wants a runnable example for documentation.
+
+## 2026-10-23 Overnight mode: parallel slices, entry gates narrowed (main.lead)
+
+Tayo is away roughly 05:00 to 13:00Z and expects the mission done on return. At the advisor's relay, slices with no technical dependency run in parallel now. This supersedes the earlier decision to keep 07 A1 closed until slices 05 and 06 are accepted. New start conditions: 06 M1 after M0, 07 A1 after A0 (merged), 08 V1 after V0 (merged), U2b on core-impl-2 in files disjoint from ui-impl's open U3 rows, with `main` merged often. Acceptance items are never skipped. Each slice still needs its own gates and review, and slice acceptance still needs its listed evidence. Any seat stuck over 20 minutes gets a lead decision logged here, and reviewer turnaround target is 15 minutes. REVISIT: A2 depends on a real slice 06 evaluator and W-gates, so it cannot merge before those land.
+
+## 2026-10-23 Slice 06 held-out set and slice 08 audio set method (main.lead)
+
+Tayo cleared use of his real history for the 06 held-out set. Decisions for the researcher's extractor:
+- Labelling: the extractor applies a written rubric to pair a situation with the owner's next recorded call, with a 10 percent second pass. Labels are mechanical, not model judgment of what he would want.
+- Storage: redacted input text may be stored locally under `~/.hull-proof/slice06/` (0700), never in git. Only the extraction script and aggregate counts and metrics are committed.
+- Scope: owner log first. Session jsonl is in scope only after a role-field check shows user turns can be identified. Any session matching a secret pattern is dropped whole. A smaller usable holdout is accepted over any leak risk.
+- Split: holdout is 2026-10-20 onward, the rest is train or prompt material. Owner-log pairs after the dated cut fall in holdout, so a minimum-size check applies, see the 06 plan bar.
+- Slice 08 uses public CC BY 4.0 OpenSLR speech (LibriSpeech test-clean and test-other, small fixed subset with hashes in a manifest) plus TTS speech. Common Voice stays out until its terms are confirmed. No Tayo voice. Downloads allowed for the small fixed subset only, into the local proof directory, not git.
+REVISIT: small usable holdout may fail the 06 minimum-size bar. If so the 06 acceptance report must say so, not weaken the bar.
+
+## 2026-10-23 Slice 06 source correction, labeller rules, polish wave 1 scope, cargo flock (main.lead)
+
+- Slice 06 source: the advisor ruled that the first INSUFFICIENT result was a source bug, since the extractor read only journals and skipped session snapshots and Claude Code history. Those are now read, seat relays, system reminders, scheduled tasks and tool results are filtered, and secrets are redacted in place instead of dropping whole sessions. The 50 lineage bar is unchanged. Superseded metrics PRs were closed.
+- Slice 06 labelling: a Codex model labels the holdout from the written rubric. The 10 percent agreement check must use a different model family (Claude after its rate limit clears, else Gemini). One model never checks its own labels. Nothing is marked provisional. Derived text stays local under the 0700 proof directory.
+- Polish wave 1 scope: acceptance is the numeric targets graded natively on the current toolkit. Native drag and zoom is a named acceptance row of the toolkit migration (T2, gpui-pre 0.3.9), not a blocker for wave 1.
+- Cargo slot: the cargo-gate flock itself serializes builds. A free flock with load under 60 is enough to start. Explicit release messages are courtesy only. Non-Hull builds do not count against the one-heavy-Cargo rule.
+- A1 Core merged with its gate evidence taken from the pre-merge head, because the later main changes touched no Rust in its crates.

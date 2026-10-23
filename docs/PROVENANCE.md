@@ -1,6 +1,8 @@
 # Provenance
 
-Every source Hull ports or studies, with its licence. Update when code is ported.
+Historical source and dependency research. This is not a per-PR or per-item update requirement. The single inspiration list is in [README](../README.md). Current policy is [CONVENTIONS](CONVENTIONS.md): preserve required legal notices once with copied code and distributed dependencies, without a parallel attribution ledger. Dated rows below describe earlier inspections, not current dependency selection or restrictions on reading public source.
+
+The generated macOS Samantha WAVs under `docs/qa/fixtures/voice-v0/` are private-repository test fixtures. Redistribution rights have not been reviewed.
 
 | Source | Licence | Use |
 |---|---|---|
@@ -9,7 +11,8 @@ Every source Hull ports or studies, with its licence. Update when code is ported
 | GPUI | Apache-2.0 | May depend on. |
 | Jiff 0.2.38 | Unlicense OR MIT | Selected for slice 05 W0 named-zone resolution, not yet added to Hull's manifests. Exact pin `=0.2.38`, default features off, `std` and `tzdb-bundle-always`; explicit bundled database. `AmbiguousOffset` distinguishes gap/fold/unique mappings, so Hull does not infer gaps from a missing result. Declared Rust minimum 1.70. Published manifest and API checked 2026-10-22: [manifest](https://docs.rs/crate/jiff/0.2.38/source/Cargo.toml), [ambiguity API](https://docs.rs/jiff/0.2.38/jiff/tz/enum.AmbiguousOffset.html), [database API](https://docs.rs/jiff/0.2.38/jiff/tz/struct.TimeZoneDatabase.html). No source code copied. Exact-feature Rust 1.88 execution and named-zone/error results are recorded in [W0 evidence](research/w0-jiff-pin-evidence.md); this is library validation, not Hull scheduler acceptance. |
 | jiff-tzdb 0.1.9 / IANA 2026e | Unlicense OR MIT for crate; retain bundled IANA notices | Selected exact `=0.1.9` data pin for explicit bundled-only Jiff lookup, not system TZDIR fallback. Declared Rust minimum 1.70, observed with Rust 1.88.0. [Published crate](https://docs.rs/crate/jiff-tzdb/0.1.9), [bundled data API](https://docs.rs/jiff-tzdb/0.1.9/jiff_tzdb/). W1 must carry selected pins in Cargo.lock and preserve past occurrence instants/revisions on future data updates. |
-| Zed app code, Zeron | GPL/AGPL | Study only. Never copy. |
+| Zed app code | GPL/AGPL | Visual study only. Never copy application code or add a runtime dependency. |
+| Zeron (`zeronsh/zeron`, `4cd15917561a4d91a763e05356afd45ea6d37fff`) | MIT at repository root | Visual study only. Never copy application code or add a runtime dependency. Keep look-only pending a separate licence check of `crates/ui`. The root MIT notice does not establish that subtree's licence. Root [LICENSE](https://github.com/zeronsh/zeron/blob/4cd15917561a4d91a763e05356afd45ea6d37fff/LICENSE) checked 2026-10-23. |
 | Omnigel bundle 2026-10-22 (Crews 0.2.5, Instant-SME 2.0.3, Iterative Plan Improvement 0.1.2, Omnigel 0.1.3) | No licence granted | Concepts only. No code or prompt text ported. Mapping in `docs/reports/omnigel-concepts.md`. |
 | Lucide icons (`lucide-icons/lucide`, tag `1.61.0`) | ISC | Planned for slice 04 (workbench brief 3.4). Vendor the listed SVGs into `crates/app/assets/icons/` with `LICENSE.lucide`. Hull changes only `stroke-width`. |
 | keyring-core 1.0.1 + apple-native-keyring-store 1.0.2 | MIT OR Apache-2.0 | Hull-owned provider API-key storage. `keyring-core` Entry API plus the Apple `keychain` feature, target-specific to macOS. Latest versions and licences checked 2026-10-22. Rust 1.85 minimum for both. [keyring-core](https://crates.io/crates/keyring-core), [Apple store](https://crates.io/crates/apple-native-keyring-store), [Apple keychain API](https://docs.rs/apple-native-keyring-store/1.0.2/apple_native_keyring_store/keychain/). |

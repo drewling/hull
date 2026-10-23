@@ -1,16 +1,19 @@
 use crate::{
-    ArtifactRef, AttemptId, CommandId, ControlHolderId, DeliveryPolicy, EffectId, EventCursor,
-    EventId, HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectRelativePath,
-    QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
+    ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, ControlHolderId, DecisionAnswer,
+    DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation,
+    HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectId,
+    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
 };
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EventEnvelope {
     pub id: EventId,
     pub cursor: EventCursor,
     pub schema_version: u32,
-    pub scope: Scope,
+    pub scope: JournalScope,
     pub aggregate: AggregateId,
     pub aggregate_version: u64,
     pub correlation: CommandId,
@@ -18,6 +21,121 @@ pub struct EventEnvelope {
     pub actor: Actor,
     pub occurred_at: Timestamp,
     pub event: DomainEvent,
+}
+
+/// Scope of an event in the one durable journal.
+///
+/// Project values retain the legacy bare [`Scope`] JSON representation. Owner-global values use
+/// the explicit `{"kind":"owner_global"}` marker.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum JournalScope {
+    Project(Scope),
+    OwnerGlobal,
+}
+
+impl JournalScope {
+    #[must_use]
+    pub const fn project_scope(&self) -> Option<&Scope> {
+        match self {
+            Self::Project(scope) => Some(scope),
+            Self::OwnerGlobal => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn project(&self) -> Option<ProjectId> {
+        match self {
+            Self::Project(scope) => Some(scope.project()),
+            Self::OwnerGlobal => None,
+        }
+    }
+}
+
+impl From<Scope> for JournalScope {
+    fn from(scope: Scope) -> Self {
+        Self::Project(scope)
+    }
+}
+
+impl Serialize for JournalScope {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            Self::Project(scope) => scope.serialize(serializer),
+            Self::OwnerGlobal => {
+                use serde::ser::SerializeStruct;
+
+                let mut marker = serializer.serialize_struct("JournalScope", 1)?;
+                marker.serialize_field("kind", "owner_global")?;
+                marker.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for JournalScope {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct ScopeValue(serde_json::Value);
+
+        impl<'de> Deserialize<'de> for ScopeValue {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                struct ScopeValueVisitor;
+
+                impl<'de> Visitor<'de> for ScopeValueVisitor {
+                    type Value = serde_json::Value;
+
+                    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        formatter.write_str("a journal scope object")
+                    }
+
+                    fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+                    where
+                        A: MapAccess<'de>,
+                    {
+                        let mut object = serde_json::Map::new();
+                        while let Some((key, value)) =
+                            access.next_entry::<String, serde_json::Value>()?
+                        {
+                            if object.contains_key(&key) {
+                                return Err(serde::de::Error::custom(
+                                    "duplicate journal scope field",
+                                ));
+                            }
+                            object.insert(key, value);
+                        }
+                        Ok(serde_json::Value::Object(object))
+                    }
+                }
+
+                deserializer.deserialize_map(ScopeValueVisitor).map(Self)
+            }
+        }
+
+        let value = ScopeValue::deserialize(deserializer)?.0;
+        if let Some(object) = value.as_object()
+            && object.contains_key("kind")
+        {
+            if object.len() == 1
+                && object.get("kind").and_then(serde_json::Value::as_str) == Some("owner_global")
+            {
+                return Ok(Self::OwnerGlobal);
+            }
+            return Err(serde::de::Error::custom(
+                "malformed or ambiguous journal scope marker",
+            ));
+        }
+        Scope::deserialize(value)
+            .map(Self::Project)
+            .map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -36,6 +154,27 @@ pub enum AggregateId {
     Attempt(AttemptId),
     Effect(EffectId),
     HeldDelivery(HeldDeliveryId),
+    Decision(DecisionId),
+    AwayPolicy,
+}
+
+/// Immutable work/control versions captured when a decision asks to resolve a blocker.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DecisionBlockerPin {
+    pub task: TaskId,
+    pub item: QueueItemId,
+    pub queue_version: u64,
+    pub owner: SeatId,
+    pub owner_generation: Option<Generation>,
+    /// `None` means no persisted human-control row existed at request creation.
+    pub control_revision: Option<u64>,
+}
+
+/// Full immutable decision projection persisted in each decision event.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DecisionSnapshot {
+    pub request: DecisionRequest,
+    pub blocker_pin: Option<DecisionBlockerPin>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -199,10 +338,70 @@ pub enum DomainEvent {
         observed_hash: Option<crate::ContentHash>,
         conflict_reason: Option<FileWriteConflictReason>,
     },
+    DecisionCreated {
+        snapshot: DecisionSnapshot,
+    },
+    DecisionRouteAdvanced {
+        snapshot: DecisionSnapshot,
+        from: Actor,
+        to: Actor,
+        user_override_reason: Option<String>,
+    },
+    DecisionAnswered {
+        snapshot: Box<DecisionSnapshot>,
+        answer: DecisionAnswer,
+    },
+    DecisionCancelled {
+        snapshot: DecisionSnapshot,
+        reason: String,
+    },
+    AwayPolicyChanged {
+        change: AwayPolicyEvent,
+    },
 }
 
 fn initial_usage_revision() -> u32 {
     1
+}
+
+#[cfg(test)]
+mod journal_scope_tests {
+    use super::JournalScope;
+    use crate::{ProjectId, Scope};
+
+    #[test]
+    fn project_scope_keeps_the_legacy_bare_json_shape() {
+        let scope = Scope::new(ProjectId::new(), None, None).unwrap();
+        let legacy_json = serde_json::to_string(&scope).unwrap();
+        let encoded_scope = serde_json::to_string(&JournalScope::Project(scope.clone())).unwrap();
+
+        assert_eq!(encoded_scope, legacy_json);
+        assert_eq!(
+            serde_json::from_str::<JournalScope>(&legacy_json).unwrap(),
+            JournalScope::Project(scope)
+        );
+    }
+
+    #[test]
+    fn owner_global_scope_uses_only_its_explicit_marker() {
+        let scope = JournalScope::OwnerGlobal;
+
+        assert_eq!(
+            serde_json::to_string(&scope).unwrap(),
+            r#"{"kind":"owner_global"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<JournalScope>(r#"{"kind":"owner_global"}"#).unwrap(),
+            scope
+        );
+        for malformed in [
+            r#"{"kind":"project"}"#,
+            r#"{"kind":"owner_global","project":"p"}"#,
+            r#"{"kind":"owner_global","kind":"owner_global"}"#,
+        ] {
+            assert!(serde_json::from_str::<JournalScope>(malformed).is_err());
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
