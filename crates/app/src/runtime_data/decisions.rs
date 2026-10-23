@@ -1,12 +1,44 @@
 //! Decisions use the same bounded Tokio driver as project reads.
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
+use crate::decisions::AnswerRejection;
 use hull_core::{CommandId, DecisionId, ProjectId};
-use hull_runtime::{DecisionReadContext, RuntimeCommand};
+use hull_runtime::{DecisionReadContext, RuntimeCommand, RuntimeError};
 use hull_store::{
     AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
     DecisionOutboxPage,
 };
+
+#[derive(Debug)]
+pub enum AnswerSubmissionError {
+    Rejected(AnswerRejection),
+    RetrySameCommand(ProjectLoadError),
+}
+impl From<RuntimeError> for AnswerSubmissionError {
+    fn from(error: RuntimeError) -> Self {
+        // These answer_decision errors exit before transaction commit. Replay is checked first.
+        // Everything else, including future Runtime errors, retains the original command.
+        let rejection = match error {
+            RuntimeError::Store(hull_store::StoreError::RevisionConflict) => {
+                AnswerRejection::QuestionChanged
+            }
+            RuntimeError::Store(hull_store::StoreError::DecisionNotFound) => {
+                AnswerRejection::QuestionUnavailable
+            }
+            RuntimeError::Store(hull_store::StoreError::DecisionNotAuthorized) => {
+                AnswerRejection::NotAuthorized
+            }
+            RuntimeError::Store(hull_store::StoreError::DecisionBlockerChanged) => {
+                AnswerRejection::BlockerChanged
+            }
+            RuntimeError::Store(hull_store::StoreError::InvalidDecision) => {
+                AnswerRejection::InvalidAnswer
+            }
+            _ => return Self::RetrySameCommand(ProjectLoadError::Runtime),
+        };
+        Self::Rejected(rejection)
+    }
+}
 
 pub struct InboxLoadOutcome {
     pub request: CommandId,
@@ -100,11 +132,19 @@ impl RuntimeProjectData {
     pub async fn answer_decision(
         &self,
         input: AnswerDecisionInput,
-    ) -> Result<CommitReceipt, ProjectLoadError> {
+    ) -> Result<CommitReceipt, AnswerSubmissionError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+            ReadAdmission::Busy => {
+                return Err(AnswerSubmissionError::RetrySameCommand(
+                    ProjectLoadError::Busy,
+                ));
+            }
+            ReadAdmission::Closed => {
+                return Err(AnswerSubmissionError::RetrySameCommand(
+                    ProjectLoadError::ExecutorStopped,
+                ));
+            }
         };
         let runtime = self.runtime.clone();
         self.executor
@@ -113,8 +153,8 @@ impl RuntimeProjectData {
                 runtime.submit(RuntimeCommand::AnswerDecision(input)).await
             })
             .await
-            .map_err(super::map_join_error)?
-            .map_err(ProjectLoadError::from)
+            .map_err(|error| AnswerSubmissionError::RetrySameCommand(super::map_join_error(error)))?
+            .map_err(AnswerSubmissionError::from)
     }
 }
 #[cfg(test)]
@@ -122,6 +162,49 @@ mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::super::{MAX_ACTIVE_READS, RuntimeHost};
     use super::*;
+
+    #[test]
+    fn answer_errors_only_release_command_on_definitive_store_rejection() {
+        use hull_runtime::RuntimeError;
+        use hull_store::StoreError;
+        for (error, expected) in [
+            (
+                StoreError::RevisionConflict,
+                AnswerRejection::QuestionChanged,
+            ),
+            (
+                StoreError::DecisionNotFound,
+                AnswerRejection::QuestionUnavailable,
+            ),
+            (
+                StoreError::DecisionNotAuthorized,
+                AnswerRejection::NotAuthorized,
+            ),
+            (
+                StoreError::DecisionBlockerChanged,
+                AnswerRejection::BlockerChanged,
+            ),
+            (StoreError::InvalidDecision, AnswerRejection::InvalidAnswer),
+        ] {
+            match AnswerSubmissionError::from(RuntimeError::Store(error)) {
+                AnswerSubmissionError::Rejected(actual) => assert_eq!(actual, expected),
+                other @ AnswerSubmissionError::RetrySameCommand(_) => {
+                    panic!("expected definitive rejection, got {other:?}");
+                }
+            }
+        }
+        for error in [
+            RuntimeError::ShuttingDown,
+            RuntimeError::StoreWorkerFailed,
+            RuntimeError::Store(StoreError::CommandPayloadConflict),
+            RuntimeError::Store(StoreError::Poisoned),
+        ] {
+            assert!(matches!(
+                AnswerSubmissionError::from(error),
+                AnswerSubmissionError::RetrySameCommand(ProjectLoadError::Runtime)
+            ));
+        }
+    }
 
     fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
         use hull_core::*;
@@ -333,7 +416,12 @@ mod tests {
             0
         );
         let (_, input) = crate::decisions::tests::fixture();
-        assert!(block_on_without_tokio(data.answer_decision(input)).is_err());
+        assert!(matches!(
+            block_on_without_tokio(data.answer_decision(input.clone())),
+            Err(AnswerSubmissionError::Rejected(
+                AnswerRejection::QuestionUnavailable
+            ))
+        ));
         let guards: Vec<_> = (0..MAX_ACTIVE_READS)
             .map(|_| match data.tracker.begin() {
                 ReadAdmission::Acquired(g) => g,
@@ -348,6 +436,12 @@ mod tests {
         ));
         assert_eq!(busy.request, request);
         assert!(matches!(busy.result, Err(ProjectLoadError::Busy)));
+        assert!(matches!(
+            block_on_without_tokio(data.answer_decision(input.clone())),
+            Err(AnswerSubmissionError::RetrySameCommand(
+                ProjectLoadError::Busy
+            ))
+        ));
         drop(guards);
         host.shutdown_and_join();
         let stopped = block_on_without_tokio(data.load_inbox(
@@ -359,6 +453,12 @@ mod tests {
         assert!(matches!(
             stopped.result,
             Err(ProjectLoadError::ExecutorStopped)
+        ));
+        assert!(matches!(
+            block_on_without_tokio(data.answer_decision(input)),
+            Err(AnswerSubmissionError::RetrySameCommand(
+                ProjectLoadError::ExecutorStopped
+            ))
         ));
         drop(data);
         drop(host);
