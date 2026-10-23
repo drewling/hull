@@ -5733,7 +5733,7 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
             transaction.execute_batch(
-                "CREATE TABLE events_with_global_scope(
+                r#"CREATE TABLE events_with_global_scope(
                      cursor INTEGER PRIMARY KEY AUTOINCREMENT,
                      event_id TEXT NOT NULL UNIQUE,
                      project_id TEXT REFERENCES projects(id),
@@ -5756,16 +5756,13 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  INSERT INTO events_with_global_scope(cursor,event_id,project_id,payload)
                      SELECT cursor,event_id,project_id,payload FROM events ORDER BY cursor;
                  DROP TABLE events;
-                 ALTER TABLE events_with_global_scope RENAME TO events;",
+                 ALTER TABLE events_with_global_scope RENAME TO events;"#,
             )?;
-            let maximum_cursor: i64 = transaction.query_row(
-                "SELECT COALESCE(MAX(cursor),0) FROM events",
-                [],
-                |row| row.get(0),
-            )?;
-            let event_sequence = prior_event_sequence
-                .unwrap_or_default()
-                .max(maximum_cursor);
+            let maximum_cursor: i64 =
+                transaction.query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
+                    row.get(0)
+                })?;
+            let event_sequence = prior_event_sequence.unwrap_or_default().max(maximum_cursor);
             transaction.execute("DELETE FROM sqlite_sequence WHERE name='events'", [])?;
             if prior_event_sequence.is_some() || maximum_cursor > 0 {
                 transaction.execute(
@@ -6673,9 +6670,7 @@ fn append_event_with_scope(
         event,
     };
     match &event.scope {
-        JournalScope::Project(scope) => {
-            append_project_event(transaction, &event, scope.project())
-        }
+        JournalScope::Project(scope) => append_project_event(transaction, &event, scope.project()),
         JournalScope::OwnerGlobal => append_owner_global_event(transaction, &event),
     }
 }
@@ -7148,10 +7143,7 @@ mod journal_scope_store_tests {
         assert_eq!(page.events.len(), 1);
         assert_eq!(page.events[0].cursor, project_receipt.last_cursor.unwrap());
         assert_eq!(page.next_cursor, project_receipt.last_cursor.unwrap());
-        assert!(matches!(
-            &page.events[0].scope,
-            JournalScope::Project(_)
-        ));
+        assert!(matches!(&page.events[0].scope, JournalScope::Project(_)));
 
         reopened
             .with_connection(|connection| {

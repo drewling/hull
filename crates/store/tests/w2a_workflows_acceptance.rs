@@ -999,8 +999,10 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
     assert!(
         source_events
             .iter()
-            .all(|event| event.scope.project_scope().unwrap().mission() == Some(mission)
-                && event.scope.project_scope().unwrap().slice() == Some(slice))
+            .all(
+                |event| event.scope.project_scope().unwrap().mission() == Some(mission)
+                    && event.scope.project_scope().unwrap().slice() == Some(slice)
+            )
     );
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
 }
@@ -1054,8 +1056,10 @@ fn close_after_blocker_preserves_scope_and_allocates_next_aggregate_version() {
     assert!(
         source_events
             .iter()
-            .all(|event| event.scope.project_scope().unwrap().mission() == Some(mission)
-                && event.scope.project_scope().unwrap().slice() == Some(slice))
+            .all(
+                |event| event.scope.project_scope().unwrap().mission() == Some(mission)
+                    && event.scope.project_scope().unwrap().slice() == Some(slice)
+            )
     );
 }
 

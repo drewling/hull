@@ -115,9 +115,7 @@ impl<'de> Deserialize<'de> for JournalScope {
                     }
                 }
 
-                deserializer
-                    .deserialize_map(ScopeValueVisitor)
-                    .map(Self)
+                deserializer.deserialize_map(ScopeValueVisitor).map(Self)
             }
         }
 
@@ -389,7 +387,10 @@ mod journal_scope_tests {
     fn owner_global_scope_uses_only_its_explicit_marker() {
         let scope = JournalScope::OwnerGlobal;
 
-        assert_eq!(serde_json::to_string(&scope).unwrap(), r#"{"kind":"owner_global"}"#);
+        assert_eq!(
+            serde_json::to_string(&scope).unwrap(),
+            r#"{"kind":"owner_global"}"#
+        );
         assert_eq!(
             serde_json::from_str::<JournalScope>(r#"{"kind":"owner_global"}"#).unwrap(),
             scope

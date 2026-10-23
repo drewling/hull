@@ -484,11 +484,7 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
             Some(project_text.as_str()),
             r#"{"scope":{"mission":null,"slice":null}}"#,
         );
-        assert_rejected(
-            "missing-project-id",
-            None,
-            &scope_payload(&project_text),
-        );
+        assert_rejected("missing-project-id", None, &scope_payload(&project_text));
         assert_rejected(
             "mixed-global-project",
             Some(project_text.as_str()),
