@@ -1,7 +1,8 @@
 use crate::{
-    ArtifactRef, AttemptId, CommandId, ControlHolderId, DeliveryPolicy, EffectId, EventCursor,
-    EventId, HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectRelativePath,
-    QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
+    ArtifactRef, AttemptId, CommandId, ControlHolderId, DecisionAnswer, DecisionId,
+    DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation, HeldDeliveryId,
+    HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectRelativePath, QueueItemId, RunId,
+    Scope, SeatId, TaskId, Timestamp, ToolCallId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,26 @@ pub enum AggregateId {
     Attempt(AttemptId),
     Effect(EffectId),
     HeldDelivery(HeldDeliveryId),
+    Decision(DecisionId),
+}
+
+/// Immutable work/control versions captured when a decision asks to resolve a blocker.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DecisionBlockerPin {
+    pub task: TaskId,
+    pub item: QueueItemId,
+    pub queue_version: u64,
+    pub owner: SeatId,
+    pub owner_generation: Option<Generation>,
+    /// `None` means no persisted human-control row existed at request creation.
+    pub control_revision: Option<u64>,
+}
+
+/// Full immutable decision projection persisted in each decision event.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DecisionSnapshot {
+    pub request: DecisionRequest,
+    pub blocker_pin: Option<DecisionBlockerPin>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -198,6 +219,23 @@ pub enum DomainEvent {
         status: FileWriteStatus,
         observed_hash: Option<crate::ContentHash>,
         conflict_reason: Option<FileWriteConflictReason>,
+    },
+    DecisionCreated {
+        snapshot: DecisionSnapshot,
+    },
+    DecisionRouteAdvanced {
+        snapshot: DecisionSnapshot,
+        from: Actor,
+        to: Actor,
+        user_override_reason: Option<String>,
+    },
+    DecisionAnswered {
+        snapshot: DecisionSnapshot,
+        answer: DecisionAnswer,
+    },
+    DecisionCancelled {
+        snapshot: DecisionSnapshot,
+        reason: String,
     },
 }
 
