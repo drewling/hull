@@ -7,7 +7,8 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - App shell on gpui-pre 0.3.9 and gpui-kit 0.8, Hull theme driving the kit, light and dark.
 - Cmd-K palette, native menus, About window, new app icon.
 - Seat sidebar on kit `ListItem`, with an Inbox row.
-- Runtime seat projection (`AppSeat::from_runtime`), runtime-owned terminal PTY seam.
+- Runtime seat projection (`AppSeat::from_runtime`), runtime-owned terminal PTY seam specified, transport implementation still needed.
+- [Seat-view module boundaries](../../../../docs/architecture/seat-view-ui.md): transcript and terminal/control in separate child entities, ui-impl owns shell and module wiring.
 
 ## Next, in order
 
