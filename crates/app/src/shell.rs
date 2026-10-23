@@ -11,6 +11,7 @@ use objc2_app_kit::NSWorkspace;
 
 use crate::{
     fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
+    launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
         TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, label_match_ranges,
@@ -23,10 +24,15 @@ use crate::{
 
 #[path = "runtime_data/mod.rs"]
 mod runtime_data;
-use runtime_data::{ProjectLoadOutcome, ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData};
+use runtime_data::{
+    ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
+    RuntimeProjectData,
+};
 
 pub struct AppShell {
     snapshot: AppSnapshot,
+    capture_mode: bool,
+    runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
     runtime_bootstrap_task: Option<Task<()>>,
@@ -34,6 +40,7 @@ pub struct AppShell {
     load_in_flight: bool,
     load_pending: bool,
     project_load_task: Option<Task<()>>,
+    capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
@@ -280,8 +287,12 @@ fn detail_tab_shortcut(
 }
 
 impl AppShell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let snapshot = AppSnapshot::loading("Hull".to_owned());
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
+        let capture_mode = launch.fixture.is_some();
+        let snapshot = launch
+            .fixture
+            .clone()
+            .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
@@ -313,6 +324,8 @@ impl AppShell {
         let palette = PaletteState::new(app_palette_results(&snapshot, None));
         let mut shell = Self {
             snapshot,
+            capture_mode,
+            runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
             runtime_bootstrap_task: None,
@@ -320,6 +333,7 @@ impl AppShell {
             load_in_flight: false,
             load_pending: false,
             project_load_task: None,
+            capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
@@ -335,19 +349,24 @@ impl AppShell {
             palette,
             palette_notice: None,
         };
-        shell.start_runtime_host(cx);
+        if !shell.capture_mode {
+            shell.start_runtime_host(cx);
+        }
         shell
     }
 
     fn start_runtime_host(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
+        if self.capture_mode || self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some()
+        {
             return;
         }
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let data_dir = self.runtime_data_dir.clone();
         let worker = std::thread::Builder::new()
             .name("hull-runtime-bootstrap".to_owned())
             .spawn(move || {
-                let _ = ready_tx.send(RuntimeHost::shared());
+                let host = data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at);
+                let _ = ready_tx.send(host);
             });
         if worker.is_err() {
             self.snapshot = AppSnapshot::load_error("Hull".to_owned());
@@ -373,16 +392,27 @@ impl AppShell {
     }
 
     fn request_project_load(&mut self, cx: &mut Context<Self>) {
+        if self.capture_mode {
+            return;
+        }
         let Some(data) = self.runtime_data.clone() else {
             self.snapshot = AppSnapshot::loading("Hull".to_owned());
             self.start_runtime_host(cx);
             return;
         };
         let selection = self.selection_epochs.select(data.project());
+        drop(self.capacity_wait_task.take());
         if self.load_in_flight {
             self.load_pending = true;
             return;
         }
+        self.start_project_load(selection, cx);
+    }
+
+    fn start_project_load(&mut self, selection: ProjectSelection, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
         self.load_in_flight = true;
         self.snapshot = AppSnapshot::loading(data.project_name().to_owned());
         let task = cx.spawn(async move |this, cx| {
@@ -396,29 +426,34 @@ impl AppShell {
     fn finish_project_load(&mut self, outcome: ProjectLoadOutcome, cx: &mut Context<Self>) {
         self.load_in_flight = false;
         if self.selection_epochs.is_current(outcome.selection) {
-            let selected_seat = self
-                .selected_index
-                .and_then(|index| self.snapshot.seats.get(index))
-                .map(|seat| seat.id.clone());
-            self.snapshot = match outcome.result {
-                Ok(snapshot) => AppSnapshot::from_runtime(
-                    self.runtime_data
-                        .as_ref()
-                        .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned()),
-                    snapshot,
-                ),
-                Err(_) => AppSnapshot::load_error(
-                    self.runtime_data
-                        .as_ref()
-                        .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned()),
-                ),
-            };
-            self.selected_index = selected_seat
-                .and_then(|id| self.snapshot.seats.iter().position(|seat| seat.id == id));
-            self.rail_index = self
-                .selected_index
-                .unwrap_or(0)
-                .min(self.snapshot.seats.len().saturating_sub(1));
+            if matches!(outcome.result, Err(ProjectLoadError::Busy)) {
+                self.wait_for_read_capacity(outcome.selection, cx);
+            } else {
+                let selected_seat = self
+                    .selected_index
+                    .and_then(|index| self.snapshot.seats.get(index))
+                    .map(|seat| seat.id.clone());
+                self.snapshot =
+                    match outcome.result {
+                        Ok(snapshot) => AppSnapshot::from_runtime(
+                            self.runtime_data.as_ref().map_or_else(
+                                || "Hull".to_owned(),
+                                |data| data.project_name().to_owned(),
+                            ),
+                            snapshot,
+                        ),
+                        Err(_) => AppSnapshot::load_error(self.runtime_data.as_ref().map_or_else(
+                            || "Hull".to_owned(),
+                            |data| data.project_name().to_owned(),
+                        )),
+                    };
+                self.selected_index = selected_seat
+                    .and_then(|id| self.snapshot.seats.iter().position(|seat| seat.id == id));
+                self.rail_index = self
+                    .selected_index
+                    .unwrap_or(0)
+                    .min(self.snapshot.seats.len().saturating_sub(1));
+            }
         }
         drop(self.project_load_task.take());
         cx.notify();
@@ -426,6 +461,30 @@ impl AppShell {
             self.load_pending = false;
             self.request_project_load(cx);
         }
+    }
+
+    fn wait_for_read_capacity(&mut self, selection: ProjectSelection, cx: &mut Context<Self>) {
+        if self.capacity_wait_task.is_some() {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        self.capacity_wait_task = Some(cx.spawn(async move |this, cx| {
+            let available = data.wait_for_read_capacity().await;
+            let _ = this.update(cx, |shell, cx| {
+                drop(shell.capacity_wait_task.take());
+                if !shell.selection_epochs.is_current(selection) {
+                    return;
+                }
+                if available {
+                    shell.start_project_load(selection, cx);
+                } else {
+                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn remember_palette_focus(&mut self) {

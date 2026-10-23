@@ -13,8 +13,8 @@ Usage:
   measure-u0-fixtures.sh rss <pid> [seconds] [csv]
   measure-u0-fixtures.sh scroll <pid> [seconds] [trace-path]
 
-All modes target the fixture-backed app. `launch` sets a 1,000-seat roster,
-starts Hull, then asks the operator to mark when the useful shell is visible.
+`launch` starts Hull in explicit 1,000-seat capture-fixture mode using a scratch
+data directory, then asks the operator to mark when the useful shell is visible.
 `rss` samples one process's resident set size once per second. `scroll` attaches
 Instruments' Metal System Trace template while the operator scrolls the roster.
 EOF
@@ -32,9 +32,11 @@ case "${1:-}" in
             echo "Build first: cargo build --release -p hull-app" >&2
             exit 1
         fi
+        capture_data="$OUT_DIR/capture-data"
+        mkdir -p "$capture_data"
         start_ns="$(monotonic_ns)"
-        HULL_FIXTURE_STATE=populated HULL_FIXTURE_SEAT_COUNT=1000 \
-            "$APP_BIN" >"$OUT_DIR/hull-app.log" 2>&1 &
+        "$APP_BIN" --capture-fixture populated --seat-count 1000 --data-dir "$capture_data" \
+            >"$OUT_DIR/hull-app.log" 2>&1 &
         pid=$!
         spawn_ns="$(monotonic_ns)"
         printf 'Launched fixture app pid=%s. Press Return as soon as the populated shell is visible and usable.\n' "$pid"

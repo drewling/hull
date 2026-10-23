@@ -1,5 +1,6 @@
 mod about;
 mod fixtures;
+mod launch;
 mod palette;
 mod shell;
 mod theme;
@@ -9,12 +10,24 @@ use gpui::{
     App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType,
     TitlebarOptions, WindowBounds, WindowOptions, actions, px, size,
 };
+use launch::{AppLaunch, usage};
 use shell::AppShell;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
+        Ok(launch) => launch,
+        Err(error) if error == usage() => {
+            println!("{error}");
+            return;
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    Application::new().run(move |cx: &mut App| {
         cx.on_action(show_about);
         cx.on_action(quit);
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
@@ -36,6 +49,7 @@ fn main() {
         .detach();
 
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let window_launch = launch.clone();
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -47,7 +61,7 @@ fn main() {
                 window_min_size: Some(size(px(760.), px(480.))),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| AppShell::new(window, cx)),
+            move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
         )
         .expect("open Hull window");
     });

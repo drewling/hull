@@ -15,6 +15,7 @@ use tokio::{
 use uuid::Uuid;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
+pub const MAX_ACTIVE_READS: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectSelection {
@@ -54,6 +55,7 @@ impl ProjectSelectionEpoch {
 
 #[derive(Debug)]
 pub enum ProjectLoadError {
+    Busy,
     Runtime,
     ExecutorStopped,
 }
@@ -74,38 +76,76 @@ struct Reads {
     active: usize,
 }
 
+enum ReadAdmission {
+    Acquired(ReadGuard),
+    Busy,
+    Closed,
+}
+
 struct ReadTracker {
     reads: Mutex<Reads>,
     changed: Notify,
 }
 
 impl ReadTracker {
-    fn begin(self: &Arc<Self>) -> Option<ReadGuard> {
+    fn begin(self: &Arc<Self>) -> ReadAdmission {
         let mut reads = self
             .reads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !reads.accepting {
-            return None;
+            return ReadAdmission::Closed;
+        }
+        if reads.active >= MAX_ACTIVE_READS {
+            return ReadAdmission::Busy;
         }
         reads.active += 1;
-        Some(ReadGuard(self.clone()))
+        ReadAdmission::Acquired(ReadGuard(self.clone()))
+    }
+
+    async fn wait_for_capacity(&self) -> bool {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let (accepting, has_capacity) = {
+                let reads = self
+                    .reads
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (reads.accepting, reads.active < MAX_ACTIVE_READS)
+            };
+            if !accepting {
+                return false;
+            }
+            if has_capacity {
+                return true;
+            }
+            changed.await;
+        }
     }
 
     async fn close_and_drain(&self) {
-        self.reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .accepting = false;
-        loop {
-            let changed = self.changed.notified();
-            if self
+        {
+            let mut reads = self
                 .reads
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .active
-                == 0
-            {
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reads.accepting = false;
+        }
+        self.changed.notify_waiters();
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let drained = {
+                let reads = self
+                    .reads
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reads.active == 0
+            };
+            if drained {
                 return;
             }
             changed.await;
@@ -145,11 +185,20 @@ impl RuntimeProjectData {
     }
 
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
-        let Some(guard) = self.tracker.begin() else {
-            return ProjectLoadOutcome {
-                selection,
-                result: Err(ProjectLoadError::ExecutorStopped),
-            };
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => {
+                return ProjectLoadOutcome {
+                    selection,
+                    result: Err(ProjectLoadError::Busy),
+                };
+            }
+            ReadAdmission::Closed => {
+                return ProjectLoadOutcome {
+                    selection,
+                    result: Err(ProjectLoadError::ExecutorStopped),
+                };
+            }
         };
         let runtime = self.runtime.clone();
         let project = selection.project();
@@ -165,6 +214,10 @@ impl RuntimeProjectData {
             .and_then(|result| result.map_err(ProjectLoadError::from));
         ProjectLoadOutcome { selection, result }
     }
+
+    pub async fn wait_for_read_capacity(&self) -> bool {
+        self.tracker.wait_for_capacity().await
+    }
 }
 
 fn map_join_error(_: JoinError) -> ProjectLoadError {
@@ -173,6 +226,7 @@ fn map_join_error(_: JoinError) -> ProjectLoadError {
 
 pub struct RuntimeHost {
     data: RuntimeProjectData,
+    root: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     driver: Option<thread::JoinHandle<()>>,
 }
@@ -181,23 +235,28 @@ static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new()
 
 impl RuntimeHost {
     pub fn shared() -> Result<Arc<Self>, String> {
+        Self::shared_at(app_data_dir()?)
+    }
+
+    pub fn shared_at(root: PathBuf) -> Result<Arc<Self>, String> {
         let shared = SHARED_RUNTIME_HOST.get_or_init(|| Mutex::new(Weak::new()));
         let mut shared_host = shared
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(host) = shared_host.upgrade() {
-            return Ok(host);
+            return if host.root == root {
+                Ok(host)
+            } else {
+                Err("Runtime is already initialized with a different data directory".to_owned())
+            };
         }
-        let host = Arc::new(Self::start()?);
+        let host = Arc::new(Self::start_at(root)?);
         *shared_host = Arc::downgrade(&host);
         Ok(host)
     }
 
-    pub fn start() -> Result<Self, String> {
-        Self::start_at(app_data_dir()?)
-    }
-
     fn start_at(root: PathBuf) -> Result<Self, String> {
+        let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
         let driver = thread::Builder::new()
@@ -249,6 +308,7 @@ impl RuntimeHost {
             .map_err(|_| "Runtime driver stopped during startup".to_owned())??;
         Ok(Self {
             data,
+            root: host_root,
             stop: Some(stop_tx),
             driver: Some(driver),
         })
@@ -350,7 +410,8 @@ fn load_or_create_project_id(root: &Path) -> Result<ProjectId, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
+        MAX_ACTIVE_READS, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
+        ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
     };
     use hull_core::{CommandId, ProjectId};
     use std::{
@@ -403,6 +464,122 @@ mod tests {
         };
         assert_eq!(failed.selection, selection);
         assert!(failed.result.is_err());
+    }
+
+    #[test]
+    fn shared_read_admission_is_bounded_under_concurrent_callers() {
+        let tracker = Arc::new(ReadTracker {
+            reads: std::sync::Mutex::new(Reads {
+                accepting: true,
+                active: 0,
+            }),
+            changed: tokio::sync::Notify::new(),
+        });
+        let guards = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ready = Arc::new(std::sync::Barrier::new(16));
+        let mut threads = Vec::new();
+
+        for _ in 0..16 {
+            let tracker = tracker.clone();
+            let guards = guards.clone();
+            let ready = ready.clone();
+            threads.push(thread::spawn(move || {
+                ready.wait();
+                if let ReadAdmission::Acquired(guard) = tracker.begin() {
+                    guards
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(guard);
+                }
+            }));
+        }
+
+        for thread in threads {
+            thread.join().expect("admission worker completes");
+        }
+        let mut guards = guards
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(guards.len(), MAX_ACTIVE_READS);
+        assert_eq!(
+            tracker
+                .reads
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active,
+            MAX_ACTIVE_READS
+        );
+        assert!(matches!(tracker.begin(), ReadAdmission::Busy));
+        drop(guards.drain(..));
+        assert_eq!(
+            tracker
+                .reads
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active,
+            0
+        );
+    }
+
+    #[test]
+    fn busy_read_keeps_the_original_selection_token() {
+        let root = std::env::temp_dir().join(format!("hull-u2b-busy-{}", Uuid::now_v7()));
+        let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+        let data = host.data();
+        let guards: Vec<_> = (0..MAX_ACTIVE_READS)
+            .map(|_| match data.tracker.begin() {
+                ReadAdmission::Acquired(guard) => guard,
+                _ => panic!("read slot should be available"),
+            })
+            .collect();
+        let selection = ProjectSelection::new(data.project(), CommandId::new());
+
+        let outcome = block_on_without_tokio(data.load_project(selection));
+        assert_eq!(outcome.selection, selection);
+        assert!(matches!(outcome.result, Err(ProjectLoadError::Busy)));
+
+        drop(guards);
+        drop(data);
+        host.shutdown_and_join();
+        drop(host);
+        fs::remove_dir_all(root).expect("database is closed before cleanup");
+    }
+
+    #[test]
+    fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
+        let tracker = Arc::new(ReadTracker {
+            reads: std::sync::Mutex::new(Reads {
+                accepting: true,
+                active: 1,
+            }),
+            changed: tokio::sync::Notify::new(),
+        });
+        let guard = super::ReadGuard(tracker.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test executor starts");
+
+        runtime.block_on(async {
+            let waiting_tracker = tracker.clone();
+            let waiter = tokio::spawn(async move { waiting_tracker.wait_for_capacity().await });
+            tokio::task::yield_now().await;
+            assert!(!waiter.is_finished());
+            drop(guard);
+            assert!(waiter.await.expect("capacity waiter completes"));
+
+            let guard = match tracker.begin() {
+                ReadAdmission::Acquired(guard) => guard,
+                _ => panic!("read slot should be available after release"),
+            };
+            let closing_tracker = tracker.clone();
+            let closer = tokio::spawn(async move { closing_tracker.close_and_drain().await });
+            tokio::task::yield_now().await;
+            assert!(matches!(tracker.begin(), ReadAdmission::Closed));
+            assert!(!closer.is_finished());
+            drop(guard);
+            closer.await.expect("shutdown drain completes");
+        });
     }
 
     #[test]

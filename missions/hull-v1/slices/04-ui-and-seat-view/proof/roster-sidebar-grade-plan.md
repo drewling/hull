@@ -7,7 +7,7 @@ Owner: design.designer. Date: 2026-10-23. Base: main 943e915. This is how the de
 Corrections from the design.architect review of #289 (2026-10-23, folded in at the lead's direction) are built into these rules. Nobody grades against this plan at 276ae51.
 
 - **Evidence comes from release builds only.** Every Pass or Fail in this plan comes from a release `hull-app` built at the exact baseline SHA and the exact candidate SHA, packaged with `scripts/macos/package-app.sh` and signed with `docs/scripts/sign-dev app`. Debug builds and debug-only overrides (`HULL_APPEARANCE`, `HULL_INCREASE_CONTRAST`, read only under `cfg!(debug_assertions)`) are preparation only: PR before and after, layout checks, scenario dry runs. They are never grade, U7b or mission-close evidence.
-- **Driving the release app.** `docs/scripts/ui-capture/capture.sh` runs any binary through `HULL_APP_BIN`, so the release binary inside the signed bundle is parked and driven the same way. Its theme comes from the system appearance, not from the capture tool's light or dark argument. Light runs use the owner's light setting. Dark runs set the system to Dark for the run under a lead GO, record the original values first, and restore and read them back after, as in the U3-12 dark grade. `HULL_FIXTURE_STATE` and `HULL_FIXTURE_SEAT_COUNT` are read in every build, so they may be used.
+- **Driving the release app.** `docs/scripts/ui-capture/capture.sh` runs any binary through `HULL_APP_BIN`, so the release binary inside the signed bundle is parked and driven the same way. Its theme comes from the system appearance, not from the capture tool's light or dark argument. Light runs use the owner's light setting. Dark runs set the system to Dark for the run under a lead GO, record the original values first, and restore and read them back after, as in the U3-12 dark grade. Capture fixtures are selected only with explicit `--capture-fixture` and `--seat-count` arguments, and require an existing scratch `--data-dir` outside Application Support/Hull.
 - **Frozen baseline.** Each grade names one baseline SHA, fixed when the grade starts and recorded in the grade section, for example the PR's merge base. It is not a moving `origin/main`. Before frames, after frames and the comparison all use that SHA and the candidate SHA.
 - **Carrying a grade to a new head.** A grade carries to a new candidate SHA only if nothing that affects rendering changed between the two: `crates/`, `assets/`, every `Cargo.toml`, `Cargo.lock`, `rust-toolchain*`, `scripts/macos/` packaging, theme and fixture code, and the capture inputs (`docs/scripts/ui-capture/` and the grade-kit scenarios). Checked with `git diff --stat` over those paths, recorded in the grade. Anything else means a new release build and a new grade.
 - Light and dark at 1280 x 800 and 760 x 480. 2 runs per config with identical hashes. A run where a key should change the screen and the frames match is dropped keys, so it is discarded and rerun.
@@ -18,7 +18,7 @@ Corrections from the design.architect review of #289 (2026-10-23, folded in at t
 
 ## Part A: 12-seat fixture roster
 
-Target: [workbench brief 10, item 3](../../../../../docs/design/slice-04-workbench.md#10-hand-off-to-uiimpl). With no variable set, the populated and disconnected screens show the 12 seats in the brief's table. `HULL_FIXTURE_SEAT_COUNT=N` keeps the generated stress roster.
+Target: [workbench brief 10, item 3](../../../../../docs/design/slice-04-workbench.md#10-hand-off-to-uiimpl). Use `--capture-fixture populated` or `--capture-fixture disconnected` for the 12 seats in the brief's table. Add `--seat-count N` for a generated stress roster. Every fixture capture also passes `--data-dir <existing-scratch-dir>` outside Application Support/Hull.
 
 ### Scenarios
 
@@ -46,9 +46,9 @@ If the first Down focuses row 1 rather than row 2, the counts shift by one. The 
 | A7 | Long name | `provider-smoke-20261021-a3f9` truncates in the middle, keeps `a3f9` visible, and the Stale word in its right slot does not clip. The detail header shows the full name | `roster12-long.scn`, all four |
 | A8 | Grayscale | in a grayscale capture every status is told apart by its mark alone (C10) | wide light and dark |
 | A9 | Fits without scrolling | at 1280 x 800 all 18 entries are visible with no scroll. At 760 x 480 every rail mark is visible or reached by Down, and the ring stays in view | all four |
-| A10 | Disconnected | `HULL_FIXTURE_STATE=disconnected` marks all 12 Stale, with the banner from U3-6 and U3-7 | all four |
-| A11 | No project | `HULL_FIXTURE_STATE=no-project` lists Hull, OpenRig and jcode | wide light and dark |
-| A12 | Stress roster unchanged | `HULL_FIXTURE_SEAT_COUNT=100` frames match the frozen baseline's 100-seat default pixel for pixel. C14 is still graded there (at least 20 seat rows visible) | wide light and dark |
+| A10 | Disconnected | `--capture-fixture disconnected` marks all 12 Stale, with the banner from U3-6 and U3-7 | all four |
+| A11 | No project | `--capture-fixture no-project` lists Hull, OpenRig and jcode | wide light and dark |
+| A12 | Stress roster unchanged | `--capture-fixture populated --seat-count 100` frames match the frozen baseline's 100-seat default pixel for pixel. C14 is still graded there (at least 20 seat rows visible) | wide light and dark |
 | A13 | Capture default | the PR body's before and after use the 12-seat roster (UI merge gate, item 1) | PR body |
 
 Seat ID stability (`seat-lead`, `seat-impl-core`, `seat-impl-ui`) is required by brief 10 but has no screen. It is proved by a unit test in the PR that the reviewer checks, and is listed in the grade as "test evidence, reviewer", not as a native Pass.
