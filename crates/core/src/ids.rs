@@ -63,6 +63,7 @@ opaque_id!(
     UserModelId,
     UserModelRevisionId,
     AwayIntervalId,
+    TerminalSessionId,
 );
 
 /// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.
