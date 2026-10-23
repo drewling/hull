@@ -10,6 +10,7 @@ Plan item: <slice>/<id>
 - [ ] Per-PR local gate for touched crates passes (docs/qa/test-plan.md, "Per-PR local gate"). CI runs the full workspace
 - [ ] Checked against the slice SPEC
 - [ ] DECISIONS.md updated for any call made without the owner
+- [ ] Naming follows docs/CONVENTIONS.md. Dead code, stale tests and unused fixtures in the touched area are removed, with product acceptance coverage retained
 
 ## Merger
 - [ ] After merging, run `docs/scripts/mission-status` on fresh main, then commit generated changes as `chore: sync mission status` (see docs/qa/test-plan.md). Do not hand-tick proof boxes.

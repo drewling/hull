@@ -14,12 +14,55 @@ These are the U3 findings that are still open after #130. Each one closes only w
 | U3-2 | C29 disconnected: seat rows in the palette are unavailable. Seats stay pickable read-only, only Seat and Run actions are blocked. A single Stale seat stays pickable too | Palette 6.5 | [c29-disconnected.png](u3-followup/c29-disconnected.png) | Closed by #209 at 2899365 ([grade](#c29-disconnected-palette-pr-209-at-2899365-native-grade-2026-10-22)), merged |
 | U3-3 | C8 Increase Contrast cannot be graded without changing the owner's system setting. Add a `HULL_INCREASE_CONTRAST=1` override like `HULL_APPEARANCE` | Workbench 3.1, C8 | Not graded in [U3 follow-up](#u3-follow-up-102-104-113-121-on-main-native-grade-2026-10-22) | Closed by #211 (merged 02d8077). C8 Pass at 759c9b6 and re-graded Pass at merge head d0787c7 ([grade](#c8-increase-contrast-pr-211-native-grade-2026-10-22)) |
 | U3-4 | C17 palette seat row: status glyph in the icon slot, context "{pod} · {status label}" and a right-aligned tabular age slot. Today the age sits inside the context string | Palette 3, workbench 7 | `palette.rs` `palette_seat_result` builds "{status} · {pod} · {age}" (read from code, Not graded) | Open, glyph slot in the Lucide PR |
-| U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Hide works in #246 at 9ec3d48, but that head fails on traffic lights over the title ([grade](#u3-9-sidebar-toggle-and-focus-visible-paths-pr-246-at-9ec3d48-native-grade-2026-10-23)) |
+| U3-5 | Wide Toggle sidebar (Cmd-\ and palette) switches the sidebar to overlay mode instead of hiding it | Workbench 2, C6 (wide rule from #132) | [focus-wide.png](pr130/focus-wide.png) frame 3 | Fixed in #246, Pass at 2a597a1 ([grade](#u3-9-re-grade-pr-246-at-2a597a1-native-grade-2026-10-23)) |
 | U3-6 | Runtime disconnected: opening any seat removes the "Lost connection to the Hull runtime" banner, so last-known state shows with no stale signal. Already on main d4a764a from the sidebar, not caused by #209. Fix: render the banner above the main region whenever the runtime is disconnected | Workbench 6, runtime disconnected | [main-sidebar-open-light-1280x800.png](c29/main-sidebar-open-light-1280x800.png) | Closed by #221 (merged 77b1bc6). Pass at b779eda, re-graded Pass at merge head ee50109 ([grade](#u3-6-disconnected-banner-pr-221-at-b779eda-native-grade-2026-10-22)) |
 | U3-7 | At 760 x 480 the disconnected banner text starts under the third traffic light. Already on main 686c4f8. Fix: in rail mode, start the banner after the traffic-light inset (about 72 px) | Workbench 6, C6 | [u36-rail-overlap-dark-760x480.png](u36/u36-rail-overlap-dark-760x480.png) | Fixed in #243, Pass at 4361fb3 ([grade](#u3-7-rail-banner-inset-pr-243-at-4361fb3-native-grade-2026-10-23)) |
 | U3-8 | Mouse clicks draw the 2 px focus ring around the whole detail pane and the Terminal tab. The ring should be focus-visible: none on launch, none after a click, shown after arrow keys, hidden again by the next click | Workbench C4, focus ring is keyboard-only | Owner report on signed 7d41edd, populated, wide. Posted clicks cannot reach the parked capture window, so the grade uses one on-screen session on the fix head | Fixed in #229, Pass at 2bb9d2d ([grade](#u3-8-focus-visible-ring-pr-229-at-2bb9d2d-native-grade-2026-10-23)) |
 | U3-11 | Stale seat detail header has the "Stale" pill but no "Last updated {age} ago" line. Seen on main 7d41edd in light and dark at 1280 x 800 and 760 x 480, 2 runs each with identical hashes: open `seat-010` (Stale, 1h) with `stale.scn`. Fix: add the line under the header title for Stale seats, using the seat's age | Workbench 6, seat stale | [u311-stale-header-4configs.png](u7b/u311-stale-header-4configs.png) | Open |
+| U3-12 | About window has no app icon. Dock icon and bundle pass | macOS About convention | [u312-about-light.png](u312/u312-about-light.png) | Open, Fail at 171c8d3 ([grade](#u3-12-app-icon-and-about-pr-258-at-171c8d3-native-grade-2026-10-23)) |
 | R10-1 | Rail mode (below 960 px): no keyboard path to the detail, so the Transcript and Terminal tabs and Cmd-1/2 are unreachable. Return on a rail glyph should move focus to the detail | Workbench C4 rail path, C6 | [rail-detail.png](r10/rail-detail.png), frames hash-identical | Closed by #192 at cb5d33b ([grade](#r10-1-rail-keyboard-path-pr-192-at-cb5d33b-native-grade-2026-10-22)), merged as acb3e78 |
+
+## U3-12 app icon and About, PR #258 at 171c8d3, native grade, 2026-10-23
+
+Exact head 171c8d3, Rust 1.99.1 release build, packaged with the PR's `scripts/macos/package-app.sh` and signed with `docs/scripts/sign-dev app` (codesign valid, meets its designated requirement). Launched in the background with the lead's GO, 08:24 to 08:26Z. About was opened with an Accessibility menu press, so Hull never took focus. Both windows were captured by window id, 2 runs each with identical hashes. The app was then quit from its menu. No provider, Keychain or live-proof path was touched. The system appearance was light during the session.
+
+**Verdict: Fail.** The About window shows no app icon.
+
+| Check | Result | Grade |
+|---|---|---|
+| Source fidelity | bundled `Hull.icon` is byte-identical to the Hull-Icon source | Pass |
+| Build outputs | `Assets.car` has the same 27 assets and appearances as a reference `actool` compile (light, dark and tintable stacks, 7 icon images). Only the flattened PNG names and digests differ. `Hull.icns` is byte-identical to the reference. `CFBundleIconName` and `CFBundleIconFile` are both `Hull` | Pass |
+| Dock, native | Liquid Glass icon in the Dock, same shape, H, chevron bands and orange to dark gradient as the ictool render. The board upscales the 2x Dock crop, so it looks softer than on screen | Pass |
+| About, light | window opens from the Hull menu with name, one-line description and "Version 0.1.0", all legible. No app icon. The standard macOS About panel leads with the icon | Fail |
+| About, dark | release builds ignore `HULL_APPEARANCE`, a relaunch with `-AppleInterfaceStyle Dark` gave frames hash-identical to light, and the system appearance was not changed | Not graded |
+| Dock in dark, tinted and clear | needs a system icon-style change, which the designer does not make | Not graded natively |
+| Tinted and clear renders | ictool renders of the identical source, all six renditions read correctly | Pass (render only) |
+
+Fix: show the app icon at the top of About. The simplest route is the system About panel (`orderFrontStandardAboutPanel:`), which pulls the icon, name and version from the bundle and follows light and dark on its own. Boards: [Dock vs ictool](u312/u312-dock.png), [About light](u312/u312-about-light.png), [ictool renditions](u312/u312-renditions.png) (Default, Dark, ClearLight, ClearDark, TintedLight, TintedDark).
+
+## U3-9 re-grade, PR #246 at 2a597a1, native grade, 2026-10-23
+
+Exact head 2a597a1, `crates/app` tree 34c5c1c, debug build. Before is main tree 76074f0 (4361fb3 binary). Two capture sets:
+
+- On-screen session with the lead's GO, 04:57 to 05:14Z, populated fixture, 3 head runs and 1 main run per config. Same path as the 9ec3d48 grade, plus Cmd-2 and Cmd-1 with the detail focused by Tab, and a sidebar-hidden pass (Cmd-\, Tab, Cmd-2, Cmd-1, Cmd-\).
+- Parked off-screen captures, 2 runs per config: the disconnected banner with the sidebar shown and hidden (`u39-disc.scn`), and the Stale seat-010 title shown and hidden (`u39-stale.scn`). All 24 head frames are hash-identical across the 2 runs.
+
+Run identity: light 1280 and light 760 are hash-identical across all 3 head runs. In dark 1280, run t1 differs from t2 and t3 on 6 frames (grey traffic lights, so the window lost key status during t1), and in dark 760 run t3 differs on 3 frames for the same reason. Those configs are graded on the 2 identical runs.
+
+**Verdict: Pass.**
+
+| Check | Before main | After 2a597a1 | Grade |
+|---|---|---|---|
+| Wide, sidebar hidden: seat title clears the traffic lights | overlay mode, title not reachable | title starts at 82.5 pt, 14 pt right of the third light, which ends at 68.5 pt. Light and dark, Transcript and Terminal tab | Pass |
+| Wide, sidebar shown: header unchanged | title at 264.5 pt | same pixel position, frames match main | Pass |
+| Rail 760: seat title clears the traffic lights | title at 96.5 pt | title at 128.5 pt (80 pt inset after the 48 pt rail). Clear in light and dark. The gap is larger than needed, not a defect | Pass |
+| Disconnected banner, wide hidden | banner hidden under the overlay sidebar | text starts at 83 pt, after the third light (69.5 pt), one line | Pass |
+| Disconnected banner, wide shown and rail | wide 12 pt inset, rail as U3-7 | unchanged | Pass |
+| Stale seat-010 title, wide hidden | not reachable | clears the lights, Stale pill in place | Pass |
+| Cmd-2 and Cmd-1 with the detail focused by Tab | switches tabs | switches tabs in wide and rail, light and dark | Pass |
+| Wide Cmd-\ hide and show, narrow overlay, Tab and Shift-Tab ring then click-clear, palette close | as graded at 9ec3d48 | unchanged from 9ec3d48 | Pass |
+
+Cmd-1 and Cmd-2 do nothing after a mouse click on the detail. Main does the same. This is tracked as U3-13, a separate row, not a #246 blocker. Boards: [title bars](u39/u39b-titlebars.png), [banner and stale title](u39/u39b-banner-stale.png), Cmd-1/2 and hidden paths [light wide](u39/u39b-keys-light-1280x800.png), [dark wide](u39/u39b-keys-dark-1280x800.png), [light rail](u39/u39b-keys-light-760x480.png), [dark rail](u39/u39b-keys-dark-760x480.png).
 
 ## U3-9 sidebar toggle and focus-visible paths, PR #246 at 9ec3d48, native grade, 2026-10-23
 
