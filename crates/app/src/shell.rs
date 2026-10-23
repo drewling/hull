@@ -1885,15 +1885,16 @@ fn seat_row(
         name,
         status,
         age,
+        activity_detail,
         held,
         pod: _,
     } = seat;
     let row_theme = *theme;
     let status_color = row_theme.status_color(status);
     let visible_name = truncate_seat_name(&name, 18);
-    let tooltip_text = seat_accessibility_label(&name, status.label(), held, &age);
+    let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let mut age_column = div()
-        .w(px(28.))
+        .w(px(40.))
         .text_size(px(META_SIZE))
         .text_color(theme.text_faint)
         .flex_shrink_0()
@@ -2022,12 +2023,12 @@ fn seat_accessibility_label(
     name: &str,
     primary_status: &str,
     held: Option<u64>,
-    age: &str,
+    activity_detail: &str,
 ) -> String {
     if let Some(held) = held.filter(|count| *count > 0) {
-        format!("{name}, {primary_status}, {held} held, last active {age}")
+        format!("{name}, {primary_status}, {held} held, {activity_detail}")
     } else {
-        format!("{name}, {primary_status}, last active {age}")
+        format!("{name}, {primary_status}, {activity_detail}")
     }
 }
 
@@ -2601,12 +2602,17 @@ mod tests {
     #[test]
     fn accessibility_label_helper_preserves_full_name_and_status_details() {
         assert_eq!(
-            seat_accessibility_label("helper-123456", "Waiting", Some(2), "12s"),
-            "helper-123456, Waiting, 2 held, last active 12s"
+            seat_accessibility_label(
+                "helper-123456",
+                "Waiting",
+                Some(2),
+                "Last active 2026-10-23 11:20 UTC"
+            ),
+            "helper-123456, Waiting, 2 held, Last active 2026-10-23 11:20 UTC"
         );
         assert_eq!(
-            seat_accessibility_label("worker", "Idle", None, "3m"),
-            "worker, Idle, last active 3m"
+            seat_accessibility_label("worker", "Idle", None, "Never active"),
+            "worker, Idle, Never active"
         );
     }
 

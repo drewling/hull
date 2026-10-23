@@ -42,7 +42,15 @@ if lsappinfo info -only name "$(lsappinfo front)" | grep -q loginwindow; then
   echo "screen is locked: window buffers are blank until unlock" >&2; exit 3
 fi
 
-env HULL_APPEARANCE="$THEME" "${ENV_ARGS[@]}" "$BIN" "${APP_ARGS[@]}" </dev/null >"$OUT/app.log" 2>&1 &
+LAUNCH_ARGS=("HULL_APPEARANCE=$THEME")
+if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
+  LAUNCH_ARGS+=("${ENV_ARGS[@]}")
+fi
+LAUNCH_ARGS+=("$BIN")
+if [ "${#APP_ARGS[@]}" -gt 0 ]; then
+  LAUNCH_ARGS+=("${APP_ARGS[@]}")
+fi
+env "${LAUNCH_ARGS[@]}" </dev/null >"$OUT/app.log" 2>&1 &
 PID=$!
 trap 'kill $PID 2>/dev/null || true' EXIT
 for _ in $(seq 50); do

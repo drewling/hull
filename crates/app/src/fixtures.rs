@@ -1,7 +1,8 @@
 use hull_core::{
-    AttentionReason, LastActivity, SeatAttention, SeatLifecycleState, SeatViewSnapshot,
-    ViewAvailability,
+    AttentionReason, LastActivity, PodId, SeatAttention, SeatLifecycleState, SeatViewSnapshot,
+    Timestamp, ViewAvailability,
 };
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppScreen {
@@ -57,6 +58,7 @@ pub struct AppSeat {
     pub pod: Option<String>,
     pub status: AppSeatStatus,
     pub age: String,
+    pub activity_detail: String,
     pub held: Option<u64>,
 }
 
@@ -91,6 +93,8 @@ impl AppSnapshot {
         if snapshot.availability != ViewAvailability::Available(()) {
             return Self::load_error(project_name);
         }
+        let observed_at = Timestamp::now();
+        let mut pod_labels = HashMap::new();
         let seats = snapshot
             .seats
             .into_iter()
@@ -122,13 +126,11 @@ impl AppSnapshot {
                         }
                     }
                 };
-                let age = match seat.last_activity {
-                    LastActivity::NeverActive => "Never active".to_owned(),
-                    LastActivity::At(at) => at.as_utc().format("%Y-%m-%d %H:%M UTC").to_string(),
-                    LastActivity::Unknown => "Unknown".to_owned(),
-                };
+                let (age, activity_detail) = format_last_activity(seat.last_activity, observed_at);
                 let pod = match seat.pod {
-                    ViewAvailability::Available(Some(pod)) => Some(pod.to_string()),
+                    ViewAvailability::Available(Some(pod)) => {
+                        Some(runtime_pod_label(pod, &mut pod_labels))
+                    }
                     _ => None,
                 };
                 let held = match seat.delivery.held_delivery_count {
@@ -141,6 +143,7 @@ impl AppSnapshot {
                     pod,
                     status,
                     age,
+                    activity_detail,
                     held,
                 }
             })
@@ -156,6 +159,51 @@ impl AppSnapshot {
             seats,
         }
     }
+}
+
+fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (String, String) {
+    match activity {
+        LastActivity::NeverActive => ("Never".to_owned(), "Never active".to_owned()),
+        LastActivity::At(at) => {
+            let age = format_relative_age(
+                observed_at
+                    .as_utc()
+                    .signed_duration_since(at.as_utc())
+                    .num_seconds(),
+            );
+            let detail = format!("Last active {}", at.as_utc().format("%Y-%m-%d %H:%M UTC"));
+            (age, detail)
+        }
+        LastActivity::Unknown => ("?".to_owned(), "Activity time unavailable".to_owned()),
+    }
+}
+
+fn format_relative_age(elapsed_seconds: i64) -> String {
+    if elapsed_seconds < 60 {
+        return "now".to_owned();
+    }
+    let minutes = elapsed_seconds / 60;
+    if minutes < 60 {
+        return format!("{minutes}m");
+    }
+    let hours = minutes / 60;
+    if hours < 24 {
+        return format!("{hours}h");
+    }
+    let days = hours / 24;
+    if days < 30 {
+        return format!("{days}d");
+    }
+    let months = days / 30;
+    if months < 12 {
+        return format!("{months}mo");
+    }
+    format!("{}y", months / 12)
+}
+
+fn runtime_pod_label(pod: PodId, labels: &mut HashMap<PodId, String>) -> String {
+    let next = format!("Pod {}", labels.len() + 1);
+    labels.entry(pod).or_insert(next).clone()
 }
 
 #[cfg(test)]
@@ -225,6 +273,12 @@ fn fixture_seats(count: usize) -> Vec<AppSeat> {
                     _ => "12s",
                 }
                 .to_owned(),
+                activity_detail: match index % 4 {
+                    1 => "Last active 2 minutes ago",
+                    2 => "Last active 1 hour ago",
+                    _ => "Last active 12 seconds ago",
+                }
+                .to_owned(),
                 held: Some(if index % 13 == 0 { 2 } else { 0 }),
             }
         })
@@ -290,6 +344,7 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
         pod: pod.map(str::to_owned),
         status,
         age: age.to_owned(),
+        activity_detail: format!("Last active {age} ago"),
         held: Some(held),
     })
     .collect()
@@ -297,7 +352,11 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppScreen, AppSeatStatus, fixture_seats, fixture_snapshot};
+    use super::{
+        AppScreen, AppSeatStatus, fixture_seats, fixture_snapshot, format_last_activity,
+        format_relative_age, runtime_pod_label,
+    };
+    use hull_core::{LastActivity, PodId, Timestamp};
 
     #[test]
     fn fixture_roster_supports_thousand_rows() {
@@ -339,5 +398,64 @@ mod tests {
         ] {
             assert_eq!(fixture_snapshot(screen).screen, screen);
         }
+    }
+
+    #[test]
+    fn relative_activity_age_is_compact_at_boundaries() {
+        let cases = [
+            (-1, "now"),
+            (0, "now"),
+            (59, "now"),
+            (60, "1m"),
+            (3_599, "59m"),
+            (3_600, "1h"),
+            (86_400, "1d"),
+            (2_592_000, "1mo"),
+            (31_536_000, "1y"),
+        ];
+
+        for (seconds, expected) in cases {
+            let age = format_relative_age(seconds);
+            assert_eq!(age, expected, "elapsed seconds: {seconds}");
+            assert!(
+                age.chars().count() <= 4,
+                "age should fit the roster column: {age}"
+            );
+        }
+    }
+
+    #[test]
+    fn activity_detail_keeps_full_timestamp_and_explicit_unknown_states() {
+        let observed_at = Timestamp::now();
+        let (age, detail) = format_last_activity(LastActivity::At(observed_at), observed_at);
+        assert_eq!(age, "now");
+        assert_eq!(
+            detail,
+            format!(
+                "Last active {}",
+                observed_at.as_utc().format("%Y-%m-%d %H:%M UTC")
+            )
+        );
+        let never = format_last_activity(LastActivity::NeverActive, observed_at);
+        assert_eq!(never.0, "Never");
+        assert!(never.0.chars().count() <= 5);
+
+        assert_eq!(never, ("Never".to_owned(), "Never active".to_owned()));
+        assert_eq!(
+            format_last_activity(LastActivity::Unknown, observed_at),
+            ("?".to_owned(), "Activity time unavailable".to_owned())
+        );
+    }
+
+    #[test]
+    fn runtime_pod_labels_are_short_stable_and_first_seen_ordered() {
+        let mut labels = std::collections::HashMap::new();
+        let first = PodId::new();
+        let second = PodId::new();
+
+        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
+        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
+        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
+        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
     }
 }
