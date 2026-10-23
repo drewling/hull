@@ -2,6 +2,8 @@
 
 Date: 2026-10-23
 
+Plan item: 06-user-model/M6a
+
 ## Scope
 
 Hand-reviewed a deterministic, stratified sample of 40 rows from the 355-row different-family check. Only opaque row IDs, label pairs, and paraphrased categories are recorded here. No row text or client names are included.
