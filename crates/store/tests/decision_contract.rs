@@ -267,6 +267,109 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
 }
 
 #[test]
+fn decision_creation_can_start_with_a_lead_as_current_holder() {
+    let (_directory, store, project, requester, task, item, fence) = setup();
+    let mut request = request(project, requester, task, item, fence.generation);
+    request.route[0].holder = Actor::User;
+    request.route[1].holder = Actor::Seat(requester);
+
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            fence,
+            request: request.clone(),
+        })
+        .unwrap();
+
+    let record = store
+        .get_decision(Actor::User, &[project], project, request.id)
+        .unwrap();
+    assert_eq!(record.snapshot.request.current_holder(), Some(Actor::User));
+    let inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    assert_eq!(inbox.decisions[0].request.id, request.id);
+}
+
+#[test]
+fn duplicate_decision_id_cannot_reset_an_answered_decision() {
+    let (_directory, store, project, requester, task, item, fence) = setup();
+    let request = request(project, requester, task, item, fence.generation);
+    let decision = request.id;
+    let option = request.response_options[0].id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            fence,
+            request: request.clone(),
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(requester),
+            fence: Some(fence),
+            user_override_reason: None,
+        })
+        .unwrap();
+    store
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision,
+                expected_revision: DecisionRevision::new(2).unwrap(),
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("keep".to_owned()),
+                },
+                proposal: None,
+                note: None,
+            },
+            fence: None,
+            continuation_wake: None,
+        })
+        .unwrap();
+
+    let before = store
+        .get_decision(Actor::User, &[project], project, decision)
+        .unwrap();
+    let history_before = store
+        .decision_history_page(Actor::User, &[project], project, decision, None, 20)
+        .unwrap();
+    let duplicate = store.create_decision(CreateDecisionInput {
+        command_id: CommandId::new(),
+        actor: Actor::Seat(requester),
+        fence,
+        request,
+    });
+
+    assert!(duplicate.is_err());
+    assert_eq!(
+        store
+            .get_decision(Actor::User, &[project], project, decision)
+            .unwrap(),
+        before
+    );
+    let history_after = store
+        .decision_history_page(Actor::User, &[project], project, decision, None, 20)
+        .unwrap();
+    assert_eq!(history_after.events, history_before.events);
+}
+
+#[test]
 fn schema_thirteen_migrates_additively_to_decision_snapshots() {
     let (directory, store, project, requester, task, item, fence) = setup();
     let path = directory.path().join("decision.sqlite3");
