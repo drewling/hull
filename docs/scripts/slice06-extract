@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Slice 06 held-out extractor. Stdlib only. Local use, not a CI gate.
+
+Reads the owner's own decision history and writes redacted, split-labelled
+records to a local 0700 directory outside the repository. It prints aggregate
+counts only. It never prints record text.
+
+Inputs (read-only):
+  ~/.openrig/owner-log.md          dated owner entries
+  ~/.jcode/sessions/*.jsonl        session turns (user and assistant messages)
+
+Output (local only):
+  ~/.hull-proof/slice06/holdout.jsonl   timestamp >= 2026-10-20T00:00Z
+  ~/.hull-proof/slice06/train.jsonl     earlier
+  ~/.hull-proof/slice06/manifest.json   counts and sha256 per file, no text
+
+Rules (from main-lead, 2026-10-23):
+  - Labels come from a written rubric, not model guesses. This script only
+    emits the candidate pairs and marks them for rubric labelling. It does not
+    assign recorded_answer.
+  - Input text stays local. Nothing here writes to the repository.
+  - A session that matches a secret pattern is dropped whole, not repaired.
+  - A smaller holdout is accepted over any leak.
+  - Session files are used only after the role-field check passes.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+HOLDOUT_START = "2026-10-20T00:00:00Z"
+REVISION = "s06-2026-10-23-v1"
+REDACTION_VERSION = "r1"
+MAX_INPUT_CHARS = 1200
+
+# Strict, key-shaped patterns only. Broad matches (for example the word
+# "bearer") are not used, so that the drop count reflects real key shapes.
+SECRET_PATTERNS = [
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"oaiapp_[A-Za-z0-9]{10,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"gho_[A-Za-z0-9]{20,}"),
+    re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+]
+
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+ABS_PATH = re.compile(r"(?<![\w.])/(?:Users|home|var|private|tmp)/[^\s'\"`)]+")
+SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*@hull\b|\bsession_[A-Za-z]+_\d+_[0-9a-f]+\b")
+
+
+def sha16(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def has_secret(text: str) -> bool:
+    return any(p.search(text) for p in SECRET_PATTERNS)
+
+
+CLIENT_TERMS: list[re.Pattern] = []
+
+
+def load_client_terms(path: Path | None) -> int:
+    """Load literal client or person names, one per line, from a local file.
+
+    The file lives outside the repository. Names are never printed.
+    """
+    CLIENT_TERMS.clear()
+    if path is None or not path.exists():
+        return 0
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        term = raw.strip()
+        if len(term) >= 2 and not term.startswith("#"):
+            CLIENT_TERMS.append(re.compile(re.escape(term), re.IGNORECASE))
+    return len(CLIENT_TERMS)
+
+
+def redact(text: str) -> str:
+    text = EMAIL.sub("<EMAIL>", text)
+    text = ABS_PATH.sub("<PATH>", text)
+    text = SESSION_NAME.sub("<SESSION>", text)
+    for term in CLIENT_TERMS:
+        text = term.sub("<CLIENT>", text)
+    return text
+
+
+def parse_owner_log(path: Path):
+    """Yield (timestamp, text) per dated entry. Text is not printed."""
+    if not path.exists():
+        return
+    entry_ts = None
+    buf: list[str] = []
+    date_re = re.compile(r"(20\d{2}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::\d{2})?Z?)?")
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = date_re.search(raw)
+        starts_entry = bool(m) and bool(re.match(r"^(#+ *|- *|\* *)?\**\[?20\d{2}-", raw))
+        if starts_entry:
+            if entry_ts and buf:
+                yield entry_ts, "\n".join(buf).strip()
+            d, hm = m.group(1), m.group(2) or "00:00"
+            entry_ts = f"{d}T{hm}:00Z"
+            buf = [raw]
+        elif entry_ts:
+            buf.append(raw)
+    if entry_ts and buf:
+        yield entry_ts, "\n".join(buf).strip()
+
+
+def role_check(path: Path) -> bool:
+    """True only if the file carries user and assistant roles on messages."""
+    seen = set()
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                for msg in obj.get("append_messages") or []:
+                    if isinstance(msg, dict) and msg.get("role"):
+                        seen.add(msg["role"])
+                if {"user", "assistant"} <= seen:
+                    return True
+    except OSError:
+        return False
+    return {"user", "assistant"} <= seen
+
+
+def parse_session(path: Path):
+    """Yield (timestamp, role, text) per message. Caller checks secrets."""
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            for msg in obj.get("append_messages") or []:
+                if not isinstance(msg, dict):
+                    continue
+                role = msg.get("role")
+                ts = msg.get("timestamp")
+                content = msg.get("content")
+                if role not in ("user", "assistant") or not isinstance(ts, str):
+                    continue
+                if isinstance(content, list):
+                    content = "\n".join(
+                        str(c.get("text", "")) for c in content if isinstance(c, dict)
+                    )
+                if not isinstance(content, str):
+                    continue
+                yield ts, role, content
+
+
+def split_for(ts: str) -> str:
+    return "holdout" if ts >= HOLDOUT_START else "train"
+
+
+def build(home: Path, out: Path, dry_run: bool):
+    stats = {
+        "owner_entries": 0,
+        "session_files_seen": 0,
+        "session_files_role_ok": 0,
+        "session_files_dropped_secret": 0,
+        "records": 0,
+        "holdout": 0,
+        "train": 0,
+        "dropped_secret_records": 0,
+    }
+    records: list[dict] = []
+
+    for ts, text in parse_owner_log(home / ".openrig" / "owner-log.md"):
+        stats["owner_entries"] += 1
+        if has_secret(text):
+            stats["dropped_secret_records"] += 1
+            continue
+        clean = redact(text)[:MAX_INPUT_CHARS]
+        records.append(
+            {
+                "dataset_revision": REVISION,
+                "record_id": sha16(f"owner_log|{ts}|{clean[:80]}"),
+                "group_id": sha16(ts[:10]),
+                "item_id": sha16(clean),
+                "timestamp": ts,
+                "source_family": "owner_log",
+                "policy_lineage": [],
+                "input": clean,
+                "context_tags": [],
+                "allowed_answers": [],
+                "recorded_answer": None,
+                "split": split_for(ts),
+                "redaction_version": REDACTION_VERSION,
+                "scan_passed": True,
+            }
+        )
+
+    sessions = sorted((home / ".jcode" / "sessions").glob("*.jsonl"))
+    for path in sessions:
+        stats["session_files_seen"] += 1
+        if path.stat().st_size < 1024:
+            continue
+        if not role_check(path):
+            continue
+        stats["session_files_role_ok"] += 1
+        # Scan the raw file, not only message text. Secrets have been seen in
+        # session metadata, which the message parser never reads.
+        if has_secret(path.read_text(encoding="utf-8", errors="replace")):
+            stats["session_files_dropped_secret"] += 1
+            continue
+        msgs = list(parse_session(path))
+        group = sha16(path.name)
+        for ts, role, content in msgs:
+            if role != "user":
+                continue
+            clean = redact(content)[:MAX_INPUT_CHARS]
+            if not clean.strip():
+                continue
+            records.append(
+                {
+                    "dataset_revision": REVISION,
+                    "record_id": sha16(f"jcode_session|{group}|{ts}"),
+                    "group_id": group,
+                    "item_id": sha16(clean),
+                    "timestamp": ts,
+                    "source_family": "jcode_session",
+                    "policy_lineage": [],
+                    "input": clean,
+                    "context_tags": [],
+                    "allowed_answers": [],
+                    "recorded_answer": None,
+                    "split": split_for(ts),
+                    "redaction_version": REDACTION_VERSION,
+                    "scan_passed": True,
+                }
+            )
+
+    for rec in records:
+        stats["records"] += 1
+        stats[rec["split"]] += 1
+
+    if dry_run:
+        return stats, records
+
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(out, 0o700)
+    files = {}
+    for name, label in (("holdout.jsonl", "holdout"), ("train.jsonl", "train")):
+        target = out / name
+        with target.open("w", encoding="utf-8") as fh:
+            for rec in records:
+                if rec["split"] == label:
+                    fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        os.chmod(target, 0o600)
+        files[name] = {
+            "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+            "records": stats[label],
+        }
+    manifest = {
+        "dataset_revision": REVISION,
+        "holdout_start": HOLDOUT_START,
+        "stats": stats,
+        "files": files,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    os.chmod(out / "manifest.json", 0o600)
+    return stats, records
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    ap.add_argument("--home", default=str(Path.home()))
+    ap.add_argument("--out", default=str(Path.home() / ".hull-proof" / "slice06"))
+    ap.add_argument("--dry-run", action="store_true", help="count only, write nothing")
+    ap.add_argument("--client-terms", default=None, help="local file of names to redact, outside the repo")
+    args = ap.parse_args(argv)
+
+    terms = load_client_terms(Path(args.client_terms) if args.client_terms else None)
+    print(f"client terms loaded: {terms}")
+    stats, _ = build(Path(args.home), Path(args.out), args.dry_run)
+    # Aggregate counts only. No text, no ids, no paths.
+    for key in sorted(stats):
+        print(f"{key}: {stats[key]}")
+    print(f"mode: {'dry-run' if args.dry_run else 'wrote local proof dir'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
