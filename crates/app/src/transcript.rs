@@ -27,7 +27,7 @@ pub(crate) struct TranscriptView {
     blocks: Vec<TranscriptMessageBlock>,
     next_cursor: Option<TranscriptCursor>,
     list: ListState,
-    _load_task: Option<Task<()>>,
+    load_task: Option<Task<()>>,
     request_generation: u64,
     loading: bool,
     error: Option<&'static str>,
@@ -35,6 +35,7 @@ pub(crate) struct TranscriptView {
 }
 
 impl TranscriptView {
+    #[allow(clippy::needless_pass_by_value)] // Matches the shared SeatView child contract.
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,
@@ -51,7 +52,7 @@ impl TranscriptView {
             blocks: Vec::new(),
             next_cursor: None,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
-            _load_task: None,
+            load_task: None,
             request_generation: 0,
             loading: false,
             error: (!selection_matches)
@@ -63,6 +64,7 @@ impl TranscriptView {
         view
     }
 
+    #[allow(clippy::needless_pass_by_value)] // Matches the shared SeatView child contract.
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,
@@ -79,7 +81,7 @@ impl TranscriptView {
         }
 
         self.request_generation = self.request_generation.wrapping_add(1);
-        self._load_task = None;
+        self.load_task = None;
         self.data = data;
         self.target = target;
         self.run = run;
@@ -113,7 +115,7 @@ impl TranscriptView {
         let data = self.data.clone();
         self.loading = true;
         self.error = None;
-        self._load_task = Some(cx.spawn(async move |this, cx| {
+        self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(run, cursor).await;
             let _ = this.update(cx, |this, cx| {
                 if this.target != target
@@ -182,7 +184,7 @@ impl TranscriptView {
         }
     }
 
-    fn render_toolbar(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut toolbar = div()
             .w_full()
             .flex()
@@ -246,7 +248,7 @@ impl TranscriptView {
         toolbar
     }
 
-    fn render_content(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         if self.run.is_none() {
             return div()
                 .flex_1()
@@ -288,12 +290,12 @@ impl TranscriptView {
         }
 
         let blocks = self.blocks.clone();
-        let row_theme = theme;
+        let row_theme = *theme;
         div().flex_1().min_h_0().child(
             list(self.list.clone(), move |index, _, _| {
                 blocks.get(index).map_or_else(
                     || div().into_any(),
-                    |block| render_block(block, row_theme).into_any(),
+                    |block| render_block(block, &row_theme).into_any(),
                 )
             })
             .w_full()
@@ -312,8 +314,8 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .bg(theme.bg)
-            .child(self.render_toolbar(theme, cx))
-            .child(self.render_content(theme, cx))
+            .child(self.render_toolbar(&theme, cx))
+            .child(self.render_content(&theme, cx))
     }
 }
 
@@ -344,7 +346,7 @@ fn transcript_error_copy(error: &ProjectLoadError) -> &'static str {
     }
 }
 
-fn render_block(block: &TranscriptMessageBlock, theme: Theme) -> gpui::Div {
+fn render_block(block: &TranscriptMessageBlock, theme: &Theme) -> gpui::Div {
     let role = role_label(block.message.role());
     let body = message_text(&block.message);
     div()
