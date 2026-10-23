@@ -27,6 +27,7 @@ use crate::{
 
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
+use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
 use runtime_data::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeProjectData,
@@ -46,6 +47,11 @@ pub struct AppShell {
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
+    runtime_seats: Vec<hull_core::SeatView>,
+    seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    seat_view_target: Option<SeatViewTarget>,
+    seat_view_dto: Option<hull_core::SeatView>,
+    seat_view_epoch: u64,
     runtime_bootstrap_task: Option<Task<()>>,
     selection_epochs: ProjectSelectionEpoch,
     load_in_flight: bool,
@@ -70,7 +76,6 @@ struct ShellUiState {
     increase_contrast: bool,
     roster: RosterUiState,
     palette_enter_latched: bool,
-    detail_tab: DetailTab,
 }
 
 #[derive(Default)]
@@ -104,13 +109,6 @@ enum WideFocusTarget {
 enum PaletteFocusTarget {
     Shell,
     SidebarOverlay,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum DetailTab {
-    #[default]
-    Transcript,
-    Terminal,
 }
 
 #[derive(Clone, Copy)]
@@ -301,13 +299,13 @@ fn detail_tab_shortcut(
     platform_modifier: bool,
     has_selected_seat: bool,
     detail_has_focus: bool,
-) -> Option<DetailTab> {
+) -> Option<SeatViewTab> {
     if !platform_modifier || !has_selected_seat || !detail_has_focus {
         return None;
     }
     match key {
-        "1" => Some(DetailTab::Transcript),
-        "2" => Some(DetailTab::Terminal),
+        "1" => Some(SeatViewTab::Transcript),
+        "2" => Some(SeatViewTab::Terminal),
         _ => None,
     }
 }
@@ -356,6 +354,11 @@ impl AppShell {
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
+            runtime_seats: Vec::new(),
+            seat_view: None,
+            seat_view_target: None,
+            seat_view_dto: None,
+            seat_view_epoch: 0,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
             load_in_flight: false,
@@ -461,20 +464,25 @@ impl AppShell {
                     .selected_index
                     .and_then(|index| self.snapshot.seats.get(index))
                     .map(|seat| seat.id.clone());
-                self.snapshot =
-                    match outcome.result {
-                        Ok(snapshot) => AppSnapshot::from_runtime(
+                self.snapshot = match outcome.result {
+                    Ok(snapshot) => {
+                        self.runtime_seats = snapshot.seats.clone();
+                        AppSnapshot::from_runtime(
                             self.runtime_data.as_ref().map_or_else(
                                 || "Hull".to_owned(),
                                 |data| data.project_name().to_owned(),
                             ),
                             snapshot,
-                        ),
-                        Err(_) => AppSnapshot::load_error(self.runtime_data.as_ref().map_or_else(
+                        )
+                    }
+                    Err(_) => {
+                        self.runtime_seats.clear();
+                        AppSnapshot::load_error(self.runtime_data.as_ref().map_or_else(
                             || "Hull".to_owned(),
                             |data| data.project_name().to_owned(),
-                        )),
-                    };
+                        ))
+                    }
+                };
                 self.selected_index = selected_seat
                     .and_then(|id| self.snapshot.seats.iter().position(|seat| seat.id == id));
                 self.rail_index = self
@@ -707,7 +715,9 @@ impl AppShell {
             self.selected_index.is_some(),
             detail_has_focus,
         ) {
-            self.ui.detail_tab = tab;
+            if let Some(view) = &self.seat_view {
+                view.update(cx, |view, cx| view.set_tab(tab, cx));
+            }
             cx.notify();
             return;
         }
@@ -1100,7 +1110,7 @@ impl Render for AppShell {
         );
 
         self.initialize_inbox(window, cx);
-        let body = self.render_body(layout, focus, &theme, cx);
+        let body = self.render_body(layout, focus, &theme, window, cx);
 
         let mut root = div()
             .size_full()
@@ -1154,6 +1164,7 @@ impl AppShell {
         layout: ShellLayout,
         focus: FocusVisibility,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let mut body = div()
@@ -1191,7 +1202,7 @@ impl AppShell {
             ));
         }
 
-        let content = self.render_main_content(theme, focus.detail, cx);
+        let content = self.render_main_content(theme, focus.detail, window, cx);
         body = body.child(content);
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
@@ -1214,6 +1225,7 @@ impl AppShell {
         &mut self,
         theme: &Theme,
         detail_focused: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         if self.destination == AppDestination::Inbox {
@@ -1231,15 +1243,48 @@ impl AppShell {
                 .into_any_element();
         }
         let content = if let Some(index) = self.selected_index {
-            selected_seat_detail(
-                &self.snapshot,
-                index,
-                theme,
-                detail_focused,
-                self.ui.detail_tab,
-                cx.entity().downgrade(),
-            )
-            .into_any_element()
+            let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
+            let runtime_seat = seat_id.and_then(|seat_id| {
+                self.runtime_seats
+                    .iter()
+                    .find(|seat| seat.seat.to_string() == seat_id)
+                    .cloned()
+            });
+            if let (Some(data), Some(runtime_seat)) = (self.runtime_data.clone(), runtime_seat) {
+                let target_changed = self.seat_view_target.is_none_or(|target| {
+                    target.project != runtime_seat.project || target.seat != runtime_seat.seat
+                });
+                if target_changed {
+                    self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);
+                }
+                let target = SeatViewTarget {
+                    project: runtime_seat.project,
+                    seat: runtime_seat.seat,
+                    epoch: self.seat_view_epoch,
+                };
+                self.seat_view_target = Some(target);
+                let dto_changed = self.seat_view_dto.as_ref() != Some(&runtime_seat);
+                if let Some(view) = &self.seat_view {
+                    if target_changed || dto_changed {
+                        view.update(cx, |view, cx| {
+                            view.set_target(data, target, runtime_seat.clone(), window, cx);
+                        });
+                    }
+                } else {
+                    self.seat_view = Some(cx.new(|cx| {
+                        SeatViewEntity::new(data, target, runtime_seat.clone(), theme, window, cx)
+                    }));
+                }
+                self.seat_view_dto = Some(runtime_seat);
+                div()
+                    .flex_1()
+                    .h_full()
+                    .child(self.seat_view.clone().expect("seat view initialized"))
+                    .into_any_element()
+            } else {
+                empty_state("Seat unavailable", "Select a seat from the sidebar.", theme)
+                    .into_any_element()
+            }
         } else {
             main_region(&self.snapshot, theme, detail_focused, cx).into_any_element()
         };
@@ -2399,32 +2444,6 @@ fn main_region(
     region
 }
 
-fn selected_seat_detail(
-    snapshot: &AppSnapshot,
-    index: usize,
-    theme: &Theme,
-    focused: bool,
-    active_tab: DetailTab,
-    shell: gpui::WeakEntity<AppShell>,
-) -> gpui::Div {
-    if snapshot.seats.get(index).is_none() {
-        return empty_state("Seat unavailable", "Select a seat from the sidebar.", theme);
-    }
-    let mut detail = div()
-        .flex_1()
-        .w_full()
-        .flex()
-        .flex_col()
-        .bg(theme.bg)
-        .child(detail_tabs(active_tab, theme, shell))
-        .child(detail_content(active_tab, theme))
-        .child(detail_control_bar(theme));
-    if focused {
-        detail = detail.border_2().border_color(theme.focus);
-    }
-    detail
-}
-
 fn detail_header(
     seat: &AppSeat,
     layout: DetailLayout,
@@ -2518,121 +2537,6 @@ fn status_mark_path(status: AppSeatStatus) -> &'static str {
     }
 }
 
-fn detail_tabs(
-    active_tab: DetailTab,
-    theme: &Theme,
-    shell: gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    div()
-        .h(px(32.))
-        .w_full()
-        .px(px(16.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .bg(theme.surface)
-        .border_b_1()
-        .border_color(theme.border)
-        .child(detail_tab_button(
-            "Transcript",
-            DetailTab::Transcript,
-            active_tab,
-            theme,
-            shell.clone(),
-        ))
-        .child(detail_tab_button(
-            "Terminal",
-            DetailTab::Terminal,
-            active_tab,
-            theme,
-            shell,
-        ))
-}
-
-fn detail_tab_button(
-    label: &'static str,
-    tab: DetailTab,
-    active_tab: DetailTab,
-    theme: &Theme,
-    shell: gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    div()
-        .id(label)
-        .h(px(28.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .text_size(px(META_SIZE))
-        .text_color(if active_tab == tab {
-            theme.text
-        } else {
-            theme.text_muted
-        })
-        .when(active_tab == tab, |element| element.bg(theme.selected))
-        .focusable()
-        .on_click(move |_, _, cx| {
-            let _ = shell.update(cx, |shell, cx| {
-                shell.ui.detail_tab = tab;
-                cx.notify();
-            });
-        })
-        .child(label)
-}
-
-fn detail_content(active_tab: DetailTab, theme: &Theme) -> impl IntoElement {
-    let (title, description) = detail_empty_copy(active_tab);
-    div()
-        .flex_1()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .child(
-            div()
-                .text_size(px(TITLE_SIZE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child(description),
-        )
-}
-
-fn detail_empty_copy(active_tab: DetailTab) -> (&'static str, &'static str) {
-    match active_tab {
-        DetailTab::Transcript => ("No transcript entries", "No seat activity is recorded yet."),
-        DetailTab::Terminal => ("No terminal output", "No process output is recorded yet."),
-    }
-}
-
-fn detail_control_bar(theme: &Theme) -> impl IntoElement {
-    div()
-        .h(px(40.))
-        .w_full()
-        .px(px(16.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .bg(theme.surface)
-        .border_t_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Observing · read-only"),
-        )
-        .child(disabled_detail_action("Take control", theme))
-        .child(disabled_detail_action("Pause delivery", theme))
-}
-
 fn disabled_detail_action(label: &'static str, theme: &Theme) -> impl IntoElement {
     div()
         .h(px(28.))
@@ -2722,15 +2626,15 @@ fn disconnected_banner(theme: &Theme) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
-        WideSidebarVisibility, consume_palette_enter_key_up, detail_empty_copy,
+        PaletteFocusTarget, RosterUiState, SeatViewTab, SidebarEntry, WideFocusTarget,
+        WideSidebarVisibility, appearance_override, consume_palette_enter_key_up,
         detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
-        focus_narrow_detail, focus_ring_visibility, focus_roster_seat, increase_contrast_override,
-        move_narrow_focus_for_tab, palette_row_child_index, roster_status_label,
-        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
-        set_keyboard_navigation_active, sidebar_entries, sidebar_is_visible, status_mark_path,
-        step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
-        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+        focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
+        increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
+        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
+        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
+        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+        titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
@@ -2999,7 +2903,7 @@ mod tests {
                     roster.wide_focus_target,
                 ),
             ),
-            Some(DetailTab::Transcript)
+            Some(SeatViewTab::Transcript)
         );
         assert_eq!(
             detail_tab_shortcut(
@@ -3012,7 +2916,7 @@ mod tests {
                     roster.wide_focus_target,
                 ),
             ),
-            Some(DetailTab::Terminal)
+            Some(SeatViewTab::Terminal)
         );
 
         assert!(move_narrow_focus_for_tab(&mut roster, true, true));
@@ -3047,7 +2951,7 @@ mod tests {
                     roster.wide_focus_target,
                 ),
             ),
-            Some(DetailTab::Transcript)
+            Some(SeatViewTab::Transcript)
         );
         assert_eq!(
             detail_tab_shortcut(
@@ -3060,7 +2964,7 @@ mod tests {
                     roster.wide_focus_target,
                 ),
             ),
-            Some(DetailTab::Terminal)
+            Some(SeatViewTab::Terminal)
         );
         assert!(!detail_focus_is_visible(
             true,
@@ -3070,26 +2974,14 @@ mod tests {
     }
 
     #[test]
-    fn detail_tabs_have_explicit_fixture_empty_states() {
-        assert_eq!(
-            detail_empty_copy(DetailTab::Transcript),
-            ("No transcript entries", "No seat activity is recorded yet.")
-        );
-        assert_eq!(
-            detail_empty_copy(DetailTab::Terminal),
-            ("No terminal output", "No process output is recorded yet.")
-        );
-    }
-
-    #[test]
     fn detail_tab_shortcuts_require_selected_focused_seat() {
         assert_eq!(
             detail_tab_shortcut("1", true, true, true),
-            Some(DetailTab::Transcript)
+            Some(SeatViewTab::Transcript)
         );
         assert_eq!(
             detail_tab_shortcut("2", true, true, true),
-            Some(DetailTab::Terminal)
+            Some(SeatViewTab::Terminal)
         );
         assert_eq!(detail_tab_shortcut("2", false, true, true), None);
         assert_eq!(detail_tab_shortcut("2", true, false, true), None);

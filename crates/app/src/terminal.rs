@@ -8,6 +8,7 @@ use gpui::{IntoElement, ParentElement, Styled, div, px};
 
 use crate::theme::Theme;
 
+#[allow(dead_code)] // Runtime terminal projections will populate these states incrementally.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TerminalAvailability {
     Loading,
