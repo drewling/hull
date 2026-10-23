@@ -1,13 +1,13 @@
-# W0 Jiff pin evidence (design-researcher, 2026-10-22)
+# Historical W0 Jiff pin evidence (design-researcher, 2026-10-22)
 
-Scratch crate only. Not committed. No DECISIONS or PROVENANCE edits.
+Historical scratch-crate evidence retained for library selection. The run used Rust 1.88.0 before Hull adopted its single supported Rust 1.99 policy; it is not a current MSRV claim or project gate.
 
 ## Pin and toolchain
 - Toolchain: `cargo 1.88.0 (873a06493 2025-05-10)`, `rustc 1.88.0 (6b00bc388 2025-06-23)`
 - Dependency line: `jiff = { version = "=0.2.38", default-features = false, features = ["std", "tzdb-bundle-always"] }`
 - Companion pin, used only to read the bundled version: `jiff-tzdb = "=0.1.9"`
 - Resolved features (`cargo tree -e features -i jiff`): `alloc`, `std`, `tzdb-bundle-always`. No `default` features.
-- Command: `cargo +1.88.0 run --quiet -j 4`, run under the shared `/tmp/hull-cargo.lock` mkdir lock. Load was 22.53 at start.
+- Historical command: `cargo +1.88.0 run --quiet -j 4`, under the former directory-based lock convention. Current local Cargo serialization uses `docs/scripts/cargo-gate` and a kernel advisory lock.
 
 ## Lock pins (Cargo.lock)
 - jiff 0.2.38
@@ -18,7 +18,7 @@ Scratch crate only. Not committed. No DECISIONS or PROVENANCE edits.
 ## Licence and MSRV
 - jiff 0.2.38: `Unlicense OR MIT`, rust-version 1.70
 - jiff-tzdb 0.1.9: `Unlicense OR MIT`, rust-version 1.70
-- Toolchain used for the run: 1.88.0, which satisfies both.
+- Historical toolchain used for this isolated library run: 1.88.0. It predates Hull's Rust 1.99 support policy and is not a current project gate.
 
 ## tzdb source and version strategy
 - Bundled, not system. `TimeZoneDatabase::bundled()` is used explicitly. No TZDIR and no system fallback.
