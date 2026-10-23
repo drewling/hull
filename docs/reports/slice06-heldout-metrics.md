@@ -6,7 +6,7 @@ Plan item: `06-user-model/M6b`. Mechanics and counts only. No record text, answe
 **INSUFFICIENT.** The scored holdout has 10 candidate lineages with 174 rows, and 7 of those lineages carry a label. The rubric requires at least 50 independently scorable decision lineages. The bar is not met, and this stands. No accuracy claim is made. No model, baseline or metric has run.
 
 ## Run
-- Extractor: `docs/scripts/slice06-extract` on branch `feat/slice06-lineage-labels` (PR 271, head `c7d1a8c`), built on current `origin/main`.
+- Extractor: `docs/scripts/slice06-extract` with the widened source, on branch `feat/slice06-widen-source` (PR 273, head `226b41c`), built on current `origin/main`. The first run used PR 271 at `c7d1a8c`, which predates the widening.
 - Dataset revision: `s06-2026-10-23-v1`. Holdout start: `2026-10-20T00:00:00Z`.
 - Output: local proof dir only, outside the repository (0700 dir, 0600 files). Not in Git.
 - Counts are a live snapshot of the owner log and session folder. The owner log grows, so counts can differ between runs.
@@ -18,9 +18,11 @@ Plan item: `06-user-model/M6b`. Mechanics and counts only. No record text, answe
 
 ## Scoring rule
 - Rows with no candidate answer are `excluded`. They are counted and not scored. Their text is not written to any training file.
-- Candidate answers are the owner's next recorded reply, with the date prefix and speaker tag removed.
+- Candidate answers are the owner's next recorded reply, with the date prefix and speaker tag removed. The widened source also takes session user turns that directly follow an assistant message ending in a question. Owner-log decision lines and advisor relays were already in the owner-log source.
 
 ## Counts
+
+The table below is the first run, before widening. The widened run is in the last section.
 
 | Measure | Train | Holdout |
 |---|---|---|
