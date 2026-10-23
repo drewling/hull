@@ -5,6 +5,7 @@
 //! until its artifact and transcript reference are committed.
 
 use futures_util::StreamExt;
+pub mod cli;
 pub mod lifecycle;
 mod presence;
 mod seat_view;
