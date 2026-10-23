@@ -97,10 +97,16 @@ pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
+pub const TITLEBAR_HEIGHT: f32 = 38.0;
+pub const TITLEBAR_TOP_PAD: f32 = 4.0;
+pub const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
+pub const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 88.0;
+pub const TITLEBAR_FULLSCREEN_LEADING_INSET: f32 = 12.0;
+pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 
 #[cfg(test)]
 mod tests {
-    use super::Theme;
+    use super::{TITLEBAR_LIGHT_POSITION, Theme};
     use gpui::WindowAppearance;
 
     #[test]
@@ -113,5 +119,10 @@ mod tests {
             assert_ne!(standard.border, increased.border);
             assert_ne!(standard.text_faint, increased.text_faint);
         }
+    }
+
+    #[test]
+    fn titlebar_light_position_matches_the_workbench_geometry() {
+        assert!((TITLEBAR_LIGHT_POSITION - 14.0).abs() < f32::EPSILON);
     }
 }

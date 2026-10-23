@@ -20,7 +20,9 @@ use crate::{
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
-        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE, Theme,
+        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
+        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+        TITLEBAR_WINDOWED_LEADING_INSET, TITLE_SIZE, Theme,
     },
 };
 
@@ -805,7 +807,6 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
-    project_switcher_focused: bool,
 }
 
 impl Render for AppShell {
@@ -829,41 +830,6 @@ impl Render for AppShell {
             self.ui.roster.wide_sidebar_visibility,
         );
 
-        let mut root = div()
-            .size_full()
-            .flex()
-            .flex_row()
-            .bg(theme.bg)
-            .text_color(theme.text)
-            .text_size(px(BODY_SIZE))
-            .font_family(".AppleSystemUIFont");
-
-        if self.snapshot.screen == FixtureScreen::NoProject {
-            if sidebar_visible {
-                root = root.child(project_switcher_only(
-                    sidebar_width,
-                    &self.snapshot,
-                    &theme,
-                    project_switcher_focused,
-                ));
-            }
-        } else if sidebar_visible {
-            root = root.child(sidebar(
-                sidebar_width,
-                narrow,
-                &self.snapshot,
-                &theme,
-                SidebarSelection {
-                    rail_index: self.rail_index,
-                    keyboard_navigation_active: roster_focused,
-                    selected_index: self.selected_index,
-                    overlay_focus: None,
-                    project_switcher_focused,
-                },
-                cx.entity().downgrade(),
-            ));
-        }
-
         let detail_layout = DetailLayout {
             name_limit: if window.bounds().size.width < px(1_100.) {
                 18
@@ -873,10 +839,79 @@ impl Render for AppShell {
             rail_mode: narrow,
             sidebar_visible,
         };
-        let content = self.render_main_content(&theme, detail_focused, detail_layout, cx);
-        let mut root = root.child(content);
+        let fullscreen = window.is_fullscreen();
+
+        let mut titlebar = div()
+            .h(px(TITLEBAR_HEIGHT))
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(theme.border);
+        if narrow {
+            titlebar = titlebar.child(
+                div()
+                    .w(px(SIDEBAR_RAIL_WIDTH))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(theme.surface)
+                    .border_r_1()
+                    .border_color(theme.border),
+            );
+        } else if sidebar_visible {
+            titlebar = titlebar.child(project_header(
+                self.snapshot.project_name.unwrap_or("No project"),
+                theme,
+                project_switcher_focused,
+                fullscreen,
+            ));
+        }
+
+        if let Some(seat) = self.selected_index.and_then(|index| self.snapshot.seats.get(index)) {
+            titlebar = titlebar.child(detail_header(seat, detail_layout, theme, fullscreen));
+        } else {
+            titlebar = titlebar.child(div().flex_1().h_full().bg(theme.bg));
+        }
+
+        let mut body = div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_row()
+            .bg(theme.bg)
+            .text_color(theme.text)
+            .text_size(px(BODY_SIZE))
+            .font_family(".AppleSystemUIFont");
+
+        if self.snapshot.screen == FixtureScreen::NoProject {
+            if sidebar_visible {
+                body = body.child(project_switcher_only(
+                    sidebar_width,
+                    &self.snapshot,
+                    &theme,
+                ));
+            }
+        } else if sidebar_visible {
+            body = body.child(sidebar(
+                sidebar_width,
+                narrow,
+                &self.snapshot,
+                &theme,
+                SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: roster_focused,
+                    selected_index: self.selected_index,
+                    overlay_focus: None,
+                },
+                cx.entity().downgrade(),
+            ));
+        }
+
+        let content = self.render_main_content(&theme, detail_focused, cx);
+        body = body.child(content);
         if narrow && self.ui.roster.sidebar_overlay {
-            root = root.child(sidebar_overlay(
+            body = body.child(sidebar_overlay(
                 &self.snapshot,
                 &theme,
                 SidebarSelection {
@@ -884,11 +919,18 @@ impl Render for AppShell {
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
-                    project_switcher_focused: false,
                 },
                 cx.entity().downgrade(),
             ));
         }
+
+        let mut root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.bg)
+            .child(titlebar)
+            .child(body);
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
                 &self.palette,
@@ -917,7 +959,6 @@ impl AppShell {
         &mut self,
         theme: &Theme,
         detail_focused: bool,
-        layout: DetailLayout,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let content = if let Some(index) = self.selected_index {
@@ -927,7 +968,6 @@ impl AppShell {
                 theme,
                 detail_focused,
                 self.ui.detail_tab,
-                layout,
                 cx.entity().downgrade(),
             )
             .into_any_element()
@@ -942,11 +982,7 @@ impl AppShell {
                 .flex()
                 .flex_col()
                 .bg(theme.bg)
-                .child(disconnected_banner(
-                    theme,
-                    layout.rail_mode,
-                    layout.sidebar_visible,
-                ))
+                .child(disconnected_banner(theme))
                 .child(content)
                 .into_any_element()
         } else {
@@ -959,11 +995,15 @@ fn disconnected_banner_visible(snapshot: &FixtureSnapshot) -> bool {
     matches!(snapshot.screen, FixtureScreen::Disconnected)
 }
 
-fn traffic_light_safe_leading_padding(rail_mode: bool, sidebar_visible: bool, default: f32) -> f32 {
-    if rail_mode || !sidebar_visible {
-        80.0
+fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
+    if fullscreen {
+        if pane_start > 0.0 {
+            TITLEBAR_CONTENT_LEADING_INSET
+        } else {
+            TITLEBAR_FULLSCREEN_LEADING_INSET
+        }
     } else {
-        default
+        (TITLEBAR_WINDOWED_LEADING_INSET - pane_start).max(TITLEBAR_CONTENT_LEADING_INSET)
     }
 }
 
@@ -1488,13 +1528,6 @@ fn sidebar(
         );
     }
 
-    let project_name = snapshot.project_name.unwrap_or("No project");
-    sidebar = sidebar.child(project_header(
-        project_name,
-        theme,
-        selection.project_switcher_focused,
-    ));
-
     if snapshot.screen == FixtureScreen::Loading {
         sidebar = sidebar.child(loading_sidebar(theme));
     } else if snapshot.screen == FixtureScreen::NoSeats {
@@ -1592,7 +1625,7 @@ fn narrow_sidebar(
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
-        .child(rail_project_switcher(project_name, &theme))
+        .child(rail_project_initial(project_name, &theme))
         .child(
             uniform_list("seat-rail", symbols.len(), move |range, _window, _cx| {
                 range
@@ -1643,7 +1676,7 @@ fn narrow_sidebar(
         )
 }
 
-fn rail_project_switcher(project_name: &'static str, theme: &Theme) -> impl IntoElement {
+fn rail_project_initial(project_name: &'static str, theme: &Theme) -> impl IntoElement {
     let theme = *theme;
     let initial = project_name
         .chars()
@@ -1652,15 +1685,12 @@ fn rail_project_switcher(project_name: &'static str, theme: &Theme) -> impl Into
         .to_ascii_uppercase();
     div()
         .id("rail-project-switcher")
-        .h(px(56.))
+        .h(px(SEAT_ROW_HEIGHT))
         .w(px(SIDEBAR_RAIL_WIDTH))
-        .pt(px(24.))
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .border_b_1()
-        .border_color(theme.border)
         .text_size(px(BODY_SIZE))
         .font_weight(FontWeight::SEMIBOLD)
         .child(initial.to_string())
@@ -1670,15 +1700,22 @@ fn rail_project_switcher(project_name: &'static str, theme: &Theme) -> impl Into
         })
 }
 
-fn project_header(project_name: &str, theme: &Theme, focused: bool) -> impl IntoElement {
+fn project_header(
+    project_name: &str,
+    theme: &Theme,
+    focused: bool,
+    fullscreen: bool,
+) -> impl IntoElement {
     let mut header = div()
-        .h(px(56.))
-        .px(px(16.))
-        .pt(px(24.))
+        .w(px(SIDEBAR_WIDTH))
+        .h(px(TITLEBAR_HEIGHT))
+        .flex_shrink_0()
+        .pl(px(titlebar_leading_inset(0.0, fullscreen)))
+        .pr(px(16.))
+        .pt(px(TITLEBAR_TOP_PAD))
         .flex()
         .items_center()
-        .border_b_1()
-        .border_color(theme.border)
+        .bg(theme.surface)
         .child(
             div()
                 .text_size(px(BODY_SIZE))
@@ -1889,31 +1926,16 @@ fn project_switcher_only(
     width: f32,
     snapshot: &FixtureSnapshot,
     theme: &Theme,
-    focused: bool,
 ) -> impl IntoElement {
     div()
         .w(px(width))
         .h_full()
         .flex()
         .flex_col()
+        .flex_shrink_0()
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
-        .child({
-            let mut header = div()
-                .h(px(56.))
-                .px(px(16.))
-                .pt(px(24.))
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(snapshot.project_name.unwrap_or("No project"));
-            if focused {
-                header = header.border_2().border_color(theme.focus);
-            }
-            header
-        })
         .child(
             div()
                 .px(px(16.))
@@ -2048,7 +2070,6 @@ fn selected_seat_detail(
     theme: &Theme,
     focused: bool,
     active_tab: DetailTab,
-    layout: DetailLayout,
     shell: gpui::WeakEntity<AppShell>,
 ) -> gpui::Div {
     let Some(seat) = snapshot.seats.get(index) else {
@@ -2060,7 +2081,6 @@ fn selected_seat_detail(
         .flex()
         .flex_col()
         .bg(theme.bg)
-        .child(detail_header(seat, layout, theme))
         .child(detail_tabs(active_tab, theme, shell))
         .child(detail_content(active_tab, theme))
         .child(detail_control_bar(theme));
@@ -2070,24 +2090,31 @@ fn selected_seat_detail(
     detail
 }
 
-fn detail_header(seat: &SeatFixture, layout: DetailLayout, theme: &Theme) -> impl IntoElement {
+fn detail_header(
+    seat: &SeatFixture,
+    layout: DetailLayout,
+    theme: &Theme,
+    fullscreen: bool,
+) -> impl IntoElement {
     let pod = seat.pod.unwrap_or("Ungrouped");
     let name = truncate_seat_name(&seat.name, layout.name_limit);
+    let pane_start = if layout.rail_mode {
+        SIDEBAR_RAIL_WIDTH
+    } else if layout.sidebar_visible {
+        SIDEBAR_WIDTH
+    } else {
+        0.0
+    };
     div()
-        .h(px(48.))
-        .w_full()
-        .pl(px(traffic_light_safe_leading_padding(
-            layout.rail_mode,
-            layout.sidebar_visible,
-            16.,
-        )))
+        .flex_1()
+        .h(px(TITLEBAR_HEIGHT))
+        .pl(px(titlebar_leading_inset(pane_start, fullscreen)))
         .pr(px(16.))
+        .pt(px(TITLEBAR_TOP_PAD))
         .flex()
         .items_center()
         .gap(px(12.))
         .bg(theme.bg)
-        .border_b_1()
-        .border_color(theme.border)
         .child(
             div()
                 .flex_1()
@@ -2347,15 +2374,11 @@ fn secondary_action_button(
         .child(label)
 }
 
-fn disconnected_banner(theme: &Theme, rail_mode: bool, sidebar_visible: bool) -> impl IntoElement {
+fn disconnected_banner(theme: &Theme) -> impl IntoElement {
     div()
         .h(px(28.))
         .w_full()
-        .pl(px(traffic_light_safe_leading_padding(
-            rail_mode,
-            sidebar_visible,
-            12.,
-        )))
+        .pl(px(12.))
         .pr(px(12.))
         .border_l_2()
         .border_color(theme.status_waiting)
@@ -2401,12 +2424,16 @@ mod tests {
         roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
         selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
         sidebar_is_visible, status_glyph_font_size, step_wide_focus_target,
-        swallow_held_palette_enter, toggle_sidebar_state, traffic_light_safe_leading_padding,
+        swallow_held_palette_enter, titlebar_leading_inset, toggle_sidebar_state,
         truncate_palette_query, truncate_seat_name, wide_focus_target_is_visible,
     };
     use crate::fixtures::{FixtureScreen, SeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, fixture_palette_results};
-    use crate::theme::{GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT};
+    use crate::theme::{
+        GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
+        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET,
+    };
 
     #[test]
     fn grouped_sidebar_rows_keep_their_fixture_seat_indices() {
@@ -2796,28 +2823,28 @@ mod tests {
     }
 
     #[test]
-    fn headers_clear_traffic_lights_when_sidebar_is_hidden() {
-        let wide_sidebar_visible = sidebar_is_visible(false, false, WideSidebarVisibility::Visible);
-        let wide_sidebar_hidden = sidebar_is_visible(false, false, WideSidebarVisibility::Hidden);
+    fn titlebar_insets_match_each_pane_and_fullscreen_state() {
+        let matches = |actual: f32, expected: f32| {
+            (actual - expected).abs() < f32::EPSILON
+        };
+        assert!(matches(TITLEBAR_HEIGHT, 38.0));
+        assert!(matches(TITLEBAR_TOP_PAD, 4.0));
+        assert!(matches!(TITLEBAR_WINDOWED_LEADING_INSET, 88.0));
+        assert!(matches!(TITLEBAR_FULLSCREEN_LEADING_INSET, 12.0));
+        assert!(matches!(TITLEBAR_CONTENT_LEADING_INSET, 16.0));
+        assert!(matches(titlebar_leading_inset(0.0, false), 88.0));
+        assert!(matches(titlebar_leading_inset(SIDEBAR_WIDTH, false), 16.0));
+        assert!(matches(
+            titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, false),
+            40.0
+        ));
 
-        assert!(
-            (traffic_light_safe_leading_padding(false, wide_sidebar_visible, 12.0) - 12.0).abs()
-                < f32::EPSILON
-        );
-        assert!(
-            (traffic_light_safe_leading_padding(false, wide_sidebar_visible, 16.0) - 16.0).abs()
-                < f32::EPSILON
-        );
-        assert!((traffic_light_safe_leading_padding(true, true, 12.0) - 80.0).abs() < f32::EPSILON);
-        assert!((traffic_light_safe_leading_padding(true, true, 16.0) - 80.0).abs() < f32::EPSILON);
-        assert!(
-            (traffic_light_safe_leading_padding(false, wide_sidebar_hidden, 12.0) - 80.0).abs()
-                < f32::EPSILON
-        );
-        assert!(
-            (traffic_light_safe_leading_padding(false, wide_sidebar_hidden, 16.0) - 80.0).abs()
-                < f32::EPSILON
-        );
+        assert!(matches(titlebar_leading_inset(0.0, true), 12.0));
+        assert!(matches(titlebar_leading_inset(SIDEBAR_WIDTH, true), 16.0));
+        assert!(matches(
+            titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, true),
+            16.0
+        ));
     }
 
     #[test]
