@@ -60,3 +60,10 @@ Exact agreement, accepted-equivalent agreement, answered-only agreement, coverag
 1. The lead confirms the 60-minute pairing window and the labelling rules.
 2. Label the unlabelled candidates under an agreed rule, or report them as unlabelable.
 3. Grow the holdout past the 50-lineage bar, or report INSUFFICIENT as the result.
+
+## Widened source rerun (INSUFFICIENT stands)
+- Source added: session user turns that directly follow an assistant message ending in a question. Owner-log decision lines and advisor relays were already in the owner-log source.
+- Records total 1104: train 16, holdout 174, excluded 914. Lineages total 325: holdout 57, train 268 (lineage counts include candidate-less lineages).
+- Session answers are thin: 2 in train, 0 in holdout. Across 6,909 assistant messages only 39 contain a question mark.
+- Scored holdout: 174 candidate rows in 10 candidate lineages, 7 labelled. Bar of 50 not met. Result **INSUFFICIENT**.
+- Rule 1 labels 100 candidate rows overall. Rule 2 audit labels 16. Agreement on the 15 rows both label is 10 of 15 (67 percent), reported as low with no tuning to raise it.
