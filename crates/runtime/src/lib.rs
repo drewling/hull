@@ -8,6 +8,7 @@ use futures_util::StreamExt;
 pub mod lifecycle;
 mod presence;
 mod seat_view;
+pub mod terminal;
 mod user_model;
 mod workflows;
 pub use hull_core::{
@@ -17,6 +18,10 @@ pub use hull_core::{
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
     TranscriptMessageBlock,
+};
+pub use terminal::{
+    StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
+    TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
 pub use user_model::{
     BehaviorPair, ConversationMessage, ImportCandidate, ImportCandidateState, ImportParseError,
@@ -346,6 +351,8 @@ pub enum RuntimeError {
     InvalidProjectRoot,
     #[error("command is not a project-list mutation")]
     InvalidProjectCommand,
+    #[error("terminal operation was rejected")]
+    TerminalRejected,
 }
 
 /// Host-constructed read scope for local-user decision pages.
@@ -380,6 +387,8 @@ impl DecisionReadContext {
 
 /// Commands implemented by the Runtime facade.
 pub enum RuntimeCommand {
+    StartTerminal(StartTerminalInput),
+    StopTerminal(StopTerminalInput),
     CreateProject {
         command_id: CommandId,
         project: ProjectId,
@@ -696,6 +705,9 @@ struct RuntimeInner {
     active_public_operations: AtomicUsize,
     admission_gate: Mutex<()>,
     startup_reconciled: AsyncMutex<HashSet<ProjectId>>,
+    terminals: Arc<terminal::TerminalRuntime>,
+    terminal_input_gate: AsyncMutex<()>,
+    terminal_input_queue: Semaphore,
 }
 
 /// The only owner of the initial headless run loop.
@@ -888,6 +900,9 @@ impl Runtime {
                 active_public_operations: AtomicUsize::new(0),
                 admission_gate: Mutex::new(()),
                 startup_reconciled: AsyncMutex::new(HashSet::new()),
+                terminals: Arc::new(terminal::TerminalRuntime::default()),
+                terminal_input_gate: AsyncMutex::new(()),
+                terminal_input_queue: Semaphore::new(16),
             }),
         })
     }
@@ -908,6 +923,8 @@ impl Runtime {
     pub async fn submit(&self, command: RuntimeCommand) -> Result<CommandReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         match command {
+            RuntimeCommand::StartTerminal(input) => self.start_terminal(input).await,
+            RuntimeCommand::StopTerminal(input) => self.stop_terminal(input).await,
             command @ (RuntimeCommand::CreateProject { .. }
             | RuntimeCommand::RenameProject { .. }
             | RuntimeCommand::ArchiveProject { .. }
@@ -1994,6 +2011,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .len();
         self.wait_for_store_calls().await;
+        self.shutdown_terminals().await?;
         close_mcp_sessions(&self.inner.mcp_sessions)
             .await
             .map_err(|_| RuntimeError::McpShutdown)?;

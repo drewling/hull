@@ -27,8 +27,8 @@ pub use ids::{
     AttemptId, AwayIntervalId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId,
     EventCursor, EventId, EvidenceEpisodeId, Generation, HeldDeliveryId, InvalidGeneration,
     InvalidProviderCallId, MessageId, MissionId, ModelSourceId, OccurrenceId, PodId, ProjectId,
-    ProviderCallId, QueueItemId, RigId, RoutineId, RunId, SeatId, SliceId, TaskId, Timestamp,
-    ToolCallId, UserModelId, UserModelRevisionId, WakeId,
+    ProviderCallId, QueueItemId, RigId, RoutineId, RunId, SeatId, SliceId, TaskId,
+    TerminalSessionId, Timestamp, ToolCallId, UserModelId, UserModelRevisionId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
