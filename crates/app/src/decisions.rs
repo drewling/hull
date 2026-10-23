@@ -172,6 +172,20 @@ impl InboxState {
                 Some("This question changed while you were answering. Your draft is kept.".into());
             return false;
         }
+        let Some(snapshot) = self.selected() else {
+            return false;
+        };
+        if input.answer.actor != Actor::User
+            || input.answer.origin != hull_core::AnswerOrigin::Manual
+            || input
+                .answer
+                .validate_for(&snapshot.request, Actor::User, None)
+                .is_err()
+        {
+            self.answer_status =
+                Some("This answer no longer matches the question. Your draft is kept.".into());
+            return false;
+        }
         self.pending_answer = Some(input);
         self.answer_in_flight = true;
         self.answer_status = Some("Saving your answer…".into());
@@ -330,6 +344,24 @@ pub(crate) mod tests {
         );
         s.status = InboxStatus::Disconnected;
         assert!(!s.can_answer());
+    }
+
+    #[test]
+    fn stale_or_wrong_payload_keeps_draft_without_dispatching() {
+        let (snapshot, input) = fixture();
+        let mut s = InboxState::default();
+        let request = s.begin_load(DecisionInboxFilter::WaitingOnYou);
+        s.finish_load(request, Ok(page(vec![snapshot])), false);
+        s.draft = "Do not lose this".into();
+        let mut stale = input.clone();
+        stale.answer.expected_revision = DecisionRevision::new(2).unwrap();
+        assert!(!s.begin_answer(stale));
+        assert!(s.pending_answer.is_none());
+        let mut wrong = input;
+        wrong.answer.payload = DecisionResponsePayload::Approve;
+        assert!(!s.begin_answer(wrong));
+        assert!(s.pending_answer.is_none());
+        assert_eq!(s.draft, "Do not lose this");
     }
     #[test]
     fn selection_and_refresh_never_transfer_drafts_between_questions() {

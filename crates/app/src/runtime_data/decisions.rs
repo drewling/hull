@@ -126,13 +126,12 @@ mod tests {
     #[test]
     fn routed_question_answer_and_replay_use_public_runtime_and_sqlite() {
         use hull_core::*;
-        use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, Store};
+        use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
         let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
         let mut host = RuntimeHost::start_at(root.clone()).unwrap();
         let data = host.data();
         let runtime = data.runtime.clone();
         let project = data.project();
-        let store = Store::open(root.join("hull.sqlite")).unwrap();
         let seat = SeatId::new();
         let task = TaskId::new();
         let item = QueueItemId::new();
@@ -148,26 +147,30 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            store
-                .create_work(CreateWorkInput {
-                    command_id: CommandId::new(),
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    title: "Choose a route".into(),
-                    outcome: "Continue work".into(),
-                    done_condition: "Answer received".into(),
-                    first_obligation: item,
-                    owner: seat,
-                    source_revision: None,
+            runtime
+                .submit(RuntimeCommand::CreateWork {
+                    input: CreateWorkInput {
+                        command_id: CommandId::new(),
+                        task,
+                        scope: Scope::new(project, None, None).unwrap(),
+                        title: "Choose a route".into(),
+                        outcome: "Continue work".into(),
+                        done_condition: "Answer received".into(),
+                        first_obligation: item,
+                        owner: seat,
+                        source_revision: None,
+                    },
                 })
+                .await
                 .unwrap();
             let now = Timestamp::now();
-            let fence = store
+            let fence = runtime
                 .acquire_owner(
                     seat,
-                    "app-answer-test",
+                    "app-answer-test".into(),
                     Timestamp::from_utc(now.as_utc() + std::time::Duration::from_secs(300)),
                 )
+                .await
                 .unwrap()
                 .fence;
             snapshot.request.scope = Scope::new(project, None, None).unwrap();
@@ -212,7 +215,10 @@ mod tests {
                 ))
                 .await
                 .unwrap();
-            store.release_owner(fence, "app-answer-test").unwrap();
+            runtime
+                .release_owner(fence, "app-answer-test".into())
+                .await
+                .unwrap();
             answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
             answer
         });
