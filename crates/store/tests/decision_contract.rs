@@ -419,6 +419,8 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
             .execute_batch(
                 "DROP INDEX decision_snapshots_by_project_cursor;
                  DROP INDEX decision_snapshots_by_inbox;
+                 DROP INDEX events_by_project_cursor;
+                 ALTER TABLE work_evidence DROP COLUMN event_cursor;
                  DROP TABLE decision_snapshots;
                  PRAGMA user_version=13;",
             )

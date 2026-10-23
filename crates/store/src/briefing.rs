@@ -1104,7 +1104,12 @@ mod tests {
     fn schema_17_opens_and_future_schema_is_rejected_without_mutation() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("schema-version.sqlite3");
-        drop(Store::open(&database).unwrap());
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "schema version fixture")
+            .unwrap();
+        drop(store);
         drop(Store::open(&database).unwrap());
 
         let connection = rusqlite::Connection::open(&database).unwrap();
@@ -1138,7 +1143,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(before_version, 17);
-        assert_eq!(before_counts, (0, 0));
+        assert!(before_counts.0 > 0);
+        assert!(before_counts.1 > 0);
         assert_eq!(after_version, 18);
         assert_eq!(after_counts, before_counts);
     }
