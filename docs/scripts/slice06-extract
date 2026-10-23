@@ -157,6 +157,14 @@ def parse_session(path: Path):
                 yield ts, role, content
 
 
+REPLY_WINDOW_MIN = 60
+
+
+def parse_ts(ts: str):
+    from datetime import datetime
+    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
+
+
 def split_for(ts: str) -> str:
     return "holdout" if ts >= HOLDOUT_START else "train"
 
@@ -174,12 +182,23 @@ def build(home: Path, out: Path, dry_run: bool):
     }
     records: list[dict] = []
 
-    for ts, text in parse_owner_log(home / ".openrig" / "owner-log.md"):
+    entries = list(parse_owner_log(home / ".openrig" / "owner-log.md"))
+    for i, (ts, text) in enumerate(entries):
         stats["owner_entries"] += 1
         if has_secret(text):
             stats["dropped_secret_records"] += 1
             continue
         clean = redact(text)[:MAX_INPUT_CHARS]
+        # Pair with the owner's next recorded entry only when it is a close
+        # reply (within REPLY_WINDOW_MIN minutes) and itself passes the secret
+        # scan. Otherwise leave unlabelled rather than attach an unrelated call.
+        answer = None
+        if i + 1 < len(entries):
+            nts, ntext = entries[i + 1]
+            gap = (parse_ts(nts) - parse_ts(ts)).total_seconds() / 60
+            if 0 < gap <= REPLY_WINDOW_MIN and not has_secret(ntext):
+                answer = redact(ntext)[:MAX_INPUT_CHARS]
+                stats["paired"] = stats.get("paired", 0) + 1
         records.append(
             {
                 "dataset_revision": REVISION,
@@ -192,7 +211,7 @@ def build(home: Path, out: Path, dry_run: bool):
                 "input": clean,
                 "context_tags": [],
                 "allowed_answers": [],
-                "recorded_answer": None,
+                "recorded_answer": answer,
                 "split": split_for(ts),
                 "redaction_version": REDACTION_VERSION,
                 "scan_passed": True,
