@@ -27,13 +27,13 @@ use runtime_data::{ProjectLoadOutcome, ProjectSelectionEpoch, RuntimeHost, Runti
 
 pub struct AppShell {
     snapshot: AppSnapshot,
-    _runtime_host: Option<Arc<RuntimeHost>>,
+    runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
-    _runtime_bootstrap_task: Option<Task<()>>,
+    runtime_bootstrap_task: Option<Task<()>>,
     selection_epochs: ProjectSelectionEpoch,
     load_in_flight: bool,
     load_pending: bool,
-    _project_load_task: Option<Task<()>>,
+    project_load_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
@@ -313,13 +313,13 @@ impl AppShell {
         let palette = PaletteState::new(app_palette_results(&snapshot, None));
         let mut shell = Self {
             snapshot,
-            _runtime_host: None,
+            runtime_host: None,
             runtime_data: None,
-            _runtime_bootstrap_task: None,
+            runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
             load_in_flight: false,
             load_pending: false,
-            _project_load_task: None,
+            project_load_task: None,
             _appearance_subscription: appearance_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
@@ -340,7 +340,7 @@ impl AppShell {
     }
 
     fn start_runtime_host(&mut self, cx: &mut Context<Self>) {
-        if self._runtime_bootstrap_task.is_some() {
+        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
             return;
         }
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
@@ -354,22 +354,19 @@ impl AppShell {
             cx.notify();
             return;
         }
-        self._runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
+        self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
             let result = ready_rx
                 .await
                 .unwrap_or_else(|_| Err("Runtime bootstrap worker stopped".to_owned()));
             let _ = this.update(cx, |shell, cx| {
-                shell._runtime_bootstrap_task = None;
-                match result {
-                    Ok(host) => {
-                        shell.runtime_data = Some(host.data());
-                        shell._runtime_host = Some(host);
-                        shell.request_project_load(cx);
-                    }
-                    Err(_) => {
-                        shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
-                        cx.notify();
-                    }
+                shell.runtime_bootstrap_task = None;
+                if let Ok(host) = result {
+                    shell.runtime_data = Some(host.data());
+                    shell.runtime_host = Some(host);
+                    shell.request_project_load(cx);
+                } else {
+                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                    cx.notify();
                 }
             });
         }));
@@ -392,7 +389,7 @@ impl AppShell {
             let outcome = data.load_project(selection).await;
             let _ = this.update(cx, |shell, cx| shell.finish_project_load(outcome, cx));
         });
-        self._project_load_task = Some(task);
+        self.project_load_task = Some(task);
         cx.notify();
     }
 
@@ -423,7 +420,7 @@ impl AppShell {
                 .unwrap_or(0)
                 .min(self.snapshot.seats.len().saturating_sub(1));
         }
-        self._project_load_task = None;
+        drop(self.project_load_task.take());
         cx.notify();
         if self.load_pending {
             self.load_pending = false;
@@ -2434,10 +2431,9 @@ impl Theme {
         match status {
             AppSeatStatus::Running => self.status_running,
             AppSeatStatus::Waiting | AppSeatStatus::Stale => self.status_waiting,
-            AppSeatStatus::Idle => self.text_faint,
+            AppSeatStatus::Idle | AppSeatStatus::Unknown => self.text_faint,
             AppSeatStatus::Failed => self.status_error,
             AppSeatStatus::Human => self.status_human,
-            AppSeatStatus::Unknown => self.text_faint,
         }
     }
 

@@ -288,8 +288,8 @@ fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
 ) -> Result<(Runtime, ProjectId, String), String> {
-    fs::create_dir_all(&root).map_err(|_| "App data directory is unavailable".to_owned())?;
-    let project = load_or_create_project_id(&root)?;
+    fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
+    let project = load_or_create_project_id(root)?;
     let store = Store::open(root.join("hull.sqlite"))
         .map_err(|_| "Hull database could not be opened".to_owned())?;
     let runtime = Runtime::new(store, root.join("artifacts"), Vec::new(), Vec::new())
@@ -318,7 +318,7 @@ fn app_data_dir() -> Result<PathBuf, String> {
     {
         let home =
             std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
-        return Ok(PathBuf::from(home).join("Library/Application Support/Hull"));
+        Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
     }
     #[cfg(not(target_os = "macos"))]
     {
