@@ -595,8 +595,12 @@ impl Store {
     }
 
     /// Reuses an eligible project seat or creates a native assistant when the complete roster is
-    /// empty or every seat is known to be running. The request command ID is also the idempotency
-    /// key, and the selected seat is stored in the existing receipt JSON payload.
+    /// empty or every seat is known to be running. The request command ID is the idempotency key.
+    /// The selected seat is stored in the existing receipt JSON payload and returned on replay.
+    ///
+    /// # Errors
+    /// Returns an error for an unavailable or changed roster, an ineligible explicit seat, a
+    /// blocked project policy, a conflicting command receipt, or persistence failure.
     pub fn ensure_native_seat_for_start(
         &self,
         input: EnsureNativeSeatInput,
@@ -627,19 +631,18 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             let selected = select_seat_for_start(&snapshot, input.explicitly_selected)?;
-            let (seat, created, cursor) = match selected {
-                Some(seat) => (seat, false, None),
-                None => {
-                    if !can_provision_native_seat(&transaction, &snapshot)? {
-                        return Err(StoreError::LifecycleBlocked);
-                    }
-                    create_native_assistant(
-                        &transaction,
-                        input.project,
-                        input.candidate,
-                        input.command_id,
-                    )?
+            let (seat, created, cursor) = if let Some(seat) = selected {
+                (seat, false, None)
+            } else {
+                if !can_provision_native_seat(&transaction, &snapshot)? {
+                    return Err(StoreError::LifecycleBlocked);
                 }
+                create_native_assistant(
+                    &transaction,
+                    input.project,
+                    input.candidate,
+                    input.command_id,
+                )?
             };
             let stored = StoredNativeSeatReceipt {
                 command_id: input.command_id,
@@ -1653,8 +1656,10 @@ fn select_seat_for_start(
         .filter(|seat| seat_is_start_eligible(seat))
         .min_by_key(|seat| {
             let lifecycle_rank = match seat.lifecycle {
-                ViewAvailability::Available(hull_core::SeatLifecycleState::Awake)
-                | ViewAvailability::Available(hull_core::SeatLifecycleState::IdlePending) => 0,
+                ViewAvailability::Available(
+                    hull_core::SeatLifecycleState::Awake
+                    | hull_core::SeatLifecycleState::IdlePending,
+                ) => 0,
                 ViewAvailability::Available(hull_core::SeatLifecycleState::Dormant) => 1,
                 ViewAvailability::Unknown => 2,
                 ViewAvailability::Unavailable | ViewAvailability::Unsupported => 3,
