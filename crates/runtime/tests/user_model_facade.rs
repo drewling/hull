@@ -1236,6 +1236,7 @@ fn answer_payload(
                 value: DecisionValue::Text("keep".into()),
             },
             proposal: None,
+            model_proposal: None,
             note: None,
         },
         fence: None,
