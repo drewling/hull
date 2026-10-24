@@ -1,5 +1,6 @@
 mod import;
 mod matcher;
+mod rewrite;
 
 use hull_core::{
     Actor, DecisionResponsePayload, DecisionValue, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
@@ -19,6 +20,7 @@ pub use import::{
 pub use matcher::{
     BehaviorPair, ConversationMessage, MessageRole, extract_behavior_pairs, is_decision_proposal,
 };
+pub use rewrite::{RewriteUserModelInput, RewriteUserModelOutcome};
 
 impl crate::Runtime {
     /// Reads selected local files into a preview without adopting candidates or contacting a provider.

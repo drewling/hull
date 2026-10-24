@@ -1,0 +1,33 @@
+#!/bin/sh
+# Cargo passes the actual compiler first. Preserve its arguments and status.
+set -eu
+"$@"
+
+[ "$(uname -s)" = Darwin ] || exit 0
+crate=
+out_dir=
+extra=
+linked=false
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --crate-name) crate=$2; shift ;;
+        --out-dir) out_dir=$2; shift ;;
+        --target)
+            case "$2" in *-apple-darwin) ;; *) exit 0 ;; esac
+            shift
+            ;;
+        -C)
+            case "$2" in extra-filename=*) extra=${2#extra-filename=} ;; esac
+            shift
+            ;;
+        --emit=*)
+            case ",${1#--emit=}," in *,link,*) linked=true ;; esac
+            ;;
+    esac
+    shift
+done
+
+# Check/clippy/query invocations must never re-sign an earlier build output.
+[ "$linked" = true ] && [ -n "$out_dir" ] || exit 0
+case "$crate" in hull|hull_app) ;; *) exit 0 ;; esac
+exec "$(dirname "$0")/sign-dev" auto "$out_dir/$crate$extra"
