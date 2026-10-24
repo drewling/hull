@@ -1910,6 +1910,8 @@ fn project_home_sections(
                 };
                 let role = seat.role.as_deref().unwrap_or("Seat").to_owned();
                 let seat_id = seat.view.seat.to_string();
+                let status = crate::fixtures::app_seat_status(&seat.view);
+                let status_color = theme.status_mark_color(status, theme.increase_contrast);
                 let weak = shell.clone();
                 chips = chips.child(
                     ListItem::new(("project-home-seat", index))
@@ -1919,7 +1921,7 @@ fn project_home_sections(
                         .child(
                             h_flex()
                                 .gap(px(7.))
-                                .child(div().size(px(7.)).rounded_full().bg(theme.text_muted))
+                                .child(div().size(px(7.)).rounded_full().bg(status_color))
                                 .child(div().max_w(px(220.)).truncate().child(task))
                                 .child(
                                     div()
