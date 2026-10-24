@@ -19,6 +19,7 @@ impl RuntimeProjectData {
     pub(crate) async fn load_terminal_view(
         &self,
         target: SeatViewTarget,
+        cursor: Option<TerminalCursor>,
     ) -> TerminalViewLoadOutcome {
         if target.project != self.project {
             return TerminalViewLoadOutcome {
@@ -56,19 +57,14 @@ impl RuntimeProjectData {
                 .await
                 .map_err(ProjectLoadError::from);
             let output = match &session {
-                Ok(Some(info)) => runtime
-                    .terminal_output(
-                        project,
-                        seat,
-                        TerminalCursor {
-                            session: info.session,
-                            after_sequence: info.first_sequence.saturating_sub(1),
-                        },
-                        64 * 1024,
-                    )
-                    .await
-                    .map(Some)
-                    .map_err(ProjectLoadError::from),
+                Ok(Some(info)) => {
+                    let cursor = cursor_for_session(info, cursor);
+                    runtime
+                        .terminal_output(project, seat, cursor, 64 * 1024)
+                        .await
+                        .map(Some)
+                        .map_err(ProjectLoadError::from)
+                }
                 Ok(None) => Ok(None),
                 Err(ProjectLoadError::Busy) => Err(ProjectLoadError::Busy),
                 Err(ProjectLoadError::ExecutorStopped) => Err(ProjectLoadError::ExecutorStopped),
@@ -89,5 +85,64 @@ impl RuntimeProjectData {
                 output: Err(ProjectLoadError::ExecutorStopped),
             },
         }
+    }
+}
+
+fn cursor_for_session(
+    info: &TerminalSessionInfo,
+    cursor: Option<TerminalCursor>,
+) -> TerminalCursor {
+    cursor
+        .filter(|cursor| cursor.session == info.session)
+        .unwrap_or(TerminalCursor {
+            session: info.session,
+            after_sequence: info.first_sequence.saturating_sub(1),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use hull_runtime::{TerminalCursor, TerminalSessionInfo};
+
+    use super::cursor_for_session;
+
+    #[test]
+    fn terminal_refresh_continues_from_the_last_sequence_for_the_same_session() {
+        let info = TerminalSessionInfo {
+            session: hull_core::TerminalSessionId::new(),
+            first_sequence: 4,
+            live: true,
+            ended: false,
+            cleanup_uncertain: false,
+        };
+        let cursor = TerminalCursor {
+            session: info.session,
+            after_sequence: 18,
+        };
+
+        assert_eq!(cursor_for_session(&info, Some(cursor)), cursor);
+    }
+
+    #[test]
+    fn terminal_refresh_restarts_at_retained_output_for_a_replacement_session() {
+        let info = TerminalSessionInfo {
+            session: hull_core::TerminalSessionId::new(),
+            first_sequence: 9,
+            live: true,
+            ended: false,
+            cleanup_uncertain: false,
+        };
+        let old_cursor = TerminalCursor {
+            session: hull_core::TerminalSessionId::new(),
+            after_sequence: 18,
+        };
+
+        assert_eq!(
+            cursor_for_session(&info, Some(old_cursor)),
+            TerminalCursor {
+                session: info.session,
+                after_sequence: 8,
+            }
+        );
     }
 }
