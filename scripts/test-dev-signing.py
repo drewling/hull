@@ -65,17 +65,30 @@ class DevelopmentSigning(unittest.TestCase):
         self.assertEqual(result.returncode, 23)
         self.assertIn("signing failed", result.stderr)
 
-    @unittest.skipUnless(Path("/usr/bin/cc").exists(), "requires the macOS linker")
-    def test_failed_link_never_signs_an_existing_output(self):
+    def test_failed_compilation_never_signs_an_existing_output(self):
         target = self.root / "hull"
         target.write_text("previous executable")
         result = subprocess.run(
-            [str(SCRIPTS / "dev-linker"), "-o", str(target), str(self.root / "missing.o")],
+            [str(SCRIPTS / "dev-rustc"), "/usr/bin/false", "--crate-name", "hull",
+             "--out-dir", str(self.root), "--emit=dep-info,link"],
             env=self.env, capture_output=True, check=False,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.log.exists())
         self.assertEqual(target.read_text(), "previous executable")
+
+    @unittest.skipUnless(os.uname().sysname == "Darwin", "macOS signing hook")
+    def test_only_a_link_invocation_signs_the_compiler_output(self):
+        (self.root / "hull-deadbeef").touch()
+        args = [str(SCRIPTS / "dev-rustc"), "/usr/bin/true", "--crate-name", "hull",
+                "--out-dir", str(self.root), "-C", "extra-filename=-deadbeef"]
+        result = subprocess.run(args + ["--emit=dep-info,link"], env=self.env, check=False)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("hull-deadbeef", self.log.read_text())
+        self.log.unlink()
+        result = subprocess.run(args + ["--emit=dep-info,metadata"], env=self.env, check=False)
+        self.assertEqual(result.returncode, 0)
+        self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":
