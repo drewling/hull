@@ -1,13 +1,18 @@
 //! Bounded Runtime adapters and presentation state for the project Routines view.
 
+use super::ProjectCommandError;
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
 use hull_core::{CommandId, RoutineDefinition, RoutineId};
-use hull_runtime::RoutineNextRunPreview;
-use hull_store::{RoutineListItem, RoutineListPage};
+use hull_runtime::{AuthoredRoutineInput, RoutineNextRunPreview};
+use hull_store::{
+    CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem,
+    RoutineListPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const ROUTINE_PAGE_SIZE: usize = 50;
 
+#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutinePageLoadOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
@@ -23,7 +28,226 @@ pub(crate) struct RoutinePreviewLoadOutcome {
     pub result: Result<RoutineNextRunPreview, ProjectLoadError>,
 }
 
+/// A completed routine command, correlated to both the project selection and immutable command ID.
+#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
+pub(crate) struct RoutineCommandOutcome<T> {
+    pub selection: ProjectSelection,
+    pub command_id: CommandId,
+    pub result: Result<T, ProjectCommandError>,
+}
+
+/// Result of creating the immutable artifact pins for a routine's authored instruction.
+#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
+pub(crate) struct RoutineArtifactOutcome {
+    pub selection: ProjectSelection,
+    pub request: CommandId,
+    pub result: Result<AuthoredRoutineInput, ProjectCommandError>,
+}
+
 impl RuntimeProjectData {
+    /// Creates an immutable work-input artifact for a routine instruction off the UI thread.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is stopped, the project selection does not match this adapter,
+    /// or the instruction cannot be written as a pinned artifact.
+    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
+    pub async fn author_routine_input(
+        &self,
+        selection: ProjectSelection,
+        request: CommandId,
+        instruction: String,
+    ) -> RoutineArtifactOutcome {
+        let result = if selection.project() != self.project {
+            Err(ProjectCommandError::Runtime(
+                hull_runtime::RuntimeError::InvalidProjectCommand,
+            ))
+        } else {
+            let runtime = self.runtime.clone();
+            self.executor
+                .spawn(async move {
+                    runtime
+                        .author_routine_input(selection.project(), instruction)
+                        .await
+                })
+                .await
+                .map_err(|_| ProjectCommandError::ExecutorStopped)
+                .and_then(|result| result.map_err(ProjectCommandError::Runtime))
+        };
+        RoutineArtifactOutcome {
+            selection,
+            request,
+            result,
+        }
+    }
+
+    /// Creates a routine using the exact frozen input and command ID supplied by the view model.
+    ///
+    /// # Errors
+    /// Returns an error if the project scope is wrong, Runtime is stopped, or Store rejects the command.
+    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
+    pub async fn create_routine(
+        &self,
+        selection: ProjectSelection,
+        input: CreateRoutineInput,
+    ) -> RoutineCommandOutcome<CommitReceipt> {
+        let command_id = input.command_id;
+        let result = if selection.project() != self.project
+            || input.definition.scope.project() != self.project
+        {
+            Err(invalid_routine_project())
+        } else {
+            let runtime = self.runtime.clone();
+            self.executor
+                .spawn(async move { runtime.create_routine(input).await })
+                .await
+                .map_err(|_| ProjectCommandError::ExecutorStopped)
+                .and_then(|result| result.map_err(ProjectCommandError::Runtime))
+        };
+        RoutineCommandOutcome {
+            selection,
+            command_id,
+            result,
+        }
+    }
+
+    /// Creates a new immutable routine revision using the exact frozen input and command ID.
+    ///
+    /// # Errors
+    /// Returns an error if the project scope is wrong, Runtime is stopped, or Store rejects the revision.
+    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
+    pub async fn edit_routine(
+        &self,
+        selection: ProjectSelection,
+        input: EditRoutineInput,
+    ) -> RoutineCommandOutcome<CommitReceipt> {
+        let command_id = input.command_id;
+        let result = if selection.project() != self.project
+            || input.definition.scope.project() != self.project
+        {
+            Err(invalid_routine_project())
+        } else {
+            let runtime = self.runtime.clone();
+            self.executor
+                .spawn(async move { runtime.edit_routine(input).await })
+                .await
+                .map_err(|_| ProjectCommandError::ExecutorStopped)
+                .and_then(|result| result.map_err(ProjectCommandError::Runtime))
+        };
+        RoutineCommandOutcome {
+            selection,
+            command_id,
+            result,
+        }
+    }
+
+    /// Pauses or resumes one routine, requiring that it belongs to the selected project.
+    ///
+    /// # Errors
+    /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
+    /// stopped, or Store rejects the revision transition.
+    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
+    pub async fn set_routine_paused(
+        &self,
+        selection: ProjectSelection,
+        input: SetRoutinePausedInput,
+    ) -> RoutineCommandOutcome<CommitReceipt> {
+        let command_id = input.command_id;
+        let result = if selection.project() != self.project {
+            Err(invalid_routine_project())
+        } else {
+            let runtime = self.runtime.clone();
+            let project = self.project;
+            self.executor
+                .spawn(async move {
+                    ensure_routine_project(&runtime, project, input.routine).await?;
+                    runtime
+                        .set_routine_paused(input)
+                        .await
+                        .map_err(ProjectCommandError::Runtime)
+                })
+                .await
+                .map_err(|_| ProjectCommandError::ExecutorStopped)
+                .and_then(|result| result)
+        };
+        RoutineCommandOutcome {
+            selection,
+            command_id,
+            result,
+        }
+    }
+
+    /// Soft-deletes one routine, requiring that it belongs to the selected project.
+    ///
+    /// # Errors
+    /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
+    /// stopped, or Store rejects the revision transition.
+    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
+    pub async fn delete_routine(
+        &self,
+        selection: ProjectSelection,
+        input: DeleteRoutineInput,
+    ) -> RoutineCommandOutcome<CommitReceipt> {
+        let command_id = input.command_id;
+        let result = if selection.project() != self.project {
+            Err(invalid_routine_project())
+        } else {
+            let runtime = self.runtime.clone();
+            let project = self.project;
+            self.executor
+                .spawn(async move {
+                    ensure_routine_project(&runtime, project, input.routine).await?;
+                    runtime
+                        .delete_routine(input)
+                        .await
+                        .map_err(ProjectCommandError::Runtime)
+                })
+                .await
+                .map_err(|_| ProjectCommandError::ExecutorStopped)
+                .and_then(|result| result)
+        };
+        RoutineCommandOutcome {
+            selection,
+            command_id,
+            result,
+        }
+    }
+
+    /// Queues one explicit Run now command without changing the routine's recurring enabled state.
+    ///
+    /// # Errors
+    /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
+    /// stopped, or Store rejects the revision or immutable command payload.
+    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
+    pub async fn run_routine_now(
+        &self,
+        selection: ProjectSelection,
+        input: RunRoutineNowInput,
+    ) -> RoutineCommandOutcome<RunRoutineNowOutcome> {
+        let command_id = input.command_id;
+        let result = if selection.project() != self.project {
+            Err(invalid_routine_project())
+        } else {
+            let runtime = self.runtime.clone();
+            let project = self.project;
+            self.executor
+                .spawn(async move {
+                    ensure_routine_project(&runtime, project, input.routine).await?;
+                    runtime
+                        .run_routine_now(input)
+                        .await
+                        .map_err(ProjectCommandError::Runtime)
+                })
+                .await
+                .map_err(|_| ProjectCommandError::ExecutorStopped)
+                .and_then(|result| result)
+        };
+        RoutineCommandOutcome {
+            selection,
+            command_id,
+            result,
+        }
+    }
+
     /// Loads one bounded page through Runtime, never through Store on the UI thread.
     #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn load_routines(
@@ -117,8 +341,30 @@ impl RuntimeProjectData {
     }
 }
 
+fn invalid_routine_project() -> ProjectCommandError {
+    ProjectCommandError::Runtime(hull_runtime::RuntimeError::InvalidProjectCommand)
+}
+
+async fn ensure_routine_project(
+    runtime: &hull_runtime::Runtime,
+    project: hull_core::ProjectId,
+    routine: RoutineId,
+) -> Result<(), ProjectCommandError> {
+    match runtime
+        .routine(project, routine)
+        .await
+        .map_err(ProjectCommandError::Runtime)?
+    {
+        Some(_) => Ok(()),
+        None => Err(ProjectCommandError::Runtime(
+            hull_runtime::RuntimeError::Store(hull_store::StoreError::RoutineNotFound),
+        )),
+    }
+}
+
 /// Screen state keeps pagination global to the selected project and distinguishes load failures
 /// from an empty result. Late pages are ignored unless both project selection and request match.
+#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
 #[derive(Default)]
 pub(crate) struct RoutinesViewState {
     selection: Option<ProjectSelection>,
@@ -132,6 +378,7 @@ pub(crate) struct RoutinesViewState {
 }
 
 impl RoutinesViewState {
+    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     pub fn begin(&mut self, selection: ProjectSelection, request: CommandId) {
         self.selection = Some(selection);
         self.request = Some(request);
@@ -143,6 +390,7 @@ impl RoutinesViewState {
         self.error = false;
     }
 
+    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     pub fn apply(&mut self, outcome: RoutinePageLoadOutcome) -> bool {
         if self.selection != Some(outcome.selection) || self.request != Some(outcome.request) {
             return false;
@@ -185,6 +433,7 @@ impl RoutinesViewState {
         true
     }
 
+    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     fn merge_page(&mut self, offset: usize, page: RoutineListPage) {
         if offset == 0 {
             self.rows.clear();

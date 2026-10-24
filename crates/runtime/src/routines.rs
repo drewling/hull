@@ -1,10 +1,24 @@
-use crate::{Runtime, RuntimeError};
-use hull_core::{NextDue, ProjectId, RoutineDefinition, RoutineId, RoutineRevision};
+use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
+use hull_core::{
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, ProjectId,
+    ProjectRelativePath, Role, RoutineDefinition, RoutineId, RoutineRevision, SourceRevision,
+};
 use hull_store::{
     CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem,
     RoutineListPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
 };
-use std::path::PathBuf;
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+/// Immutable artifact pins created from a user-authored routine instruction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthoredRoutineInput {
+    pub payload: ArtifactRef,
+    pub source_revision: SourceRevision,
+}
 
 /// A stored next-run projection. Runtime does not calculate recurrence here.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,6 +38,33 @@ pub enum RoutineNextRunPreview {
 }
 
 impl Runtime {
+    /// Writes a versioned, immutable execution-input artifact for an authored routine instruction.
+    ///
+    /// The artifact and source revision deliberately point at the same authored bytes. This keeps
+    /// the executable input and its source pin inseparable until a richer source editor exists.
+    ///
+    /// # Errors
+    /// Returns an error for blank or oversized input, an unavailable Runtime, or an unsafe or
+    /// unwritable artifact directory.
+    pub async fn author_routine_input(
+        &self,
+        project: ProjectId,
+        instruction: String,
+    ) -> Result<AuthoredRoutineInput, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        if instruction.trim().is_empty() {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: instruction }],
+        )];
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || write_routine_input(&root, project, messages))
+            .await
+    }
+
     /// Persists a validated routine after confirming its immutable work payload is present and pinned.
     ///
     /// # Errors
@@ -197,6 +238,87 @@ impl Runtime {
     }
 }
 
+fn write_routine_input(
+    artifact_root: &Path,
+    project: ProjectId,
+    messages: Vec<Message>,
+) -> Result<AuthoredRoutineInput, RuntimeError> {
+    let input = WorkExecutionInputV1 {
+        version: 1,
+        messages,
+    };
+    let bytes = serde_json::to_vec(&input).map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
+    if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return Err(RuntimeError::InvalidWorkExecutionInput);
+    }
+
+    fs::create_dir_all(artifact_root).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let root = fs::canonicalize(artifact_root).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let project_dir = root.join(project.to_string());
+    fs::create_dir_all(&project_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if fs::symlink_metadata(&project_dir)
+        .map_err(|_| RuntimeError::ArtifactWrite)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let project_dir = fs::canonicalize(project_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if !project_dir.starts_with(&root) {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+
+    let routine_dir = project_dir.join("routines");
+    fs::create_dir_all(&routine_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if fs::symlink_metadata(&routine_dir)
+        .map_err(|_| RuntimeError::ArtifactWrite)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let routine_dir = fs::canonicalize(routine_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if !routine_dir.starts_with(&root) {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+
+    let mut artifact_id = None;
+    for _ in 0..4 {
+        let candidate_id = RoutineId::new().to_string();
+        let path = routine_dir.join(format!("{candidate_id}.json"));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if file
+                    .write_all(&bytes)
+                    .and_then(|()| file.sync_all())
+                    .is_err()
+                {
+                    let _ = fs::remove_file(&path);
+                    return Err(RuntimeError::ArtifactWrite);
+                }
+                artifact_id = Some(candidate_id);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(RuntimeError::ArtifactWrite),
+        }
+    }
+    let artifact_id = artifact_id.ok_or(RuntimeError::ArtifactWrite)?;
+    let relative = ProjectRelativePath::new(format!("{project}/routines/{artifact_id}.json"))
+        .map_err(|_| RuntimeError::ArtifactWrite)?;
+    let content_hash = ContentHash::sha256(&bytes);
+    let payload = ArtifactRef {
+        path: relative.clone(),
+        content_hash: content_hash.clone(),
+        media_type: Some("application/json".to_owned()),
+    };
+    let source_revision = SourceRevision::new(relative, content_hash);
+    Ok(AuthoredRoutineInput {
+        payload,
+        source_revision,
+    })
+}
+
 fn preview_projection(definition: RoutineDefinition) -> RoutineNextRunPreview {
     let Some(due) = definition.next_due else {
         return RoutineNextRunPreview::Unavailable;
@@ -233,6 +355,48 @@ fn preview_item(item: Option<RoutineListItem>) -> RoutineNextRunPreview {
 mod tests {
     use super::*;
     use hull_core::{NominalScheduledOccurrenceKey, RoutineRevision, Timestamp};
+
+    #[test]
+    fn authored_instruction_is_readable_from_its_project_scoped_hash_pin() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let instruction = "Review the latest release notes and report risks.";
+        let authored = write_routine_input(
+            root.path(),
+            project,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: instruction.to_owned(),
+                }],
+            )],
+        )
+        .unwrap();
+
+        assert!(
+            authored
+                .payload
+                .path
+                .as_str()
+                .starts_with(&format!("{project}/routines/"))
+        );
+        assert_eq!(
+            authored.payload.content_hash,
+            authored.source_revision.content_hash
+        );
+        assert_eq!(authored.payload.path, authored.source_revision.path);
+        let loaded =
+            crate::workflows::read_work_execution_input(root.path(), project, &authored.payload)
+                .unwrap();
+        assert_eq!(loaded.version, 1);
+        assert_eq!(
+            loaded.messages[0].content(),
+            &[ContentBlock::Text {
+                text: instruction.to_owned(),
+            }]
+        );
+    }
 
     #[test]
     fn stored_preview_is_revision_pinned_and_preserves_unresolved_time() {

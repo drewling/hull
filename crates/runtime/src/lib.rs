@@ -28,7 +28,7 @@ pub use hull_core::{
     LearningControls, ModelScope, ModelStateRevision, PresenceMode, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
-pub use routines::RoutineNextRunPreview;
+pub use routines::{AuthoredRoutineInput, RoutineNextRunPreview};
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
     TranscriptMessageBlock,
