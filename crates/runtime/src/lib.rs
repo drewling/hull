@@ -5,6 +5,7 @@
 //! until its artifact and transcript reference are committed.
 
 use futures_util::StreamExt;
+pub mod auth;
 pub mod cli;
 pub mod host_config;
 pub mod lifecycle;
@@ -14,8 +15,8 @@ pub mod terminal;
 mod user_model;
 mod workflows;
 pub use host_config::{
-    HostProviderConfigError, HostProviderRoutes, ProviderRequestDefaults,
-    host_provider_routes_path, load_host_provider_routes,
+    HostProviderConfigError, HostProviderRoutes, OAuthRouteProfile, ProviderRequestDefaults,
+    configured_oauth_profiles, host_provider_routes_path, load_host_provider_routes,
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,

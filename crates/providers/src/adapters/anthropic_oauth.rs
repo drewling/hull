@@ -360,6 +360,23 @@ impl AnthropicOAuthSessionManager {
         Ok(Secret::new(tokens.access_token))
     }
 
+    /// Return the saved session expiry without refreshing or exposing token material.
+    ///
+    /// Expired profiles are still reported because they may be refreshable during a request.
+    ///
+    /// # Errors
+    /// Returns a redacted error when Keychain access fails or the saved profile is invalid.
+    pub async fn session_expires_at(
+        &self,
+        reference: &CredentialRef,
+    ) -> Result<Option<u64>, AnthropicOAuthError> {
+        let Some(tokens) = self.load(reference).await? else {
+            return Ok(None);
+        };
+        validate_tokens(&tokens)?;
+        Ok(Some(tokens.expires_at))
+    }
+
     async fn refresh_access_token(
         &self,
         reference: CredentialRef,
