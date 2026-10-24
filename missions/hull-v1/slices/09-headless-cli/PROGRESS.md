@@ -13,6 +13,8 @@
 - Added explicit, user-authorized task execution-input pins backed by versioned, hash-verified JSON message artifacts. Wake dispatch validates input and route capabilities before claiming, then reuses the claimed owner fence for normal Generate admission and persists the wake/run atomically.
 - Fake-provider acceptance coverage verifies missing input stays unclaimed and authored input reaches the provider, producing a persisted assistant transcript under one run owned by the target seat.
 
+- Real-provider acceptance uses the configured Luna route at low effort with the authored prompt `hi`; it verifies one completed run and transcript survive SIGKILL, then restart does not redispatch the wake.
+
 ## Next
 
-1. Add the real-provider kill -9/resume end-to-end acceptance test, keeping the fake-provider tests as the fast path.
+1. Add pipe mode (`hull -p`) per requirement 7 in `SPEC.md`.
