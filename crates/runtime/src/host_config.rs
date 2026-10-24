@@ -110,6 +110,10 @@ enum ProviderKind {
 /// # Errors
 /// Returns an error for unreadable or invalid configuration. Error text intentionally omits
 /// values from the file.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Route validation, provider auth-mode selection, and route/default registration are one atomic configuration load."
+)]
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
@@ -258,6 +262,9 @@ pub fn load_host_provider_routes(
 /// Lists route profiles explicitly configured for provider-owned OAuth.
 ///
 /// This reads only route metadata and is safe to call before opening the Runtime or Keychain.
+///
+/// # Errors
+/// Returns an error when route configuration is unreadable or invalid.
 pub fn configured_oauth_profiles(
     data_dir: &Path,
 ) -> Result<Vec<OAuthRouteProfile>, HostProviderConfigError> {
@@ -306,8 +313,7 @@ pub fn configured_oauth_profiles(
                     route_id: route.id,
                 });
             }
-            (ProviderKind::Openai, RouteAuth::ApiKey)
-            | (ProviderKind::Anthropic, RouteAuth::ApiKey) => {}
+            (ProviderKind::Openai | ProviderKind::Anthropic, RouteAuth::ApiKey) => {}
             _ => return Err(HostProviderConfigError::Invalid),
         }
     }

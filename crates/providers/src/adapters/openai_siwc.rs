@@ -419,6 +419,9 @@ impl OpenAiSiwcSessionManager {
     ///
     /// `None` means there is no usable locally saved profile for this reference. Expired
     /// profiles are still reported because they may be refreshable during a request.
+    ///
+    /// # Errors
+    /// Returns a redacted error when Keychain access fails or the saved profile is invalid.
     pub async fn session_expires_at(
         &self,
         reference: &CredentialRef,

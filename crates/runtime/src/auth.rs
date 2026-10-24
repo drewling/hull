@@ -32,6 +32,10 @@ pub enum AuthProvider {
 }
 
 impl AuthProvider {
+    /// Parse a supported Hull OAuth provider name.
+    ///
+    /// # Errors
+    /// Returns `UnsupportedProvider` for all other names.
     pub fn parse(value: &str) -> Result<Self, AuthError> {
         match value {
             "openai" => Ok(Self::OpenAi),
@@ -70,6 +74,9 @@ pub enum AuthCommand {
 
 /// Parses only the `hull auth` command family. Provider selection is exact and never infers
 /// credentials from a shell environment variable.
+///
+/// # Errors
+/// Returns an error when the command does not match the supported auth grammar.
 pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
     match args
         .iter()
@@ -281,6 +288,9 @@ fn remove_credential(
 
 /// Run the provider-owned OAuth browser flow, then atomically bind the resulting reference to a
 /// route profile. The authorization URL and all tokens are intentionally never printed.
+///
+/// # Errors
+/// Returns a redacted error for Keychain, provider, browser, profile, or metadata failures.
 pub async fn login(
     data_dir: &Path,
     provider: AuthProvider,
@@ -321,6 +331,9 @@ pub async fn login(
 }
 
 /// Read local session expiry without refreshing or printing account/token data.
+///
+/// # Errors
+/// Returns a redacted error for Keychain, provider, profile, or metadata failures.
 pub async fn status(
     data_dir: &Path,
     provider: AuthProvider,
@@ -354,6 +367,9 @@ pub async fn status(
 }
 
 /// Sign out only the selected route profile and remove its opaque local reference.
+///
+/// # Errors
+/// Returns a redacted error for Keychain, provider, profile, or metadata failures.
 pub async fn logout(
     data_dir: &Path,
     provider: AuthProvider,

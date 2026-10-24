@@ -39,7 +39,7 @@ async fn run() -> Result<(), (String, bool)> {
             .map_err(|error| (error.to_string(), json_output))?;
         let value = execute_auth(&data_dir, command)
             .await
-            .map_err(|error| (error.to_string(), json_output))?;
+            .map_err(|error| (error.clone(), json_output))?;
         println!(
             "{}",
             cli::render_output(&value, json_output)
