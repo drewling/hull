@@ -23,6 +23,7 @@ use thiserror::Error;
 mod away;
 mod briefing;
 mod decision;
+mod routine;
 mod seat_view;
 mod user_model;
 pub use decision::{
@@ -30,6 +31,10 @@ pub use decision::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord,
+};
+pub use routine::{
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
+    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
 };
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, HeldDeliveryCursor, HeldDeliveryInput,
@@ -48,7 +53,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 20;
+pub const CURRENT_SCHEMA_VERSION: i64 = 21;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -199,6 +204,14 @@ pub enum StoreError {
     InvalidDecisionCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
+    #[error("routine definition or occurrence is invalid")]
+    InvalidRoutine,
+    #[error("routine ID already exists")]
+    RoutineAlreadyExists,
+    #[error("routine does not exist in the requested project")]
+    RoutineNotFound,
+    #[error("a caller-supplied routine run identifier is already in use")]
+    RoutineRunIdentifierConflict,
     #[error("away policy transition conflicts with the current state")]
     AwayPolicyConflict,
     #[error("presence changes require the user actor")]
@@ -6468,6 +6481,7 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     user_model::migrate(connection)?;
     migrate_project_list(connection)?;
     migrate_work_execution_inputs(connection)?;
+    routine::migrate(connection)?;
     Ok(())
 }
 
@@ -6502,7 +6516,7 @@ fn migrate_project_list(connection: &mut Connection) -> Result<(), StoreError> {
 
 fn migrate_work_execution_inputs(connection: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= CURRENT_SCHEMA_VERSION {
+    if version >= 20 {
         return Ok(());
     }
     if version != 19 {
