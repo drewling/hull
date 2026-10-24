@@ -8,6 +8,7 @@ use hull_providers::{
         AnthropicAdapter, AnthropicOAuthSessionManager, OpenAiAdapter, OpenAiSiwcSessionManager,
     },
 };
+use hull_store::Store;
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -21,8 +22,8 @@ use std::{
 };
 use thiserror::Error;
 
-use crate::ProviderRegistration;
 use crate::auth::{self, AuthProvider};
+use crate::{ProviderRegistration, Runtime, RuntimeError};
 
 const CONFIG_FILE: &str = "provider-routes.json";
 const MAX_ROUTES: usize = 32;
@@ -64,6 +65,68 @@ pub struct HostProviderRoutes {
     pub default_route: Option<RouteId>,
     pub route_source: Option<SourceRevision>,
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
+}
+
+/// Immutable host-side route selection data retained alongside the loaded Runtime.
+#[derive(Clone, Debug, Default)]
+pub struct HostProviderRouteSettings {
+    pub default_route: Option<RouteId>,
+    pub route_source: Option<SourceRevision>,
+    pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
+    pub configured_routes: Vec<RouteId>,
+}
+
+/// A Store-backed Runtime opened with the host's configured provider routes.
+pub struct OpenHostRuntime {
+    pub runtime: Runtime,
+    pub route_settings: HostProviderRouteSettings,
+}
+
+/// Safe failure categories for opening the app-compatible Store and provider Runtime.
+#[derive(Debug, Error)]
+pub enum OpenHostRuntimeError {
+    #[error("could not open the Hull Store")]
+    Store(#[source] hull_store::StoreError),
+    #[error("provider route configuration could not be loaded")]
+    ProviderConfig(#[source] HostProviderConfigError),
+    #[error("could not start the Hull Runtime")]
+    Runtime(#[source] RuntimeError),
+}
+
+/// Opens the shared host Store and registers the configured provider routes and adapters.
+///
+/// The caller owns project identity and project creation. The data directory must already exist.
+/// Missing route configuration is valid and produces an empty route set; malformed configuration
+/// fails closed.
+///
+/// # Errors
+/// Returns an error if the Store cannot be opened, provider route configuration is invalid, or
+/// Runtime initialization fails.
+pub fn open_host_runtime(data_dir: &Path) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
+    let store = Store::open(data_dir.join("hull.sqlite")).map_err(OpenHostRuntimeError::Store)?;
+    let host_routes =
+        load_host_provider_routes(data_dir).map_err(OpenHostRuntimeError::ProviderConfig)?;
+    let route_settings = HostProviderRouteSettings {
+        default_route: host_routes.default_route,
+        route_source: host_routes.route_source,
+        request_defaults: host_routes.request_defaults,
+        configured_routes: host_routes
+            .routes
+            .iter()
+            .map(|route| route.id.clone())
+            .collect(),
+    };
+    let runtime = Runtime::new(
+        store,
+        data_dir.join("artifacts"),
+        host_routes.routes,
+        host_routes.providers,
+    )
+    .map_err(OpenHostRuntimeError::Runtime)?;
+    Ok(OpenHostRuntime {
+        runtime,
+        route_settings,
+    })
 }
 
 /// Optional generation defaults for one configured provider route.

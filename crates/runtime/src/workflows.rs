@@ -1,5 +1,8 @@
 use crate::{Runtime, RuntimeCommand, RuntimeError, WorkExecutionInputV1};
-use hull_core::{ArtifactRef, CommandId, ContentHash, OwnerFence, ProjectId, QueueItemId, TaskId};
+use hull_core::{
+    ArtifactRef, CommandId, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath,
+    QueueItemId, TaskId,
+};
 use hull_store::{CommitReceipt, WorkSnapshot};
 use std::{
     fs::{self, File},
@@ -146,6 +149,42 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.work_snapshot(project, task, limit))
             .await
+    }
+
+    /// Writes a deterministic, content-addressed artifact containing the user's authored messages.
+    /// The caller pins the returned reference with `SetWorkExecutionInput` before dispatch.
+    ///
+    /// # Errors
+    /// Returns an error if the task is not in the project or the artifact cannot be written.
+    pub async fn write_work_execution_input_artifact(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        messages: Vec<Message>,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        let snapshot = self
+            .work_snapshot(project, task, WORK_SNAPSHOT_LIMIT)
+            .await?;
+        if snapshot.scope.project() != project || snapshot.task != task || messages.is_empty() {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
+        let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+            version: 1,
+            messages,
+        })
+        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let path = ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
+            .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
+        let artifact = ArtifactRef {
+            path: path.clone(),
+            content_hash: ContentHash::sha256(&bytes),
+            media_type: Some("application/json".to_owned()),
+        };
+        let artifact_root = self.inner.artifact_root.clone();
+        let artifact_path = artifact_root.join(path.as_str());
+        self.blocking_call(move || super::write_artifact(&artifact_path, &bytes))
+            .await?;
+        Ok(artifact)
     }
 
     #[allow(
