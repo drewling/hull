@@ -1,10 +1,6 @@
 #[path = "decisions.rs"]
 mod decisions;
 #[path = "new_work.rs"]
-#[allow(
-    dead_code,
-    reason = "The AppShell composer mount is being integrated separately by ui-impl"
-)]
 pub(crate) mod new_work;
 #[path = "project_home.rs"]
 mod project_home;

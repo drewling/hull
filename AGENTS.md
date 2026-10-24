@@ -22,6 +22,8 @@ Builds from every worktree share one target directory, `/Users/light/.hull-targe
 
 Review is real: the reviewer reads the diff and the PR's "Show it" section, and runs or views the feature before approving. A rubber stamp is a miss.
 
+Test with real providers, not only fakes. Any end-to-end test, acceptance test or demo that exercises a model path should run once against a real one with a tiny prompt (a plain "hi" is enough, cost is negligible). Use the cheapest models: Claude Haiku 5.5 on low effort and GPT-6 Luna on low effort. Keep fake-provider tests for fast unit-level checks and for failure cases a real model cannot reproduce on demand. Never use bigger models or long prompts for testing. Show the real run's output in the PR's "Show it" section.
+
 No other gates, status PRs, proof files or grade records. Never force-push or rebase. Merge `origin/main` into your branch if it moves.
 
 ## UI work
