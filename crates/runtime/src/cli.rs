@@ -21,6 +21,7 @@ use std::{
 use crate::{DecisionInboxFilter, DecisionReadContext, Runtime, RuntimeCommand, ShutdownMode};
 
 const ROSTER_LIMIT: usize = 500;
+const PROJECT_LIST_LIMIT: usize = 500;
 const TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 const TRANSCRIPT_MAX_PAGES: usize = 100;
@@ -254,9 +255,7 @@ pub async fn execute(
             .await
         }
         CliCommand::SeatStop { seat } => stop(runtime, project, seat).await,
-        CliCommand::Projects => Err(CliError(
-            "project listing is waiting for the Runtime list_projects facade".into(),
-        )),
+        CliCommand::Projects => projects(runtime).await,
         CliCommand::Inbox => inbox(runtime, project).await,
         CliCommand::InboxAnswer {
             decision,
@@ -280,6 +279,11 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "awake_seats": seats.seats.iter().filter(|seat| matches!(seat.lifecycle, ViewAvailability::Available(hull_core::SeatLifecycleState::Awake))).count(),
         "due_wakes": wakes.len(),
     }))
+}
+
+async fn projects(runtime: &Runtime) -> Result<Value, CliError> {
+    let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
+    serde_json::to_value(page).map_err(json_error)
 }
 
 async fn transcript(

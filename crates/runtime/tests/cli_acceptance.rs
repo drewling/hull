@@ -73,6 +73,7 @@ fn new_runtime(root: &Path, calls: &Arc<AtomicUsize>) -> Runtime {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart() {
     let directory = TempDir::new().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -98,6 +99,18 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         })
         .await
         .unwrap();
+
+    let projects = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::Projects,
+    )
+    .await
+    .unwrap();
+    assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(projects["projects"][0]["id"], project.to_string());
+    assert_eq!(projects["next_offset"], serde_json::Value::Null);
 
     let seat_argument = serde_json::to_value(seat)
         .unwrap()
@@ -164,16 +177,21 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
     drop(runtime);
 
     let reopened = new_runtime(directory.path(), &calls);
-    let status = cli::execute(
+    let transcript = cli::execute(
         &reopened,
         project,
         &directory.path().join("artifacts"),
-        &CliCommand::Status,
+        &CliCommand::SeatTranscript {
+            seat: seat_argument,
+        },
     )
     .await
     .unwrap();
-    assert_eq!(status["seats"], 1);
-    // Transcript paging is pending the agreed fix for 0-based Generate sequence allocation.
+    assert!(
+        serde_json::to_string(&transcript)
+            .unwrap()
+            .contains("CLI e2e response")
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
