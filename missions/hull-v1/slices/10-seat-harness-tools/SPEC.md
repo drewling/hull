@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.17.9"]
 
 # Slice 10: Seat harness tools
 
-From Tayo's harness feature specs (`docs/research/harness-feature-specs-original.md`, sections 1 to 7, with reference links). Runs after slice 09, before 05, in `hull-runtime` and `hull-providers`. Use the shared formats (`AGENTS.md`) so existing configs work unchanged. Research first: cite how Claude Code, Codex, OpenCode and Aider do each item.
+From Tayo's harness feature specs (`docs/research/harness-feature-specs-original.md`, sections 1 to 7, with reference links). Runs last in numeric order, after slice 09, in `hull-runtime` and `hull-providers`. Use the shared formats (`AGENTS.md`) so existing configs work unchanged. Research first: cite how Claude Code, Codex, OpenCode and Aider do each item.
 
 ## Mini-requirements
 
