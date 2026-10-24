@@ -8,6 +8,7 @@ use std::{
 
 use serde::Deserialize;
 use thiserror::Error;
+use hull_core::ContentHash;
 
 pub(super) const MAX_IMPORT_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_IMPORT_ITEMS: usize = 1_000;
@@ -110,6 +111,9 @@ pub struct ImportSourcePreview {
     selection_index: usize,
     candidates: Vec<ImportCandidate>,
     error: Option<ImportParseError>,
+    content_hash: Option<ContentHash>,
+    parser_version: Option<&'static str>,
+    decision_schema: Option<u32>,
 }
 
 impl ImportSourcePreview {
@@ -130,7 +134,27 @@ impl ImportSourcePreview {
     pub const fn error(&self) -> Option<ImportParseError> {
         self.error
     }
+
+    /// Returns the content hash captured during local preview, when the file was readable.
+    #[must_use]
+    pub const fn content_hash(&self) -> Option<&ContentHash> {
+        self.content_hash.as_ref()
+    }
+
+    /// Returns the parser contract used for this preview.
+    #[must_use]
+    pub const fn parser_version(&self) -> Option<&'static str> {
+        self.parser_version
+    }
+
+    /// Returns the structured decision schema version, or `None` for plain text.
+    #[must_use]
+    pub const fn decision_schema(&self) -> Option<u32> {
+        self.decision_schema
+    }
 }
+
+pub(super) const DECISION_PARSER_VERSION: &str = "decision-jsonl-v1";
 
 /// Fixed import failure categories. These deliberately omit paths and selected text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
@@ -307,8 +331,12 @@ pub fn preview_selected_files(
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        let parsed =
-            read_selected_file(path).and_then(|bytes| parse_import_bytes(file_name, &bytes));
+        let read = read_selected_file(path);
+        let content_hash = read.as_ref().ok().map(|bytes| ContentHash::sha256(bytes));
+        let parsed = read.and_then(|bytes| parse_import_bytes(file_name, &bytes));
+        let decision_schema = (path.extension().and_then(|extension| extension.to_str())
+            == Some("jsonl"))
+            .then_some(1);
         let (candidates, error) = match parsed {
             Ok(candidates)
                 if candidate_count.saturating_add(candidates.len()) <= MAX_IMPORT_ITEMS =>
@@ -323,6 +351,9 @@ pub fn preview_selected_files(
             selection_index,
             candidates,
             error,
+            content_hash,
+            parser_version: (decision_schema == Some(1)).then_some(DECISION_PARSER_VERSION),
+            decision_schema,
         });
     }
 
