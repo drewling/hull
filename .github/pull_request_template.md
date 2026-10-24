@@ -2,7 +2,7 @@
 Plain description of the feature this PR delivers, in a few lines. What can the user (or the next seat) now do that they could not before?
 
 ## Show it
-- **Anything visible:** screenshot of the feature running, from `scripts/ui-capture` (before and after if it replaced something). Attach to the PR, not git.
+- **Anything visible:** screenshot of the feature running, from `scripts/ui-capture` (before and after if it replaced something). Attach to the PR, not git. Put it next to the matching reference crop (Zed, Zeron, Linear, per ia.md) and name every element that has no counterpart in the reference. Fake affordances (text glyphs standing in for icons, controls that do nothing yet) are removed or called out here.
 - **Not screenshot-able (runtime, store, CLI, protocol):** clear list of what was built: the commands, APIs or behaviours added, the exact command or test that demonstrates it, and its real output.
 
 ## User job (UI only)
