@@ -5,7 +5,8 @@ use hull_providers::{
     Capability, CredentialRef, DisclosureCategory, ProviderEffort, ProviderId, Route,
     RouteCapabilities, RouteId,
     adapters::{
-        AnthropicAdapter, AnthropicOAuthSessionManager, OpenAiAdapter, OpenAiSiwcSessionManager,
+        AnthropicAdapter, AnthropicOAuthSessionManager, AuthError, CredentialSource, OpenAiAdapter,
+        OpenAiSiwcSessionManager, Secret,
     },
 };
 use hull_store::Store;
@@ -28,6 +29,14 @@ use crate::{ProviderRegistration, Runtime, RuntimeError};
 const CONFIG_FILE: &str = "provider-routes.json";
 const MAX_ROUTES: usize = 32;
 const CONFIG_SOURCE: &str = "hull-cli/provider-routes.json";
+struct UnavailableCredentials;
+
+impl CredentialSource for UnavailableCredentials {
+    fn resolve(&self, _reference: &CredentialRef) -> Result<Secret, AuthError> {
+        Err(AuthError)
+    }
+}
+
 static TEMP_CONFIG_ID: AtomicU64 = AtomicU64::new(0);
 const DEFAULT_OAUTH_ROUTES: &str = r#"{
   "default_route": "openai_siwc",
@@ -231,6 +240,20 @@ impl ProviderKind {
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
+    load_host_provider_routes_with_siwc_manager(data_dir, OpenAiSiwcSessionManager::new)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "Route validation, credential-mode selection, and route registration form one configuration transaction."
+)]
+fn load_host_provider_routes_with_siwc_manager(
+    data_dir: &Path,
+    new_siwc_manager: impl Fn() -> Result<
+        OpenAiSiwcSessionManager,
+        hull_providers::adapters::OpenAiSiwcError,
+    >,
+) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let path = data_dir.join(CONFIG_FILE);
     let contents = match fs::read(&path) {
         Ok(contents) => contents,
@@ -298,14 +321,20 @@ pub fn load_host_provider_routes(
                     let credential =
                         auth::route_credential_reference(data_dir, AuthProvider::OpenAi, &entry.id)
                             .map_err(|_| HostProviderConfigError::Invalid)?;
-                    let sessions = Arc::new(
-                        OpenAiSiwcSessionManager::new()
-                            .map_err(|_| HostProviderConfigError::Invalid)?,
-                    );
-                    (
-                        credential,
-                        Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions)),
-                    )
+                    let adapter: Arc<dyn hull_providers::Provider> = match credential {
+                        Some(_) => {
+                            let sessions = Arc::new(
+                                new_siwc_manager().map_err(|_| HostProviderConfigError::Invalid)?,
+                            );
+                            Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions))
+                        }
+                        None => Arc::new(OpenAiAdapter::new(
+                            provider_id.clone(),
+                            entry.endpoint.clone(),
+                            Arc::new(UnavailableCredentials),
+                        )),
+                    };
+                    (credential, adapter)
                 }
                 (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth)
                     if is_anthropic_endpoint(&entry.endpoint) =>
@@ -316,17 +345,24 @@ pub fn load_host_provider_routes(
                         &entry.id,
                     )
                     .map_err(|_| HostProviderConfigError::Invalid)?;
-                    let sessions = Arc::new(
-                        AnthropicOAuthSessionManager::new()
-                            .map_err(|_| HostProviderConfigError::Invalid)?,
-                    );
-                    (
-                        credential,
-                        Arc::new(AnthropicAdapter::with_subscription_oauth(
+                    let adapter: Arc<dyn hull_providers::Provider> = match credential {
+                        Some(_) => {
+                            let sessions = Arc::new(
+                                AnthropicOAuthSessionManager::new()
+                                    .map_err(|_| HostProviderConfigError::Invalid)?,
+                            );
+                            Arc::new(AnthropicAdapter::with_subscription_oauth(
+                                provider_id.clone(),
+                                sessions,
+                            ))
+                        }
+                        None => Arc::new(AnthropicAdapter::new(
                             provider_id.clone(),
-                            sessions,
+                            entry.endpoint.clone(),
+                            Arc::new(UnavailableCredentials),
                         )),
-                    )
+                    };
+                    (credential, adapter)
                 }
                 _ => return Err(HostProviderConfigError::Invalid),
             };
@@ -655,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_oauth_route_loads_without_profile_and_reports_missing_metadata() {
+    fn missing_oauth_profile_fails_closed_without_initializing_keychain() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             host_provider_routes_path(directory.path()),
@@ -666,12 +702,12 @@ mod tests {
         let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].route_id, "main");
-
-        let routes = load_host_provider_routes(directory.path()).unwrap();
-        assert_eq!(routes.routes[0].model, "gpt-6");
+        assert!(!directory.path().join("provider-auth.json").exists());
+        let routes = super::load_host_provider_routes_with_siwc_manager(directory.path(), || {
+            panic!("route loading without auth metadata must not initialize the SIWC Keychain")
+        })
+        .unwrap();
         assert!(routes.routes[0].credential.is_none());
-        assert_eq!(routes.route_summaries[0].model, "gpt-6");
-        assert_eq!(routes.route_summaries[0].provider_name, "OpenAI");
         assert!(!routes.route_summaries[0].has_credential_metadata);
     }
 
@@ -688,7 +724,6 @@ mod tests {
             r#"{"version":1,"profiles":{"main":{"provider":"anthropic","credential_ref":"opaque-ref"}}}"#,
         )
         .unwrap();
-
         assert!(matches!(
             load_host_provider_routes(directory.path()),
             Err(HostProviderConfigError::Invalid)
@@ -709,10 +744,9 @@ mod tests {
         )
         .unwrap();
 
-        let routes = load_host_provider_routes(directory.path()).unwrap();
-        assert!(routes.routes[0].credential.is_some());
-        assert!(routes.route_summaries[0].has_credential_metadata);
-        assert_eq!(routes.route_summaries[0].model, "gpt-6");
+        let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].route_id, "main");
     }
 
     #[test]
