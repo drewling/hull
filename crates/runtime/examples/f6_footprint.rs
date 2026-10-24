@@ -254,6 +254,7 @@ async fn measure_cell(
                                 text: "measure fixture runtime".into(),
                             }],
                         )],
+                        effort: None,
                         max_output_tokens: Some(8),
                     })
                     .await
