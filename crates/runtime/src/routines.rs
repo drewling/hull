@@ -1,10 +1,27 @@
-use crate::{Runtime, RuntimeError};
-use hull_core::{NextDue, ProjectId, RoutineDefinition, RoutineId, RoutineRevision};
-use hull_store::{
-    CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem,
-    RoutineListPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
+use hull_core::{
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, Occurrence,
+    OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceResolution, OccurrenceTiming,
+    ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition, RoutineId,
+    RoutineRevision, SourceRevision, TaskId, Timestamp, WakeId,
 };
-use std::path::PathBuf;
+use hull_store::{
+    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CommitReceipt,
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+/// Immutable artifact pins created from a user-authored routine instruction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthoredRoutineInput {
+    pub payload: ArtifactRef,
+    pub source_revision: SourceRevision,
+}
 
 /// A stored next-run projection. Runtime does not calculate recurrence here.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,6 +41,195 @@ pub enum RoutineNextRunPreview {
 }
 
 impl Runtime {
+    /// Reads one bounded, immutable-ID page for the scheduler.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down, the project is missing, or the page is invalid.
+    pub async fn scheduler_routines(
+        &self,
+        project: ProjectId,
+        after: Option<RoutineId>,
+        limit: usize,
+    ) -> Result<RoutineSchedulerPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.scheduler_routines(project, after, limit))
+            .await
+    }
+
+    /// Freezes one due routine occurrence candidate for exact retry.
+    ///
+    /// The returned input owns its command, occurrence, task, obligation, and wake identifiers.
+    /// Keep and resubmit this exact value after an ambiguous admission result. Missing, disabled,
+    /// or not-yet-due routines return `None` without side effects.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down or the routine read fails.
+    pub async fn prepare_scheduled_occurrence(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+        now: Timestamp,
+    ) -> Result<Option<AdmitScheduledOccurrenceInput>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let Some(item) = self
+            .store_call(move |store| store.routine(project, routine))
+            .await?
+        else {
+            return Ok(None);
+        };
+        if item.deleted_at.is_some() || !item.definition.enabled {
+            return Ok(None);
+        }
+        let definition = item.definition;
+        let Some(expected_due) = definition.next_due.clone() else {
+            return Ok(None);
+        };
+        let resolution = crate::routine_scheduler::resolve_nominal(&expected_due.nominal);
+        if !crate::routine_scheduler::is_due(&expected_due.nominal, &resolution, now) {
+            return Ok(None);
+        }
+        let following_due = crate::routine_scheduler::following_due(&definition, &resolution, now);
+        let command_id = hull_core::CommandId::new();
+        let (disposition, task, obligation, wake) = match &resolution {
+            OccurrenceResolution::Resolved { .. } => (
+                OccurrenceDisposition::Pending,
+                Some(TaskId::new()),
+                Some(QueueItemId::new()),
+                Some(WakeId::new()),
+            ),
+            OccurrenceResolution::SkippedGap { .. } => (
+                OccurrenceDisposition::Skipped {
+                    reason: hull_core::SkipReason::DstGap,
+                },
+                None,
+                None,
+                None,
+            ),
+            OccurrenceResolution::Error { .. } => return Ok(None),
+        };
+        let occurrence = Occurrence {
+            id: OccurrenceId::new(),
+            key: OccurrenceKey::Scheduled(expected_due.nominal.clone()),
+            routine,
+            routine_revision: definition.revision,
+            timing: OccurrenceTiming::Scheduled { resolution },
+            disposition,
+            task,
+            obligation,
+            wake,
+            run: None,
+            created_at: now,
+            delivered_at: None,
+            started_at: None,
+            finished_at: None,
+            result: None,
+        };
+        let input = AdmitScheduledOccurrenceInput {
+            command_id,
+            routine,
+            expected_revision: definition.revision,
+            expected_due,
+            following_due,
+            scheduled_at: now,
+            occurrence,
+        };
+        Ok(Some(input))
+    }
+
+    /// Atomically admits a frozen occurrence after replay lookup and payload verification.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is stopping, a pinned input is unavailable, the revision or
+    /// due compare-and-swap is stale, or Store rejects any linked write.
+    pub async fn admit_scheduled_occurrence(
+        &self,
+        project: ProjectId,
+        input: AdmitScheduledOccurrenceInput,
+    ) -> Result<AdmitScheduledOccurrenceOutcome, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        if let Some(replayed) = self
+            .store_call({
+                let input = input.clone();
+                move |store| store.scheduled_occurrence_replay(&input)
+            })
+            .await?
+        {
+            return Ok(replayed);
+        }
+        let item = self
+            .store_call({
+                let routine = input.routine;
+                move |store| store.routine(project, routine)
+            })
+            .await?
+            .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
+        if item.definition.revision == input.expected_revision
+            && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)
+        {
+            self.verify_routine_payload(
+                project,
+                item.definition.work.payload,
+                item.definition.work.source_revision,
+            )
+            .await?;
+        }
+        self.store_call(move |store| store.admit_scheduled_occurrence(input))
+            .await
+    }
+
+    /// Creates and admits one due occurrence using the normal pinned-input and wake path.
+    ///
+    /// Callers that need to retry an ambiguous result should use
+    /// [`Self::prepare_scheduled_occurrence`] and [`Self::admit_scheduled_occurrence`] to retain
+    /// the exact immutable candidate.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down, authored pins are unavailable, or Store
+    /// rejects the revision-pinned admission.
+    pub async fn fire_routine_if_due(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+        now: Timestamp,
+    ) -> Result<Option<AdmitScheduledOccurrenceOutcome>, RuntimeError> {
+        let Some(input) = self
+            .prepare_scheduled_occurrence(project, routine, now)
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.admit_scheduled_occurrence(project, input)
+            .await
+            .map(Some)
+    }
+
+    /// Writes a versioned, immutable execution-input artifact for an authored routine instruction.
+    ///
+    /// The artifact and source revision deliberately point at the same authored bytes. This keeps
+    /// the executable input and its source pin inseparable until a richer source editor exists.
+    ///
+    /// # Errors
+    /// Returns an error for blank or oversized input, an unavailable Runtime, or an unsafe or
+    /// unwritable artifact directory.
+    pub async fn author_routine_input(
+        &self,
+        project: ProjectId,
+        instruction: String,
+    ) -> Result<AuthoredRoutineInput, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        if instruction.trim().is_empty() {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: instruction }],
+        )];
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || write_routine_input(&root, project, messages))
+            .await
+    }
+
     /// Persists a validated routine after confirming its immutable work payload is present and pinned.
     ///
     /// # Errors
@@ -31,16 +237,22 @@ impl Runtime {
     /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the command.
     pub async fn create_routine(
         &self,
-        input: CreateRoutineInput,
+        mut input: CreateRoutineInput,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        input.definition.next_due =
+            crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),
+            input.definition.work.source_revision.clone(),
         )
         .await?;
-        self.store_call(move |store| store.create_routine(input))
-            .await
+        let receipt = self
+            .store_call(move |store| store.create_routine(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
     }
 
     /// Persists a new immutable routine revision after validating its pinned work payload.
@@ -50,16 +262,22 @@ impl Runtime {
     /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the revision.
     pub async fn edit_routine(
         &self,
-        input: EditRoutineInput,
+        mut input: EditRoutineInput,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        input.definition.next_due =
+            crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),
+            input.definition.work.source_revision.clone(),
         )
         .await?;
-        self.store_call(move |store| store.edit_routine(input))
-            .await
+        let receipt = self
+            .store_call(move |store| store.edit_routine(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
     }
 
     /// Pauses or resumes a routine using its current definition revision.
@@ -71,8 +289,11 @@ impl Runtime {
         input: SetRoutinePausedInput,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.set_routine_paused(input))
-            .await
+        let receipt = self
+            .store_call(move |store| store.set_routine_paused(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
     }
 
     /// Soft-deletes a routine using its current definition revision.
@@ -84,8 +305,11 @@ impl Runtime {
         input: DeleteRoutineInput,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.delete_routine(input))
-            .await
+        let receipt = self
+            .store_call(move |store| store.delete_routine(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
     }
 
     /// Reads one project-scoped routine, including its soft-delete marker.
@@ -164,33 +388,133 @@ impl Runtime {
             .await?
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
         if item.definition.revision != input.expected_revision || item.deleted_at.is_some() {
-            return self
+            let outcome = self
                 .store_call(move |store| store.run_routine_now(input))
-                .await;
+                .await?;
+            self.inner.routine_scheduler_changed.notify_one();
+            return Ok(outcome);
         }
-        self.verify_routine_payload(project, item.definition.work.payload)
+        self.verify_routine_payload(
+            project,
+            item.definition.work.payload,
+            item.definition.work.source_revision,
+        )
+        .await?;
+        let outcome = self
+            .store_call(move |store| store.run_routine_now(input))
             .await?;
-        self.store_call(move |store| store.run_routine_now(input))
-            .await
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(outcome)
     }
 
     async fn verify_routine_payload(
         &self,
         project: ProjectId,
         payload: hull_core::ArtifactRef,
+        source_revision: SourceRevision,
     ) -> Result<(), RuntimeError> {
-        if payload
-            .path
-            .as_str()
-            .split_once('/')
-            .is_none_or(|(namespace, _)| namespace != project.to_string())
-        {
+        let project_namespace = project.to_string();
+        let belongs_to_project = |path: &ProjectRelativePath| {
+            path.as_str()
+                .split_once('/')
+                .is_some_and(|(namespace, _)| namespace == project_namespace)
+        };
+        if !belongs_to_project(&payload.path) || !belongs_to_project(&source_revision.path) {
             return Err(RuntimeError::ArtifactWrite);
         }
+        let source = hull_core::ArtifactRef {
+            path: source_revision.path,
+            content_hash: source_revision.content_hash,
+            media_type: None,
+        };
         let root: PathBuf = self.inner.artifact_root.clone();
-        self.blocking_call(move || crate::workflows::verify_artifact_file(&root, &payload))
-            .await
+        self.blocking_call(move || {
+            crate::workflows::verify_artifact_file(&root, &payload)?;
+            crate::workflows::verify_artifact_file(&root, &source)
+        })
+        .await
     }
+}
+
+fn write_routine_input(
+    artifact_root: &Path,
+    project: ProjectId,
+    messages: Vec<Message>,
+) -> Result<AuthoredRoutineInput, RuntimeError> {
+    let input = WorkExecutionInputV1 {
+        version: 1,
+        messages,
+    };
+    let bytes = serde_json::to_vec(&input).map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
+    if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return Err(RuntimeError::InvalidWorkExecutionInput);
+    }
+
+    fs::create_dir_all(artifact_root).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let root = fs::canonicalize(artifact_root).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let project_dir = root.join(project.to_string());
+    fs::create_dir_all(&project_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if fs::symlink_metadata(&project_dir)
+        .map_err(|_| RuntimeError::ArtifactWrite)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let project_dir = fs::canonicalize(project_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if !project_dir.starts_with(&root) {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+
+    let routine_dir = project_dir.join("routines");
+    fs::create_dir_all(&routine_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if fs::symlink_metadata(&routine_dir)
+        .map_err(|_| RuntimeError::ArtifactWrite)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let routine_dir = fs::canonicalize(routine_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if !routine_dir.starts_with(&root) {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+
+    let mut artifact_id = None;
+    for _ in 0..4 {
+        let candidate_id = RoutineId::new().to_string();
+        let path = routine_dir.join(format!("{candidate_id}.json"));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if file
+                    .write_all(&bytes)
+                    .and_then(|()| file.sync_all())
+                    .is_err()
+                {
+                    let _ = fs::remove_file(&path);
+                    return Err(RuntimeError::ArtifactWrite);
+                }
+                artifact_id = Some(candidate_id);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(RuntimeError::ArtifactWrite),
+        }
+    }
+    let artifact_id = artifact_id.ok_or(RuntimeError::ArtifactWrite)?;
+    let relative = ProjectRelativePath::new(format!("{project}/routines/{artifact_id}.json"))
+        .map_err(|_| RuntimeError::ArtifactWrite)?;
+    let content_hash = ContentHash::sha256(&bytes);
+    let payload = ArtifactRef {
+        path: relative.clone(),
+        content_hash: content_hash.clone(),
+        media_type: Some("application/json".to_owned()),
+    };
+    let source_revision = SourceRevision::new(relative, content_hash);
+    Ok(AuthoredRoutineInput {
+        payload,
+        source_revision,
+    })
 }
 
 fn preview_projection(definition: RoutineDefinition) -> RoutineNextRunPreview {
@@ -229,6 +553,48 @@ fn preview_item(item: Option<RoutineListItem>) -> RoutineNextRunPreview {
 mod tests {
     use super::*;
     use hull_core::{NominalScheduledOccurrenceKey, RoutineRevision, Timestamp};
+
+    #[test]
+    fn authored_instruction_is_readable_from_its_project_scoped_hash_pin() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let instruction = "Review the latest release notes and report risks.";
+        let authored = write_routine_input(
+            root.path(),
+            project,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: instruction.to_owned(),
+                }],
+            )],
+        )
+        .unwrap();
+
+        assert!(
+            authored
+                .payload
+                .path
+                .as_str()
+                .starts_with(&format!("{project}/routines/"))
+        );
+        assert_eq!(
+            authored.payload.content_hash,
+            authored.source_revision.content_hash
+        );
+        assert_eq!(authored.payload.path, authored.source_revision.path);
+        let loaded =
+            crate::workflows::read_work_execution_input(root.path(), project, &authored.payload)
+                .unwrap();
+        assert_eq!(loaded.version, 1);
+        assert_eq!(
+            loaded.messages[0].content(),
+            &[ContentBlock::Text {
+                text: instruction.to_owned(),
+            }]
+        );
+    }
 
     #[test]
     fn stored_preview_is_revision_pinned_and_preserves_unresolved_time() {

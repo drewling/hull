@@ -21,6 +21,17 @@ use crate::{
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
 
+pub(crate) fn sample_voice_preview_enabled() -> bool {
+    sample_voice_preview_enabled_for(
+        cfg!(debug_assertions),
+        std::env::var("HULL_VOICE_PREVIEW").ok().as_deref(),
+    )
+}
+
+fn sample_voice_preview_enabled_for(debug_build: bool, override_value: Option<&str>) -> bool {
+    debug_build || override_value == Some("1")
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum WorkTiming {
     #[default]
@@ -129,6 +140,10 @@ fn is_submit_shortcut(platform_modifier: bool, key: &str) -> bool {
     platform_modifier && key.eq_ignore_ascii_case("enter")
 }
 
+fn is_sample_voice_shortcut(platform_modifier: bool, shift: bool, key: &str) -> bool {
+    sample_voice_preview_enabled() && platform_modifier && shift && key.eq_ignore_ascii_case("v")
+}
+
 pub(crate) struct StartedWork {
     pub project_name: String,
     pub run: StartedRun,
@@ -156,6 +171,14 @@ struct ComposerPresentation {
     send_disabled_reason: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum SampleVoiceState {
+    #[default]
+    Idle,
+    Preparing,
+    Draft,
+}
+
 pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
@@ -165,6 +188,8 @@ pub(crate) struct NewWorkComposer {
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
     requested_seat: Option<SeatId>,
+    sample_voice: SampleVoiceState,
+    sample_voice_previous_text: Option<String>,
 }
 
 impl NewWorkComposer {
@@ -206,18 +231,24 @@ impl NewWorkComposer {
         let selected_owner = draft
             .seat
             .filter(|selected| available_seats.contains(selected));
+        let default_route = self.data.default_route_presentation();
         let seat_label = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let model_label = selected_owner
-            .or(auto_owner)
-            .and_then(|owner| self.status.seats.iter().find(|seat| seat.seat == owner))
-            .and_then(|seat| match &seat.route_label {
-                ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
-                    Some(label.clone())
-                }
-                _ => None,
+        let model_label = default_route
+            .model
+            .clone()
+            .or_else(|| {
+                selected_owner
+                    .or(auto_owner)
+                    .and_then(|owner| self.status.seats.iter().find(|seat| seat.seat == owner))
+                    .and_then(|seat| match &seat.route_label {
+                        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
+                            Some(label.clone())
+                        }
+                        _ => None,
+                    })
             })
             .unwrap_or_else(|| "Model unavailable".to_owned());
         let send_disabled_reason = if !self.status.seats_loaded {
@@ -226,8 +257,10 @@ impl NewWorkComposer {
             Some("No available seat. Add an idle seat to start work.".to_owned())
         } else if draft.seat.is_some() && selected_owner.is_none() {
             Some("That seat is unavailable. Choose Auto or another seat.".to_owned())
+        } else if draft.ask.trim().is_empty() {
+            Some("Write a task to start.".to_owned())
         } else {
-            None
+            default_route.disabled_reason
         };
         let error = self
             .submit_attempted
@@ -288,6 +321,8 @@ impl NewWorkComposer {
             submit_attempted: false,
             drafts: BTreeMap::new(),
             requested_seat: None,
+            sample_voice: SampleVoiceState::Idle,
+            sample_voice_previous_text: None,
         };
         composer.select_project(
             composer.data.project(),
@@ -353,6 +388,8 @@ impl NewWorkComposer {
         });
         self.status.seats.clear();
         self.status.seats_loaded = false;
+        self.sample_voice = SampleVoiceState::Idle;
+        self.sample_voice_previous_text = None;
         self.status.error = None;
         self.status.pending = None;
         self.submit_attempted = false;
@@ -586,10 +623,93 @@ impl NewWorkComposer {
                 window.focus_next(cx);
             }
             window.prevent_default();
+        } else if is_sample_voice_shortcut(
+            event.keystroke.modifiers.platform,
+            event.keystroke.modifiers.shift,
+            key,
+        ) {
+            self.toggle_sample_voice_draft(window.window_handle(), window, cx);
+            window.prevent_default();
         } else if is_submit_shortcut(event.keystroke.modifiers.platform, key) {
             self.begin_submit(cx);
             window.prevent_default();
         }
+    }
+
+    fn insert_sample_voice_draft(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+        if !sample_voice_preview_enabled() {
+            return;
+        }
+        let Some(project) = self.status.selected_project else {
+            return;
+        };
+        if self.sample_voice == SampleVoiceState::Preparing {
+            return;
+        }
+        let previous_text = self.editor.read(cx).value().to_string();
+        self.sample_voice = SampleVoiceState::Preparing;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = crate::voice_draft::sample_voice_draft().await;
+            let _ = cx.update_window(window, |_, window, app| {
+                let _ = this.update(app, |this, app| {
+                    if this.status.selected_project != Some(project) {
+                        return;
+                    }
+                    this.sample_voice = SampleVoiceState::Idle;
+                    if let Ok(text) = result {
+                        this.editor.update(app, |editor, app| {
+                            editor.set_value(text, window, app);
+                        });
+                        this.sample_voice = SampleVoiceState::Draft;
+                        this.sample_voice_previous_text = Some(previous_text);
+                        this.status.error = None;
+                    } else {
+                        this.status.error =
+                            Some("The sample voice draft could not be prepared.".into());
+                        this.submit_attempted = true;
+                    }
+                    app.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_sample_voice_draft(
+        &mut self,
+        handle: gpui::AnyWindowHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sample_voice == SampleVoiceState::Draft {
+            self.discard_sample_voice_draft(window, cx);
+        } else {
+            self.insert_sample_voice_draft(handle, cx);
+        }
+    }
+
+    pub(crate) fn preview_sample_voice_from_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.open {
+            return;
+        }
+        self.toggle_sample_voice_draft(window.window_handle(), window, cx);
+    }
+
+    fn discard_sample_voice_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sample_voice != SampleVoiceState::Draft {
+            return;
+        }
+        self.sample_voice = SampleVoiceState::Idle;
+        let previous_text = self.sample_voice_previous_text.take().unwrap_or_default();
+        self.editor.update(cx, |editor, cx| {
+            editor.set_value(previous_text, window, cx);
+        });
+        cx.notify();
     }
 }
 
@@ -615,6 +735,13 @@ impl Render for NewWorkComposer {
                     this.submit(input, cx);
                 }
             }))),
+            voice_action: (sample_voice_preview_enabled()
+                && self.sample_voice != SampleVoiceState::Preparing)
+                .then(|| {
+                    Rc::new(cx.listener(|this, _, window, cx| {
+                        this.toggle_sample_voice_draft(window.window_handle(), window, cx);
+                    })) as crate::composer_pill::Listener
+                }),
             key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))),
@@ -631,7 +758,13 @@ impl Render for NewWorkComposer {
             model_picker_enabled: false,
             theme,
         })
-        .handlers(handlers);
+        .handlers(handlers)
+        .voice_preview(
+            sample_voice_preview_enabled(),
+            self.sample_voice == SampleVoiceState::Draft,
+            (self.sample_voice == SampleVoiceState::Draft)
+                .then(|| "Sample only, not speech. Edit or discard before sending.".to_owned()),
+        );
         div()
             .absolute()
             .top(px(0.))
@@ -643,7 +776,7 @@ impl Render for NewWorkComposer {
             .pt(px(56.))
             .bg(gpui::rgba(0x3300_0000))
             .occlude()
-            .child(pill)
+            .child(div().w(px(640.)).flex().flex_col().child(pill))
             .into_any_element()
     }
 }
@@ -651,6 +784,15 @@ impl Render for NewWorkComposer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sample_voice_preview_is_hidden_in_release_unless_explicitly_enabled() {
+        assert!(!sample_voice_preview_enabled_for(false, None));
+        assert!(!sample_voice_preview_enabled_for(false, Some("0")));
+        assert!(!sample_voice_preview_enabled_for(false, Some("true")));
+        assert!(sample_voice_preview_enabled_for(false, Some("1")));
+        assert!(sample_voice_preview_enabled_for(true, None));
+    }
 
     #[test]
     fn composer_requires_project_and_nonempty_ask_and_disables_schedule() {
@@ -699,5 +841,14 @@ mod tests {
         assert!(is_submit_shortcut(true, "enter"));
         assert!(!is_submit_shortcut(false, "enter"));
         assert!(!is_submit_shortcut(true, "escape"));
+    }
+
+    #[test]
+    fn cmd_shift_v_is_the_sample_voice_shortcut() {
+        assert!(is_sample_voice_shortcut(true, true, "v"));
+        assert!(is_sample_voice_shortcut(true, true, "V"));
+        assert!(!is_sample_voice_shortcut(true, false, "v"));
+        assert!(!is_sample_voice_shortcut(false, true, "v"));
+        assert!(!is_sample_voice_shortcut(true, true, "x"));
     }
 }

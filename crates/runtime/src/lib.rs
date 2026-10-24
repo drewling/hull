@@ -11,6 +11,8 @@ pub mod cli;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
+mod routine_scheduler;
+mod routine_scheduler_task;
 mod routines;
 mod seat_view;
 pub mod terminal;
@@ -18,10 +20,10 @@ mod user_model;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use host_config::{
-    HostProviderConfigError, HostProviderRouteSettings, HostProviderRoutes, OAuthRouteProfile,
-    OpenHostRuntime, OpenHostRuntimeError, ProviderRequestDefaults, configured_oauth_profiles,
-    host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
-    open_host_runtime,
+    ConfiguredRouteSummary, HostProviderConfigError, HostProviderRouteSettings, HostProviderRoutes,
+    OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError, ProviderRequestDefaults,
+    configured_oauth_profiles, host_provider_routes_path, initialize_host_provider_routes,
+    load_host_provider_routes, open_host_runtime,
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
@@ -29,6 +31,8 @@ pub use hull_core::{
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::RouteId;
+pub use routine_scheduler_task::SchedulerClock;
+pub use routines::AuthoredRoutineInput;
 pub use routines::RoutineNextRunPreview;
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -47,17 +51,18 @@ pub use user_model::{
 };
 mod tools;
 pub use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput,
-    CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreateRoutineInput,
-    CreateSliceInput, CreateWorkInput, DecisionHistoryCursor, DecisionHistoryPage,
-    DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
-    DecisionModelProposalReceipt, DecisionNotification, DecisionNotificationEligibility,
-    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
-    EditRoutineInput, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor,
-    HeldDeliveryInput, HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem,
-    ProjectListPage, ProposalTerminalTransition, RemoveModelSourceInput, RetireHeldDeliveryInput,
-    RoutineListItem, RoutineListPage, RunRoutineNowInput, RunRoutineNowOutcome,
-    SetRoutinePausedInput, UserModelSnapshot, WakeIntent, WorkSnapshot,
+    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdvanceDecisionRouteInput,
+    AnswerDecisionInput, CancelDecisionInput, CorrectUserModelEvidenceInput, CreateDecisionInput,
+    CreateMissionInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
+    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
+    DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
+    DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
+    DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EvidenceEpisodePage,
+    EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, ModelSourcePage,
+    ModelSourcePageCursor, ProjectListItem, ProjectListPage, ProposalTerminalTransition,
+    RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+    UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -825,6 +830,9 @@ struct RuntimeInner {
     admitted: broadcast::Sender<RunAdmitted>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
+    routine_scheduler_changed: Arc<tokio::sync::Notify>,
+    routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    routine_scheduler_clock: Mutex<Option<Arc<dyn SchedulerClock>>>,
     in_flight_store_calls: AtomicUsize,
     store_calls_changed: Notify,
     active_public_operations: AtomicUsize,
@@ -1035,6 +1043,9 @@ impl Runtime {
                 admitted,
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
+                routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
+                routine_scheduler_task: Mutex::new(None),
+                routine_scheduler_clock: Mutex::new(None),
                 in_flight_store_calls: AtomicUsize::new(0),
                 store_calls_changed: Notify::new(),
                 active_public_operations: AtomicUsize::new(0),
@@ -1060,6 +1071,24 @@ impl Runtime {
         self.inner.admitted.subscribe()
     }
 
+    /// Reads wall time from the clock shared by scheduled routines and host wake dispatch.
+    ///
+    /// Before the scheduler starts, this uses the system clock. Once started, it uses the
+    /// scheduler's injected clock so wake eligibility and occurrence timestamps share one source.
+    ///
+    /// # Errors
+    /// Returns an error if the scheduler clock state lock is poisoned.
+    pub fn scheduler_now(&self) -> Result<Timestamp, RuntimeError> {
+        let clock = self
+            .inner
+            .routine_scheduler_clock
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(clock
+            .as_ref()
+            .map_or_else(Timestamp::now, |clock| clock.now()))
+    }
+
     /// Submits one project, task, generation or cancellation command.
     ///
     /// # Errors
@@ -1068,7 +1097,7 @@ impl Runtime {
     /// safely accepted or finalized.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<CommandReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        match command {
+        let result = match command {
             RuntimeCommand::StartTerminal(input) => self.start_terminal(input).await,
             RuntimeCommand::StopTerminal(input) => self.stop_terminal(input).await,
             command @ (RuntimeCommand::CreateProject { .. }
@@ -1142,7 +1171,11 @@ impl Runtime {
                 .await
             }
             RuntimeCommand::Cancel { command_id, run } => self.cancel(command_id, run).await,
+        };
+        if result.is_ok() {
+            self.inner.routine_scheduler_changed.notify_one();
         }
+        result
     }
 
     async fn submit_store_command(
@@ -2374,6 +2407,7 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             self.inner.shutting_down.store(true, Ordering::Release);
         }
+        self.stop_routine_scheduler().await?;
         let mut cancelled = 0;
         loop {
             let changed = self.inner.changed.notified();
@@ -9239,6 +9273,300 @@ mod tests {
                 .unwrap()
                 .acceptance
                 .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn scheduled_routine_admission_replays_the_same_work_after_advancing_its_due_projection()
+    {
+        use hull_core::{
+            MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId,
+            RoutineRevision,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "scheduled-routine".into(),
+                root: Some(std::env::temp_dir()),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "routine-target".into(),
+                role: "worker".into(),
+            })
+            .await
+            .unwrap();
+
+        let authored = runtime
+            .author_routine_input(project, "Reply with hi.".into())
+            .await
+            .unwrap();
+        let now = Timestamp::now();
+        let routine = RoutineId::new();
+        runtime
+            .create_routine(CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: now,
+                definition: RoutineDefinition {
+                    id: routine,
+                    revision: RoutineRevision::FIRST,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    target: seat,
+                    work: PinnedRoutineWork {
+                        outcome: "Reply with hi".into(),
+                        done_condition: "A short reply is recorded".into(),
+                        payload: authored.payload,
+                        source_revision: authored.source_revision,
+                    },
+                    recurrence: Recurrence::OneOff { at: now },
+                    enabled: true,
+                    missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                    paused_ranges: Vec::new(),
+                    next_due: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let admission_time = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1));
+        let frozen = runtime
+            .prepare_scheduled_occurrence(project, routine, admission_time)
+            .await
+            .unwrap()
+            .expect("the one-off routine is due");
+        let first = runtime
+            .admit_scheduled_occurrence(project, frozen.clone())
+            .await
+            .unwrap();
+        let replay = runtime
+            .admit_scheduled_occurrence(project, frozen)
+            .await
+            .unwrap();
+
+        assert!(first.newly_created);
+        assert!(!replay.newly_created);
+        assert_eq!(first.command_id, replay.command_id);
+        assert_eq!(first.receipt, replay.receipt);
+        assert_eq!(first.occurrence.id, replay.occurrence.id);
+        assert!(first.occurrence.task.is_some());
+        assert!(first.occurrence.wake.is_some());
+        assert_eq!(
+            runtime
+                .routine(project, routine)
+                .await
+                .unwrap()
+                .unwrap()
+                .definition
+                .next_due,
+            None
+        );
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Exercises the Runtime timer, durable scheduled admission, and wake projection together."
+    )]
+    async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
+        use hull_core::{
+            MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId,
+            RoutineRevision,
+        };
+        use std::{future::Future, pin::Pin, time::Duration};
+
+        struct FixedClock(Timestamp);
+
+        impl SchedulerClock for FixedClock {
+            fn now(&self) -> Timestamp {
+                self.0
+            }
+
+            fn sleep_until<'a>(
+                &'a self,
+                _: Timestamp,
+            ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "scheduler-integration".into(),
+                root: Some(std::env::temp_dir()),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "scheduled-worker".into(),
+                role: "worker".into(),
+            })
+            .await
+            .unwrap();
+        let now = Timestamp::now();
+        let holder = "routine-scheduler-test-target".to_owned();
+        let owner = runtime
+            .acquire_owner(
+                seat,
+                holder.clone(),
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(20)),
+            )
+            .await
+            .unwrap();
+        let dormant = runtime
+            .reconcile_seat_idle(
+                CommandId::new(),
+                project,
+                seat,
+                owner.fence,
+                SourceRevision::new(
+                    ProjectRelativePath::new("seat.toml").unwrap(),
+                    ContentHash::sha256(b"routine target idle policy"),
+                ),
+                now,
+                Some(Timestamp::from_utc(
+                    now.as_utc() - chrono::Duration::minutes(1),
+                )),
+                crate::lifecycle::IdlePolicy {
+                    enabled: true,
+                    idle_after: chrono::Duration::seconds(10),
+                },
+                100,
+            )
+            .await
+            .unwrap();
+        assert_eq!(dormant, crate::lifecycle::IdleDecision::Dormant);
+        runtime.release_owner(owner.fence, holder).await.unwrap();
+        let now = Timestamp::now();
+
+        let authored = runtime
+            .author_routine_input(project, "Reply with hi.".into())
+            .await
+            .unwrap();
+
+        let due = Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1));
+        let routine = RoutineId::new();
+        runtime
+            .create_routine(CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: now,
+                definition: RoutineDefinition {
+                    id: routine,
+                    revision: RoutineRevision::FIRST,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    target: seat,
+                    work: PinnedRoutineWork {
+                        outcome: "Reply with hi".into(),
+                        done_condition: "A short reply is recorded".into(),
+                        payload: authored.payload,
+                        source_revision: authored.source_revision,
+                    },
+                    recurrence: Recurrence::OneOff { at: due },
+                    enabled: true,
+                    missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                    paused_ranges: Vec::new(),
+                    next_due: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let clock = Arc::new(FixedClock(now));
+        runtime
+            .start_routine_scheduler_with_clock(clock.clone())
+            .unwrap();
+        assert_eq!(runtime.scheduler_now().unwrap(), now);
+        let admitted = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if runtime
+                    .routine(project, routine)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .definition
+                    .next_due
+                    .is_none()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .is_ok();
+        let wakes = runtime.pending_wakes_due(project, now, 10).await.unwrap();
+        assert_eq!(wakes.len(), 1);
+        let wake = wakes[0].clone();
+        let dispatch = runtime
+            .dispatch_wake(WakeDispatchInput {
+                project,
+                wake: wake.clone(),
+                claim_command_id: CommandId::new(),
+                generate_command_id: CommandId::new(),
+                holder: "routine-scheduler-test".into(),
+                now,
+                expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
+                route: RouteId::from("scripted-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("routes/test.toml").unwrap(),
+                    ContentHash::sha256(b"scheduled routine test route"),
+                ),
+                effort: None,
+                max_output_tokens: Some(16),
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(dispatch, WakeDispatchOutcome::Dispatched { wake: id, .. } if id == wake.id)
+        );
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap();
+        assert!(
+            events.events.iter().any(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::RunTransitioned {
+                    state: RunState::Running,
+                    ..
+                }
+            )),
+            "scheduled wake must start a run for its task"
+        );
+        assert!(
+            events.events.iter().any(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::RunTransitioned {
+                    state: RunState::Completed,
+                    ..
+                }
+            )),
+            "the scripted provider should complete the admitted scheduled run"
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert!(
+            admitted,
+            "scheduler durably admitted the one-off occurrence"
         );
     }
 }
