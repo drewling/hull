@@ -20,6 +20,8 @@ use std::{
     env,
     error::Error,
     fmt, fs,
+    fs::File,
+    os::fd::AsRawFd,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -57,8 +59,18 @@ pub struct CliRequest {
     pub command: CliCommand,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PipeOutputFormat {
+    Text,
+    StreamJson,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum CliCommand {
+    Pipe {
+        prompt: Option<String>,
+        output_format: PipeOutputFormat,
+    },
     Run {
         idle_after_seconds: Option<u64>,
     },
@@ -113,57 +125,93 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
     let mut args = args.iter().map(String::as_str).collect::<Vec<_>>();
     let json_output = args.contains(&"--json");
     args.retain(|arg| *arg != "--json");
-    let command = match args.as_slice() {
-        ["run"] => CliCommand::Run {
-            idle_after_seconds: None,
-        },
-        ["run", "--idle-after-seconds", seconds] => CliCommand::Run {
-            idle_after_seconds: Some(parse_u64(seconds, "idle-after-seconds")?),
-        },
-        ["status"] => CliCommand::Status,
-        ["seats"] => CliCommand::Seats,
-        ["projects"] => CliCommand::Projects,
-        ["mission", "create", name] => CliCommand::MissionCreate {
-            name: (*name).to_owned(),
-        },
-        ["mission", "list"] => CliCommand::MissionList,
-        ["mission", "slice", mission, name] => CliCommand::MissionSlice {
-            mission: (*mission).to_owned(),
-            name: (*name).to_owned(),
-        },
-        ["routine", "create", definition] => CliCommand::RoutineCreate {
-            definition: PathBuf::from(definition),
-        },
-        ["routine", "list"] => CliCommand::RoutineList,
-        ["routine", "pause", routine] => CliCommand::RoutinePause {
-            routine: (*routine).to_owned(),
-        },
-        ["routine", "run-now", routine] => CliCommand::RoutineRunNow {
-            routine: (*routine).to_owned(),
-        },
-        ["inbox"] => CliCommand::Inbox,
-        ["inbox", "answer", decision, option] => CliCommand::InboxAnswer {
-            decision: (*decision).to_owned(),
-            option: (*option).to_owned(),
-            response: None,
-        },
-        ["inbox", "answer", decision, option, response] => CliCommand::InboxAnswer {
-            decision: (*decision).to_owned(),
-            option: (*option).to_owned(),
-            response: Some((*response).to_owned()),
-        },
-        ["seat", seat, "transcript"] => CliCommand::SeatTranscript {
-            seat: (*seat).to_owned(),
-        },
-        ["seat", seat, "stop"] => CliCommand::SeatStop {
-            seat: (*seat).to_owned(),
-        },
-        ["seat", seat, "send", rest @ ..] => parse_seat_send(seat, rest)?,
-        _ => return Err(CliError(usage().to_owned())),
+    let command = if args.first() == Some(&"-p") {
+        if json_output {
+            return Err(CliError(
+                "pipe mode uses --output-format stream-json instead of --json".into(),
+            ));
+        }
+        parse_pipe_args(&args[1..])?
+    } else {
+        match args.as_slice() {
+            ["run"] => CliCommand::Run {
+                idle_after_seconds: None,
+            },
+            ["run", "--idle-after-seconds", seconds] => CliCommand::Run {
+                idle_after_seconds: Some(parse_u64(seconds, "idle-after-seconds")?),
+            },
+            ["status"] => CliCommand::Status,
+            ["seats"] => CliCommand::Seats,
+            ["projects"] => CliCommand::Projects,
+            ["mission", "create", name] => CliCommand::MissionCreate {
+                name: (*name).to_owned(),
+            },
+            ["mission", "list"] => CliCommand::MissionList,
+            ["mission", "slice", mission, name] => CliCommand::MissionSlice {
+                mission: (*mission).to_owned(),
+                name: (*name).to_owned(),
+            },
+            ["routine", "create", definition] => CliCommand::RoutineCreate {
+                definition: PathBuf::from(definition),
+            },
+            ["routine", "list"] => CliCommand::RoutineList,
+            ["routine", "pause", routine] => CliCommand::RoutinePause {
+                routine: (*routine).to_owned(),
+            },
+            ["routine", "run-now", routine] => CliCommand::RoutineRunNow {
+                routine: (*routine).to_owned(),
+            },
+            ["inbox"] => CliCommand::Inbox,
+            ["inbox", "answer", decision, option] => CliCommand::InboxAnswer {
+                decision: (*decision).to_owned(),
+                option: (*option).to_owned(),
+                response: None,
+            },
+            ["inbox", "answer", decision, option, response] => CliCommand::InboxAnswer {
+                decision: (*decision).to_owned(),
+                option: (*option).to_owned(),
+                response: Some((*response).to_owned()),
+            },
+            ["seat", seat, "transcript"] => CliCommand::SeatTranscript {
+                seat: (*seat).to_owned(),
+            },
+            ["seat", seat, "stop"] => CliCommand::SeatStop {
+                seat: (*seat).to_owned(),
+            },
+            ["seat", seat, "send", rest @ ..] => parse_seat_send(seat, rest)?,
+            _ => return Err(CliError(usage().to_owned())),
+        }
     };
     Ok(CliRequest {
         json: json_output,
         command,
+    })
+}
+
+fn parse_pipe_args(args: &[&str]) -> Result<CliCommand, CliError> {
+    let mut prompt = None;
+    let mut output_format = PipeOutputFormat::Text;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index] {
+            "--output-format" if index + 1 < args.len() => {
+                if output_format != PipeOutputFormat::Text || args[index + 1] != "stream-json" {
+                    return Err(CliError("output format must be stream-json".into()));
+                }
+                output_format = PipeOutputFormat::StreamJson;
+                index += 2;
+            }
+            value if value.starts_with('-') => return Err(CliError(usage().to_owned())),
+            value if prompt.is_none() => {
+                prompt = Some(value.to_owned());
+                index += 1;
+            }
+            _ => return Err(CliError(usage().to_owned())),
+        }
+    }
+    Ok(CliCommand::Pipe {
+        prompt,
+        output_format,
     })
 }
 
@@ -226,7 +274,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
+    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
 }
 
 /// Resolves the same per-user data directory used by the app host.
@@ -311,6 +359,9 @@ pub async fn execute(
     command: &CliCommand,
 ) -> Result<Value, CliError> {
     match command {
+        CliCommand::Pipe { .. } => Err(CliError(
+            "pipe mode requires the foreground command runner".into(),
+        )),
         CliCommand::Run { .. } => Err(CliError(
             "run requires the foreground command runner".into(),
         )),
@@ -338,6 +389,7 @@ pub async fn execute(
                 source.as_deref(),
                 *effort,
                 *max_output_tokens,
+                true,
             )
             .await
         }
@@ -548,6 +600,7 @@ async fn send(
     source_path: Option<&Path>,
     effort_override: Option<ProviderEffort>,
     max_output_tokens_override: Option<u32>,
+    persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
@@ -581,6 +634,11 @@ async fn send(
         }
     };
     let command = CommandId::new();
+    if held_reason.is_some() && !persist_held_delivery {
+        return Err(CliError(
+            "pipe mode cannot continue while delivery is paused or human control is active".into(),
+        ));
+    }
     let message = Message::new(
         MessageId::new(),
         Role::User,
@@ -898,6 +956,261 @@ fn json_error(error: serde_json::Error) -> CliError {
     CliError(format!("JSON encoding failed: {error}"))
 }
 
+/// Runs one prompt to completion on the dedicated CLI seat and returns only transcript content.
+///
+/// # Errors
+/// Returns an error when the seat, provider route, generation, or transcript cannot be read.
+pub async fn run_pipe_prompt(
+    runtime: &Runtime,
+    project: ProjectId,
+    data_dir: &Path,
+    artifact_root: &Path,
+    prompt: &str,
+) -> Result<Value, CliError> {
+    let _lock = PipeRunLock::acquire(data_dir)?;
+    let seat = pipe_seat(runtime, project, data_dir).await?;
+    let before_usage = pipe_seat_usage(runtime, project, seat).await?;
+    let submitted = send(
+        runtime,
+        project,
+        artifact_root,
+        &seat.to_string(),
+        prompt,
+        None,
+        None,
+        None,
+        None,
+        false,
+    )
+    .await?;
+    if submitted["held"] == true {
+        return Err(CliError(
+            "the Hull CLI seat is under human control; hand it back before using pipe mode".into(),
+        ));
+    }
+    let run = parse_id::<RunId>(
+        submitted["run"]
+            .as_str()
+            .ok_or_else(|| CliError("pipe run did not return a run ID".into()))?,
+        "run",
+    )?;
+    let mut cursor = None;
+    let mut assistant_messages = Vec::new();
+    for _ in 0..TRANSCRIPT_MAX_PAGES {
+        let page = runtime
+            .transcript_content_page(
+                project,
+                run,
+                cursor,
+                TRANSCRIPT_PAGE_LIMIT,
+                TRANSCRIPT_PAGE_BYTES,
+            )
+            .await?;
+        cursor = page.next_cursor;
+        for block in page.blocks {
+            if block.message.role() != Role::Assistant {
+                continue;
+            }
+            let mut message_text = String::new();
+            for content in block.message.content() {
+                match content {
+                    ContentBlock::Text { text } => message_text.push_str(text),
+                    ContentBlock::ToolCall(call) => assistant_messages.push(json!({
+                        "type": "tool_call",
+                        "name": call.name(),
+                        "arguments": call.arguments(),
+                    })),
+                    ContentBlock::Image { .. } | ContentBlock::ToolResult(_) => {}
+                }
+            }
+            if !message_text.is_empty() {
+                assistant_messages.push(json!({"type": "message", "text": message_text}));
+            }
+        }
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let answer = assistant_messages
+        .iter()
+        .rev()
+        .find(|event| event["type"] == "message")
+        .and_then(|event| event["text"].as_str())
+        .ok_or_else(|| CliError("the run completed without an assistant text response".into()))?
+        .to_owned();
+    let after_usage = pipe_seat_usage(runtime, project, seat).await?;
+    let usage = usage_delta(&before_usage, &after_usage);
+    let mut events = vec![json!({"type": "turn.started", "run": run})];
+    events.extend(assistant_messages);
+    events.push(json!({
+        "type": "turn.completed",
+        "run": run,
+        "usage": usage["tokens"],
+        "cost": usage["costs"],
+    }));
+    Ok(json!({"run": run, "answer": answer, "usage": usage, "events": events}))
+}
+
+struct PipeRunLock(File);
+
+impl PipeRunLock {
+    fn acquire(data_dir: &Path) -> Result<Self, CliError> {
+        let path = data_dir.join("pipe-run.lock");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| CliError(format!("open pipe-mode lock: {error}")))?;
+        // flock is released by the kernel if the process exits or is killed.
+        // Keeping the lock file avoids stale lock files after SIGKILL.
+        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if result == -1 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::WouldBlock {
+                return Err(CliError(
+                    "another hull -p command is already running".into(),
+                ));
+            }
+            return Err(CliError(format!("lock pipe-mode run: {error}")));
+        }
+        Ok(Self(file))
+    }
+}
+
+impl Drop for PipeRunLock {
+    fn drop(&mut self) {
+        let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+async fn pipe_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    data_dir: &Path,
+) -> Result<SeatId, CliError> {
+    let seat_file = data_dir.join("pipe-seat-id");
+    if let Ok(value) = fs::read_to_string(&seat_file) {
+        let seat = parse_id::<SeatId>(value.trim(), "pipe seat")?;
+        if runtime
+            .seat_view_snapshot(project, ROSTER_LIMIT)
+            .await?
+            .seats
+            .iter()
+            .any(|item| item.seat == seat)
+        {
+            return Ok(seat);
+        }
+    }
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Hull CLI".into(),
+            role: "assistant".into(),
+        })
+        .await?;
+    fs::write(&seat_file, seat.to_string())
+        .map_err(|error| CliError(format!("save pipe seat identity: {error}")))?;
+    Ok(seat)
+}
+
+async fn pipe_seat_usage(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<Value, CliError> {
+    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let row = snapshot
+        .seats
+        .iter()
+        .find(|row| row.seat == seat)
+        .ok_or_else(|| CliError("pipe seat is missing from the project roster".into()))?;
+    serde_json::to_value(&row.usage).map_err(json_error)
+}
+
+fn usage_delta(before: &Value, after: &Value) -> Value {
+    let before_usage = &before["value"];
+    let after_usage = &after["value"];
+    if before["availability"] != "available" || after["availability"] != "available" {
+        return json!({
+            "status": null,
+            "token_coverage": null,
+            "tokens": null,
+            "cost_coverage": null,
+            "costs": [],
+        });
+    }
+    let before_tokens = &before_usage["tokens"];
+    let after_tokens = &after_usage["tokens"];
+    let token_fields = ["input", "output", "cache_read", "cache_write"];
+    let tokens = if after_tokens.is_object() {
+        let mut delta = serde_json::Map::new();
+        for field in token_fields {
+            if let Some(value) = after_tokens[field].as_u64() {
+                let previous = before_tokens[field].as_u64().unwrap_or_default();
+                delta.insert(field.into(), json!(value.saturating_sub(previous)));
+            }
+        }
+        Value::Object(delta)
+    } else {
+        Value::Null
+    };
+    let before_costs = before_usage["costs"].as_array();
+    let costs = after_usage["costs"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    let currency = item["currency"].clone();
+                    let previous = before_costs
+                        .and_then(|items| items.iter().find(|old| old["currency"] == currency))
+                        .and_then(|old| old["micros"].as_u64())
+                        .unwrap_or_default();
+                    json!({
+                        "currency": currency,
+                        "micros": item["micros"].as_u64().unwrap_or_default().saturating_sub(previous),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    json!({
+        "status": after_usage["status"],
+        "token_coverage": after_usage["token_coverage"],
+        "tokens": tokens,
+        "cost_coverage": after_usage["cost_coverage"],
+        "costs": costs,
+    })
+}
+
+/// Resolves a prompt argument and optional piped context into the provider input.
+///
+/// # Errors
+/// Returns an error when both sources are empty.
+pub fn resolve_pipe_input(prompt: Option<&str>, stdin: &str) -> Result<String, CliError> {
+    let stdin = stdin.trim();
+    match (
+        prompt.map(str::trim).filter(|value| !value.is_empty()),
+        stdin.is_empty(),
+    ) {
+        (Some(prompt), false) => Ok(format!("Context from stdin:\n{stdin}\n\n{prompt}")),
+        (Some(prompt), true) => Ok(prompt.to_owned()),
+        (None, false) => Ok(stdin.to_owned()),
+        (None, true) => Err(CliError(
+            "pipe mode needs a prompt argument or stdin".into(),
+        )),
+    }
+}
+
+/// Formats one event as a JSONL stream record.
+pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
+    serde_json::to_string(event).map_err(json_error)
+}
+
 /// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
 /// when interrupted. A zero idle timeout leaves shutdown disabled.
 ///
@@ -1114,6 +1427,63 @@ mod tests {
     fn parser_rejects_unknown_commands_with_usage() {
         let error = parse_args(&["unknown".into()]).unwrap_err();
         assert!(error.0.contains("Usage: hull"));
+    }
+
+    #[test]
+    fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
+        let parsed = parse_args(&[
+            "-p".into(),
+            "summarize".into(),
+            "--output-format".into(),
+            "stream-json".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.command,
+            CliCommand::Pipe {
+                prompt: Some("summarize".into()),
+                output_format: PipeOutputFormat::StreamJson,
+            }
+        );
+        assert!(parse_args(&["-p".into(), "--output-format".into(), "text".into(),]).is_err());
+    }
+
+    #[test]
+    fn pipe_input_combines_piped_context_and_prompt_without_accepting_empty_input() {
+        assert_eq!(
+            resolve_pipe_input(Some("review this"), " diff ").unwrap(),
+            "Context from stdin:\ndiff\n\nreview this"
+        );
+        assert_eq!(resolve_pipe_input(None, " hi ").unwrap(), "hi");
+        assert!(resolve_pipe_input(Some("  "), "\n").is_err());
+    }
+
+    #[test]
+    fn pipe_usage_delta_reads_tagged_available_seat_usage() {
+        let before = json!({
+            "availability": "available",
+            "value": {
+                "status": "known",
+                "token_coverage": "complete",
+                "tokens": {"input": 2, "output": 3, "cache_read": 0, "cache_write": 0},
+                "cost_coverage": "complete",
+                "costs": [{"currency": "USD", "micros": 10}]
+            }
+        });
+        let after = json!({
+            "availability": "available",
+            "value": {
+                "status": "known",
+                "token_coverage": "complete",
+                "tokens": {"input": 5, "output": 8, "cache_read": 1, "cache_write": 0},
+                "cost_coverage": "complete",
+                "costs": [{"currency": "USD", "micros": 25}]
+            }
+        });
+        let delta = usage_delta(&before, &after);
+        assert_eq!(delta["tokens"]["input"], 3);
+        assert_eq!(delta["tokens"]["output"], 5);
+        assert_eq!(delta["costs"][0]["micros"], 15);
     }
 
     #[test]
