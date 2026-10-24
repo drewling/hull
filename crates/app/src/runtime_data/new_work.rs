@@ -8,12 +8,16 @@ use gpui_component::{
     input::{InputEvent, Textarea, TextareaState},
 };
 use hull_core::{
-    CommandId, ProjectId, QueueItemId, Scope, SeatId, SeatViewSnapshot, TaskId, ViewAvailability,
+    AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
+    Scope, SeatId, SeatViewSnapshot, TaskId, ViewAvailability,
 };
-use hull_runtime::{RuntimeCommand, eligible_seat_ids};
+use hull_runtime::eligible_seat_ids;
 use hull_store::{CreateWorkInput, ProjectListItem};
 
-use crate::{shell::runtime_data::RuntimeProjectData, theme::Theme};
+use crate::{
+    shell::runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
+    theme::Theme,
+};
 
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
@@ -95,6 +99,24 @@ pub(crate) fn work_input(draft: &WorkDraft, owner: SeatId) -> Option<CreateWorkI
     })
 }
 
+fn work_start_plan(draft: &WorkDraft, owner: SeatId) -> Option<WorkStartPlan> {
+    let create = work_input(draft, owner)?;
+    Some(WorkStartPlan {
+        create,
+        authored_message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: draft.ask.trim().to_owned(),
+            }],
+        ),
+        pin_command: CommandId::new(),
+        run: RunId::new(),
+        attempt: AttemptId::new(),
+        generate_command: CommandId::new(),
+    })
+}
+
 fn task_title(ask: &str) -> String {
     let first_line = ask.lines().next().unwrap_or(ask).trim();
     let mut title = first_line.chars().take(MAX_TITLE_CHARS).collect::<String>();
@@ -104,12 +126,12 @@ fn task_title(ask: &str) -> String {
     title
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct StartedWork {
     pub project_name: String,
+    pub run: StartedRun,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 struct ComposerStatus {
     projects: Vec<ProjectListItem>,
     selected_project: Option<ProjectId>,
@@ -118,7 +140,7 @@ struct ComposerStatus {
     projects_loaded: bool,
     seats_loaded: bool,
     error: Option<String>,
-    pending: Option<CreateWorkInput>,
+    pending: Option<WorkStartPlan>,
     started_work: Option<StartedWork>,
     submitting: bool,
 }
@@ -370,45 +392,46 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
-        let available_seats = available_seat_ids(project, &self.status.seats);
-        let selected = draft
-            .seat
-            .filter(|selected| available_seats.contains(selected))
-            .or_else(|| {
-                if draft.seat.is_none() {
-                    available_seats.first().copied()
-                } else {
-                    None
-                }
-            });
-        let Some(owner) = selected else {
-            self.status.error =
-                Some("No available seat. Choose a seat or try again later.".to_owned());
-            cx.notify();
-            return;
+        let plan = if let Some(plan) = self.status.pending.clone() {
+            plan
+        } else {
+            let available_seats = available_seat_ids(project, &self.status.seats);
+            let selected = draft
+                .seat
+                .filter(|selected| available_seats.contains(selected))
+                .or_else(|| {
+                    draft
+                        .seat
+                        .is_none()
+                        .then(|| available_seats.first().copied())
+                        .flatten()
+                });
+            let Some(owner) = selected else {
+                self.status.error =
+                    Some("No available seat. Choose a seat or try again later.".to_owned());
+                cx.notify();
+                return;
+            };
+            let Some(plan) = work_start_plan(&draft, owner) else {
+                self.status.error = Some("Add an ask and choose Run now.".to_owned());
+                cx.notify();
+                return;
+            };
+            plan
         };
-        let input = self
-            .status
-            .pending
-            .clone()
-            .or_else(|| work_input(&draft, owner));
-        let Some(input) = input else {
-            self.status.error = Some("Add an ask and choose Run now.".to_owned());
-            cx.notify();
-            return;
-        };
-        self.submit(input, cx);
+        self.submit(plan, cx);
     }
 
-    fn submit(&mut self, input: CreateWorkInput, cx: &mut Context<Self>) {
-        self.status.pending = Some(input.clone());
+    fn submit(&mut self, plan: WorkStartPlan, cx: &mut Context<Self>) {
+        self.status.pending = Some(plan.clone());
         self.status.submitting = true;
         self.status.error = None;
-        let data = self
-            .data
-            .for_project(input.scope.project(), self.data.project_name().to_owned());
-        let task = input.task;
-        let project = input.scope.project();
+        let data = self.data.for_project(
+            plan.create.scope.project(),
+            self.data.project_name().to_owned(),
+        );
+        let task = plan.create.task;
+        let project = plan.create.scope.project();
         let project_name = self
             .status
             .projects
@@ -418,29 +441,24 @@ impl NewWorkComposer {
                 || self.data.project_name().to_owned(),
                 |item| item.name.clone(),
             );
-        let command = RuntimeCommand::CreateWork { input };
         cx.spawn(async move |this, cx| {
-            let result = data.submit_work_command(command).await;
+            let result = data.start_work(plan).await;
             let _ = this.update(cx, |this, cx| {
                 this.status.submitting = false;
                 match result {
-                    Ok(receipt) if receipt.task == Some(task) => {
+                    Ok(run) if run.task == task => {
                         this.status.pending = None;
-                        this.status.started_work = Some(StartedWork {
-                            project_name,
-                        });
+                        this.status.started_work = Some(StartedWork { project_name, run });
                         this.open = false;
+                    }
+                    Err(error) => {
+                        this.status.error = Some(error);
                     }
                     Ok(_) => {
                         this.status.error = Some(
-                            "The commit returned without a task ID. Retry will check the same request."
+                            "The run started for a different work item. Reload the project."
                                 .to_owned(),
-                        );
-                    }
-                    Err(error) => {
-                        this.status.error = Some(format!(
-                            "Could not confirm start: {error}. Retry uses the same request."
-                        ));
+                        )
                     }
                 }
                 cx.notify();

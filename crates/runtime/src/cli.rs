@@ -12,7 +12,7 @@ use hull_core::{
 use hull_providers::ProviderEffort;
 use hull_store::{
     AnswerDecisionInput, CreateMissionInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
-    HeldDeliveryInput, RunRoutineNowInput, SetRoutinePausedInput, Store,
+    HeldDeliveryInput, RunRoutineNowInput, SetRoutinePausedInput,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -375,16 +375,9 @@ pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliEr
     fs::create_dir_all(data_dir)
         .map_err(|error| CliError(format!("create data directory: {error}")))?;
     let project = load_or_create_project_id(data_dir)?;
-    let store = Store::open(data_dir.join("hull.sqlite"))
-        .map_err(|error| CliError(format!("open Hull store: {error}")))?;
-    let host_routes = crate::load_host_provider_routes(data_dir)
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
-    let runtime = Runtime::new(
-        store,
-        data_dir.join("artifacts"),
-        host_routes.routes,
-        host_routes.providers,
-    )?;
+    let opened = crate::open_host_runtime(data_dir)
+        .map_err(|error| CliError(format!("open Hull Runtime: {error}")))?;
+    let runtime = opened.runtime;
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
         Err(crate::RuntimeError::Store(hull_store::StoreError::ProjectNotFound)) => {

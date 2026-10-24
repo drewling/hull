@@ -18,15 +18,17 @@ mod user_model;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use host_config::{
-    HostProviderConfigError, HostProviderRoutes, OAuthRouteProfile, ProviderRequestDefaults,
-    configured_oauth_profiles, host_provider_routes_path, initialize_host_provider_routes,
-    load_host_provider_routes,
+    HostProviderConfigError, HostProviderRouteSettings, HostProviderRoutes, OAuthRouteProfile,
+    OpenHostRuntime, OpenHostRuntimeError, ProviderRequestDefaults, configured_oauth_profiles,
+    host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
+    open_host_runtime,
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     LearningControls, ModelScope, ModelStateRevision, PresenceMode, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
+pub use hull_providers::RouteId;
 pub use routines::RoutineNextRunPreview;
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -71,7 +73,7 @@ use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
     Capability, DisclosureCategory, PRICE_CATALOG_REVISION, Provider, ProviderEffort,
     ProviderError, ProviderEvent, ProviderId, ProviderRateLimitWindow, ProviderRequest,
-    ProviderStream, Route, RouteId, calculate_usage_cost,
+    ProviderStream, Route, calculate_usage_cost,
 };
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
@@ -632,6 +634,16 @@ pub struct ProvisionalOutput {
     pub text: String,
 }
 
+/// A Generate command whose running state and owner fence are durably admitted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RunAdmitted {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub run: RunId,
+    pub attempt: AttemptId,
+    pub owner: SeatId,
+}
+
 /// An adapter registration binds a provider identity to a concrete implementation.
 #[derive(Clone)]
 pub struct ProviderRegistration {
@@ -808,6 +820,7 @@ struct RuntimeInner {
     reservations: Mutex<HashSet<RunId>>,
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
+    admitted: broadcast::Sender<RunAdmitted>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
     in_flight_store_calls: AtomicUsize,
@@ -998,6 +1011,7 @@ impl Runtime {
             return Err(RuntimeError::InvalidToolRegistration);
         }
         let (provisional, _) = broadcast::channel(PROVISIONAL_CAPACITY);
+        let (admitted, _) = broadcast::channel(PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 store: Mutex::new(Some(store)),
@@ -1016,6 +1030,7 @@ impl Runtime {
                 reservations: Mutex::new(HashSet::new()),
                 user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
+                admitted,
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
                 in_flight_store_calls: AtomicUsize::new(0),
@@ -1035,6 +1050,12 @@ impl Runtime {
     #[must_use]
     pub fn subscribe_provisional(&self) -> broadcast::Receiver<ProvisionalOutput> {
         self.inner.provisional.subscribe()
+    }
+
+    /// Receives notifications after Generate admission and durable run start succeed.
+    #[must_use]
+    pub fn subscribe_run_admitted(&self) -> broadcast::Receiver<RunAdmitted> {
+        self.inner.admitted.subscribe()
     }
 
     /// Submits one project, task, generation or cancellation command.
@@ -3003,6 +3024,13 @@ impl Runtime {
                 return Err(error);
             }
         };
+        let _ = self.inner.admitted.send(RunAdmitted {
+            project: scope.project(),
+            task,
+            run,
+            attempt,
+            owner,
+        });
 
         let cancellation = CancellationToken::new();
         let finalization = Arc::new(AsyncMutex::new(()));

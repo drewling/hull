@@ -161,6 +161,21 @@ impl SeatView {
         cx.notify();
     }
 
+    pub(crate) fn attach_started_run(
+        &mut self,
+        started: crate::shell::runtime_data::StartedRun,
+        cx: &mut Context<Self>,
+    ) {
+        if started.project != self.target.project || started.owner != self.target.seat {
+            return;
+        }
+        self.tab = SeatViewTab::Transcript;
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.attach_started_run(started, cx);
+        });
+        cx.notify();
+    }
+
     pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
         self.theme = *theme;
         cx.notify();
