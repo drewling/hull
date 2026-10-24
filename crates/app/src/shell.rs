@@ -1,13 +1,13 @@
 use gpui::{
-    Context, Entity, FocusHandle, FontFeatures, FontWeight, HighlightStyle, Keystroke, MouseButton,
-    Render, ScrollHandle, StyledText, Subscription, Task, Window, WindowAppearance, div,
-    prelude::*, px, svg, uniform_list,
+    AnimationExt, Context, Entity, FocusHandle, FontFeatures, FontWeight, HighlightStyle,
+    Keystroke, MouseButton, Render, ScrollHandle, SpringAnimation, StyledText, Subscription, Task,
+    Window, WindowAppearance, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable, h_flex, list::ListItem, tooltip::Tooltip,
+    Disableable, Icon, IconName, Selectable, Sizable, h_flex, list::ListItem, tooltip::Tooltip,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,10 +26,11 @@ use crate::{
         TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, label_match_ranges,
     },
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, SEAT_ROW_HEIGHT,
-        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
-        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
-        TITLEBAR_WINDOWED_LEADING_INSET, Theme,
+        BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE,
+        PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT,
+        PROJECT_HOME_STATUS_DOT_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET,
+        TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
     },
 };
 
@@ -1652,7 +1653,12 @@ impl AppShell {
                 .into_any_element();
         }
         if self.destination == AppDestination::ProjectHome {
-            return project_home_view(self.project_home.as_ref(), theme, &cx.entity().downgrade());
+            return project_home_view(
+                self.project_home.as_ref(),
+                &self.snapshot,
+                theme,
+                &cx.entity().downgrade(),
+            );
         }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
@@ -1725,6 +1731,7 @@ impl AppShell {
 
 fn project_home_view(
     model: Option<&ProjectHomeModel>,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> gpui::AnyElement {
@@ -1733,10 +1740,10 @@ fn project_home_view(
         .flex()
         .flex_col()
         .w_full()
-        .gap(px(28.))
+        .gap(px(spacing::XL))
         .child(project_home_header(project_name, model, theme, shell));
     if let Some(model) = model {
-        content = content.child(project_home_sections(model, theme, shell));
+        content = content.child(project_home_sections(model, snapshot, theme, shell));
     }
     div()
         .id("project-home-scroll")
@@ -1748,9 +1755,9 @@ fn project_home_view(
             div().w_full().flex().justify_center().child(
                 div()
                     .w_full()
-                    .max_w(px(880.))
-                    .px(px(24.))
-                    .py(px(32.))
+                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
+                    .px(px(spacing::LG))
+                    .py(px(spacing::XL))
                     .child(content),
             ),
         )
@@ -1764,7 +1771,7 @@ fn project_home_header(
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let mut metadata = h_flex()
-        .gap(px(16.))
+        .gap(px(spacing::MD))
         .flex_wrap()
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted);
@@ -1793,13 +1800,13 @@ fn project_home_header(
         .flex()
         .flex_col()
         .w_full()
-        .gap(px(8.))
+        .gap(px(spacing::XS))
         .child(
             h_flex()
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap(px(16.))
+                .gap(px(spacing::MD))
                 .child(
                     div()
                         .min_w_0()
@@ -1826,10 +1833,11 @@ fn project_home_header(
 )]
 fn project_home_sections(
     model: &ProjectHomeModel,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
-    let mut sections = div().flex().flex_col().w_full().gap(px(32.));
+    let mut sections = div().flex().flex_col().w_full().gap(px(spacing::XL));
     let needs_you = match &model.needs_you {
         ProjectHomeSection::Ready(needs_you) if !needs_you.rows.is_empty() => Some(needs_you),
         _ => None,
@@ -1843,20 +1851,24 @@ fn project_home_sections(
             let waiting = waiting_time_label(row.waiting_seconds);
             let weak = shell.clone();
             rows = rows.child(
-                ListItem::new(("project-home-needs-you", index))
-                    .h(px(52.))
+                Button::new(("project-home-needs-you", index))
+                    .ghost()
+                    .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
                     .w_full()
-                    .px(px(12.))
+                    .px(px(spacing::SM))
+                    .justify_start()
+                    .accessibility_label(format!("Open decision: {title}"))
                     .child(
                         div()
+                            .w_full()
                             .flex()
                             .flex_col()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(px(spacing::XXXS))
                             .child(div().truncate().child(title))
                             .child(
                                 h_flex()
-                                    .gap(px(8.))
+                                    .gap(px(spacing::XS))
                                     .text_size(px(META_SIZE))
                                     .text_color(theme.text_muted)
                                     .child(requester)
@@ -1906,21 +1918,38 @@ fn project_home_sections(
             for (index, seat) in seats.iter().enumerate() {
                 let task = match &seat.view.current_task {
                     hull_core::ViewAvailability::Available(Some(task)) => task.title.clone(),
-                    _ => seat.view.display_name.clone(),
+                    _ => "No current task".to_owned(),
                 };
-                let role = seat.role.as_deref().unwrap_or("Seat").to_owned();
                 let seat_id = seat.view.seat.to_string();
+                let status = snapshot
+                    .seats
+                    .iter()
+                    .find(|app_seat| app_seat.id == seat_id)
+                    .map_or(AppSeatStatus::Unknown, |app_seat| app_seat.status);
+                let status_color = theme.status_mark_color(status, theme.increase_contrast);
+                let role = seat.role.as_deref().unwrap_or("Seat").to_owned();
                 let weak = shell.clone();
                 chips = chips.child(
-                    ListItem::new(("project-home-seat", index))
-                        .h(px(36.))
-                        .px(px(10.))
+                    Button::new(("project-home-seat", index))
+                        .ghost()
+                        .h(px(PROJECT_HOME_ROW_HEIGHT))
+                        .px(px(spacing::XS))
                         .rounded(px(CONTROL_RADIUS))
+                        .accessibility_label(format!(
+                            "{}: {task}, {role}, {}",
+                            seat.view.display_name,
+                            status.label()
+                        ))
                         .child(
                             h_flex()
-                                .gap(px(7.))
-                                .child(div().size(px(7.)).rounded_full().bg(theme.text_muted))
-                                .child(div().max_w(px(220.)).truncate().child(task))
+                                .gap(px(spacing::XS))
+                                .child(
+                                    div()
+                                        .size(px(PROJECT_HOME_STATUS_DOT_SIZE))
+                                        .rounded_full()
+                                        .bg(status_color),
+                                )
+                                .child(div().max_w(px(320.)).truncate().child(task))
                                 .child(
                                     div()
                                         .text_size(px(META_SIZE))
@@ -1967,7 +1996,7 @@ fn project_home_sections(
                 .flex_col()
                 .w_full()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(spacing::SM))
                 .py(px(48.))
                 .child(
                     div()
@@ -1997,7 +2026,7 @@ fn project_home_section(
         .flex()
         .flex_col()
         .w_full()
-        .gap(px(8.))
+        .gap(px(spacing::XS))
         .child(project_home_section_heading(title, theme))
         .child(content)
 }
@@ -2813,52 +2842,68 @@ fn project_list_rows(
         let weak_select = shell.clone();
         let weak_menu = shell.clone();
         let menu_is_open = open_menu == Some(project_id);
-        let row = h_flex()
-            .w_full()
-            .child(
-                ListItem::new(("project-row", index))
-                    .h(px(SEAT_ROW_HEIGHT))
-                    .flex_1()
-                    .px(px(crate::sidebar::ROW_PAD_X))
-                    .py_0()
-                    .rounded(px(0.))
-                    .text_size(px(BODY_SIZE))
-                    .selected(selected)
-                    .accessibility_label(format!("Project {}", project.name))
-                    .child(project.name.clone())
-                    .when(!active, |this| this.text_color(theme.text_muted))
-                    .on_click(move |_, _, cx| {
-                        let _ = weak_select.update(cx, |shell, cx| {
-                            if active {
-                                if let Some(data) = shell.runtime_data.as_ref() {
-                                    shell.runtime_data =
-                                        Some(data.for_project(project_id, project_name.clone()));
-                                }
-                                shell.destination = AppDestination::ProjectHome;
-                                shell.selected_index = None;
-                                shell.seat_view_target = None;
-                                shell.request_project_home_load(cx);
+        let row = h_flex().w_full().child(
+            Button::new(("project-row", index))
+                .ghost()
+                .h(px(SEAT_ROW_HEIGHT))
+                .flex_1()
+                .px(px(crate::sidebar::ROW_PAD_X))
+                .rounded(px(0.))
+                .text_size(px(BODY_SIZE))
+                .justify_start()
+                .selected(selected)
+                .accessibility_label(format!("Project {}", project.name))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .child(project.name.clone())
+                        .when(!active, |this| this.text_color(theme.text_muted)),
+                )
+                .on_click(move |_, _, cx| {
+                    let _ = weak_select.update(cx, |shell, cx| {
+                        if active {
+                            if let Some(data) = shell.runtime_data.as_ref() {
+                                shell.runtime_data =
+                                    Some(data.for_project(project_id, project_name.clone()));
                             }
-                        });
+                            shell.destination = AppDestination::ProjectHome;
+                            shell.selected_index = None;
+                            shell.seat_view_target = None;
+                            shell.request_project_home_load(cx);
+                        }
+                    });
+                })
+                .with_spring(
+                    ("project-row-selected", index),
+                    SpringAnimation::new(crate::theme::SHORT_STATE_SPRING).to(if selected {
+                        1.0
+                    } else {
+                        0.0
                     }),
-            )
-            .child(
-                Button::new(format!("project-menu-{index}"))
-                    .icon(IconName::Ellipsis)
-                    .small()
-                    .ghost()
-                    .disabled(command_busy)
-                    .on_click(move |_, _, cx| {
-                        let _ = weak_menu.update(cx, |shell, cx| {
-                            shell.project_menu = if shell.project_menu == Some(project_id) {
-                                None
-                            } else {
-                                Some(project_id)
-                            };
-                            cx.notify();
-                        });
-                    }),
-            );
+                    move |this, progress| this.bg(theme.selected.opacity(progress.clamp(0.0, 1.0))),
+                ),
+        );
+        let row = row.child(
+            Button::new(format!("project-menu-{index}"))
+                .icon(IconName::Ellipsis)
+                .accessibility_label("Project actions")
+                .tooltip("Project actions")
+                .small()
+                .ghost()
+                .disabled(command_busy)
+                .on_click(move |_, _, cx| {
+                    let _ = weak_menu.update(cx, |shell, cx| {
+                        shell.project_menu = if shell.project_menu == Some(project_id) {
+                            None
+                        } else {
+                            Some(project_id)
+                        };
+                        cx.notify();
+                    });
+                }),
+        );
         rows = rows.child(row);
         if selected && !seats.is_empty() {
             rows = rows.child(sidebar_seat_roster(
