@@ -65,5 +65,13 @@ command -v codesign >/dev/null 2>&1 || {
     exit 127
 }
 
-codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$target"
+# rustc treats successful linker stderr as a warning, including codesign's
+# routine "replacing existing signature" message. Keep diagnostics on failure.
+if diagnostics=$(codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$target" 2>&1); then
+    :
+else
+    status=$?
+    printf '%s\n' "$diagnostics" >&2
+    exit "$status"
+fi
 codesign --verify --strict "$target"

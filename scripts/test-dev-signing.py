@@ -20,7 +20,8 @@ class DevelopmentSigning(unittest.TestCase):
         self.env.pop("HULL_DEV_SIGN_IDENTITY", None)
         self.env.update(PATH=f"{self.root}:/usr/bin:/bin", SIGNING_LOG=str(self.log))
         self.command("security", 'printf \'  1) ABCDEF "Apple Development: Test"\\n\'')
-        self.command("codesign", 'printf "%s\\n" "$*" >> "$SIGNING_LOG"')
+        self.command("codesign", 'printf "%s\\n" "$*" >> "$SIGNING_LOG"\n'
+                     'case "$1" in --force) echo "replacing existing signature" >&2 ;; esac')
 
     def command(self, name, body):
         path = self.root / name
@@ -43,7 +44,9 @@ class DevelopmentSigning(unittest.TestCase):
             ("hull_app-deadbeef", "com.hull.desktop.app"),
         ]:
             with self.subTest(name=name):
-                self.assertEqual(self.sign(name).returncode, 0)
+                result = self.sign(name)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stderr, "")
                 self.assertIn(f"--sign ABCDEF --identifier {identifier}", self.log.read_text())
                 self.log.unlink()
         for name in ["build-script-build", "libhull.dylib", "hull_store-deadbeef", "hull-not-a-hash"]:
@@ -57,8 +60,10 @@ class DevelopmentSigning(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_signing_failure_is_not_silently_reported_as_success(self):
-        self.command("codesign", "exit 23")
-        self.assertEqual(self.sign("hull").returncode, 23)
+        self.command("codesign", "echo 'signing failed' >&2; exit 23")
+        result = self.sign("hull")
+        self.assertEqual(result.returncode, 23)
+        self.assertIn("signing failed", result.stderr)
 
     @unittest.skipUnless(Path("/usr/bin/cc").exists(), "requires the macOS linker")
     def test_failed_link_never_signs_an_existing_output(self):
