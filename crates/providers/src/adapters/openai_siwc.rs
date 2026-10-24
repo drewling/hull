@@ -415,6 +415,27 @@ impl OpenAiSiwcSessionManager {
         self.valid_access_token_inner(reference).await
     }
 
+    /// Return the saved session expiry without refreshing or exposing token material.
+    ///
+    /// `None` means there is no usable locally saved profile for this reference. Expired
+    /// profiles are still reported because they may be refreshable during a request.
+    pub async fn session_expires_at(
+        &self,
+        reference: &CredentialRef,
+    ) -> Result<Option<u64>, OpenAiSiwcError> {
+        let Some(profile) = self.load_profile(reference).await? else {
+            return Ok(None);
+        };
+        if profile.access_token.is_empty()
+            || profile.refresh_token.is_empty()
+            || profile.expires_at == 0
+        {
+            return Ok(None);
+        }
+        validate_stored_profile(&profile)?;
+        Ok(Some(profile.expires_at))
+    }
+
     async fn valid_access_token_inner(
         &self,
         reference: &CredentialRef,
