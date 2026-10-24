@@ -8,7 +8,7 @@ pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
     unused_imports,
     reason = "The projects-first sidebar consumes these adapters in its next UI step"
 )]
-pub(crate) use bootstrap::{ProjectCommandError, ProjectListLoadOutcome};
+pub(crate) use bootstrap::{InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome};
 
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
