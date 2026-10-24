@@ -392,7 +392,9 @@ async fn mission_list(runtime: &Runtime, project: ProjectId) -> Result<Value, Cl
         }
         event_count += page.events.len();
         if event_count > MISSION_HISTORY_EVENT_LIMIT {
-            return Err(CliError("mission history exceeds the CLI listing limit".into()));
+            return Err(CliError(
+                "mission history exceeds the CLI listing limit".into(),
+            ));
         }
         for envelope in page.events {
             match envelope.event {
@@ -402,7 +404,11 @@ async fn mission_list(runtime: &Runtime, project: ProjectId) -> Result<Value, Cl
                         json!({"id": mission, "name": name, "slices": []}),
                     );
                 }
-                DomainEvent::SliceCreated { mission, slice, name } => {
+                DomainEvent::SliceCreated {
+                    mission,
+                    slice,
+                    name,
+                } => {
                     let Some(mission_value) = missions.get_mut(&mission.to_string()) else {
                         return Err(CliError(
                             "mission history is missing a parent mission event".into(),
@@ -1021,7 +1027,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             crate::host_provider_routes_path(directory.path()),
-            r#"{"routes":[]}"#,
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
         )
         .unwrap();
         let (runtime, project) = open_runtime(directory.path()).await.unwrap();
@@ -1052,7 +1058,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(listed["missions"][0]["id"], mission);
-        assert_eq!(listed["missions"][0]["slices"][0]["id"], created_slice["slice"]);
+        assert_eq!(
+            listed["missions"][0]["slices"][0]["id"],
+            created_slice["slice"]
+        );
         assert_eq!(listed["missions"][0]["slices"][0]["name"], "CLI commands");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
