@@ -10,7 +10,7 @@ use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
-    Store::open(directory.path().join("f5b-qa.sqlite3")).expect("Store opens and migrates")
+    Store::open(directory.path().join("lifecycle-race.sqlite3")).expect("Store opens and migrates")
 }
 
 fn project_and_owned_task(store: &Store) -> (ProjectId, SeatId, TaskId, QueueItemId, OwnerFence) {
@@ -19,15 +19,22 @@ fn project_and_owned_task(store: &Store) -> (ProjectId, SeatId, TaskId, QueueIte
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
-        .create_project(CommandId::new(), project, "F5b QA acceptance")
+        .create_project(CommandId::new(), project, "Lifecycle race project")
         .unwrap();
     store
-        .create_task(CommandId::new(), project, task, "F5b task", item, seat)
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Lifecycle race task",
+            item,
+            seat,
+        )
         .unwrap();
     let fence = store
         .acquire_owner(
             seat,
-            "f5b-qa",
+            "lifecycle-race",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
         )
         .unwrap()
@@ -38,7 +45,7 @@ fn project_and_owned_task(store: &Store) -> (ProjectId, SeatId, TaskId, QueueIte
 fn source_revision() -> SourceRevision {
     SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"F5b QA source"),
+        ContentHash::sha256(b"Lifecycle race source"),
     )
 }
 
@@ -79,7 +86,7 @@ fn start_attempt(store: &Store, run: RunId, fence: OwnerFence) -> AttemptId {
     attempt
 }
 
-// Mirrors the public lifecycle command fields so each acceptance case stays explicit.
+// Mirrors public lifecycle command fields so each race setup stays explicit.
 #[allow(clippy::too_many_arguments)]
 fn set_lifecycle(
     store: &Store,
@@ -232,7 +239,7 @@ fn wake_deferral_replay_precedes_stale_revision_and_conflict_is_atomic() {
     let from_fence = store
         .acquire_owner(
             from,
-            "f5b-qa",
+            "lifecycle-race",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
         )
         .unwrap()
@@ -283,7 +290,7 @@ fn wake_deferral_replay_precedes_stale_revision_and_conflict_is_atomic() {
 #[test]
 fn human_lease_revocation_tombstone_survives_reopen_and_blocks_stale_reacquire() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("f5b-qa.sqlite3");
+    let database = directory.path().join("lifecycle-race.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
     let fence;
@@ -307,7 +314,7 @@ fn human_lease_revocation_tombstone_survives_reopen_and_blocks_stale_reacquire()
         fence = store
             .acquire_owner(
                 seat,
-                "f5b-qa",
+                "lifecycle-race",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
             )
             .unwrap()
@@ -373,7 +380,7 @@ fn human_lease_revocation_tombstone_survives_reopen_and_blocks_stale_reacquire()
 #[test]
 fn revoking_a_never_leased_seat_persists_a_revision_tombstone() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("f5b-qa-never-leased.sqlite3");
+    let database = directory.path().join("lifecycle-race-never-leased.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
     {
@@ -422,7 +429,7 @@ fn claim_wake_uses_injected_retry_and_owner_expiry_time() {
     let from_fence = store
         .acquire_owner(
             from,
-            "f5b-qa",
+            "lifecycle-race",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
         )
         .unwrap()
@@ -525,7 +532,7 @@ fn claim_wake_uses_supplied_time_for_human_lease_expiry() {
     let from_fence = store
         .acquire_owner(
             from,
-            "f5b-qa",
+            "lifecycle-race",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
         )
         .unwrap()
@@ -624,7 +631,7 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
                 attempt,
                 EffectId::new(),
                 ToolCallId::new(),
-                "f5b-qa-effect",
+                "lifecycle-race-effect",
                 ContentHash::sha256(b"arguments"),
                 fence,
             )
@@ -702,7 +709,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
             attempt,
             effect,
             ToolCallId::new(),
-            "f5b-qa-effect",
+            "lifecycle-race-effect",
             ContentHash::sha256(b"arguments"),
             fence,
         )
