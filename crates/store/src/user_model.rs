@@ -779,7 +779,7 @@ impl super::Store {
     /// # Errors
     /// Returns an error for invalid provenance, stale state, disabled learning, conflicting
     /// command replay, invalid bounds, or any source/episode mismatch. No partial batch commits.
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn adopt_imported_evidence(
         &self,
         input: AdoptImportedEvidenceInput,
