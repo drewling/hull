@@ -248,8 +248,11 @@ impl Runtime {
             input.definition.work.source_revision.clone(),
         )
         .await?;
-        self.store_call(move |store| store.create_routine(input))
-            .await
+        let receipt = self
+            .store_call(move |store| store.create_routine(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
     }
 
     /// Persists a new immutable routine revision after validating its pinned work payload.
@@ -270,8 +273,11 @@ impl Runtime {
             input.definition.work.source_revision.clone(),
         )
         .await?;
-        self.store_call(move |store| store.edit_routine(input))
-            .await
+        let receipt = self
+            .store_call(move |store| store.edit_routine(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
     }
 
     /// Pauses or resumes a routine using its current definition revision.
@@ -283,8 +289,11 @@ impl Runtime {
         input: SetRoutinePausedInput,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.set_routine_paused(input))
-            .await
+        let receipt = self
+            .store_call(move |store| store.set_routine_paused(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
     }
 
     /// Soft-deletes a routine using its current definition revision.
@@ -296,8 +305,11 @@ impl Runtime {
         input: DeleteRoutineInput,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.delete_routine(input))
-            .await
+        let receipt = self
+            .store_call(move |store| store.delete_routine(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
     }
 
     /// Reads one project-scoped routine, including its soft-delete marker.
@@ -376,9 +388,11 @@ impl Runtime {
             .await?
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
         if item.definition.revision != input.expected_revision || item.deleted_at.is_some() {
-            return self
+            let outcome = self
                 .store_call(move |store| store.run_routine_now(input))
-                .await;
+                .await?;
+            self.inner.routine_scheduler_changed.notify_one();
+            return Ok(outcome);
         }
         self.verify_routine_payload(
             project,
@@ -386,8 +400,11 @@ impl Runtime {
             item.definition.work.source_revision,
         )
         .await?;
-        self.store_call(move |store| store.run_routine_now(input))
-            .await
+        let outcome = self
+            .store_call(move |store| store.run_routine_now(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(outcome)
     }
 
     async fn verify_routine_payload(

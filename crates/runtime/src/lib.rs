@@ -12,6 +12,7 @@ pub mod host_config;
 pub mod lifecycle;
 mod presence;
 mod routine_scheduler;
+mod routine_scheduler_task;
 mod routines;
 mod seat_view;
 pub mod terminal;
@@ -28,6 +29,7 @@ pub use hull_core::{
     LearningControls, ModelScope, ModelStateRevision, PresenceMode, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
+pub use routine_scheduler_task::SchedulerClock;
 pub use routines::{AuthoredRoutineInput, RoutineNextRunPreview};
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -812,6 +814,8 @@ struct RuntimeInner {
     provisional: broadcast::Sender<ProvisionalOutput>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
+    routine_scheduler_changed: Arc<tokio::sync::Notify>,
+    routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     in_flight_store_calls: AtomicUsize,
     store_calls_changed: Notify,
     active_public_operations: AtomicUsize,
@@ -1020,6 +1024,8 @@ impl Runtime {
                 provisional,
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
+                routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
+                routine_scheduler_task: Mutex::new(None),
                 in_flight_store_calls: AtomicUsize::new(0),
                 store_calls_changed: Notify::new(),
                 active_public_operations: AtomicUsize::new(0),
@@ -2359,6 +2365,7 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             self.inner.shutting_down.store(true, Ordering::Release);
         }
+        self.stop_routine_scheduler().await?;
         let mut cancelled = 0;
         loop {
             let changed = self.inner.changed.notified();
