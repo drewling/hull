@@ -58,7 +58,7 @@ pub(crate) fn render(panel: &TerminalPanel, theme: &Theme) -> impl IntoElement {
         ),
         TerminalAvailability::Failed => (
             "Terminal could not be loaded",
-            "Switch tabs, then reopen Terminal to retry.",
+            "The view will retry while this tab is open.",
         ),
     };
     let mut content = div().flex_1().w_full().flex().flex_col().bg(theme.bg);
@@ -136,9 +136,22 @@ pub(crate) fn visible_output(chunks: impl IntoIterator<Item = Vec<u8>>) -> Strin
     output
 }
 
+pub(crate) fn append_output(output: &mut String, addition: &str) {
+    const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+
+    output.push_str(addition);
+    if output.len() > MAX_OUTPUT_BYTES {
+        let mut trim_to = output.len() - MAX_OUTPUT_BYTES;
+        while !output.is_char_boundary(trim_to) {
+            trim_to += 1;
+        }
+        output.drain(..trim_to);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::visible_output;
+    use super::{append_output, visible_output};
 
     #[test]
     fn terminal_escape_controls_are_visible_not_executed() {
@@ -146,5 +159,15 @@ mod tests {
             visible_output([b"hello\x1b[31m red\n".to_vec()]),
             "hello\\u{1b}[31m red\n"
         );
+    }
+
+    #[test]
+    fn appended_terminal_output_keeps_only_a_bounded_utf8_tail() {
+        let mut output = "start 🦀".to_owned();
+        append_output(&mut output, &"x".repeat(256 * 1024));
+
+        assert!(output.len() <= 256 * 1024);
+        assert!(output.is_char_boundary(0));
+        assert!(output.ends_with(&"x".repeat(32)));
     }
 }

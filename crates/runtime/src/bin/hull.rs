@@ -34,7 +34,7 @@ async fn run() -> Result<(), (String, bool)> {
         .map_err(|error| (error.to_string(), json_output))?;
 
     if let CliCommand::Run { idle_after_seconds } = request.command {
-        cli::run_foreground(&runtime, project, idle_after_seconds)
+        cli::run_foreground(&runtime, project, &data_dir, idle_after_seconds)
             .await
             .map_err(|error| (error.to_string(), json_output))?;
         let value = json!({ "project": project, "running": false, "stopped": true });

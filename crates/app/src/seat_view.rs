@@ -1,5 +1,7 @@
 //! Composed seat detail surface, independent of shell navigation.
 
+use std::time::Duration;
+
 use gpui::{Context, Entity, Render, Task, Window, div, prelude::*, px};
 use hull_core::{
     CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
@@ -59,6 +61,7 @@ pub(crate) struct SeatView {
     terminal: crate::terminal::TerminalPanel,
     terminal_task: Option<Task<()>>,
     terminal_request_target: Option<SeatViewTarget>,
+    terminal_cursor: Option<hull_runtime::TerminalCursor>,
     theme: Theme,
 }
 
@@ -96,6 +99,7 @@ impl SeatView {
             terminal: crate::terminal::TerminalPanel::default(),
             terminal_task: None,
             terminal_request_target: None,
+            terminal_cursor: None,
             theme: *theme,
         }
     }
@@ -123,6 +127,7 @@ impl SeatView {
             self.terminal = crate::terminal::TerminalPanel::default();
             self.terminal_task = None;
             self.terminal_request_target = None;
+            self.terminal_cursor = None;
         }
         self.data = data;
         self.seat = seat;
@@ -231,6 +236,8 @@ impl SeatView {
         self.tab = tab;
         if changed && tab == SeatViewTab::Terminal {
             self.load_terminal(cx);
+        } else if changed {
+            self.terminal_task = None;
         }
         cx.notify();
     }
@@ -239,20 +246,102 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         self.terminal = crate::terminal::TerminalPanel::default();
+        self.terminal_cursor = None;
         self.terminal_request_target = Some(target);
         self.terminal_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = data.load_terminal_view(target).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target
-                    || this.tab != SeatViewTab::Terminal
-                    || outcome.target != target
-                {
-                    return;
+            let mut cursor = None;
+            loop {
+                let outcome = data.load_terminal_view(target, cursor).await;
+                let keep_polling = this
+                    .update(cx, |this, cx| {
+                        if this.target != target
+                            || this.tab != SeatViewTab::Terminal
+                            || outcome.target != target
+                        {
+                            return false;
+                        }
+                        let (next_cursor, keep_polling) = this.apply_terminal_outcome(outcome);
+                        cursor = next_cursor;
+                        cx.notify();
+                        keep_polling
+                    })
+                    .unwrap_or(false);
+                if !keep_polling {
+                    break;
                 }
-                this.terminal = terminal_panel_from_outcome(outcome);
-                cx.notify();
-            });
+
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if !this
+                    .update(cx, |this, _| {
+                        this.target == target && this.tab == SeatViewTab::Terminal
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
         }));
+    }
+
+    fn apply_terminal_outcome(
+        &mut self,
+        outcome: crate::shell::runtime_data::TerminalViewLoadOutcome,
+    ) -> (Option<hull_runtime::TerminalCursor>, bool) {
+        use crate::terminal::TerminalAvailability as Availability;
+
+        let Ok(session) = outcome.session else {
+            self.terminal.availability = Availability::Failed;
+            return (self.terminal_cursor, true);
+        };
+        let Some(session) = session else {
+            self.terminal = crate::terminal::TerminalPanel {
+                availability: Availability::NoSession,
+                ..crate::terminal::TerminalPanel::default()
+            };
+            self.terminal_cursor = None;
+            return (None, false);
+        };
+        let keep_polling = session.live && !session.ended;
+
+        let session_changed = self
+            .terminal_cursor
+            .is_some_and(|cursor| cursor.session != session.session);
+        let had_retention_gap =
+            !session_changed && self.terminal.availability == Availability::RetentionGap;
+        if session_changed {
+            self.terminal.output.clear();
+        }
+        self.terminal.cleanup_uncertain = session.cleanup_uncertain;
+        self.terminal.availability = if had_retention_gap {
+            Availability::RetentionGap
+        } else if session.ended {
+            Availability::Ended
+        } else if session.live {
+            Availability::Live
+        } else {
+            Availability::Failed
+        };
+
+        match outcome.output {
+            Ok(Some(page)) if page.session == session.session => {
+                if page.gap {
+                    self.terminal.output.clear();
+                }
+                let next = crate::terminal::visible_output(
+                    page.chunks.into_iter().map(|chunk| chunk.bytes),
+                );
+                crate::terminal::append_output(&mut self.terminal.output, &next);
+                self.terminal_cursor = Some(page.next);
+                if page.gap {
+                    self.terminal.availability = Availability::RetentionGap;
+                } else if page.ended {
+                    self.terminal.availability = Availability::Ended;
+                }
+            }
+            Ok(None) => {}
+            Ok(Some(_)) | Err(_) => self.terminal.availability = Availability::Failed,
+        }
+        (self.terminal_cursor, keep_polling)
     }
 
     fn control_request_input(&self) -> Option<crate::shell::runtime_data::SeatControlRequest> {
@@ -466,51 +555,6 @@ impl Render for SeatView {
                 }),
             ))
     }
-}
-
-fn terminal_panel_from_outcome(
-    outcome: crate::shell::runtime_data::TerminalViewLoadOutcome,
-) -> crate::terminal::TerminalPanel {
-    use crate::terminal::{TerminalAvailability as Availability, TerminalPanel};
-
-    let Ok(session) = outcome.session else {
-        return TerminalPanel {
-            availability: Availability::Failed,
-            ..TerminalPanel::default()
-        };
-    };
-    let Some(session) = session else {
-        return TerminalPanel {
-            availability: Availability::NoSession,
-            ..TerminalPanel::default()
-        };
-    };
-
-    let mut panel = TerminalPanel {
-        availability: if session.ended {
-            Availability::Ended
-        } else if session.live {
-            Availability::Live
-        } else {
-            Availability::Failed
-        },
-        output: String::new(),
-        cleanup_uncertain: session.cleanup_uncertain,
-    };
-    match outcome.output {
-        Ok(Some(page)) if page.session == session.session => {
-            panel.output =
-                crate::terminal::visible_output(page.chunks.into_iter().map(|chunk| chunk.bytes));
-            if page.gap {
-                panel.availability = Availability::RetentionGap;
-            } else if page.ended {
-                panel.availability = Availability::Ended;
-            }
-        }
-        Ok(None) => {}
-        Ok(Some(_)) | Err(_) => panel.availability = Availability::Failed,
-    }
-    panel
 }
 
 fn tab_button(
