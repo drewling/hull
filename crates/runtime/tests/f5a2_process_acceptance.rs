@@ -280,6 +280,7 @@ fn generate_command(h: &Harness, run: RunId, attempt: AttemptId) -> RuntimeComma
                 text: "run the registered process tool".into(),
             }],
         )],
+        effort: None,
         max_output_tokens: Some(64),
     }
 }

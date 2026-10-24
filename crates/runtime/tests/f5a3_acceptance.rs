@@ -241,6 +241,7 @@ fn generate_command(project: ProjectId, task: TaskId, owner: SeatId) -> RuntimeC
                 text: "call the discovered echo tool".into(),
             }],
         )],
+        effort: None,
         max_output_tokens: Some(64),
     }
 }
@@ -616,6 +617,7 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
                 text: "call the discovered echo tool".into(),
             }],
         )],
+        effort: None,
         max_output_tokens: Some(64),
     };
     let call = tokio::spawn({
@@ -746,6 +748,7 @@ async fn runtime_cancel_after_mcp_receipt_persists_unknown_and_prevents_replay()
                 text: "call the discovered echo tool".into(),
             }],
         )],
+        effort: None,
         max_output_tokens: Some(64),
     };
     let generation = tokio::spawn({

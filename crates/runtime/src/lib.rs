@@ -14,8 +14,8 @@ pub mod terminal;
 mod user_model;
 mod workflows;
 pub use host_config::{
-    HostProviderConfigError, HostProviderRoutes, host_provider_routes_path,
-    load_host_provider_routes,
+    HostProviderConfigError, HostProviderRoutes, ProviderRequestDefaults,
+    host_provider_routes_path, load_host_provider_routes,
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
@@ -58,8 +58,9 @@ use hull_core::{
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
-    Capability, DisclosureCategory, PRICE_CATALOG_REVISION, Provider, ProviderError, ProviderEvent,
-    ProviderId, ProviderRequest, ProviderStream, Route, RouteId, calculate_usage_cost,
+    Capability, DisclosureCategory, PRICE_CATALOG_REVISION, Provider, ProviderEffort,
+    ProviderError, ProviderEvent, ProviderId, ProviderRequest, ProviderStream, Route, RouteId,
+    calculate_usage_cost,
 };
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
@@ -544,6 +545,7 @@ pub enum RuntimeCommand {
         route_source: SourceRevision,
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
     },
     /// Generates once over an explicitly ordered, bounded route set.
     /// Each `(attempt, route)` pair is persisted as a distinct immutable attempt.
@@ -1008,6 +1010,7 @@ impl Runtime {
                 route_source,
                 messages,
                 max_output_tokens,
+                effort,
             } => {
                 self.generate_or_retry_interrupted(
                     command_id,
@@ -1020,6 +1023,7 @@ impl Runtime {
                     route_source,
                     messages,
                     max_output_tokens,
+                    effort,
                 )
                 .await
             }
@@ -1041,6 +1045,7 @@ impl Runtime {
                     attempt,
                     messages,
                     max_output_tokens,
+                    None,
                 )
                 .await
             }
@@ -1313,6 +1318,7 @@ impl Runtime {
         route_source: SourceRevision,
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let snapshot_project = scope.project();
         let snapshot = self
@@ -1353,6 +1359,7 @@ impl Runtime {
                     attempt,
                     messages,
                     max_output_tokens,
+                    effort,
                 )
                 .await;
         }
@@ -1368,6 +1375,7 @@ impl Runtime {
             route_source,
             messages,
             max_output_tokens,
+            effort,
             false,
             None,
             None,
@@ -1438,6 +1446,7 @@ impl Runtime {
             route_source,
             messages,
             max_output_tokens,
+            None,
             false,
             Some(routes),
             None,
@@ -1446,6 +1455,7 @@ impl Runtime {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn retry_interrupted(
         &self,
         command_id: CommandId,
@@ -1454,6 +1464,7 @@ impl Runtime {
         attempt: AttemptId,
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let snapshot = self
             .store_call(move |store| {
@@ -1484,6 +1495,7 @@ impl Runtime {
                     route.source_revision,
                     messages,
                     max_output_tokens,
+                    effort,
                     false,
                     None,
                     None,
@@ -1514,6 +1526,7 @@ impl Runtime {
             route.source_revision,
             messages,
             max_output_tokens,
+            effort,
             true,
             None,
             None,
@@ -1827,6 +1840,7 @@ impl Runtime {
                 input.route_source,
                 messages,
                 input.max_output_tokens,
+                None,
                 false,
                 None,
                 None,
@@ -2360,6 +2374,7 @@ impl Runtime {
         route_source: SourceRevision,
         mut messages: Vec<Message>,
         max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
         retry_interrupted: bool,
         route_plan: Option<Vec<(AttemptId, RouteId)>>,
         held_submission: Option<hull_store::HeldGenerateAdmission>,
@@ -2415,6 +2430,20 @@ impl Runtime {
                 &route_source,
                 &messages,
                 max_output_tokens,
+            ))
+        } else if let Some(effort) = effort {
+            serde_json::to_vec(&(
+                "generate_with_effort_v1",
+                run,
+                attempt,
+                task,
+                &scope,
+                owner,
+                route_id.as_str(),
+                &route_source,
+                &messages,
+                max_output_tokens,
+                effort.as_str(),
             ))
         } else {
             // Keep the legacy Generate payload tuple byte-for-byte stable for replay compatibility.
@@ -2882,6 +2911,7 @@ impl Runtime {
                             conversation.clone(),
                             tool_schemas.clone(),
                             max_output_tokens,
+                            effort,
                             route_deadline,
                             cancellation.clone(),
                         )
@@ -3307,10 +3337,12 @@ impl Runtime {
         messages: Vec<Message>,
         tools: Vec<hull_core::ToolSchema>,
         max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
         route_deadline: Option<tokio::time::Instant>,
         cancellation: CancellationToken,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
-        let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens);
+        let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens)
+            .with_effort(effort);
         let stream: ProviderStream = tokio::select! {
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
             () = wait_for_route_deadline(route_deadline) => return Err((RuntimeError::Provider(ProviderError::Transient), Box::new(empty_turn()))),
@@ -6858,6 +6890,7 @@ mod tests {
                     text: message.to_owned(),
                 }],
             )],
+            effort: None,
             max_output_tokens,
         }
     }
@@ -6942,6 +6975,7 @@ mod tests {
                         text: "question".into(),
                     }],
                 )],
+                effort: None,
                 max_output_tokens: Some(32),
             })
             .await
@@ -8243,6 +8277,7 @@ mod tests {
                             ContentHash::sha256(b"route"),
                         ),
                         messages: Vec::new(),
+                        effort: None,
                         max_output_tokens: Some(16),
                     })
                     .await
@@ -8302,6 +8337,7 @@ mod tests {
                     ContentHash::sha256(b"route"),
                 ),
                 messages: Vec::new(),
+                effort: None,
                 max_output_tokens: Some(16),
             })
             .await;
@@ -8393,6 +8429,7 @@ mod tests {
                     ContentHash::sha256(b"route"),
                 ),
                 messages: Vec::new(),
+                effort: None,
                 max_output_tokens: Some(16),
             })
             .await;
@@ -8450,6 +8487,7 @@ mod tests {
                     ContentHash::sha256(b"route"),
                 ),
                 messages: Vec::new(),
+                effort: None,
                 max_output_tokens: Some(16),
             })
             .await;
@@ -8491,6 +8529,7 @@ mod tests {
                             ContentHash::sha256(b"route"),
                         ),
                         messages: Vec::new(),
+                        effort: None,
                         max_output_tokens: Some(16),
                     })
                     .await

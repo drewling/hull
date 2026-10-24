@@ -1,8 +1,8 @@
 use super::{AnthropicAdapter, AuthError, CredentialSource, OpenAiAdapter, Secret};
 use crate::{
     Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route,
-    RouteCapabilities, RouteId,
+    DisclosureCategory, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderId,
+    ProviderRequest, Route, RouteCapabilities, RouteId,
 };
 use futures_util::StreamExt;
 use hull_core::{
@@ -73,6 +73,21 @@ fn request_with_route(
         tools,
         Some(128),
     )
+}
+
+#[test]
+fn anthropic_request_maps_effort_and_output_cap() {
+    let input = request(
+        "https://api.anthropic.com".into(),
+        vec![text_message(Role::User, "hi")],
+        Vec::new(),
+    )
+    .with_effort(Some(ProviderEffort::Low));
+
+    let body = super::anthropic::request_body(&input).expect("valid Anthropic request");
+
+    assert_eq!(body["output_config"]["effort"], "low");
+    assert_eq!(body["max_tokens"], 128);
 }
 
 fn text_message(role: Role, text: &str) -> Message {

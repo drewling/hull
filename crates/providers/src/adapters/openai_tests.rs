@@ -1,7 +1,7 @@
 use super::OpenAiCredentials;
 use crate::{
-    Capability, DisclosureApprovals, Provider, ProviderError, ProviderEvent, ProviderId,
-    ProviderRequest, Route, RouteCapabilities, RouteId,
+    Capability, DisclosureApprovals, Provider, ProviderEffort, ProviderError, ProviderEvent,
+    ProviderId, ProviderRequest, Route, RouteCapabilities, RouteId,
     adapters::{AuthError, CredentialSource, OpenAiAdapter, Secret},
 };
 use futures_util::StreamExt;
@@ -52,6 +52,21 @@ fn request(endpoint: String, provider: &str, messages: Vec<Message>) -> Provider
         Vec::new(),
         Some(128),
     )
+}
+
+#[test]
+fn responses_request_maps_effort_and_output_cap() {
+    let request = request(
+        "https://api.openai.com/v1".into(),
+        "openai",
+        vec![text(Role::User, "hi")],
+    )
+    .with_effort(Some(ProviderEffort::Low));
+
+    let body = super::request_body(&request, false).expect("valid OpenAI request");
+
+    assert_eq!(body["reasoning"]["effort"], "low");
+    assert_eq!(body["max_output_tokens"], 128);
 }
 
 fn text(role: Role, value: &str) -> Message {
