@@ -1,4 +1,5 @@
 use crate::fixtures::{AppScreen, AppSnapshot, fixture_snapshot_with_seat_count};
+use crate::provider_usage::{ProviderUsage, UsageWindow};
 use std::{
     env,
     ffi::OsString,
@@ -13,12 +14,41 @@ const MAX_FIXTURE_SEATS: usize = 1_000;
 pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
     pub fixture: Option<AppSnapshot>,
+    pub provider_usage_fixture: Option<ProviderUsageFixture>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderUsageFixture {
+    Warning80,
+    Error95,
+}
+
+impl ProviderUsageFixture {
+    #[must_use]
+    pub fn providers(self) -> Vec<ProviderUsage> {
+        let used_fraction = match self {
+            Self::Warning80 => 0.80,
+            Self::Error95 => 0.95,
+        };
+        vec![ProviderUsage {
+            id: "capture-fixture".to_owned(),
+            name: "Fixture".to_owned(),
+            used_fraction: Some(used_fraction),
+            windows: vec![UsageWindow {
+                label: "Observed window".to_owned(),
+                used_fraction: Some(used_fraction),
+                resets_at_unix_seconds: None,
+            }],
+            plan_name: None,
+        }]
+    }
 }
 
 impl AppLaunch {
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let mut args = args.into_iter();
         let mut fixture = None;
+        let mut provider_usage_fixture = None;
         let mut seat_count = None;
         let mut data_dir = None;
 
@@ -30,6 +60,10 @@ impl AppLaunch {
                 "--capture-fixture" => {
                     let state = next_value(&mut args, "--capture-fixture")?;
                     fixture = Some(parse_screen(&state)?);
+                }
+                "--capture-usage-fixture" => {
+                    let state = next_value(&mut args, "--capture-usage-fixture")?;
+                    provider_usage_fixture = Some(parse_provider_usage_fixture(&state)?);
                 }
                 "--seat-count" => {
                     let count = next_value(&mut args, "--seat-count")?
@@ -59,6 +93,9 @@ impl AppLaunch {
         if fixture.is_none() && seat_count.is_some() {
             return Err("--seat-count requires --capture-fixture".to_owned());
         }
+        if fixture.is_none() && provider_usage_fixture.is_some() {
+            return Err("--capture-usage-fixture requires --capture-fixture".to_owned());
+        }
         if let Some(data_dir) = &data_dir {
             validate_scratch_dir(data_dir, fixture.is_some())?;
         }
@@ -69,7 +106,11 @@ impl AppLaunch {
         let fixture = fixture.map(|screen| {
             fixture_snapshot_with_seat_count(screen, seat_count.unwrap_or(DEFAULT_SEAT_COUNT))
         });
-        Ok(Self { data_dir, fixture })
+        Ok(Self {
+            data_dir,
+            fixture,
+            provider_usage_fixture,
+        })
     }
 }
 
@@ -89,6 +130,16 @@ fn parse_screen(value: &str) -> Result<AppScreen, String> {
         "loading" => Ok(AppScreen::Loading),
         "error" => Ok(AppScreen::LoadError),
         _ => Err(format!("invalid --capture-fixture state: {value}")),
+    }
+}
+
+fn parse_provider_usage_fixture(value: &str) -> Result<ProviderUsageFixture, String> {
+    match value {
+        "80" => Ok(ProviderUsageFixture::Warning80),
+        "95" => Ok(ProviderUsageFixture::Error95),
+        _ => Err(format!(
+            "invalid --capture-usage-fixture state: {value} (expected 80 or 95)"
+        )),
     }
 }
 
@@ -153,7 +204,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: hull [--data-dir PATH] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--seat-count 1..1000]"
+    "Usage: hull [--data-dir PATH] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
 }
 
 #[cfg(test)]
@@ -209,6 +260,39 @@ mod tests {
             .expect("explicit Runtime data directory");
         assert!(launch.fixture.is_none());
         assert_eq!(launch.data_dir, Some(path));
+    }
+
+    #[test]
+    fn provider_usage_fixture_is_capture_only_and_preserves_threshold_values() {
+        let scratch = std::env::temp_dir().join(format!("hull-usage-capture-{}", Uuid::now_v7()));
+        fs::create_dir_all(&scratch).expect("create test scratch directory");
+        let data_dir = scratch.to_str().expect("UTF-8 temp path");
+        assert_eq!(
+            parse(&["--capture-usage-fixture", "80", "--data-dir", data_dir])
+                .err()
+                .expect("usage fixture requires a visual fixture"),
+            "--capture-usage-fixture requires --capture-fixture"
+        );
+        for (state, expected) in [("80", 0.80), ("95", 0.95)] {
+            let launch = parse(&[
+                "--capture-fixture",
+                "populated",
+                "--capture-usage-fixture",
+                state,
+                "--data-dir",
+                data_dir,
+            ])
+            .expect("valid capture-only usage fixture");
+            assert_eq!(
+                launch
+                    .provider_usage_fixture
+                    .expect("requested usage fixture")
+                    .providers()[0]
+                    .used_fraction,
+                Some(expected)
+            );
+        }
+        fs::remove_dir_all(scratch).expect("remove test scratch directory");
     }
 
     #[test]
