@@ -19,14 +19,14 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - Slice 04 sidebar acceptance fixes: Inbox omits the seat header, seat rows show task titles or seat names and are nested under projects, project creation lives in the Projects header, and loading skeletons no longer coexist with the empty state. Verified with seeded Runtime captures in light and dark and 117 passing app tests.
 - Proven: real low-OAuth run through `hull -p`; auth-type route-selection test passed.
 
-- Slice 04 sidebar/project-home polish: project-home spacing uses shared theme tokens, and project decision, seat, and sidebar rows use accessible buttons with selected/hover/focus behavior and native keyboard activation. Seat status is derived from the existing runtime snapshot projection. Verified with the documented Runtime-backed light/dark capture flow using a copied synthetic `cap407a` database; the original scratch data was not changed. App clippy and tests pass (120 tests).
+- Slice 04 sidebar/project-home polish: project-home spacing uses shared theme tokens, and project decision, seat, and sidebar rows use accessible buttons with selected/hover/focus behavior and native keyboard activation. Seat status is derived from the existing runtime snapshot projection. Verified with the documented Runtime-backed light/dark capture flow using a copied synthetic `cap407a` database; the original scratch data was not changed. App clippy and tests passed at integration time.
 
 ## Acceptance gaps
 
 - [x] A selected seat shows its latest completed run transcript when no run is active. Implemented with a Runtime-backed latest-run lookup and transcript fallback in the seat view; final app tests are part of this PR's validation.
 - [x] Take-over, typing guard, handback and exactly-once held-message replay. Proven by `seat_view::tests::taking_control_protects_held_delivery_until_handback_and_replays_once` using rendered GPUI actions, a gated fake provider stream, durable rejection while controlled, handback, and receipt replay without a second dispatch. The separate release-app click-through remains under core-qa review.
 - [x] Project Home seat-chip status dots match the sidebar status colors. Verified in seeded light and dark captures and reviewer confirmation.
-- [ ] Project menu is visibly open in the attached light and dark captures. Capture the actual overflow menu state and attach both images to this PR.
+- [ ] Project menu light/dark evidence. The current capture flow did not activate the overflow control, so an open-menu capture remains unverified and must not be represented by the closed-menu images.
 - [ ] Release keyboard path: Cmd+Enter submission and Tab navigation are implemented, but still need behavioral verification. Release automation could not activate Start because the seeded fixture had no available seat.
 
 ## Next, in order

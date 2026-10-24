@@ -138,7 +138,9 @@ impl SeatView {
         self.data = data;
         self.seat = seat;
         if self.control_lease.is_none()
-            && self.control_request.is_some_and(|request| request.input.generation.is_some())
+            && self
+                .control_request
+                .is_some_and(|request| request.input.generation.is_some())
             && matches!(self.seat.current_run, ViewAvailability::Available(None))
         {
             self.control_request = None;
@@ -666,14 +668,14 @@ mod tests {
     use gpui::Modifiers;
     use hull_core::{
         Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DeliveryGuardState,
-        DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId,
-        HeldDeliveryReason, HeldDeliverySource, Message, MessageId, ProjectRelativePath,
-        QueueItemId, Role, Scope, SourceRevision, ViewAvailability,
+        DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
+        HeldDeliverySource, Message, MessageId, ProjectRelativePath, QueueItemId, Role, Scope,
+        SourceRevision, ViewAvailability,
     };
     use hull_providers::{
         Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-        DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture,
-        ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+        DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+        ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
     };
     use hull_runtime::{
         HeldDeliveryInput, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
@@ -780,35 +782,43 @@ mod tests {
             }],
         )
         .unwrap();
-        tokio_runtime.block_on(runtime.submit(RuntimeCommand::CreateProject {
+        tokio_runtime
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
                 command_id: CommandId::new(),
                 project,
                 name: "Control proof".into(),
                 root: Some(directory.path().to_owned()),
-            })).unwrap();
-        tokio_runtime.block_on(runtime.submit(RuntimeCommand::CreateSeat {
+            }))
+            .unwrap();
+        tokio_runtime
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
                 command_id: CommandId::new(),
                 project,
                 seat: seat_id,
                 name: "Builder".into(),
                 role: "implementer".into(),
-            })).unwrap();
-        tokio_runtime.block_on(runtime.submit(RuntimeCommand::CreateTask {
+            }))
+            .unwrap();
+        tokio_runtime
+            .block_on(runtime.submit(RuntimeCommand::CreateTask {
                 command_id: CommandId::new(),
                 project,
                 task,
                 title: "Active work".into(),
                 queue_item: QueueItemId::new(),
                 owner: seat_id,
-            })).unwrap();
-        tokio_runtime.block_on(runtime.set_seat_delivery_policy(
+            }))
+            .unwrap();
+        tokio_runtime
+            .block_on(runtime.set_seat_delivery_policy(
                 CommandId::new(),
                 project,
                 seat_id,
                 None,
                 0,
                 DeliveryPolicy::Paused,
-            )).unwrap();
+            ))
+            .unwrap();
         let held_message = Message::new(
             MessageId::new(),
             Role::User,
@@ -821,7 +831,8 @@ mod tests {
         let held_file = artifact_root.join(held_path.as_str());
         std::fs::create_dir_all(held_file.parent().unwrap()).unwrap();
         std::fs::write(&held_file, &held_bytes).unwrap();
-        tokio_runtime.block_on(runtime.record_held_delivery(
+        tokio_runtime
+            .block_on(runtime.record_held_delivery(
                 CommandId::new(),
                 HeldDeliveryInput {
                     id: delivery,
@@ -840,7 +851,8 @@ mod tests {
                     reason: HeldDeliveryReason::DeliveryPaused,
                     expected_control_revision: 1,
                 },
-            )).unwrap();
+            ))
+            .unwrap();
         tokio_runtime
             .block_on(runtime.set_seat_delivery_policy(
                 CommandId::new(),
@@ -882,7 +894,9 @@ mod tests {
             })
             .expect("fake provider entered its active stream");
 
-        let snapshot = tokio_runtime.block_on(runtime.seat_view_snapshot(project, 10)).unwrap();
+        let snapshot = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
         let seat = snapshot.seats[0].clone();
         let target = SeatViewTarget {
             project,
@@ -911,20 +925,27 @@ mod tests {
             })
             .await;
 
-        let protected = tokio_runtime.block_on(runtime.seat_view_snapshot(project, 10)).unwrap();
+        let protected = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
         assert_eq!(
             protected.seats[0].delivery.effective_guard,
             DeliveryGuardState::Protected,
             "the rendered takeover request immediately protects delivery"
         );
         assert!(matches!(
-            store.held_delivery(project, seat_id, delivery).unwrap().disposition,
+            store
+                .held_delivery(project, seat_id, delivery)
+                .unwrap()
+                .disposition,
             HeldDeliveryDisposition::Held
         ));
 
         provider_release.notify_one();
         tokio_runtime.block_on(initial_generate).unwrap().unwrap();
-        let quiescent = tokio_runtime.block_on(runtime.seat_view_snapshot(project, 10)).unwrap();
+        let quiescent = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
         assert!(matches!(
             quiescent.seats[0].current_run,
             ViewAvailability::Available(None)
@@ -938,7 +959,9 @@ mod tests {
             .expect("a fresh takeover request is available after the run drains");
         test_cx.simulate_click(bounds.center(), Modifiers::default());
         test_cx
-            .condition(&view, |view, _| view.control == ControlPresentation::ControlReady)
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::ControlReady
+            })
             .await;
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         let bounds = test_cx
@@ -946,14 +969,22 @@ mod tests {
             .expect("the drained seat requests explicit takeover confirmation");
         test_cx.simulate_click(bounds.center(), Modifiers::default());
         test_cx
-            .condition(&view, |view, _| view.control == ControlPresentation::YouHaveControl)
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::YouHaveControl
+            })
             .await;
 
-        let controlled = tokio_runtime.block_on(runtime.seat_view_snapshot(project, 10)).unwrap();
-        assert_eq!(controlled.seats[0].delivery.effective_guard, DeliveryGuardState::Protected);
-        let control_revision = match controlled.seats[0].delivery.control_revision {
-            ViewAvailability::Available(revision) => revision,
-            _ => panic!("control lease persists a control revision"),
+        let controlled = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        assert_eq!(
+            controlled.seats[0].delivery.effective_guard,
+            DeliveryGuardState::Protected
+        );
+        let ViewAvailability::Available(control_revision) =
+            controlled.seats[0].delivery.control_revision
+        else {
+            panic!("control lease persists a control revision");
         };
         let submit_command = CommandId::new();
         let submit = SubmitHeldDeliveryInput {
@@ -983,7 +1014,10 @@ mod tests {
         ));
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
         assert!(matches!(
-            store.held_delivery(project, seat_id, delivery).unwrap().disposition,
+            store
+                .held_delivery(project, seat_id, delivery)
+                .unwrap()
+                .disposition,
             HeldDeliveryDisposition::Held
         ));
 
@@ -993,12 +1027,17 @@ mod tests {
             .expect("Hand back action is rendered");
         test_cx.simulate_click(bounds.center(), Modifiers::default());
         test_cx
-            .condition(&view, |view, _| view.control == ControlPresentation::Observing)
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::Observing
+            })
             .await;
-        let after_handback = tokio_runtime.block_on(runtime.seat_view_snapshot(project, 10)).unwrap();
-        let released_control_revision = match after_handback.seats[0].delivery.control_revision {
-            ViewAvailability::Available(revision) => revision,
-            _ => panic!("handback persists a control revision"),
+        let after_handback = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        let ViewAvailability::Available(released_control_revision) =
+            after_handback.seats[0].delivery.control_revision
+        else {
+            panic!("handback persists a control revision");
         };
         let released_submit = SubmitHeldDeliveryInput {
             expected_control_revision: released_control_revision,

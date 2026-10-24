@@ -1654,12 +1654,7 @@ impl AppShell {
                 .into_any_element();
         }
         if self.destination == AppDestination::ProjectHome {
-            return project_home_view(
-                self.project_home.as_ref(),
-                &self.snapshot,
-                theme,
-                &cx.entity().downgrade(),
-            );
+            return project_home_view(self.project_home.as_ref(), theme, &cx.entity().downgrade());
         }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
@@ -1732,7 +1727,6 @@ impl AppShell {
 
 fn project_home_view(
     model: Option<&ProjectHomeModel>,
-    snapshot: &AppSnapshot,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> gpui::AnyElement {

@@ -671,7 +671,10 @@ mod tests {
         let projects = listed.result.unwrap().projects;
         let selected_item = projects.iter().find(|item| item.id == project).unwrap();
         assert_eq!(projects.len(), 2);
-        assert_eq!(selected_item.root.as_deref(), Some(workspace.as_path()));
+        assert_eq!(
+            selected_item.root.as_deref(),
+            Some(fs::canonicalize(&workspace).unwrap().as_path())
+        );
 
         let selected = data.for_project(project, selected_item.name.clone());
         assert_eq!(selected.project(), project);
