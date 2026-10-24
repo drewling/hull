@@ -204,7 +204,6 @@ pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const PROJECT_HOME_DECISION_ROW_HEIGHT: f32 = 52.0;
 pub const PROJECT_HOME_CARD_RADIUS: f32 = 8.0;
-pub const PROJECT_HOME_SEAT_NAME_WIDTH: f32 = 120.0;
 
 pub mod spacing {
     pub const XXXS: f32 = 2.0;
