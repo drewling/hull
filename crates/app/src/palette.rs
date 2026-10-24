@@ -1,5 +1,5 @@
 use crate::fixtures::{AppSeat, AppSnapshot};
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 const MAX_VISIBLE_SEATS: usize = 50;
 
@@ -452,13 +452,7 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
                 }?;
                 Some(total + label_tier * 100)
             })?;
-            let group_order = match item.group.as_str() {
-                "Seats" => 0,
-                "Projects" => 2,
-                _ => 1,
-            };
             Some((
-                group_order,
                 !item.availability.is_available(),
                 order,
                 score,
@@ -466,21 +460,42 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
             ))
         })
         .collect::<Vec<_>>();
+    let mut group_scores = HashMap::<String, (i32, usize)>::new();
+    for (_, order, score, item) in &scored {
+        group_scores
+            .entry(item.group.clone())
+            .and_modify(|best| {
+                if *score > best.0 {
+                    *best = (*score, *order);
+                }
+            })
+            .or_insert((*score, *order));
+    }
+    let mut ranked_groups = group_scores.into_iter().collect::<Vec<_>>();
+    ranked_groups.sort_by(
+        |(_, (left_score, left_order)), (_, (right_score, right_order))| {
+            right_score
+                .cmp(left_score)
+                .then_with(|| left_order.cmp(right_order))
+        },
+    );
+    let group_rank = ranked_groups
+        .into_iter()
+        .enumerate()
+        .map(|(rank, (group, _))| (group, rank))
+        .collect::<HashMap<_, _>>();
     scored.sort_by(
-        |(left_group, left_unavailable, left_order, left_score, left),
-         (right_group, right_unavailable, right_order, right_score, right)| {
-            left_group
-                .cmp(right_group)
+        |(left_unavailable, left_order, left_score, left),
+         (right_unavailable, right_order, right_score, right)| {
+            group_rank[&left.group]
+                .cmp(&group_rank[&right.group])
                 .then_with(|| left_unavailable.cmp(right_unavailable))
                 .then_with(|| right_score.cmp(left_score))
                 .then_with(|| left_order.cmp(right_order))
                 .then_with(|| left.id.cmp(&right.id))
         },
     );
-    scored
-        .into_iter()
-        .map(|(_, _, _, _, result)| result)
-        .collect()
+    scored.into_iter().map(|(_, _, _, result)| result).collect()
 }
 
 pub fn label_match_ranges(label: &str, query: &str) -> Vec<Range<usize>> {
@@ -1088,6 +1103,14 @@ mod tests {
             Availability::Unavailable("Open New work first".to_owned())
         );
         assert_eq!(rank_results(&results, "start")[0].id, start.id);
+        let mut status_matches = results.clone();
+        for seat in status_matches
+            .iter_mut()
+            .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
+        {
+            seat.detail = "Idle · Not started".to_owned();
+        }
+        assert_eq!(rank_results(&status_matches, "start")[0].id, start.id);
 
         let valid = app_palette_results(&fixture_snapshot(AppScreen::Populated), None, None);
         let valid_start = valid

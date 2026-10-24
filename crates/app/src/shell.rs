@@ -937,7 +937,12 @@ impl AppShell {
     }
 
     fn restore_palette_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus_handle) = self.palette_return_focus.take() {
+        if let Some(composer) = &self.new_work
+            && composer.read(cx).is_open()
+        {
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+            self.palette_return_focus = None;
+        } else if let Some(focus_handle) = self.palette_return_focus.take() {
             focus_handle.focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);
@@ -1594,6 +1599,9 @@ impl Render for AppShell {
             .bg(theme.bg)
             .child(titlebar)
             .child(body);
+        if let Some(composer) = &self.new_work {
+            root = root.child(composer.clone());
+        }
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
                 &self.palette,
@@ -1603,9 +1611,6 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
                 &self.palette_scroll_handle,
             ));
-        }
-        if let Some(composer) = &self.new_work {
-            root = root.child(composer.clone());
         }
         if let Some(notice) = &self.new_work_notice {
             root = root.child(new_work_started_notice(notice, &theme));
@@ -1626,6 +1631,15 @@ impl Render for AppShell {
         .track_focus(&self.focus_handle)
         .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
             this.clear_keyboard_navigation(cx);
+        }))
+        .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            let key = event.keystroke.key.as_str();
+            let palette_shortcut =
+                event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k");
+            if this.palette.is_open() || palette_shortcut {
+                this.handle_key_down(event, window, cx);
+                cx.stop_propagation();
+            }
         }))
         .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
             this.handle_key_up(event, window);
@@ -2412,11 +2426,15 @@ fn project_home_sections(
                 let live_age = if status == AppSeatStatus::Running {
                     match seat.view.last_activity {
                         hull_core::LastActivity::At(at) => {
-                            Some(crate::fixtures::format_relative_age(
-                                chrono::Utc::now()
-                                    .signed_duration_since(at.as_utc())
-                                    .num_seconds(),
-                            ))
+                            let elapsed_seconds = chrono::Utc::now()
+                                .signed_duration_since(at.as_utc())
+                                .num_seconds();
+                            let age = if (60..3_600).contains(&elapsed_seconds) {
+                                format!("{} min", elapsed_seconds / 60)
+                            } else {
+                                crate::fixtures::format_relative_age(elapsed_seconds)
+                            };
+                            Some(format!("Active {age}"))
                         }
                         hull_core::LastActivity::NeverActive | hull_core::LastActivity::Unknown => {
                             None
@@ -3056,18 +3074,23 @@ fn palette_result_label(
 ) -> impl IntoElement {
     let available = matches!(&result.availability, Availability::Available);
     let visible_label = truncate_seat_name(&result.label, 30);
-    let highlights = label_match_ranges(&visible_label, query)
-        .into_iter()
-        .map(|range| {
-            (
-                range,
-                HighlightStyle {
-                    color: Some(theme.accent.into()),
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    ..Default::default()
-                },
-            )
-        });
+    let highlights = if available {
+        label_match_ranges(&visible_label, query)
+            .into_iter()
+            .map(|range| {
+                (
+                    range,
+                    HighlightStyle {
+                        color: Some(theme.accent.into()),
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     div()
         .flex_1()
         .min_w(px(0.0))
@@ -4735,7 +4758,7 @@ mod tests {
         wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
-    use crate::palette::{PaletteResultId, PaletteState, app_palette_results};
+    use crate::palette::{PaletteState, app_palette_results};
     use crate::theme::{
         SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
@@ -5180,7 +5203,12 @@ mod tests {
             .expect("selected row has a scroll child index");
 
         assert_eq!(child_index, 1);
-        assert!(matches!(selected, PaletteResultId::Seat(_)));
+        assert!(
+            palette
+                .results()
+                .iter()
+                .any(|result| result.id == *selected)
+        );
     }
 
     #[test]

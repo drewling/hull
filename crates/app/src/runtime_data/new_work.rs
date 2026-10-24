@@ -199,6 +199,14 @@ pub(crate) struct NewWorkComposer {
 }
 
 impl NewWorkComposer {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
     pub(crate) fn palette_start_reason(&self) -> Option<&'static str> {
         if !self.open {
             return Some("Open New work first");
