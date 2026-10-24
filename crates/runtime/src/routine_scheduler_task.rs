@@ -74,6 +74,11 @@ impl crate::Runtime {
         }
         let handle = tokio::runtime::Handle::try_current()
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+        *self
+            .inner
+            .routine_scheduler_clock
+            .lock()
+            .map_err(|_| crate::RuntimeError::StoreWorkerFailed)? = Some(Arc::clone(&clock));
         let weak = Arc::downgrade(&self.inner);
         let changed = Arc::clone(&self.inner.routine_scheduler_changed);
         *task = Some(handle.spawn(async move {
