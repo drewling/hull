@@ -107,12 +107,9 @@ fn explicit_selection_never_provisions_another_seat() {
         result,
         Err(hull_store::StoreError::LifecycleBlocked)
     ));
-    assert!(
-        store
-            .seat_view_snapshot(project, 500)
-            .unwrap()
-            .seats
-            .is_empty()
+    assert_eq!(
+        store.seat_view_snapshot(project, 500).unwrap().seats.len(),
+        0
     );
 }
 
@@ -198,11 +195,8 @@ fn archived_project_start_does_not_provision_a_seat() {
         result,
         Err(hull_store::StoreError::ProjectArchived)
     ));
-    assert!(
-        store
-            .seat_view_snapshot(project, 500)
-            .unwrap()
-            .seats
-            .is_empty()
+    assert_eq!(
+        store.seat_view_snapshot(project, 500).unwrap().seats.len(),
+        0
     );
 }

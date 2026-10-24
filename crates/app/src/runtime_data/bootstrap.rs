@@ -44,6 +44,8 @@ pub const MAX_ACTIVE_READS: usize = 4;
 #[derive(Clone)]
 pub(crate) struct WorkStartPlan {
     pub create: CreateWorkInput,
+    pub seat_request_id: CommandId,
+    pub explicit_seat: Option<SeatId>,
     pub authored_message: Message,
     pub pin_command: CommandId,
     pub run: RunId,
@@ -454,18 +456,50 @@ impl RuntimeProjectData {
             .map_err(ProjectCommandError::Runtime)
     }
 
+    #[cfg(test)]
     pub(crate) async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, String> {
+        self.start_work_with_progress(plan, None).await
+    }
+
+    pub(crate) async fn start_work_with_progress(
+        &self,
+        plan: WorkStartPlan,
+        seat_ready: Option<oneshot::Sender<()>>,
+    ) -> Result<StartedRun, String> {
         if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
         {
             return Err("The work request is invalid. Review it and try again.".to_owned());
         }
         let resolved = self.resolve_start_route()?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
+            request_id: plan.seat_request_id,
+            project,
+            candidate_seat: plan.create.owner,
+            explicitly_selected_seat: plan.explicit_seat,
+        };
+        let seat = self
+            .executor
+            .spawn(async move { runtime.ensure_native_seat_for_start(ensure_seat).await })
+            .await
+            .map_err(|_| {
+                "The Runtime stopped before checking project seats. Retry the same request."
+                    .to_owned()
+            })?
+            .map_err(|error| format!("A seat could not be prepared for this work: {error}"))?
+            .seat;
+        if let Some(seat_ready) = seat_ready {
+            let _ = seat_ready.send(());
+        }
+        let mut dispatch_plan = plan;
+        dispatch_plan.create.owner = seat;
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             "The Runtime is shutting down. Reopen the project to retry.".to_owned()
         })?;
-        self.persist_start_work(&plan).await?;
+        self.persist_start_work(&dispatch_plan).await?;
         self.dispatch_start_run(
-            plan,
+            dispatch_plan,
             resolved.route,
             resolved.route_source,
             resolved.defaults,
@@ -1047,15 +1081,6 @@ mod tests {
                     root: Some(root.clone()),
                 }))
                 .unwrap();
-            executor
-                .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-                    command_id: CommandId::new(),
-                    project,
-                    seat: owner,
-                    name: "Builder".into(),
-                    role: "implementer".into(),
-                }))
-                .unwrap();
             let data = RuntimeProjectData {
                 runtime: runtime.clone(),
                 executor: executor.handle().clone(),
@@ -1108,6 +1133,8 @@ mod tests {
                     owner: self.owner,
                     source_revision: None,
                 },
+                seat_request_id: CommandId::new(),
+                explicit_seat: None,
                 authored_message: Message::new(
                     MessageId::new(),
                     Role::User,
@@ -1164,10 +1191,11 @@ mod tests {
             assert_eq!(fixture.requested.lock().unwrap().as_deref(), Some(authored));
             let mut competing_plan = fixture.plan("A second prompt");
             competing_plan.create.task = TaskId::new();
+            competing_plan.explicit_seat = Some(fixture.owner);
             let competing_start = fixture.data.start_work(competing_plan).await;
             assert!(matches!(
                 competing_start,
-                Err(message) if message.contains("seat is no longer available")
+                Err(message) if message.contains("A seat could not be prepared")
             ));
             let active = fixture
                 .runtime

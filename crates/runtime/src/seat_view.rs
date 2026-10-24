@@ -394,7 +394,7 @@ impl Runtime {
                 .store_call(move |store| store.ensure_native_seat_for_start(store_input))
                 .await
             {
-                Err(RuntimeError::Store(StoreError::RevisionConflict)) => continue,
+                Err(RuntimeError::Store(StoreError::RevisionConflict)) => {}
                 result => return result,
             }
         }

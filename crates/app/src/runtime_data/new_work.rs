@@ -90,6 +90,21 @@ fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatView]) -> Vec<
     })
 }
 
+fn start_owner(
+    requested: Option<SeatId>,
+    eligible: &[SeatId],
+    authoritative_empty: bool,
+    candidate: SeatId,
+) -> Option<SeatId> {
+    match requested {
+        Some(selected) => eligible.contains(&selected).then_some(selected),
+        None => eligible
+            .first()
+            .copied()
+            .or_else(|| authoritative_empty.then_some(candidate)),
+    }
+}
+
 pub(crate) fn work_input(draft: &WorkDraft, owner: SeatId) -> Option<CreateWorkInput> {
     let project = draft.project?;
     let ask = draft.ask.trim();
@@ -113,6 +128,8 @@ fn work_start_plan(draft: &WorkDraft, owner: SeatId) -> Option<WorkStartPlan> {
     let create = work_input(draft, owner)?;
     Some(WorkStartPlan {
         create,
+        seat_request_id: CommandId::new(),
+        explicit_seat: draft.seat,
         authored_message: Message::new(
             MessageId::new(),
             Role::User,
@@ -162,11 +179,21 @@ struct ComposerStatus {
     seat_selection: Option<crate::shell::runtime_data::ProjectSelection>,
     seats: Vec<hull_core::SeatView>,
     projects_loaded: bool,
-    seats_loaded: bool,
+    roster_authority: RosterAuthority,
     error: Option<String>,
     pending: Option<WorkStartPlan>,
     started_work: Option<StartedWork>,
     submitting: bool,
+    seat_ready_for_pending: bool,
+    progress: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum RosterAuthority {
+    #[default]
+    Loading,
+    Unknown,
+    Authoritative,
 }
 
 struct ComposerPresentation {
@@ -175,6 +202,7 @@ struct ComposerPresentation {
     model_label: String,
     error: Option<String>,
     send_disabled_reason: Option<String>,
+    progress: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -199,6 +227,37 @@ pub(crate) struct NewWorkComposer {
 }
 
 impl NewWorkComposer {
+    fn error_message(
+        &self,
+        draft: &WorkDraft,
+        visible_validation: Option<&str>,
+        available_seats: &[SeatId],
+        selected_owner: Option<SeatId>,
+    ) -> Option<String> {
+        self.submit_attempted
+            .then(|| {
+                self.status
+                    .error
+                    .clone()
+                    .or_else(|| visible_validation.map(str::to_owned))
+                    .or_else(|| {
+                        (self.status.roster_authority == RosterAuthority::Authoritative
+                        && available_seats.is_empty()
+                        && !self.status.seats.is_empty())
+                    .then(|| {
+                        "No idle seat is available for this project. Try again when a seat is free."
+                            .to_owned()
+                    })
+                    })
+                    .or_else(|| {
+                        (draft.seat.is_some() && selected_owner.is_none()).then(|| {
+                            "That seat is unavailable. Choose Auto or another seat.".to_owned()
+                        })
+                    })
+            })
+            .flatten()
+    }
+
     fn presentation(&self) -> ComposerPresentation {
         let project = self
             .status
@@ -257,36 +316,23 @@ impl NewWorkComposer {
                     })
             })
             .unwrap_or_else(|| "Model unavailable".to_owned());
-        let send_disabled_reason = if !self.status.seats_loaded {
+        let send_disabled_reason = if self.status.roster_authority == RosterAuthority::Loading {
             Some("Available seats are still loading.".to_owned())
-        } else if available_seats.is_empty() {
-            Some("No available seat. Add an idle seat to start work.".to_owned())
+        } else if self.status.roster_authority != RosterAuthority::Authoritative {
+            Some("Project seats could not be confirmed. Retry after reconnecting.".to_owned())
+        } else if let Some(reason) = default_route.disabled_reason.clone() {
+            Some(reason)
         } else if draft.seat.is_some() && selected_owner.is_none() {
             Some("That seat is unavailable. Choose Auto or another seat.".to_owned())
+        } else if available_seats.is_empty() && !self.status.seats.is_empty() {
+            Some("No idle seat is available for this project.".to_owned())
         } else if draft.ask.trim().is_empty() {
             Some("Write a task to start.".to_owned())
         } else {
-            default_route.disabled_reason
+            None
         };
-        let error = self
-            .submit_attempted
-            .then(|| {
-                self.status
-                    .error
-                    .clone()
-                    .or_else(|| visible_validation.map(str::to_owned))
-                    .or_else(|| {
-                        (self.status.seats_loaded && available_seats.is_empty()).then(|| {
-                            "No available seat. Choose a seat or try again later.".to_owned()
-                        })
-                    })
-                    .or_else(|| {
-                        (draft.seat.is_some() && selected_owner.is_none()).then(|| {
-                            "That seat is unavailable. Choose Auto or another seat.".to_owned()
-                        })
-                    })
-            })
-            .flatten();
+        let error =
+            self.error_message(&draft, visible_validation, &available_seats, selected_owner);
 
         ComposerPresentation {
             project_name,
@@ -294,6 +340,7 @@ impl NewWorkComposer {
             model_label,
             error,
             send_disabled_reason,
+            progress: self.status.progress.clone(),
         }
     }
 
@@ -316,6 +363,8 @@ impl NewWorkComposer {
                 }
                 this.status.pending = None;
                 this.status.error = None;
+                this.status.seat_ready_for_pending = false;
+                this.status.progress = None;
                 this.submit_attempted = false;
                 cx.notify();
             }
@@ -395,11 +444,13 @@ impl NewWorkComposer {
             editor.set_value(draft.ask.clone(), window, cx);
         });
         self.status.seats.clear();
-        self.status.seats_loaded = false;
+        self.status.roster_authority = RosterAuthority::Loading;
         self.sample_voice = SampleVoiceState::Idle;
         self.sample_voice_previous_text = None;
         self.status.error = None;
         self.status.pending = None;
+        self.status.seat_ready_for_pending = false;
+        self.status.progress = None;
         self.submit_attempted = false;
         let data = self.data.for_project(project, project_name);
         let selection =
@@ -444,30 +495,33 @@ impl NewWorkComposer {
                 if this.status.seat_selection != Some(selection) {
                     return;
                 }
-                match outcome.result {
-                    Ok(snapshot) => {
-                        this.status.seats = snapshot.seats;
-                        this.status.seats_loaded = true;
-                        if let Some(requested) = this.requested_seat.take()
-                            && available_seat_ids(selection.project(), &this.status.seats)
-                                .contains(&requested)
-                        {
-                            let draft =
-                                this.drafts.entry(selection.project()).or_insert_with(|| {
-                                    WorkDraft {
-                                        project: Some(selection.project()),
-                                        ..WorkDraft::default()
-                                    }
+                if let Ok(snapshot) = outcome.result {
+                    this.status.roster_authority =
+                        if matches!(snapshot.availability, ViewAvailability::Available(())) {
+                            RosterAuthority::Authoritative
+                        } else {
+                            RosterAuthority::Unknown
+                        };
+                    this.status.seats = snapshot.seats;
+                    if this.status.roster_authority == RosterAuthority::Authoritative
+                        && let Some(requested) = this.requested_seat.take()
+                        && available_seat_ids(selection.project(), &this.status.seats)
+                            .contains(&requested)
+                    {
+                        let draft =
+                            this.drafts
+                                .entry(selection.project())
+                                .or_insert_with(|| WorkDraft {
+                                    project: Some(selection.project()),
+                                    ..WorkDraft::default()
                                 });
-                            draft.seat = Some(requested);
-                        }
+                        draft.seat = Some(requested);
                     }
-                    Err(_) => {
-                        this.status.error = Some(
-                            "Project seats could not be loaded. Retry after reconnecting."
-                                .to_owned(),
-                        );
-                    }
+                } else {
+                    this.status.roster_authority = RosterAuthority::Unknown;
+                    this.status.error = Some(
+                        "Project seats could not be loaded. Retry after reconnecting.".to_owned(),
+                    );
                 }
                 cx.notify();
             });
@@ -508,6 +562,8 @@ impl NewWorkComposer {
         };
         self.status.pending = None;
         self.status.error = None;
+        self.status.seat_ready_for_pending = false;
+        self.status.progress = None;
         cx.notify();
     }
 
@@ -532,9 +588,20 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
-        if !self.status.seats_loaded {
+        if self.status.roster_authority == RosterAuthority::Loading {
             self.status.error =
                 Some("Available seats are still loading. Try again shortly.".into());
+            cx.notify();
+            return;
+        }
+        if self.status.roster_authority != RosterAuthority::Authoritative {
+            self.status.error =
+                Some("Project seats could not be confirmed. Retry after reconnecting.".into());
+            cx.notify();
+            return;
+        }
+        if let Some(reason) = self.data.default_route_presentation().disabled_reason {
+            self.status.error = Some(reason);
             cx.notify();
             return;
         }
@@ -542,19 +609,22 @@ impl NewWorkComposer {
             plan
         } else {
             let available_seats = available_seat_ids(project, &self.status.seats);
-            let selected = draft
-                .seat
-                .filter(|selected| available_seats.contains(selected))
-                .or_else(|| {
-                    draft
-                        .seat
-                        .is_none()
-                        .then(|| available_seats.first().copied())
-                        .flatten()
+            let authoritative_empty = self.status.roster_authority
+                == RosterAuthority::Authoritative
+                && self.status.seats.is_empty()
+                && draft.seat.is_none();
+            let Some(owner) = start_owner(
+                draft.seat,
+                &available_seats,
+                authoritative_empty,
+                SeatId::new(),
+            ) else {
+                self.status.error = Some(if draft.seat.is_some() {
+                    "That seat is unavailable. Choose Auto or another seat.".to_owned()
+                } else {
+                    "No idle seat is available for this project. Try again when a seat is free."
+                        .to_owned()
                 });
-            let Some(owner) = selected else {
-                self.status.error =
-                    Some("No available seat. Choose a seat or try again later.".to_owned());
                 cx.notify();
                 return;
             };
@@ -572,6 +642,15 @@ impl NewWorkComposer {
         self.status.pending = Some(plan.clone());
         self.status.submitting = true;
         self.status.error = None;
+        let creating_seat = plan.explicit_seat.is_none()
+            && self.status.roster_authority == RosterAuthority::Authoritative
+            && self.status.seats.is_empty()
+            && !self.status.seat_ready_for_pending;
+        self.status.progress = Some(if creating_seat {
+            "No idle seat, creating one for this task.".to_owned()
+        } else {
+            "Starting".to_owned()
+        });
         let data = self.data.for_project(
             plan.create.scope.project(),
             self.data.project_name().to_owned(),
@@ -587,13 +666,33 @@ impl NewWorkComposer {
                 || self.data.project_name().to_owned(),
                 |item| item.name.clone(),
             );
+        let (seat_ready_tx, seat_ready_rx) = tokio::sync::oneshot::channel();
         cx.spawn(async move |this, cx| {
-            let result = data.start_work(plan).await;
+            let mut start = Box::pin(data.start_work_with_progress(plan, Some(seat_ready_tx)));
+            let result_before_progress = tokio::select! {
+                result = &mut start => Some(result),
+                ready = seat_ready_rx => {
+                    if ready.is_ok() {
+                        let _ = this.update(cx, |this, cx| {
+                            this.status.seat_ready_for_pending = true;
+                            this.status.progress = Some("Starting".to_owned());
+                            cx.notify();
+                        });
+                    }
+                    None
+                }
+            };
+            let result = match result_before_progress {
+                Some(result) => result,
+                None => start.await,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.status.submitting = false;
+                this.status.progress = None;
                 match result {
                     Ok(run) if run.task == task => {
                         this.status.pending = None;
+                        this.status.seat_ready_for_pending = false;
                         this.status.started_work = Some(StartedWork { project_name, run });
                         this.open = false;
                     }
@@ -759,6 +858,7 @@ impl Render for NewWorkComposer {
             model: presentation.model_label,
             error: presentation.error,
             send_disabled_reason: presentation.send_disabled_reason,
+            progress: presentation.progress,
             sending: self.status.submitting,
             model_picker_enabled: false,
             theme,
@@ -839,6 +939,19 @@ mod tests {
         assert_eq!(input.title.chars().count(), MAX_TITLE_CHARS + 1);
         assert!(input.title.ends_with('…'));
         assert_eq!(input.scope.mission(), None);
+    }
+
+    #[test]
+    fn auto_start_uses_candidate_only_for_authoritative_empty_roster() {
+        let candidate = SeatId::new();
+        let existing = SeatId::new();
+        assert_eq!(start_owner(None, &[], true, candidate), Some(candidate));
+        assert_eq!(start_owner(None, &[], false, candidate), None);
+        assert_eq!(
+            start_owner(None, &[existing], false, candidate),
+            Some(existing)
+        );
+        assert_eq!(start_owner(Some(existing), &[], true, candidate), None);
     }
 
     #[gpui::test]

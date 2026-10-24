@@ -27,6 +27,7 @@ pub(crate) struct ComposerPillProps {
     pub model: String,
     pub error: Option<String>,
     pub send_disabled_reason: Option<String>,
+    pub progress: Option<String>,
     pub sending: bool,
     pub model_picker_enabled: bool,
     pub theme: Theme,
@@ -325,6 +326,15 @@ impl RenderOnce for ComposerPill {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(status),
+            );
+        }
+
+        if let Some(progress) = self.props.progress {
+            pill = pill.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(progress),
             );
         }
 
