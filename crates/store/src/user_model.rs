@@ -182,6 +182,23 @@ pub struct RecordEvidenceInput {
     pub episode: EvidenceEpisode,
 }
 
+/// Owner-authored correction of one existing evidence episode.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CorrectUserModelEvidenceInput {
+    /// Idempotency command identity.
+    pub command_id: CommandId,
+    /// Model identity.
+    pub model: UserModelId,
+    /// Explicit model scope.
+    pub scope: ModelScope,
+    /// Model state observed before the correction.
+    pub expected_state: ModelStateRevision,
+    /// The active source containing the episode being corrected.
+    pub source: ModelSource,
+    /// New owner-authored episode with `supersedes` set to the prior episode.
+    pub episode: EvidenceEpisode,
+}
+
 /// One source and its selected imported episodes in an atomic adoption batch.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ImportedEvidenceSource {
@@ -505,6 +522,12 @@ fn record_evidence_hash(
     super::payload_hash("record_user_model_evidence", input)
 }
 
+fn correct_evidence_hash(
+    input: &CorrectUserModelEvidenceInput,
+) -> Result<hull_core::ContentHash, super::StoreError> {
+    super::payload_hash("correct_user_model_evidence", input)
+}
+
 fn imported_evidence_hash(
     input: &AdoptImportedEvidenceInput,
 ) -> Result<hull_core::ContentHash, super::StoreError> {
@@ -649,6 +672,53 @@ fn model_revision_uses_source(
     Ok(false)
 }
 
+/// Removes the forgotten source's evidence and any retained revision lineage that depends on it.
+///
+/// Revisions are ordered and bounded to the active revision plus its previous revision. If an
+/// earlier retained revision depends on the source, later revisions are purged too so none retain
+/// a dangling `previous_revision_id`. The returned flag indicates whether the active pointer was
+/// among the purged revisions.
+fn purge_source_content(
+    transaction: &Transaction<'_>,
+    model: UserModelId,
+    source: ModelSourceId,
+    active_revision_id: Option<&str>,
+) -> Result<bool, super::StoreError> {
+    let revisions = {
+        let mut statement = transaction.prepare(
+            "SELECT revision_id,revision_json FROM user_model_revisions WHERE model_id=?1 ORDER BY revision_number",
+        )?;
+        let rows = statement.query_map([model.to_string()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let mut first_dependent = None;
+    for (index, (_, json)) in revisions.iter().enumerate() {
+        let revision: UserModelRevision = serde_json::from_str(json)?;
+        if model_revision_uses_source(transaction, model, &revision, source)? {
+            first_dependent = Some(index);
+            break;
+        }
+    }
+
+    let mut active_was_purged = false;
+    if let Some(first_dependent) = first_dependent {
+        for (revision_id, _) in revisions.iter().skip(first_dependent) {
+            transaction.execute(
+                "DELETE FROM user_model_revisions WHERE model_id=?1 AND revision_id=?2",
+                params![model.to_string(), revision_id],
+            )?;
+            active_was_purged |= active_revision_id == Some(revision_id.as_str());
+        }
+    }
+    transaction.execute(
+        "DELETE FROM user_model_episodes WHERE model_id=?1 AND source_id=?2",
+        params![model.to_string(), source.to_string()],
+    )?;
+    Ok(active_was_purged)
+}
+
 fn validate_revision_evidence(
     transaction: &Transaction<'_>,
     model: UserModelId,
@@ -774,6 +844,161 @@ fn validate_evidence_provenance(
 }
 
 impl super::Store {
+    /// Appends an owner-authored correction without rewriting its superseded evidence.
+    ///
+    /// # Errors
+    /// Returns an error for invalid correction provenance, a missing/removed source or episode,
+    /// stale state, disabled learning, or conflicting command replay.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    pub fn correct_user_model_evidence(
+        &self,
+        input: CorrectUserModelEvidenceInput,
+    ) -> Result<super::CommitReceipt, super::StoreError> {
+        let payload = correct_evidence_hash(&input)?;
+        self.with_connection(|connection| {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = super::replay_receipt(
+                &transaction,
+                input.command_id,
+                &payload,
+            )? {
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            let Some(superseded_id) = input.episode.supersedes() else {
+                return Err(super::StoreError::UserModelNotAuthorized);
+            };
+            if input.episode.actor() != Actor::User
+                || input.episode.trust() != EvidenceTrust::ExplicitUser
+                || input.episode.origin_event().is_some()
+                || input.episode.id() == superseded_id
+                || input.episode.scope() != &input.scope
+                || input.episode.source() != input.source.id()
+                || input.episode.source_revision() != input.source.revision()
+                || input.source.scope() != &input.scope
+                || input.source.status() != SourceStatus::Active
+            {
+                return Err(super::StoreError::UserModelNotAuthorized);
+            }
+            authorize_actor(&transaction, Actor::User, None, &input.scope)?;
+            require_model(&transaction, input.model, &input.scope)?;
+            let (state, evidence_cursor, source_set, controls, _) =
+                read_state_controls(&transaction, input.model)?;
+            if state != input.expected_state {
+                return Err(super::StoreError::RevisionConflict);
+            }
+            if !controls.learn_enabled() || !input.source.permissions().learn() {
+                return Err(super::StoreError::ControlBlocked);
+            }
+
+            let stored_source: Option<String> = transaction
+                .query_row(
+                    "SELECT source_json FROM user_model_sources WHERE model_id=?1 AND source_id=?2",
+                    params![input.model.to_string(), input.source.id().to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(stored_source) = stored_source else {
+                return Err(super::StoreError::UserModelNotAuthorized);
+            };
+            let stored_source_value: ModelSource = serde_json::from_str(&stored_source)?;
+            if stored_source_value.status() != SourceStatus::Active
+                || stored_source_value.id() != input.source.id()
+                || stored_source_value.scope() != input.source.scope()
+                || stored_source_value.revision() != input.source.revision()
+                || stored_source_value.parser_version() != input.source.parser_version()
+                || stored_source_value.permissions() != input.source.permissions()
+            {
+                return Err(super::StoreError::ControlBlocked);
+            }
+
+            let superseded_json: Option<String> = transaction
+                .query_row(
+                    "SELECT episode_json FROM user_model_episodes WHERE model_id=?1 AND episode_id=?2 AND source_id=?3",
+                    params![input.model.to_string(), superseded_id.to_string(), input.source.id().to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(superseded_json) = superseded_json else {
+                return Err(super::StoreError::UserModelNotAuthorized);
+            };
+            let superseded: EvidenceEpisode = serde_json::from_str(&superseded_json)?;
+            if superseded.scope() != &input.scope
+                || superseded.source() != input.source.id()
+                || superseded.source_revision() != input.source.revision()
+            {
+                return Err(super::StoreError::UserModelNotAuthorized);
+            }
+
+            let episode_json = serde_json::to_string(&input.episode)?;
+            let existing_dedup: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT episode_id,episode_json FROM user_model_episodes WHERE model_id=?1 AND source_id=?2 AND dedup_key=?3",
+                    params![input.model.to_string(), input.source.id().to_string(), input.episode.dedup_key()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((episode_id, stored_json)) = existing_dedup {
+                if episode_id != input.episode.id().to_string() || stored_json != episode_json {
+                    return Err(super::StoreError::CommandPayloadConflict);
+                }
+                let receipt = empty_receipt(input.command_id);
+                super::save_receipt(&transaction, &payload, &receipt)?;
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            let episode_id_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM user_model_episodes WHERE model_id=?1 AND episode_id=?2)",
+                params![input.model.to_string(), input.episode.id().to_string()],
+                |row| row.get(0),
+            )?;
+            if episode_id_exists {
+                return Err(super::StoreError::CommandPayloadConflict);
+            }
+            let next_evidence = advance(evidence_cursor.get())?;
+            let next_state = advance(state.get())?;
+            transaction.execute(
+                "INSERT INTO user_model_episodes(model_id,evidence_cursor,episode_id,source_id,dedup_key,episode_json) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    input.model.to_string(),
+                    to_i64(next_evidence)?,
+                    input.episode.id().to_string(),
+                    input.source.id().to_string(),
+                    input.episode.dedup_key(),
+                    episode_json
+                ],
+            )?;
+            transaction.execute(
+                "UPDATE user_model_aggregates SET state_revision=?2,evidence_cursor=?3,source_set_revision=?4,last_actor_json=?5 WHERE model_id=?1",
+                params![
+                    input.model.to_string(),
+                    to_i64(next_state)?,
+                    to_i64(next_evidence)?,
+                    to_i64(source_set)?,
+                    serde_json::to_string(&Actor::User)?
+                ],
+            )?;
+            let receipt = changed_receipt(
+                &transaction,
+                input.command_id,
+                Actor::User,
+                input.model,
+                &input.scope,
+                ModelStateRevision::new(next_state),
+                UserModelEvent::EvidenceCorrected {
+                    episode: input.episode.id(),
+                    supersedes: superseded_id,
+                    source: input.source.id(),
+                    cursor: EvidenceCursor::new(next_evidence),
+                },
+            )?;
+            super::save_receipt(&transaction, &payload, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Atomically registers imported sources and records their selected evidence episodes.
     ///
     /// # Errors
@@ -1285,7 +1510,7 @@ impl super::Store {
         })
     }
 
-    /// Removes a source by tombstoning it and invalidating any dependent active model.
+    /// Removes a source and atomically purges its evidence and dependent retained revisions.
     ///
     /// # Errors
     /// Returns an error for a non-user actor, changed-payload replay, stale state, or bad scope.
@@ -1345,21 +1570,12 @@ impl super::Store {
                 source.recorded_at(),
             )
             .map_err(|_| super::StoreError::MalformedRecord)?;
-            let active_revision: Option<UserModelRevision> = active_revision_id
-                .map(|revision_id| {
-                    let json: String = transaction.query_row(
-                        "SELECT revision_json FROM user_model_revisions WHERE model_id=?1 AND revision_id=?2",
-                        params![input.model.to_string(), revision_id],
-                        |row| row.get(0),
-                    )?;
-                    serde_json::from_str(&json).map_err(super::StoreError::from)
-                })
-                .transpose()?;
-            let invalidate = active_revision
-                .as_ref()
-                .map(|revision| model_revision_uses_source(&transaction, input.model, revision, input.source))
-                .transpose()?
-                .unwrap_or(false);
+            let invalidate = purge_source_content(
+                &transaction,
+                input.model,
+                input.source,
+                active_revision_id.as_deref(),
+            )?;
             transaction.execute(
                 "UPDATE user_model_sources SET source_json=?3 WHERE model_id=?1 AND source_id=?2",
                 params![input.model.to_string(), input.source.to_string(), serde_json::to_string(&removed)?],

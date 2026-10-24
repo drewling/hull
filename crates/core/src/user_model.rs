@@ -1086,6 +1086,13 @@ pub enum UserModelEvent {
         source: ModelSourceId,
         cursor: EvidenceCursor,
     },
+    /// The owner corrected an earlier evidence episode.
+    EvidenceCorrected {
+        episode: EvidenceEpisodeId,
+        supersedes: EvidenceEpisodeId,
+        source: ModelSourceId,
+        cursor: EvidenceCursor,
+    },
     /// A complete model revision replaced the prior revision.
     ModelReplaced {
         model: UserModelId,
