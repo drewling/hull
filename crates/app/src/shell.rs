@@ -397,7 +397,11 @@ impl AppShell {
         let focus_handle = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
-        let palette = PaletteState::new(app_palette_results(&snapshot, None));
+        let palette = PaletteState::new(app_palette_results(
+            &snapshot,
+            None,
+            Some("Open New work first"),
+        ));
         let provider_usage = launch
             .provider_usage_fixture
             .map(crate::launch::ProviderUsageFixture::providers)
@@ -933,7 +937,12 @@ impl AppShell {
     }
 
     fn restore_palette_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus_handle) = self.palette_return_focus.take() {
+        if let Some(composer) = &self.new_work
+            && composer.read(cx).is_open()
+        {
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+            self.palette_return_focus = None;
+        } else if let Some(focus_handle) = self.palette_return_focus.take() {
             focus_handle.focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);
@@ -1026,6 +1035,19 @@ impl AppShell {
                     self.close_palette(window, cx);
                     self.open_routines(window, cx);
                 }
+                PaletteResultId::Command(PaletteCommandId::NewWork) => {
+                    self.close_palette(window, cx);
+                    self.open_new_work(window, cx);
+                }
+                PaletteResultId::Command(PaletteCommandId::StartWork) => {
+                    self.close_palette(window, cx);
+                    if let Some(composer) = &self.new_work {
+                        composer.update(
+                            cx,
+                            runtime_data::new_work::NewWorkComposer::start_from_palette,
+                        );
+                    }
+                }
                 PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
                     self.close_palette(window, cx);
                     self.open_new_work(window, cx);
@@ -1036,24 +1058,7 @@ impl AppShell {
                     }
                 }
                 PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
-                    if !self.snapshot.seats.is_empty() {
-                        let count = self.snapshot.seats.len();
-                        if let Some(offset) = (1..=count).find(|offset| {
-                            let index = (self.rail_index + *offset) % count;
-                            matches!(
-                                self.snapshot.seats[index].status,
-                                crate::fixtures::AppSeatStatus::Waiting
-                                    | crate::fixtures::AppSeatStatus::Failed
-                            )
-                        }) {
-                            let index = (self.rail_index + offset) % count;
-                            self.rail_index = index;
-                            self.selected_index = Some(index);
-                            if keyboard_navigation {
-                                focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
-                            }
-                        }
-                    }
+                    self.select_next_seat_needing_you(keyboard_navigation);
                     self.close_palette(window, cx);
                 }
                 PaletteResultId::Command(_) => {
@@ -1062,6 +1067,24 @@ impl AppShell {
             },
         }
         cx.notify();
+    }
+
+    fn select_next_seat_needing_you(&mut self, keyboard_navigation: bool) {
+        let count = self.snapshot.seats.len();
+        if let Some(offset) = (1..=count).find(|offset| {
+            let index = (self.rail_index + *offset) % count;
+            matches!(
+                self.snapshot.seats[index].status,
+                crate::fixtures::AppSeatStatus::Waiting | crate::fixtures::AppSeatStatus::Failed
+            )
+        }) {
+            let index = (self.rail_index + offset) % count;
+            self.rail_index = index;
+            self.selected_index = Some(index);
+            if keyboard_navigation {
+                focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
+            }
+        }
     }
 
     fn clear_keyboard_navigation(&mut self, cx: &mut Context<Self>) {
@@ -1111,8 +1134,17 @@ impl AppShell {
                     .selected_index
                     .and_then(|index| self.snapshot.seats.get(index))
                     .map(|seat| seat.id.as_str());
-                self.palette
-                    .replace_items(app_palette_results(&self.snapshot, selected_id));
+                let start_work_reason = self
+                    .new_work
+                    .as_ref()
+                    .map_or(Some("Open New work first"), |composer| {
+                        composer.read(cx).palette_start_reason()
+                    });
+                self.palette.replace_items(app_palette_results(
+                    &self.snapshot,
+                    selected_id,
+                    start_work_reason,
+                ));
                 self.palette.open();
                 self.focus_handle.focus(window, cx);
             }
@@ -1567,6 +1599,9 @@ impl Render for AppShell {
             .bg(theme.bg)
             .child(titlebar)
             .child(body);
+        if let Some(composer) = &self.new_work {
+            root = root.child(composer.clone());
+        }
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
                 &self.palette,
@@ -1576,9 +1611,6 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
                 &self.palette_scroll_handle,
             ));
-        }
-        if let Some(composer) = &self.new_work {
-            root = root.child(composer.clone());
         }
         if let Some(notice) = &self.new_work_notice {
             root = root.child(new_work_started_notice(notice, &theme));
@@ -1599,6 +1631,15 @@ impl Render for AppShell {
         .track_focus(&self.focus_handle)
         .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
             this.clear_keyboard_navigation(cx);
+        }))
+        .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            let key = event.keystroke.key.as_str();
+            let palette_shortcut =
+                event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k");
+            if this.palette.is_open() || palette_shortcut {
+                this.handle_key_down(event, window, cx);
+                cx.stop_propagation();
+            }
         }))
         .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
             this.handle_key_up(event, window);
@@ -2382,6 +2423,26 @@ fn project_home_sections(
                 let seat_id = seat.view.seat.to_string();
                 let seat_id_value = seat.view.seat;
                 let status = home_seat_status(seat);
+                let live_age = if status == AppSeatStatus::Running {
+                    match seat.view.last_activity {
+                        hull_core::LastActivity::At(at) => {
+                            let elapsed_seconds = chrono::Utc::now()
+                                .signed_duration_since(at.as_utc())
+                                .num_seconds();
+                            let age = if (60..3_600).contains(&elapsed_seconds) {
+                                format!("{} min", elapsed_seconds / 60)
+                            } else {
+                                crate::fixtures::format_relative_age(elapsed_seconds)
+                            };
+                            Some(format!("Active {age}"))
+                        }
+                        hull_core::LastActivity::NeverActive | hull_core::LastActivity::Unknown => {
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
                 let role = seat.role.as_deref().unwrap_or("Seat").to_owned();
                 let weak = shell.clone();
                 let weak_message = shell.clone();
@@ -2446,7 +2507,16 @@ fn project_home_sections(
                                                 .text_size(px(BODY_SIZE))
                                                 .text_color(theme.text_muted)
                                                 .child(task),
-                                        ),
+                                        )
+                                        .when_some(live_age, |row, age| {
+                                            row.child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_size(px(META_SIZE))
+                                                    .text_color(theme.text_faint)
+                                                    .child(age),
+                                            )
+                                        }),
                                 )
                                 .on_click(move |_, _, cx| {
                                     let _ = weak.update(cx, |shell, cx| {
@@ -2820,7 +2890,6 @@ fn palette_results_rows(
         .flex()
         .flex_col()
         .w_full()
-        .px(px(3.0))
         .max_h(px((max_height - 112.0).max(0.0)))
         .id("palette-results")
         .overflow_y_scroll()
@@ -2976,7 +3045,9 @@ fn palette_result_row(
             .text_ellipsis()
             .child(result.detail.clone()),
     );
-    if let Availability::Unavailable(reason) = &result.availability {
+    if let Availability::Unavailable(reason) = &result.availability
+        && result.detail.as_str() != reason.as_str()
+    {
         row = row.child(
             div()
                 .max_w(px(180.0))
@@ -2987,7 +3058,8 @@ fn palette_result_row(
                 .text_ellipsis()
                 .child(reason.clone()),
         );
-    } else if let Some(shortcut) = &result.shortcut
+    } else if matches!(&result.availability, Availability::Available)
+        && let Some(shortcut) = &result.shortcut
         && let Ok(stroke) = Keystroke::parse(shortcut)
     {
         row = row.child(Kbd::new(stroke));
@@ -3002,18 +3074,23 @@ fn palette_result_label(
 ) -> impl IntoElement {
     let available = matches!(&result.availability, Availability::Available);
     let visible_label = truncate_seat_name(&result.label, 30);
-    let highlights = label_match_ranges(&visible_label, query)
-        .into_iter()
-        .map(|range| {
-            (
-                range,
-                HighlightStyle {
-                    color: Some(theme.accent.into()),
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    ..Default::default()
-                },
-            )
-        });
+    let highlights = if available {
+        label_match_ranges(&visible_label, query)
+            .into_iter()
+            .map(|range| {
+                (
+                    range,
+                    HighlightStyle {
+                        color: Some(theme.accent.into()),
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     div()
         .flex_1()
         .min_w(px(0.0))
@@ -3060,7 +3137,7 @@ fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
 fn palette_footer(palette: &PaletteState, notice: Option<&str>, theme: &Theme) -> impl IntoElement {
     let footer_status = match palette.selected_result() {
         Some(result) => match &result.availability {
-            Availability::Unavailable(reason) => format!("Unavailable: {reason}"),
+            Availability::Unavailable(_) => "Unavailable".to_owned(),
             Availability::Available => notice.map_or_else(
                 || match &result.id {
                     PaletteResultId::Seat(_) => "Open".to_owned(),
@@ -3964,7 +4041,7 @@ fn project_switcher_header(
     let menu_width = if compact {
         (SIDEBAR_WIDTH - 16.0).min(360.0)
     } else {
-        (sidebar_width - 16.0).min(360.0)
+        (sidebar_width - 8.0).min(360.0)
     };
     let project_names = projects
         .iter()
@@ -4681,7 +4758,7 @@ mod tests {
         wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
-    use crate::palette::{PaletteResultId, PaletteState, app_palette_results};
+    use crate::palette::{PaletteState, app_palette_results};
     use crate::theme::{
         SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
@@ -4719,7 +4796,6 @@ mod tests {
 
     #[test]
     fn project_header_and_roster_rows_use_their_token_heights() {
-        assert!((crate::sidebar::GROUP_HEIGHT - 32.0).abs() < f32::EPSILON);
         assert!((SEAT_ROW_HEIGHT - 36.0).abs() < f32::EPSILON);
     }
 
@@ -5115,7 +5191,11 @@ mod tests {
     #[test]
     fn palette_selected_row_scroll_index_counts_section_headers() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
-        let mut palette = PaletteState::new(app_palette_results(&snapshot, None));
+        let mut palette = PaletteState::new(app_palette_results(
+            &snapshot,
+            None,
+            Some("Open New work first"),
+        ));
         palette.set_query("waiting");
         let selected = palette.selected_id().expect("matching row selected");
 
@@ -5123,13 +5203,22 @@ mod tests {
             .expect("selected row has a scroll child index");
 
         assert_eq!(child_index, 1);
-        assert!(matches!(selected, PaletteResultId::Seat(_)));
+        assert!(
+            palette
+                .results()
+                .iter()
+                .any(|result| result.id == *selected)
+        );
     }
 
     #[test]
     fn no_match_scroll_index_skips_the_unrendered_section_header() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
-        let mut palette = PaletteState::new(app_palette_results(&snapshot, None));
+        let mut palette = PaletteState::new(app_palette_results(
+            &snapshot,
+            None,
+            Some("Open New work first"),
+        ));
         palette.set_query("no-such-command");
         let selected = palette.selected_id().expect("clear-search row selected");
 

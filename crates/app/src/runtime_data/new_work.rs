@@ -199,6 +199,41 @@ pub(crate) struct NewWorkComposer {
 }
 
 impl NewWorkComposer {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    pub(crate) fn palette_start_reason(&self) -> Option<&'static str> {
+        if !self.open {
+            return Some("Open New work first");
+        }
+        if self.status.submitting {
+            return Some("Work is already starting");
+        }
+        let Some(project) = self.status.selected_project else {
+            return Some("Choose a project to continue");
+        };
+        let Some(draft) = self.drafts.get(&project) else {
+            return Some("Add a short description of the work");
+        };
+        draft
+            .validation_reason(self.status.projects_loaded, true)
+            .or_else(|| (!self.status.seats_loaded).then_some("Loading available seats"))
+            .or_else(|| {
+                available_seat_ids(project, &self.status.seats)
+                    .is_empty()
+                    .then_some("No available seat. Choose a seat or try again later.")
+            })
+    }
+
+    pub(crate) fn start_from_palette(&mut self, cx: &mut Context<Self>) {
+        self.begin_submit(cx);
+    }
+
     fn presentation(&self) -> ComposerPresentation {
         let project = self
             .status
