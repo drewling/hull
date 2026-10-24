@@ -61,12 +61,8 @@ fn selected_seat_position(
     started_seat: &mut Option<String>,
     previously_selected: Option<&str>,
 ) -> Option<usize> {
-    if let Some(started_seat_id) = started_seat.clone() {
-        let position = seats.iter().position(|seat| seat.id == started_seat_id);
-        if position.is_some() {
-            *started_seat = None;
-        }
-        return position;
+    if let Some(started_seat_id) = started_seat.as_deref() {
+        return seats.iter().position(|seat| seat.id == started_seat_id);
     }
     previously_selected.and_then(|id| seats.iter().position(|seat| seat.id == id))
 }
@@ -4833,16 +4829,25 @@ mod tests {
             ),
             Some(1)
         );
-        assert_eq!(started_seat_to_select, None);
+        assert_eq!(started_seat_to_select.as_deref(), Some("started-seat"));
 
         assert_eq!(
             selected_seat_position(
                 &refreshed_roster,
                 &mut started_seat_to_select,
-                Some("started-seat")
+                Some("existing-seat")
+            ),
+            Some(1)
+        );
+
+        assert_eq!(
+            selected_seat_position(
+                &refreshed_roster,
+                &mut started_seat_to_select,
+                Some("existing-seat")
             ),
             Some(1),
-            "subsequent refreshes preserve the user's current selection"
+            "subsequent refreshes keep the newly started seat selected"
         );
     }
 
