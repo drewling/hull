@@ -1,5 +1,6 @@
+<!-- Title: keep the prefix, then plain English: feat(app): Projects now show their seats in the sidebar -->
 ## What was built
-Plain description of the feature this PR delivers, in a few lines. What can the user (or the next seat) now do that they could not before?
+Plain description a non-engineer can follow, in a few lines, no internal names or file paths. What can the user (or the next seat) now do that they could not before?
 
 ## Show it
 - **Anything visible:** screenshot of the feature running, from `scripts/ui-capture` (before and after if it replaced something). Attach to the PR, not git. Put it next to the matching reference crop (Zed, Zeron, Linear, per ia.md) and name every element that has no counterpart in the reference. Fake affordances (text glyphs standing in for icons, controls that do nothing yet) are removed or called out here.
