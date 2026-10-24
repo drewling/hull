@@ -1,5 +1,5 @@
 //! Inbox presentation state. Runtime remains the authority for every durable fact.
-use hull_core::{Actor, CommandId, DecisionId, DecisionSnapshot, DecisionState, ProjectId};
+use hull_core::{Actor, CommandId, DecisionId, DecisionSnapshot, DecisionState, ProjectId, SeatId};
 use hull_store::{
     AnswerDecisionInput, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
 };
@@ -57,6 +57,7 @@ pub(crate) struct InboxState {
     pub answer_in_flight: bool,
     pub inbox_count: InboxCountState,
     pub project_names: HashMap<ProjectId, String>,
+    pub seat_names: HashMap<(ProjectId, SeatId), String>,
     pub authorized_projects: Vec<ProjectId>,
     pub snoozed: HashSet<DecisionId>,
     drafts: HashMap<DecisionId, String>,
@@ -79,6 +80,7 @@ impl Default for InboxState {
             answer_in_flight: false,
             inbox_count: InboxCountState::Loading,
             project_names: HashMap::new(),
+            seat_names: HashMap::new(),
             authorized_projects: Vec::new(),
             snoozed: HashSet::new(),
             drafts: HashMap::new(),
