@@ -87,51 +87,12 @@ impl crate::Runtime {
         for envelope in page.events {
             examined += 1;
             next_cursor = envelope.cursor;
-            let hull_core::DomainEvent::DecisionAnswered { snapshot, answer } = envelope.event
-            else {
+            let Some(episode) = observed_choice_episode(envelope, &source, &scope)? else {
                 continue;
             };
-            if envelope.actor != Actor::User
-                || answer.actor != Actor::User
-                || answer.origin != hull_core::AnswerOrigin::Manual
-            {
-                continue;
-            }
-            let DecisionResponsePayload::Choose {
-                value: DecisionValue::Text(selection),
-            } = answer.payload
-            else {
-                continue;
-            };
-            let request = snapshot.request;
-            let options = request
-                .response_options
-                .into_iter()
-                .filter(|option| option.response == hull_core::DecisionResponseKind::Choose)
-                .map(|option| option.label)
-                .collect();
-            let episode = EvidenceEpisode::new(EvidenceEpisodeInput {
-                id: EvidenceEpisodeId::from_uuid(envelope.id.as_uuid()),
-                source: source.id(),
-                source_revision: source.revision().clone(),
-                origin_event: Some(envelope.id),
-                dedup_key: envelope.id.to_string(),
-                scope: scope.clone(),
-                actor: Actor::User,
-                trust: EvidenceTrust::ObservedUserChoice,
-                situation: request.question,
-                options,
-                selection_or_correction: selection,
-                rationale: answer.note,
-                supersedes: None,
-                occurred_at: Some(envelope.occurred_at),
-                recorded_at: envelope.occurred_at,
-            })
-            .map_err(|_| crate::RuntimeError::InvalidUserModelInput)?;
             self.store_call({
                 let scope = scope.clone();
                 let source = source.clone();
-                let episode = episode.clone();
                 move |store| {
                     store.record_evidence(RecordEvidenceInput {
                         command_id,
@@ -232,6 +193,54 @@ impl crate::Runtime {
         })
         .await
     }
+}
+
+fn observed_choice_episode(
+    envelope: hull_core::EventEnvelope,
+    source: &ModelSource,
+    scope: &ModelScope,
+) -> Result<Option<EvidenceEpisode>, crate::RuntimeError> {
+    let hull_core::DomainEvent::DecisionAnswered { snapshot, answer } = envelope.event else {
+        return Ok(None);
+    };
+    if envelope.actor != Actor::User
+        || answer.actor != Actor::User
+        || answer.origin != hull_core::AnswerOrigin::Manual
+    {
+        return Ok(None);
+    }
+    let DecisionResponsePayload::Choose {
+        value: DecisionValue::Text(selection),
+    } = answer.payload
+    else {
+        return Ok(None);
+    };
+    let request = snapshot.request;
+    let options = request
+        .response_options
+        .into_iter()
+        .filter(|option| option.response == hull_core::DecisionResponseKind::Choose)
+        .map(|option| option.label)
+        .collect();
+    let episode = EvidenceEpisode::new(EvidenceEpisodeInput {
+        id: EvidenceEpisodeId::from_uuid(envelope.id.as_uuid()),
+        source: source.id(),
+        source_revision: source.revision().clone(),
+        origin_event: Some(envelope.id),
+        dedup_key: envelope.id.to_string(),
+        scope: scope.clone(),
+        actor: Actor::User,
+        trust: EvidenceTrust::ObservedUserChoice,
+        situation: request.question,
+        options,
+        selection_or_correction: selection,
+        rationale: answer.note,
+        supersedes: None,
+        occurred_at: Some(envelope.occurred_at),
+        recorded_at: envelope.occurred_at,
+    })
+    .map_err(|_| crate::RuntimeError::InvalidUserModelInput)?;
+    Ok(Some(episode))
 }
 
 /// Progress for one bounded journal-ingestion page.

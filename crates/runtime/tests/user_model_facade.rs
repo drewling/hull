@@ -100,7 +100,7 @@ async fn runtime_import_preview_is_local_and_leaves_candidates_pending() {
         preview
             .sources()
             .iter()
-            .flat_map(|source| source.candidates())
+            .flat_map(hull_runtime::ImportSourcePreview::candidates)
             .all(|candidate| candidate.state() == ImportCandidateState::Pending)
     );
     assert_eq!(
