@@ -20,6 +20,8 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 
 Builds from every worktree share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Do not override it or run `cargo clean`. Binaries are at `/Users/light/.hull-target/{debug,release}/`.
 
+On macOS, Cargo's workspace compiler wrapper automatically signs `hull` and `hull-app` after every debug, release or test link with a valid Apple Development identity. Their stable signing identifiers are `com.hull.desktop.dev` and `com.hull.desktop.app`, so Keychain approval can survive rebuilds. `HULL_DEV_SIGN_IDENTITY` can select a certificate fingerprint when needed. Without a development identity, builds still succeed using the linker's ordinary signature. This does not change credential storage. Only workspace crates use this wrapper, so registry dependencies keep their shared cache keys. Changing the wrapper configuration forces a one-time workspace rebuild, so coordinate its merge with main-lead between seat builds.
+
 Review is real: the reviewer reads the diff and the PR's "Show it" section, and runs or views the feature before approving. A rubber stamp is a miss.
 
 Test with real providers, not only fakes. Any end-to-end test, acceptance test or demo that exercises a model path should run once against a real one with a tiny prompt (a plain "hi" is enough, cost is negligible). Use the cheapest models: Claude Haiku 5.5 on low effort and GPT-6 Luna on low effort. Keep fake-provider tests for fast unit-level checks and for failure cases a real model cannot reproduce on demand. Never use bigger models or long prompts for testing. Show the real run's output in the PR's "Show it" section.
