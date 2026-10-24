@@ -357,7 +357,6 @@ fn detail_tab_shortcut(
 
 impl AppShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
-        let capture_mode = launch.fixture.is_some();
         let snapshot = launch
             .fixture
             .clone()
@@ -406,7 +405,7 @@ impl AppShell {
             new_work_notice: None,
             destination: initial_destination(&launch),
             snapshot,
-            capture_mode,
+            capture_mode: launch.fixture.is_some(),
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
@@ -1735,6 +1734,22 @@ impl AppShell {
         body
     }
 
+    fn render_routines_content(&self, theme: &Theme) -> gpui::AnyElement {
+        if let Some(routines) = &self.routines_view {
+            return div()
+                .flex_1()
+                .h_full()
+                .child(routines.clone())
+                .into_any_element();
+        }
+        empty_state(
+            "Routines unavailable",
+            "Connect to Runtime to view project routines.",
+            theme,
+        )
+        .into_any_element()
+    }
+
     fn render_main_content(
         &mut self,
         theme: &Theme,
@@ -1759,19 +1774,7 @@ impl AppShell {
             return project_home_view(self.project_home.as_ref(), theme, &cx.entity().downgrade());
         }
         if self.destination == AppDestination::Routines {
-            if let Some(routines) = &self.routines_view {
-                return div()
-                    .flex_1()
-                    .h_full()
-                    .child(routines.clone())
-                    .into_any_element();
-            }
-            return empty_state(
-                "Routines unavailable",
-                "Connect to Runtime to view project routines.",
-                theme,
-            )
-            .into_any_element();
+            return self.render_routines_content(theme);
         }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());

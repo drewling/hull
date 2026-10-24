@@ -609,6 +609,7 @@ impl RoutinesView {
             .gap(px(16.))
             .px(px(16.))
             .py(px(12.))
+            .id(format!("routine-row-{}", routine.id))
             .focusable()
             .focus(|style| style.border_1().border_color(theme.focus))
             .hover(|style| style.bg(theme.hover))
