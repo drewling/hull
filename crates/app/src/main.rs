@@ -8,6 +8,7 @@ mod launch;
 mod notices;
 mod palette;
 mod project_home;
+mod routines_view;
 mod seat_view;
 mod shell;
 mod sidebar;

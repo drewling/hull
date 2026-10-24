@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) const ROUTINE_PAGE_SIZE: usize = 50;
 
-#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutinePageLoadOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
@@ -20,7 +19,6 @@ pub(crate) struct RoutinePageLoadOutcome {
     pub result: Result<RoutineListPage, ProjectLoadError>,
 }
 
-#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutinePreviewLoadOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
@@ -57,11 +55,7 @@ impl RuntimeProjectData {
         request: CommandId,
         instruction: String,
     ) -> RoutineArtifactOutcome {
-        let result = if selection.project() != self.project {
-            Err(ProjectCommandError::Runtime(
-                hull_runtime::RuntimeError::InvalidProjectCommand,
-            ))
-        } else {
+        let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move {
@@ -72,6 +66,10 @@ impl RuntimeProjectData {
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
+        } else {
+            Err(ProjectCommandError::Runtime(
+                hull_runtime::RuntimeError::InvalidProjectCommand,
+            ))
         };
         RoutineArtifactOutcome {
             selection,
@@ -91,17 +89,17 @@ impl RuntimeProjectData {
         input: CreateRoutineInput,
     ) -> RoutineCommandOutcome<CommitReceipt> {
         let command_id = input.command_id;
-        let result = if selection.project() != self.project
-            || input.definition.scope.project() != self.project
+        let result = if selection.project() == self.project
+            && input.definition.scope.project() == self.project
         {
-            Err(invalid_routine_project())
-        } else {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move { runtime.create_routine(input).await })
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
+        } else {
+            Err(invalid_routine_project())
         };
         RoutineCommandOutcome {
             selection,
@@ -121,17 +119,17 @@ impl RuntimeProjectData {
         input: EditRoutineInput,
     ) -> RoutineCommandOutcome<CommitReceipt> {
         let command_id = input.command_id;
-        let result = if selection.project() != self.project
-            || input.definition.scope.project() != self.project
+        let result = if selection.project() == self.project
+            && input.definition.scope.project() == self.project
         {
-            Err(invalid_routine_project())
-        } else {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move { runtime.edit_routine(input).await })
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
+        } else {
+            Err(invalid_routine_project())
         };
         RoutineCommandOutcome {
             selection,
@@ -152,9 +150,7 @@ impl RuntimeProjectData {
         input: SetRoutinePausedInput,
     ) -> RoutineCommandOutcome<CommitReceipt> {
         let command_id = input.command_id;
-        let result = if selection.project() != self.project {
-            Err(invalid_routine_project())
-        } else {
+        let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
             self.executor
@@ -168,6 +164,8 @@ impl RuntimeProjectData {
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result)
+        } else {
+            Err(invalid_routine_project())
         };
         RoutineCommandOutcome {
             selection,
@@ -188,9 +186,7 @@ impl RuntimeProjectData {
         input: DeleteRoutineInput,
     ) -> RoutineCommandOutcome<CommitReceipt> {
         let command_id = input.command_id;
-        let result = if selection.project() != self.project {
-            Err(invalid_routine_project())
-        } else {
+        let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
             self.executor
@@ -204,6 +200,8 @@ impl RuntimeProjectData {
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result)
+        } else {
+            Err(invalid_routine_project())
         };
         RoutineCommandOutcome {
             selection,
@@ -224,9 +222,7 @@ impl RuntimeProjectData {
         input: RunRoutineNowInput,
     ) -> RoutineCommandOutcome<RunRoutineNowOutcome> {
         let command_id = input.command_id;
-        let result = if selection.project() != self.project {
-            Err(invalid_routine_project())
-        } else {
+        let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
             self.executor
@@ -240,6 +236,8 @@ impl RuntimeProjectData {
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result)
+        } else {
+            Err(invalid_routine_project())
         };
         RoutineCommandOutcome {
             selection,
@@ -249,7 +247,6 @@ impl RuntimeProjectData {
     }
 
     /// Loads one bounded page through Runtime, never through Store on the UI thread.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn load_routines(
         &self,
         selection: ProjectSelection,
@@ -296,7 +293,6 @@ impl RuntimeProjectData {
     }
 
     /// Loads the persisted, revision-pinned next-run projection for one routine.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn load_routine_preview(
         &self,
         selection: ProjectSelection,
@@ -364,7 +360,6 @@ async fn ensure_routine_project(
 
 /// Screen state keeps pagination global to the selected project and distinguishes load failures
 /// from an empty result. Late pages are ignored unless both project selection and request match.
-#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
 #[derive(Default)]
 pub(crate) struct RoutinesViewState {
     selection: Option<ProjectSelection>,
@@ -378,12 +373,10 @@ pub(crate) struct RoutinesViewState {
 }
 
 impl RoutinesViewState {
-    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     pub fn begin(&mut self, selection: ProjectSelection, request: CommandId) {
         self.begin_page(selection, request, 0);
     }
 
-    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     pub fn begin_page(&mut self, selection: ProjectSelection, request: CommandId, offset: usize) {
         let reset = self.selection != Some(selection) || offset == 0;
         self.selection = Some(selection);
@@ -398,7 +391,6 @@ impl RoutinesViewState {
         self.error = false;
     }
 
-    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     pub fn apply(&mut self, outcome: RoutinePageLoadOutcome) -> bool {
         if self.selection != Some(outcome.selection) || self.request != Some(outcome.request) {
             return false;
@@ -414,7 +406,6 @@ impl RoutinesViewState {
         true
     }
 
-    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     pub fn begin_preview(
         &mut self,
         selection: ProjectSelection,
@@ -429,7 +420,6 @@ impl RoutinesViewState {
         true
     }
 
-    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     pub fn apply_preview(&mut self, outcome: RoutinePreviewLoadOutcome) -> bool {
         if self.selection != Some(outcome.selection)
             || self.preview_requests.get(&outcome.routine) != Some(&outcome.request)
@@ -441,7 +431,6 @@ impl RoutinesViewState {
         true
     }
 
-    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     fn merge_page(&mut self, offset: usize, page: RoutineListPage) {
         if offset == 0 {
             self.rows.clear();
@@ -467,11 +456,11 @@ mod tests {
     fn project_switch_discards_a_late_routine_page() {
         let mut state = RoutinesViewState::default();
         let current = ProjectSelection::new(ProjectId::new(), CommandId::new());
-        let stale = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let old_selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
         let request = CommandId::new();
         state.begin(current, request);
         let outcome = RoutinePageLoadOutcome {
-            selection: stale,
+            selection: old_selection,
             request,
             offset: 0,
             result: Err(ProjectLoadError::Runtime),

@@ -38,6 +38,7 @@ use crate::{
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
+use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
 use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
@@ -58,11 +59,13 @@ enum AppDestination {
     Seats,
     Inbox,
     ProjectHome,
+    Routines,
 }
 
 #[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
+    routines_view: Option<gpui::Entity<RoutinesView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
@@ -396,6 +399,7 @@ impl AppShell {
         });
         let mut shell = Self {
             inbox: None,
+            routines_view: None,
             new_work: None,
             new_work_subscription: None,
             new_work_notice: None,
@@ -1548,6 +1552,35 @@ impl AppShell {
         }
     }
 
+    fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            self.new_work_notice = Some("Connect to Runtime to view routines".to_owned());
+            cx.notify();
+            return;
+        };
+        let seat_names = self
+            .runtime_seats
+            .iter()
+            .map(|seat| (seat.seat, seat.display_name.clone()))
+            .collect();
+        let shell = cx.entity().downgrade();
+        if let Some(view) = &self.routines_view {
+            view.update(cx, |view, cx| view.set_target(data, seat_names, cx));
+        } else {
+            self.routines_view =
+                Some(cx.new(|cx| RoutinesView::new(data, seat_names, shell, window, cx)));
+        }
+        self.destination = AppDestination::Routines;
+        self.selected_index = None;
+        self.seat_view_target = None;
+        cx.notify();
+    }
+
+    pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
+        self.destination = AppDestination::ProjectHome;
+        cx.notify();
+    }
+
     fn open_new_work_for_seat(
         &mut self,
         seat: hull_core::SeatId,
@@ -1694,6 +1727,21 @@ impl AppShell {
         if self.destination == AppDestination::ProjectHome {
             return project_home_view(self.project_home.as_ref(), theme, &cx.entity().downgrade());
         }
+        if self.destination == AppDestination::Routines {
+            if let Some(routines) = &self.routines_view {
+                return div()
+                    .flex_1()
+                    .h_full()
+                    .child(routines.clone())
+                    .into_any_element();
+            }
+            return empty_state(
+                "Routines unavailable",
+                "Connect to Runtime to view project routines.",
+                theme,
+            )
+            .into_any_element();
+        }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
             let runtime_seat = seat_id.and_then(|seat_id| {
@@ -1797,12 +1845,7 @@ fn project_home_view(
         .into_any_element()
 }
 
-fn project_home_header(
-    project_name: &str,
-    model: Option<&ProjectHomeModel>,
-    theme: &Theme,
-    shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> impl IntoElement {
     let mut metadata = h_flex()
         .gap(px(spacing::MD))
         .flex_wrap()
@@ -1860,6 +1903,16 @@ fn project_home_header(
             );
         }
     }
+    metadata
+}
+
+fn project_home_header(
+    project_name: &str,
+    model: Option<&ProjectHomeModel>,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let metadata = project_home_metadata(model, theme);
     let weak = shell.clone();
     div()
         .flex()
@@ -1882,15 +1935,36 @@ fn project_home_header(
                         .child(project_name.to_owned()),
                 )
                 .child(
-                    Button::new("project-home-new-work")
-                        .label("New work")
-                        .outline()
-                        .h(px(28.))
-                        .rounded(px(CONTROL_RADIUS))
-                        .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| shell.open_new_work(window, cx));
-                        }),
+                    h_flex()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .child(
+                            Button::new("project-home-routines")
+                                .label("Routines")
+                                .ghost()
+                                .h(px(28.))
+                                .rounded(px(CONTROL_RADIUS))
+                                .on_click({
+                                    let weak = weak.clone();
+                                    move |_, window, cx| {
+                                        let _ = weak.update(cx, |shell, cx| {
+                                            shell.open_routines(window, cx);
+                                        });
+                                    }
+                                }),
+                        )
+                        .child(
+                            Button::new("project-home-new-work")
+                                .label("New work")
+                                .outline()
+                                .h(px(28.))
+                                .rounded(px(CONTROL_RADIUS))
+                                .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
+                                .on_click(move |_, window, cx| {
+                                    let _ = weak
+                                        .update(cx, |shell, cx| shell.open_new_work(window, cx));
+                                }),
+                        ),
                 ),
         )
         .child(metadata)
