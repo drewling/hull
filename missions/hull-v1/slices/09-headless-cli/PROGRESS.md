@@ -14,11 +14,13 @@
 - Fake-provider acceptance coverage verifies missing input stays unclaimed and authored input reaches the provider, producing a persisted assistant transcript under one run owned by the target seat.
 
 - Real-provider acceptance uses the configured Luna route at low effort with the authored prompt `hi`; it verifies one completed run and transcript survive SIGKILL, then restart does not redispatch the wake.
+- Added `hull -p [PROMPT]` with optional stdin context, final-answer-only stdout, progress and tool-call output on stderr, and `--output-format stream-json` events with usage and cost. A fresh dedicated CLI seat is configured for automatic delivery; existing user pause or human-control state remains respected.
+- Real-provider pipe acceptance used Luna at low effort with `hull -p hi`; stdout contained only `Hi! How can I help?` and progress stayed on stderr.
 
 ## Acceptance gaps
 
-- `hull -p pipe mode`
+None currently known.
 
 ## Next
 
-1. Add pipe mode (`hull -p`) per requirement 7 in `SPEC.md`.
+1. Take the next assigned slice.
