@@ -6,12 +6,14 @@
 //! the Store through the Runtime, the same path a real workspace uses.
 
 use hull_core::{
-    ArtifactRef, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId, SourceRevision,
-    TaskId, Timestamp,
+    Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
+    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
+    DecisionUrgency, Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role,
+    RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
-use hull_store::Store;
+use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, Store};
 use std::{fs, path::PathBuf, process::ExitCode};
 
 const SEATS: &[(&str, &str, Option<&str>)] = &[
@@ -39,6 +41,20 @@ const TRANSCRIPT: &[(Role, &str)] = &[
         "The adapter now reports no session, live output, ended output and retention gaps as distinct states.",
     ),
     (Role::User, "Good. Add a test for the retention gap."),
+];
+
+/// Questions waiting on the user: (asking seat, question, options).
+const QUESTIONS: &[(&str, &str, &[&str])] = &[
+    (
+        "Reviewer",
+        "Merge the project home PR with the cost line hidden, or wait for cost data?",
+        &["Merge with cost hidden", "Wait for cost data"],
+    ),
+    (
+        "Designer",
+        "Use the Zed or the Linear pattern for the sidebar project switcher?",
+        &["Zed", "Linear"],
+    ),
 ];
 
 fn main() -> ExitCode {
@@ -80,8 +96,10 @@ async fn seed(root: &std::path::Path) -> Result<String, Box<dyn std::error::Erro
         .await?;
 
     let mut transcript_seat = None;
+    let mut seat_ids = Vec::new();
     for (name, role, task_title) in SEATS {
         let seat = SeatId::new();
+        seat_ids.push((*name, seat));
         runtime
             .submit(RuntimeCommand::CreateSeat {
                 command_id: CommandId::new(),
@@ -149,11 +167,112 @@ async fn seed(root: &std::path::Path) -> Result<String, Box<dyn std::error::Erro
         };
         store.commit_transcript(CommandId::new(), run, artifact, sequence, fence)?;
     }
+    seed_questions(&store, project, &seat_ids)?;
     runtime.shutdown(ShutdownMode::Drain).await?;
     Ok(format!(
-        "seeded {} with project {project}, {} seats, {} transcript messages",
+        "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions",
         root.display(),
         SEATS.len(),
-        TRANSCRIPT.len()
+        TRANSCRIPT.len(),
+        QUESTIONS.len()
     ))
+}
+
+/// Opens every entry in `QUESTIONS` from its seeded seat.
+fn seed_questions(
+    store: &Store,
+    project: ProjectId,
+    seat_ids: &[(&str, SeatId)],
+) -> Result<(), Box<dyn std::error::Error>> {
+    for (asker, question, options) in QUESTIONS {
+        let seat = seat_ids
+            .iter()
+            .find_map(|(name, id)| (name == asker).then_some(*id))
+            .ok_or("question asker is not a seeded seat")?;
+        seed_question(store, project, seat, asker, question, options)?;
+    }
+    Ok(())
+}
+
+/// Opens one question from `seat` and routes it to the user, as a seat asking would.
+fn seed_question(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    asker: &str,
+    question: &str,
+    options: &[&str],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let holder = format!("capture-seed-{asker}");
+    let fence = store
+        .acquire_owner(
+            seat,
+            &holder,
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+        )?
+        .fence;
+    let created_at = Timestamp::from_utc(chrono::Utc::now());
+    let request = DecisionRequest {
+        id: DecisionId::new(),
+        revision: DecisionRevision::FIRST,
+        scope: Scope::new(project, None, None)?,
+        created_at,
+        origin: DecisionOrigin {
+            task: None,
+            obligation: None,
+            requester: seat,
+            requester_generation: fence.generation,
+        },
+        route: vec![
+            DecisionRouteHop {
+                holder: Actor::Seat(seat),
+                entered_at: created_at,
+                state: DecisionHopState::Current,
+            },
+            DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: created_at,
+                state: DecisionHopState::Waiting,
+            },
+        ],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            count: 0,
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: question.into(),
+        response_options: options
+            .iter()
+            .map(|label| DecisionOption {
+                id: DecisionOptionId::new(),
+                response: DecisionResponseKind::Choose,
+                label: (*label).into(),
+                constraints: Vec::new(),
+                action: None,
+            })
+            .collect(),
+        evidence: Vec::new(),
+        proposal: None,
+    };
+    let decision = request.id;
+    store.create_decision(CreateDecisionInput {
+        command_id: CommandId::new(),
+        actor: Actor::Seat(seat),
+        fence,
+        request,
+    })?;
+    store.advance_decision_route(AdvanceDecisionRouteInput {
+        command_id: CommandId::new(),
+        decision,
+        expected_revision: DecisionRevision::FIRST,
+        actor: Actor::Seat(seat),
+        fence: Some(fence),
+        user_override_reason: None,
+    })?;
+    store.release_owner(fence, &holder)?;
+    Ok(())
 }
