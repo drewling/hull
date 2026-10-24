@@ -893,21 +893,28 @@ impl Store {
                 Err(error) => return Err(error),
             };
             let mut occurrence = input.occurrence.clone();
-            if (active || human_control)
-                && occurrence.disposition == OccurrenceDisposition::Pending
-            {
+            if active && occurrence.disposition == OccurrenceDisposition::Pending {
                 occurrence.disposition = OccurrenceDisposition::Held {
-                    reason: if human_control {
-                        hull_core::HoldReason::HumanControl
-                    } else {
-                        hull_core::HoldReason::ActiveOccurrence
-                    },
+                    reason: hull_core::HoldReason::ActiveOccurrence,
                 };
                 occurrence.task = None;
                 occurrence.obligation = None;
                 occurrence.wake = None;
+            } else if human_control && occurrence.disposition == OccurrenceDisposition::Pending {
+                // Keep the linked wake pending under HumanControl. The existing wake claim gate
+                // blocks delivery until an explicit user-selected release, while the durable
+                // occurrence still identifies the work that was scheduled.
+                occurrence.disposition = OccurrenceDisposition::Held {
+                    reason: hull_core::HoldReason::HumanControl,
+                };
             }
-            let creates_work = occurrence.disposition == OccurrenceDisposition::Pending;
+            let creates_work = matches!(
+                occurrence.disposition,
+                OccurrenceDisposition::Pending
+                    | OccurrenceDisposition::Held {
+                        reason: hull_core::HoldReason::HumanControl,
+                    }
+            );
             let task = occurrence.task;
             let obligation = occurrence.obligation;
             let wake = occurrence.wake;
@@ -1987,6 +1994,99 @@ mod tests {
             ),
             2
         );
+    }
+
+    #[test]
+    fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
+        let fixture = fixture();
+        let (project, item) = fixture
+            .store
+            .routine_with_project(fixture.input.routine)
+            .unwrap()
+            .unwrap();
+        let seat = item.definition.target;
+        let now = Timestamp::now();
+        let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
+        let owner = fixture
+            .store
+            .acquire_owner(seat, "routine-test", expiry)
+            .unwrap();
+        fixture
+            .store
+            .set_human_control_lease(
+                CommandId::new(),
+                project,
+                seat,
+                0,
+                Some(crate::HumanControlLease {
+                    project,
+                    seat,
+                    generation: owner.fence.generation,
+                    control_revision: 1,
+                    expires_at: expiry,
+                }),
+            )
+            .unwrap();
+
+        let due = item.definition.next_due.unwrap();
+        let occurrence = Occurrence {
+            id: OccurrenceId::new(),
+            key: OccurrenceKey::Scheduled(due.nominal.clone()),
+            routine: fixture.input.routine,
+            routine_revision: RoutineRevision::FIRST,
+            timing: OccurrenceTiming::Scheduled {
+                resolution: hull_core::OccurrenceResolution::Resolved {
+                    scheduled_for: due.resolved_at.unwrap(),
+                    offset_seconds: 0,
+                },
+            },
+            disposition: OccurrenceDisposition::Pending,
+            task: Some(TaskId::new()),
+            obligation: Some(QueueItemId::new()),
+            wake: Some(WakeId::new()),
+            run: None,
+            created_at: now,
+            delivered_at: None,
+            started_at: None,
+            finished_at: None,
+            result: None,
+        };
+        let admitted = fixture
+            .store
+            .admit_scheduled_occurrence(AdmitScheduledOccurrenceInput {
+                command_id: CommandId::new(),
+                routine: fixture.input.routine,
+                expected_revision: RoutineRevision::FIRST,
+                expected_due: due,
+                following_due: None,
+                scheduled_at: now,
+                occurrence,
+            })
+            .unwrap();
+
+        assert_eq!(
+            admitted.occurrence.disposition,
+            OccurrenceDisposition::Held {
+                reason: hull_core::HoldReason::HumanControl,
+            }
+        );
+        let task = admitted.occurrence.task.unwrap();
+        let wake = admitted.occurrence.wake.unwrap();
+        assert_eq!(admitted.receipt.task, Some(task));
+        assert_eq!(
+            persisted_count(&fixture.store, "tasks", "id", &task.to_string()),
+            1
+        );
+        assert_eq!(
+            persisted_count(&fixture.store, "wake_intents", "id", &wake.to_string()),
+            1
+        );
+        assert!(matches!(
+            fixture
+                .store
+                .claim_wake(CommandId::new(), project, wake, "routine-test", now, expiry,),
+            Err(StoreError::HumanControlActive)
+        ));
     }
 
     #[test]
