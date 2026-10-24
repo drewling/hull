@@ -1,11 +1,14 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, ProjectId,
-    ProjectRelativePath, Role, RoutineDefinition, RoutineId, RoutineRevision, SourceRevision,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, Occurrence,
+    OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceResolution, OccurrenceTiming,
+    ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition, RoutineId,
+    RoutineRevision, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
-    CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem,
-    RoutineListPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CommitReceipt,
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
 };
 use std::{
     fs::{self, OpenOptions},
@@ -38,6 +41,168 @@ pub enum RoutineNextRunPreview {
 }
 
 impl Runtime {
+    /// Reads one bounded, immutable-ID page for the scheduler.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down, the project is missing, or the page is invalid.
+    pub async fn scheduler_routines(
+        &self,
+        project: ProjectId,
+        after: Option<RoutineId>,
+        limit: usize,
+    ) -> Result<RoutineSchedulerPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.scheduler_routines(project, after, limit))
+            .await
+    }
+
+    /// Freezes one due routine occurrence candidate for exact retry.
+    ///
+    /// The returned input owns its command, occurrence, task, obligation, and wake identifiers.
+    /// Keep and resubmit this exact value after an ambiguous admission result. Missing, disabled,
+    /// or not-yet-due routines return `None` without side effects.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down or the routine read fails.
+    pub async fn prepare_scheduled_occurrence(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+        now: Timestamp,
+    ) -> Result<Option<AdmitScheduledOccurrenceInput>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let Some(item) = self
+            .store_call(move |store| store.routine(project, routine))
+            .await?
+        else {
+            return Ok(None);
+        };
+        if item.deleted_at.is_some() || !item.definition.enabled {
+            return Ok(None);
+        }
+        let definition = item.definition;
+        let Some(expected_due) = definition.next_due.clone() else {
+            return Ok(None);
+        };
+        let resolution = crate::routine_scheduler::resolve_nominal(&expected_due.nominal);
+        if !crate::routine_scheduler::is_due(&expected_due.nominal, &resolution, now) {
+            return Ok(None);
+        }
+        let following_due = crate::routine_scheduler::following_due(&definition, &resolution, now);
+        let command_id = hull_core::CommandId::new();
+        let (disposition, task, obligation, wake) = match &resolution {
+            OccurrenceResolution::Resolved { .. } => (
+                OccurrenceDisposition::Pending,
+                Some(TaskId::new()),
+                Some(QueueItemId::new()),
+                Some(WakeId::new()),
+            ),
+            OccurrenceResolution::SkippedGap { .. } => (
+                OccurrenceDisposition::Skipped {
+                    reason: hull_core::SkipReason::DstGap,
+                },
+                None,
+                None,
+                None,
+            ),
+            OccurrenceResolution::Error { .. } => return Ok(None),
+        };
+        let occurrence = Occurrence {
+            id: OccurrenceId::new(),
+            key: OccurrenceKey::Scheduled(expected_due.nominal.clone()),
+            routine,
+            routine_revision: definition.revision,
+            timing: OccurrenceTiming::Scheduled { resolution },
+            disposition,
+            task,
+            obligation,
+            wake,
+            run: None,
+            created_at: now,
+            delivered_at: None,
+            started_at: None,
+            finished_at: None,
+            result: None,
+        };
+        let input = AdmitScheduledOccurrenceInput {
+            command_id,
+            routine,
+            expected_revision: definition.revision,
+            expected_due,
+            following_due,
+            scheduled_at: now,
+            occurrence,
+        };
+        Ok(Some(input))
+    }
+
+    /// Atomically admits a frozen occurrence after replay lookup and payload verification.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is stopping, a pinned input is unavailable, the revision or
+    /// due compare-and-swap is stale, or Store rejects any linked write.
+    pub async fn admit_scheduled_occurrence(
+        &self,
+        project: ProjectId,
+        input: AdmitScheduledOccurrenceInput,
+    ) -> Result<AdmitScheduledOccurrenceOutcome, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        if let Some(replayed) = self
+            .store_call({
+                let input = input.clone();
+                move |store| store.scheduled_occurrence_replay(&input)
+            })
+            .await?
+        {
+            return Ok(replayed);
+        }
+        let item = self
+            .store_call({
+                let routine = input.routine;
+                move |store| store.routine(project, routine)
+            })
+            .await?
+            .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
+        if item.definition.revision == input.expected_revision
+            && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)
+        {
+            self.verify_routine_payload(
+                project,
+                item.definition.work.payload,
+                item.definition.work.source_revision,
+            )
+            .await?;
+        }
+        self.store_call(move |store| store.admit_scheduled_occurrence(input))
+            .await
+    }
+
+    /// Creates and admits one due occurrence using the normal pinned-input and wake path.
+    ///
+    /// Callers that need to retry an ambiguous result should use
+    /// [`Self::prepare_scheduled_occurrence`] and [`Self::admit_scheduled_occurrence`] to retain
+    /// the exact immutable candidate.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down, authored pins are unavailable, or Store
+    /// rejects the revision-pinned admission.
+    pub async fn fire_routine_if_due(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+        now: Timestamp,
+    ) -> Result<Option<AdmitScheduledOccurrenceOutcome>, RuntimeError> {
+        let Some(input) = self
+            .prepare_scheduled_occurrence(project, routine, now)
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.admit_scheduled_occurrence(project, input)
+            .await
+            .map(Some)
+    }
+
     /// Writes a versioned, immutable execution-input artifact for an authored routine instruction.
     ///
     /// The artifact and source revision deliberately point at the same authored bytes. This keeps
@@ -315,7 +480,7 @@ fn write_routine_input(
                 artifact_id = Some(candidate_id);
                 break;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(_) => return Err(RuntimeError::ArtifactWrite),
         }
     }

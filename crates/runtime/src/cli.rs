@@ -11,8 +11,9 @@ use hull_core::{
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
-    AnswerDecisionInput, CreateMissionInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
-    HeldDeliveryInput, RunRoutineNowInput, SetRoutinePausedInput, Store,
+    AdmitScheduledOccurrenceInput, AnswerDecisionInput, CreateMissionInput, CreateRoutineInput,
+    CreateSliceInput, CreateWorkInput, HeldDeliveryInput, RunRoutineNowInput,
+    SetRoutinePausedInput, Store, StoreError,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1579,6 +1580,9 @@ pub async fn run_foreground(
             i64::try_from(idle_after_seconds.unwrap_or_default()).unwrap_or(i64::MAX),
         ),
     };
+    let mut scheduler_cursor: Option<RoutineId> = None;
+    let mut pending_scheduled: std::collections::HashMap<RoutineId, AdmitScheduledOccurrenceInput> =
+        std::collections::HashMap::new();
     let run_result = 'run: loop {
         tokio::select! {
             signal = tokio::signal::ctrl_c() => {
@@ -1589,6 +1593,55 @@ pub async fn run_foreground(
             }
             () = tokio::time::sleep(Duration::from_secs(5)) => {
                 let now = Timestamp::now();
+                let scheduler_page = match runtime
+                    .scheduler_routines(project, scheduler_cursor, 50)
+                    .await
+                {
+                    Ok(page) => page,
+                    Err(error) => break Err(error.into()),
+                };
+                scheduler_cursor = scheduler_page.next_after;
+                for item in scheduler_page.routines {
+                    if item.deleted_at.is_none() && item.definition.enabled {
+                        let routine = item.definition.id;
+                        if !pending_scheduled.contains_key(&routine) {
+                            match runtime
+                                .prepare_scheduled_occurrence(project, routine, now)
+                                .await
+                            {
+                                Ok(Some(candidate)) => {
+                                    pending_scheduled.insert(routine, candidate);
+                                }
+                                Ok(None) => continue,
+                                Err(error) => {
+                                    eprintln!("routine {routine} was not prepared: {error}");
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Retry all frozen candidates, not just routines on this page. This also resolves
+                // ambiguous commits after the routine is edited, paused, or deleted.
+                for (routine, candidate) in std::mem::take(&mut pending_scheduled) {
+                    match runtime.admit_scheduled_occurrence(project, candidate.clone()).await {
+                        Ok(_) => {}
+                        Err(crate::RuntimeError::Store(
+                            StoreError::RevisionConflict
+                            | StoreError::RoutineNotFound
+                            | StoreError::InvalidRoutine,
+                        )) => {
+                            // The candidate's routine revision or expected due changed. Re-read
+                            // and derive a fresh candidate on the next turn, if still enabled.
+                        }
+                        Err(error) => {
+                            // Preserve every generated ID and the exact payload for an
+                            // ambiguous/transient result. A retry must not mint new work.
+                            eprintln!("routine {routine} admission will retry: {error}");
+                            pending_scheduled.insert(routine, candidate);
+                        }
+                    }
+                }
                 let snapshot = match runtime.startup_snapshot(project, STARTUP_LIMIT).await {
                     Ok(snapshot) => snapshot,
                     Err(error) => break Err(error.into()),
