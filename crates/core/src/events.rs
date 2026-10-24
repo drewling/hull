@@ -256,6 +256,11 @@ pub enum DomainEvent {
         done_condition: String,
         source_revision: Option<crate::SourceRevision>,
     },
+    WorkExecutionInputPinned {
+        task: crate::TaskId,
+        revision: u64,
+        artifact: ArtifactRef,
+    },
     ObligationBlocked {
         task: crate::TaskId,
         item: crate::QueueItemId,
