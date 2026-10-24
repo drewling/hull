@@ -1794,42 +1794,20 @@ fn create_native_assistant(
 
 fn next_native_assistant_name(existing_names: &[String]) -> String {
     let candidate = |index: usize| {
-        if index == 1 {
+        if index == 0 {
             "Builder".to_owned()
         } else {
-            format!("Builder {index}")
+            format!("Builder {}", index.saturating_add(1))
         }
     };
-    (1..)
+    (0..=existing_names.len())
         .map(candidate)
         .find(|candidate| {
             !existing_names
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(candidate))
         })
-        .unwrap_or_else(|| "Builder".to_owned())
-}
-
-#[cfg(test)]
-mod native_assistant_name_tests {
-    use super::next_native_assistant_name;
-
-    #[test]
-    fn native_assistant_names_are_distinct_within_a_project() {
-        assert_eq!(next_native_assistant_name(&[]), "Builder");
-        assert_eq!(
-            next_native_assistant_name(&["Builder".to_owned()]),
-            "Builder 2"
-        );
-        assert_eq!(
-            next_native_assistant_name(&[
-                "Builder".to_owned(),
-                "builder 2".to_owned(),
-                "Seat".to_owned(),
-            ]),
-            "Builder 3"
-        );
-    }
+        .unwrap_or_else(|| format!("Builder {}", existing_names.len().saturating_add(2)))
 }
 
 type RunProjection = (
@@ -2150,5 +2128,27 @@ fn add_cache_write_details(
             cache_write_12h: sum(first_long_window, second_long_window)?,
         })),
         _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod native_assistant_name_tests {
+    use super::next_native_assistant_name;
+
+    #[test]
+    fn native_assistant_names_are_distinct_within_a_project() {
+        assert_eq!(next_native_assistant_name(&[]), "Builder");
+        assert_eq!(
+            next_native_assistant_name(&["Builder".to_owned()]),
+            "Builder 2"
+        );
+        assert_eq!(
+            next_native_assistant_name(&[
+                "Builder".to_owned(),
+                "builder 2".to_owned(),
+                "Seat".to_owned(),
+            ]),
+            "Builder 3"
+        );
     }
 }
