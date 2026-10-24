@@ -709,6 +709,37 @@ async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observ
     let replay = fixture.runtime.correct_user_model(input).await.unwrap();
     assert_eq!(replay, receipt);
 
+    assert_changed_correction_payload_conflicts(
+        &fixture,
+        &original,
+        command_id,
+        ingested.state_revision,
+    )
+    .await;
+
+    let after = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(after.episodes.len(), 2);
+    assert_eq!(after.episodes[0], original);
+    let recorded_correction = &after.episodes[1];
+    assert_eq!(recorded_correction.actor(), Actor::User);
+    assert_eq!(recorded_correction.trust(), EvidenceTrust::ExplicitUser);
+    assert_eq!(recorded_correction.origin_event(), None);
+    assert_eq!(recorded_correction.supersedes(), Some(original.id()));
+    assert_eq!(recorded_correction.source(), original.source());
+    assert_eq!(after.high_water.get(), before.high_water.get() + 1);
+    assert_correction_event(&fixture, recorded_correction.id(), original.id());
+}
+
+async fn assert_changed_correction_payload_conflicts(
+    fixture: &IngestionFixture,
+    original: &EvidenceEpisode,
+    command_id: CommandId,
+    expected_state: hull_core::ModelStateRevision,
+) {
     let changed_episode = EvidenceEpisode::new(EvidenceEpisodeInput {
         id: EvidenceEpisodeId::new(),
         source: fixture.source.id(),
@@ -733,7 +764,7 @@ async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observ
             command_id,
             model: fixture.model,
             scope: fixture.scope.clone(),
-            expected_state: ingested.state_revision,
+            expected_state,
             source: fixture.source.clone(),
             episode: changed_episode,
         })
@@ -742,22 +773,6 @@ async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observ
         conflict,
         Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
     ));
-
-    let after = fixture
-        .runtime
-        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
-        .await
-        .unwrap();
-    assert_eq!(after.episodes.len(), 2);
-    assert_eq!(after.episodes[0], original);
-    let recorded_correction = &after.episodes[1];
-    assert_eq!(recorded_correction.actor(), Actor::User);
-    assert_eq!(recorded_correction.trust(), EvidenceTrust::ExplicitUser);
-    assert_eq!(recorded_correction.origin_event(), None);
-    assert_eq!(recorded_correction.supersedes(), Some(original.id()));
-    assert_eq!(recorded_correction.source(), original.source());
-    assert_eq!(after.high_water.get(), before.high_water.get() + 1);
-    assert_correction_event(&fixture, recorded_correction.id(), original.id());
 }
 
 fn assert_correction_event(
