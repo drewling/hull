@@ -1267,6 +1267,7 @@ impl AppShell {
                     return;
                 }
                 self.selected_index = Some(self.rail_index);
+                self.destination = AppDestination::Seats;
                 if !wide_mode {
                     focus_narrow_detail(&mut self.ui.roster);
                 }
@@ -2107,11 +2108,7 @@ fn project_home_sections(
                 };
                 let seat_id = seat.view.seat.to_string();
                 let seat_id_value = seat.view.seat;
-                let status = snapshot
-                    .seats
-                    .iter()
-                    .find(|app_seat| app_seat.id == seat_id)
-                    .map_or(AppSeatStatus::Unknown, |app_seat| app_seat.status);
+                let status = home_seat_status(seat);
                 let role = seat.role.as_deref().unwrap_or("Seat").to_owned();
                 let weak = shell.clone();
                 let weak_message = shell.clone();

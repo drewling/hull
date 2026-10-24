@@ -463,7 +463,7 @@ impl SeatView {
     fn task_title(&self) -> &str {
         match &self.seat.current_task {
             ViewAvailability::Available(Some(task)) => &task.title,
-            _ => "No current task",
+            _ => &self.seat.display_name,
         }
     }
 

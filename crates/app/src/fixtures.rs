@@ -39,34 +39,6 @@ impl AppSeatStatus {
     }
 }
 
-pub(crate) fn app_seat_status(seat: &SeatView) -> AppSeatStatus {
-    match seat.attention {
-        SeatAttention::NeedsAttention {
-            reason: AttentionReason::Waiting | AttentionReason::Blocked,
-        } => AppSeatStatus::Waiting,
-        SeatAttention::NeedsAttention {
-            reason: AttentionReason::Failed,
-        } => AppSeatStatus::Failed,
-        SeatAttention::NeedsAttention {
-            reason: AttentionReason::Stale,
-        } => AppSeatStatus::Stale,
-        SeatAttention::Unknown => AppSeatStatus::Unknown,
-        SeatAttention::None => match (&seat.current_run, &seat.current_task, &seat.lifecycle) {
-            (ViewAvailability::Available(Some(_)), _, _) => AppSeatStatus::Running,
-            (
-                ViewAvailability::Available(None),
-                ViewAvailability::Available(None),
-                ViewAvailability::Available(
-                    SeatLifecycleState::Awake
-                    | SeatLifecycleState::IdlePending
-                    | SeatLifecycleState::Dormant,
-                ),
-            ) => AppSeatStatus::Idle,
-            _ => AppSeatStatus::Unknown,
-        },
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct AppSeat {
     pub id: String,

@@ -23,6 +23,7 @@ const LIST_OVERDRAW: f32 = 180.0;
 pub(crate) struct TranscriptView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
+    seat_name: String,
     run: Option<RunId>,
     history_lookup_allowed: bool,
     blocks: Vec<TranscriptMessageBlock>,
@@ -50,6 +51,7 @@ impl TranscriptView {
         let mut view = Self {
             data,
             target,
+            seat_name: seat.display_name.clone(),
             run,
             history_lookup_allowed,
             blocks: Vec::new(),
@@ -85,6 +87,7 @@ impl TranscriptView {
             && self.history_lookup_allowed == history_lookup_allowed
         {
             self.data = data;
+            self.seat_name = seat.display_name;
             return;
         }
 
@@ -92,6 +95,7 @@ impl TranscriptView {
         self.load_task = None;
         self.data = data;
         self.target = target;
+        self.seat_name = seat.display_name;
         self.run = run;
         self.history_lookup_allowed = history_lookup_allowed;
         self.blocks.clear();
@@ -202,6 +206,9 @@ impl TranscriptView {
 
     fn page_label(&self) -> Option<String> {
         if !self.first_page_loaded {
+            if self.run.is_none() && !self.loading {
+                return None;
+            }
             return Some(match (self.run.is_some(), self.history_lookup_allowed) {
                 (true, _) => "Loading transcript".to_owned(),
                 (false, true) => "Loading latest transcript".to_owned(),
@@ -209,7 +216,7 @@ impl TranscriptView {
             });
         }
         if self.blocks.is_empty() {
-            return Some("No transcript entries yet".to_owned());
+            return None;
         }
         transcript_truncation_notice(self.next_cursor.is_some()).map(str::to_owned)
     }
@@ -289,6 +296,25 @@ impl TranscriptView {
                 .child("Loading latest transcript…");
         }
         if self.run.is_none() {
+            if self.error.is_none() {
+                return div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(div().text_color(theme.text).child("Not started yet"))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_muted)
+                            .child(format!(
+                                "Send work to {} and the conversation shows here.",
+                                self.seat_name
+                            )),
+                    );
+            }
             return div()
                 .flex_1()
                 .flex()
