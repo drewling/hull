@@ -1,4 +1,3 @@
-use crate::Runtime;
 use hull_core::{ProjectId, RoutineId, Timestamp};
 use hull_store::AdmitScheduledOccurrenceInput;
 use std::{
@@ -176,22 +175,19 @@ async fn scan_and_fire(
                     enabled = true;
                     let routine = definition.id;
                     if let Some(due) = definition.next_due.as_ref().and_then(|due| due.resolved_at)
+                        && due > now
                     {
-                        if due > now {
-                            earliest =
-                                Some(earliest.map_or(due, |current: Timestamp| current.min(due)));
-                        }
+                        earliest =
+                            Some(earliest.map_or(due, |current: Timestamp| current.min(due)));
                     }
                     let candidate_key = (project.id, routine);
                     if let std::collections::hash_map::Entry::Vacant(entry) =
                         pending.entry(candidate_key)
-                    {
-                        if let Some(candidate) = runtime
+                        && let Some(candidate) = runtime
                             .prepare_scheduled_occurrence(project.id, routine, now)
                             .await?
-                        {
-                            entry.insert(candidate);
-                        }
+                    {
+                        entry.insert(candidate);
                     }
                 }
                 after = page.next_after;
@@ -211,8 +207,8 @@ async fn scan_and_fire(
             .admit_scheduled_occurrence(key.0, candidate.clone())
             .await
         {
-            Ok(_) => {}
-            Err(crate::RuntimeError::Store(
+            Ok(_)
+            | Err(crate::RuntimeError::Store(
                 hull_store::StoreError::RevisionConflict
                 | hull_store::StoreError::RoutineNotFound
                 | hull_store::StoreError::InvalidRoutine,
