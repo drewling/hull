@@ -55,10 +55,11 @@ pub use usage::{
 pub use user_model::{
     BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceCursor, EvidenceEpisode,
     EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension, ModelProposalAnswer,
-    ModelProposalConfidence, ModelProposalContent, ModelProposalInput, ModelProposalInvalidation,
-    ModelProposalPin, ModelProposalRevision, ModelRevision, ModelScope, ModelSource,
-    ModelStateRevision, SourcePermissions, SourceStatus, UserModelChange, UserModelEvent,
-    UserModelProposal, UserModelRevision, UserModelRevisionInput, UserModelValueError,
+    ModelProposalConfidence, ModelProposalContent, ModelProposalInput, ModelProposalPin,
+    ModelProposalReplayKey, ModelProposalRevision, ModelProposalStatus, ModelRevision, ModelScope,
+    ModelSource, ModelStateRevision, SourcePermissions, SourceStatus, UserModelChange,
+    UserModelEvent, UserModelProposal, UserModelRevision, UserModelRevisionInput,
+    UserModelValueError,
 };
 pub use voice::{
     AudioDisclosure, DraftRevision, InvalidTranscriptText, PcmChunk, PcmFormat, TranscribeError,

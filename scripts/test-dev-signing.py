@@ -65,6 +65,22 @@ class DevelopmentSigning(unittest.TestCase):
         self.assertEqual(result.returncode, 23)
         self.assertIn("signing failed", result.stderr)
 
+    def test_packaged_app_signing_includes_audio_input_entitlement(self):
+        target = self.root / "Hull.app"
+        target.mkdir()
+        result = subprocess.run(
+            [str(SCRIPTS / "sign-dev"), "app", str(target)],
+            env=self.env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = self.log.read_text().splitlines()
+        self.assertEqual(len(commands), 2)
+        self.assertIn(
+            f"--entitlements {SCRIPTS / 'macos' / 'Hull.entitlements'}",
+            commands[0],
+        )
+        self.assertEqual(commands[1], f"--verify --strict {target}")
+
     def test_cache_discovery_never_signs_existing_outputs(self):
         (self.root / "hull-deadbeef").write_text("previous executable")
         self.command("rustc", 'printf "%s\\n" "$@"; exit "${PROBE_STATUS:-0}"')
