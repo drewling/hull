@@ -195,8 +195,25 @@ pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
+pub const PAGE_TITLE_SIZE: f32 = 22.0;
+pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const POPOVER_RADIUS: f32 = 8.0;
+pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
+pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
+pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
+pub const PROJECT_HOME_DECISION_ROW_HEIGHT: f32 = 52.0;
+pub const PROJECT_HOME_CARD_RADIUS: f32 = 8.0;
+pub const PROJECT_HOME_SEAT_NAME_WIDTH: f32 = 120.0;
+
+pub mod spacing {
+    pub const XXXS: f32 = 2.0;
+    pub const XS: f32 = 8.0;
+    pub const SM: f32 = 12.0;
+    pub const MD: f32 = 16.0;
+    pub const LG: f32 = 24.0;
+    pub const XL: f32 = 32.0;
+}
 
 static CAPTURE_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
@@ -251,8 +268,6 @@ pub mod staged {
     pub const META_LINE: f32 = 16.0;
     pub const LABEL_LINE: f32 = 14.0;
     pub const TITLE_LINE: f32 = 20.0;
-    /// 4 px grid, same steps as the kit spacing tokens xxs to xxl.
-    pub const SPACE: [f32; 7] = [2.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0];
 }
 pub const TITLEBAR_HEIGHT: f32 = 38.0;
 pub const TITLEBAR_TOP_PAD: f32 = 4.0;
