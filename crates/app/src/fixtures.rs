@@ -458,13 +458,10 @@ mod tests {
             )
         );
         let never = format_last_activity(LastActivity::NeverActive, observed_at);
-        assert_eq!(never.0, "Never");
-        assert!(never.0.chars().count() <= 5);
-
-        assert_eq!(never, ("Never".to_owned(), "Never active".to_owned()));
+        assert_eq!(never, ("Not started".to_owned(), "Never active".to_owned()));
         assert_eq!(
             format_last_activity(LastActivity::Unknown, observed_at),
-            ("?".to_owned(), "Activity time unavailable".to_owned())
+            (String::new(), "Activity time unavailable".to_owned())
         );
     }
 

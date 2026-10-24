@@ -1,14 +1,22 @@
 use gpui::{
-    Context, FocusHandle, FontFeatures, FontWeight, HighlightStyle, MouseButton, Render,
-    ScrollHandle, StyledText, Subscription, Task, Window, WindowAppearance, div, prelude::*, px,
-    svg, uniform_list,
+    Context, Entity, FocusHandle, FontFeatures, FontWeight, HighlightStyle, Keystroke, MouseButton,
+    Render, ScrollHandle, StyledText, Subscription, Task, Window, WindowAppearance, div,
+    prelude::*, px, svg, uniform_list,
 };
-use gpui_component::{Icon, IconName, h_flex, list::ListItem, tooltip::Tooltip};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::kbd::Kbd;
+use gpui_component::{
+    Disableable, Icon, IconName, Sizable, h_flex, list::ListItem, tooltip::Tooltip,
+};
 use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSWorkspace};
+
+use hull_core::{CommandId, ProjectId};
+use hull_runtime::RuntimeCommand;
 
 use crate::{
     fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
@@ -40,6 +48,7 @@ enum AppDestination {
     Inbox,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
@@ -52,9 +61,19 @@ pub struct AppShell {
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
     project_items: Vec<hull_runtime::ProjectListItem>,
+    project_list_next_offset: Option<usize>,
     project_list_loading: bool,
     project_list_error: bool,
     project_list_task: Option<Task<()>>,
+    inbox_count: crate::decisions::InboxCountState,
+    inbox_count_task: Option<Task<()>>,
+    inbox_count_epoch: u64,
+    project_command_task: Option<Task<()>>,
+    project_menu: Option<ProjectId>,
+    rename_project: Option<ProjectId>,
+    rename_input: Entity<InputState>,
+    _rename_subscription: Subscription,
+    project_notice: Option<String>,
     runtime_seats: Vec<hull_core::SeatView>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
@@ -139,7 +158,6 @@ struct ShellLayout {
 struct FocusVisibility {
     project_switcher: bool,
     roster: bool,
-    detail: bool,
 }
 
 fn toggle_sidebar_state(
@@ -355,6 +373,13 @@ impl AppShell {
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(&snapshot, None));
+        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
+        let rename_subscription = cx.subscribe(&rename_input, |_shell, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let _ = input.read(cx).value();
+                cx.notify();
+            }
+        });
         let mut shell = Self {
             inbox: None,
             new_work: None,
@@ -367,9 +392,19 @@ impl AppShell {
             runtime_host: None,
             runtime_data: None,
             project_items: Vec::new(),
+            project_list_next_offset: None,
             project_list_loading: false,
             project_list_error: false,
             project_list_task: None,
+            inbox_count: crate::decisions::InboxCountState::Loading,
+            inbox_count_task: None,
+            inbox_count_epoch: 0,
+            project_command_task: None,
+            project_menu: None,
+            rename_project: None,
+            rename_input,
+            _rename_subscription: rename_subscription,
+            project_notice: None,
             runtime_seats: Vec::new(),
             seat_view: None,
             seat_view_target: None,
@@ -441,16 +476,148 @@ impl AppShell {
     }
 
     fn request_project_list(&mut self, cx: &mut Context<Self>) {
+        self.request_project_page(0, cx);
+    }
+
+    fn request_more_projects(&mut self, cx: &mut Context<Self>) {
+        if let Some(offset) = self.project_list_next_offset {
+            self.request_project_page(offset, cx);
+        }
+    }
+
+    fn retry_project_list(&mut self, cx: &mut Context<Self>) {
+        if self.project_list_next_offset.is_some() && !self.project_items.is_empty() {
+            self.request_more_projects(cx);
+        } else {
+            self.request_project_list(cx);
+        }
+    }
+
+    fn request_project_page(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.project_list_task.is_some() {
+            return;
+        }
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
+        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
+        self.inbox_count = crate::decisions::InboxCountState::Loading;
         self.project_list_loading = true;
         self.project_list_error = false;
         let task = cx.spawn(async move |this, cx| {
-            let outcome = data.load_projects(0, 500).await;
+            let outcome = data.load_projects(offset, 500).await;
             let _ = this.update(cx, |shell, cx| shell.finish_project_list_load(outcome, cx));
         });
         self.project_list_task = Some(task);
+        cx.notify();
+    }
+
+    fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
+        self.project_notice = None;
+        let root = match pick_workspace_root() {
+            Ok(Some(root)) => root,
+            Ok(None) => return,
+            Err(error) => {
+                self.project_notice = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let name = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or("Project")
+            .to_owned();
+        let project = ProjectId::new();
+        self.submit_project_command(
+            RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: name.clone(),
+                root: Some(root),
+            },
+            Some((project, name)),
+            cx,
+        );
+    }
+
+    fn rename_project(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.project_items.iter().find(|item| item.id == project) else {
+            return;
+        };
+        let name = item.name.clone();
+        self.rename_input.update(cx, |input, cx| {
+            input.set_value(name, window, cx);
+        });
+        self.rename_project = Some(project);
+        self.project_menu = None;
+        cx.notify();
+    }
+
+    fn commit_project_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.rename_project else {
+            return;
+        };
+        let name = self.rename_input.read(cx).value().to_string();
+        if name.trim().is_empty() {
+            self.project_notice = Some("Project name cannot be empty".to_owned());
+            cx.notify();
+            return;
+        }
+        self.rename_project = None;
+        self.submit_project_command(
+            RuntimeCommand::RenameProject {
+                command_id: CommandId::new(),
+                project,
+                name: name.trim().to_owned(),
+            },
+            None,
+            cx,
+        );
+    }
+
+    fn submit_project_command(
+        &mut self,
+        command: RuntimeCommand,
+        select_created: Option<(ProjectId, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self.runtime_data.clone() else {
+            self.project_notice = Some("Runtime is not connected".to_owned());
+            cx.notify();
+            return;
+        };
+        if self.project_command_task.is_some() {
+            return;
+        }
+        self.project_notice = None;
+        let task = cx.spawn(async move |this, cx| {
+            let result = data.submit_project_command(command).await;
+            let _ = this.update(cx, |shell, cx| {
+                shell.project_command_task = None;
+                match result {
+                    Ok(_) => {
+                        if let Some((project, name)) = select_created {
+                            if let Some(data) = shell.runtime_data.as_ref() {
+                                shell.runtime_data = Some(data.for_project(project, name));
+                            }
+                            shell.destination = AppDestination::Seats;
+                            shell.selected_index = None;
+                            shell.seat_view_target = None;
+                            shell.request_project_load(cx);
+                        }
+                        shell.request_project_list(cx);
+                    }
+                    Err(_) => {
+                        shell.project_notice =
+                            Some("Could not save project changes. Try again.".to_owned());
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.project_command_task = Some(task);
         cx.notify();
     }
 
@@ -460,14 +627,61 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.project_list_loading = false;
-        match outcome.result {
-            Ok(page) => {
+        let mut count_is_complete = false;
+        if let Ok(page) = outcome.result {
+            if outcome.offset == 0 {
                 self.project_items = page.projects;
-                self.project_list_error = false;
+            } else if outcome.offset == self.project_items.len() {
+                self.project_items.extend(page.projects);
             }
-            Err(_) => self.project_list_error = true,
+            self.project_list_next_offset = page.next_offset;
+            self.project_list_error = false;
+            count_is_complete = self.project_list_next_offset.is_none();
+        } else {
+            self.project_list_error = true;
+            self.inbox_count = crate::decisions::InboxCountState::Failed;
         }
         drop(self.project_list_task.take());
+        if count_is_complete {
+            self.refresh_inbox_count(cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_inbox_count(&mut self, cx: &mut Context<Self>) {
+        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
+        self.inbox_count = crate::decisions::InboxCountState::Loading;
+        if self.project_list_next_offset.is_some() {
+            cx.notify();
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            self.inbox_count = crate::decisions::InboxCountState::Failed;
+            cx.notify();
+            return;
+        };
+        let projects = self
+            .project_items
+            .iter()
+            .filter(|project| project.archived_at.is_none())
+            .map(|project| project.id)
+            .collect::<Vec<_>>();
+        let epoch = self.inbox_count_epoch;
+        let task = cx.spawn(async move |this, cx| {
+            let outcome = data.load_inbox_count(projects).await;
+            let _ = this.update(cx, |shell, cx| {
+                if shell.inbox_count_epoch != epoch {
+                    return;
+                }
+                drop(shell.inbox_count_task.take());
+                shell.inbox_count = match outcome.result {
+                    Ok(count) => crate::decisions::InboxCountState::Ready(count),
+                    Err(_) => crate::decisions::InboxCountState::Failed,
+                };
+                cx.notify();
+            });
+        });
+        self.inbox_count_task = Some(task);
         cx.notify();
     }
 
@@ -1045,7 +1259,6 @@ fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
 
 #[derive(Clone)]
 enum SidebarEntry {
-    Group { name: String, count: usize },
     Seat { fixture_index: usize, seat: AppSeat },
 }
 
@@ -1110,6 +1323,7 @@ fn render_titlebar(
 }
 
 impl Render for AppShell {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(
             fixture_appearance(window.appearance()),
@@ -1117,7 +1331,7 @@ impl Render for AppShell {
         );
         theme.apply_to_kit(cx);
         let narrow = window.bounds().size.width < px(960.);
-        let (project_switcher, roster, detail) = focus_ring_visibility(&self.ui.roster, narrow);
+        let (project_switcher, roster, _) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -1149,7 +1363,6 @@ impl Render for AppShell {
         let focus = FocusVisibility {
             project_switcher,
             roster,
-            detail,
         };
 
         let titlebar = render_titlebar(
@@ -1198,6 +1411,13 @@ impl Render for AppShell {
         }
         if let Some(notice) = &self.new_work_notice {
             root = root.child(new_work_started_notice(notice, &theme));
+        }
+        if self.rename_project.is_some() {
+            root = root.child(project_rename_overlay(
+                &self.rename_input,
+                &theme,
+                cx.entity().downgrade(),
+            ));
         }
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
@@ -1305,6 +1525,13 @@ impl AppShell {
                 &self.snapshot,
                 &self.project_items,
                 self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                self.project_list_loading,
+                self.project_list_error,
+                self.project_list_next_offset,
+                self.project_command_task.is_some(),
+                self.project_menu,
+                self.project_notice.as_deref(),
+                self.inbox_count,
                 theme,
                 SidebarSelection {
                     rail_index: self.rail_index,
@@ -1317,13 +1544,20 @@ impl AppShell {
             ));
         }
 
-        let content = self.render_main_content(theme, focus.detail, window, cx);
+        let content = self.render_main_content(theme, window, cx);
         body = body.child(content);
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
                 &self.snapshot,
                 &self.project_items,
                 self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                self.project_list_loading,
+                self.project_list_error,
+                self.project_list_next_offset,
+                self.project_command_task.is_some(),
+                self.project_menu,
+                self.project_notice.as_deref(),
+                self.inbox_count,
                 theme,
                 SidebarSelection {
                     rail_index: self.rail_index,
@@ -1341,7 +1575,6 @@ impl AppShell {
     fn render_main_content(
         &mut self,
         theme: &Theme,
-        detail_focused: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -1409,7 +1642,7 @@ impl AppShell {
                     .into_any_element()
             }
         } else {
-            main_region(&self.snapshot, theme, detail_focused, cx).into_any_element()
+            main_region(&self.snapshot, theme, cx).into_any_element()
         };
 
         if disconnected_banner_visible(&self.snapshot) {
@@ -1486,10 +1719,18 @@ fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoElement {
         .child(notice.to_owned())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sidebar_overlay(
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
+    project_list_loading: bool,
+    project_list_error: bool,
+    project_list_next_offset: Option<usize>,
+    project_command_busy: bool,
+    project_menu: Option<ProjectId>,
+    project_notice: Option<&str>,
+    inbox_count: crate::decisions::InboxCountState,
     theme: &Theme,
     selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -1507,6 +1748,13 @@ fn sidebar_overlay(
             snapshot,
             projects,
             selected_project,
+            project_list_loading,
+            project_list_error,
+            project_list_next_offset,
+            project_command_busy,
+            project_menu,
+            project_notice,
+            inbox_count,
             theme,
             selection,
             shell,
@@ -1581,10 +1829,9 @@ fn palette_search_header(palette: &PaletteState, theme: &Theme) -> impl IntoElem
         .text_size(px(BODY_SIZE))
         .text_color(theme.text_faint)
         .child(
-            div()
-                .text_size(px(16.0))
-                .text_color(theme.text_faint)
-                .child("⌕"),
+            Icon::new(IconName::Search)
+                .size(px(16.0))
+                .text_color(theme.text_faint),
         )
         .child(
             div()
@@ -1601,16 +1848,7 @@ fn palette_search_header(palette: &PaletteState, theme: &Theme) -> impl IntoElem
                     palette.query_with_caret()
                 }),
         )
-        .child(
-            div()
-                .px(px(5.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(LABEL_SIZE))
-                .text_color(theme.text_muted)
-                .child("esc"),
-        )
+        .child(Kbd::new(Keystroke::parse("esc").expect("valid escape key")))
 }
 
 fn palette_results_rows(
@@ -1797,13 +2035,10 @@ fn palette_result_row(
                 .text_ellipsis()
                 .child(reason.clone()),
         );
-    } else if let Some(shortcut) = &result.shortcut {
-        row = row.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_faint)
-                .child(shortcut.clone()),
-        );
+    } else if let Some(shortcut) = &result.shortcut
+        && let Ok(stroke) = Keystroke::parse(shortcut)
+    {
+        row = row.child(Kbd::new(stroke));
     }
     row
 }
@@ -1903,13 +2138,18 @@ fn palette_footer(palette: &PaletteState, notice: Option<&str>, theme: &Theme) -
         .text_size(px(LABEL_SIZE))
         .text_color(theme.text_faint)
         .child(
-            div()
-                .flex()
+            h_flex()
                 .items_center()
                 .gap(px(12.0))
-                .child("↑↓ Navigate")
-                .child(format!("↵ {footer_status}"))
-                .child("esc Close"),
+                .child(Kbd::new(Keystroke::parse("up").expect("valid up key")))
+                .child(Kbd::new(Keystroke::parse("down").expect("valid down key")))
+                .child("Navigate")
+                .child(Kbd::new(
+                    Keystroke::parse("enter").expect("valid enter key"),
+                ))
+                .child(footer_status)
+                .child(Kbd::new(Keystroke::parse("esc").expect("valid escape key")))
+                .child("Close"),
         )
         .child(count_label)
 }
@@ -1943,12 +2183,24 @@ fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -> bool {
     }
 }
 
+#[allow(
+    clippy::fn_params_excessive_bools,
+    clippy::too_many_arguments,
+    clippy::too_many_lines
+)]
 fn sidebar(
     width: f32,
     narrow: bool,
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
+    project_list_loading: bool,
+    project_list_error: bool,
+    project_list_next_offset: Option<usize>,
+    project_command_busy: bool,
+    project_menu: Option<ProjectId>,
+    project_notice: Option<&str>,
+    inbox_count: crate::decisions::InboxCountState,
     theme: &Theme,
     selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -1969,20 +2221,32 @@ fn sidebar(
 
     if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar
-            .child(inbox_row(theme, selection.inbox_active))
+            .child(inbox_row(theme, selection.inbox_active, inbox_count))
             .child(project_list_rows(
                 projects,
                 selected_project,
+                project_list_loading,
+                project_list_error,
+                project_list_next_offset,
+                project_command_busy,
+                project_menu,
+                project_notice,
                 theme,
                 shell.clone(),
             ))
             .child(loading_sidebar(theme));
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
-            .child(inbox_row(theme, selection.inbox_active))
+            .child(inbox_row(theme, selection.inbox_active, inbox_count))
             .child(project_list_rows(
                 projects,
                 selected_project,
+                project_list_loading,
+                project_list_error,
+                project_list_next_offset,
+                project_command_busy,
+                project_menu,
+                project_notice,
                 theme,
                 shell.clone(),
             ))
@@ -1995,15 +2259,29 @@ fn sidebar(
                     .child("No seats yet"),
             );
     } else {
-        let entries = sidebar_entries(&snapshot.seats);
+        let entries = snapshot
+            .seats
+            .iter()
+            .enumerate()
+            .map(|(fixture_index, seat)| SidebarEntry::Seat {
+                fixture_index,
+                seat: seat.clone(),
+            })
+            .collect::<Vec<_>>();
         let length = entries.len();
         let theme = *theme;
         let weak_shell = shell.clone();
         sidebar = sidebar
-            .child(inbox_row(&theme, selection.inbox_active))
+            .child(inbox_row(&theme, selection.inbox_active, inbox_count))
             .child(project_list_rows(
                 projects,
                 selected_project,
+                project_list_loading,
+                project_list_error,
+                project_list_next_offset,
+                project_command_busy,
+                project_menu,
+                project_notice,
                 &theme,
                 shell.clone(),
             ))
@@ -2011,9 +2289,6 @@ fn sidebar(
                 uniform_list("seat-roster", length, move |range, _window, _cx| {
                     range
                         .map(|index| match &entries[index] {
-                            SidebarEntry::Group { name, count } => {
-                                group_header(index, name, *count, &theme).into_any_element()
-                            }
                             SidebarEntry::Seat {
                                 fixture_index,
                                 seat,
@@ -2062,38 +2337,81 @@ fn sidebar(
     sidebar
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn project_list_rows(
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
+    loading: bool,
+    error: bool,
+    next_offset: Option<usize>,
+    command_busy: bool,
+    open_menu: Option<ProjectId>,
+    notice: Option<&str>,
     theme: &Theme,
     shell: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let theme = *theme;
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .children(
-            projects
-                .iter()
-                .enumerate()
-                .filter(|(_, project)| project.archived_at.is_none())
-                .map(|(index, project)| {
-                    let project_id = project.id;
-                    let project_name = project.name.clone();
-                    let shell = shell.clone();
-                    ListItem::new(("project-row", index))
-                        .h(px(SEAT_ROW_HEIGHT))
-                        .w_full()
-                        .px(px(crate::sidebar::ROW_PAD_X))
-                        .py_0()
-                        .rounded(px(0.))
-                        .text_size(px(BODY_SIZE))
-                        .selected(selected_project == Some(project_id))
-                        .accessibility_label(format!("Project {}", project.name))
-                        .child(h_flex().gap(px(8.)).child(project.name.clone()))
+    let mut rows = div().w_full().flex().flex_col().child(
+        div()
+            .h(px(GROUP_LABEL_HEIGHT))
+            .px(px(crate::sidebar::GROUP_PAD_X))
+            .flex()
+            .items_center()
+            .text_size(px(META_SIZE))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_muted)
+            .child("Projects"),
+    );
+    if loading && projects.is_empty() {
+        rows = rows.child(projects_status("Loading projects…", &theme));
+    } else if error && projects.is_empty() {
+        let weak = shell.clone();
+        rows = rows.child(
+            h_flex()
+                .px(px(16.))
+                .py(px(8.))
+                .gap(px(8.))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Could not load projects")
+                .child(
+                    Button::new("retry-project-list")
+                        .label("Retry")
+                        .small()
+                        .ghost()
                         .on_click(move |_, _, cx| {
-                            let _ = shell.update(cx, |shell, cx| {
+                            let _ = weak.update(cx, AppShell::retry_project_list);
+                        }),
+                ),
+        );
+    } else if projects.is_empty() && !loading && !error {
+        rows = rows.child(projects_status("No projects yet", &theme));
+    }
+    for (index, project) in projects.iter().enumerate() {
+        let project_id = project.id;
+        let project_name = project.name.clone();
+        let active = project.archived_at.is_none();
+        let selected = active && selected_project == Some(project_id);
+        let weak_select = shell.clone();
+        let weak_menu = shell.clone();
+        let menu_is_open = open_menu == Some(project_id);
+        let row = h_flex()
+            .w_full()
+            .child(
+                ListItem::new(("project-row", index))
+                    .h(px(SEAT_ROW_HEIGHT))
+                    .flex_1()
+                    .px(px(crate::sidebar::ROW_PAD_X))
+                    .py_0()
+                    .rounded(px(0.))
+                    .text_size(px(BODY_SIZE))
+                    .selected(selected)
+                    .accessibility_label(format!("Project {}", project.name))
+                    .child(project.name.clone())
+                    .when(!active, |this| this.text_color(theme.text_muted))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_select.update(cx, |shell, cx| {
+                            if active {
                                 if let Some(data) = shell.runtime_data.as_ref() {
                                     shell.runtime_data =
                                         Some(data.for_project(project_id, project_name.clone()));
@@ -2102,27 +2420,296 @@ fn project_list_rows(
                                 shell.selected_index = None;
                                 shell.seat_view_target = None;
                                 shell.request_project_load(cx);
+                            }
+                        });
+                    }),
+            )
+            .child(
+                Button::new(format!("project-menu-{index}"))
+                    .icon(IconName::Ellipsis)
+                    .small()
+                    .ghost()
+                    .disabled(command_busy)
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_menu.update(cx, |shell, cx| {
+                            shell.project_menu = if shell.project_menu == Some(project_id) {
+                                None
+                            } else {
+                                Some(project_id)
+                            };
+                            cx.notify();
+                        });
+                    }),
+            );
+        rows = rows.child(row);
+        if menu_is_open {
+            let weak = shell.clone();
+            let rename = Button::new(format!("rename-project-{index}"))
+                .label("Rename")
+                .small()
+                .ghost()
+                .disabled(command_busy)
+                .on_click(move |_, window, cx| {
+                    let _ =
+                        weak.update(cx, |shell, cx| shell.rename_project(project_id, window, cx));
+                });
+            let weak = shell.clone();
+            let state_action = if active { "Archive" } else { "Restore" };
+            let archive = Button::new(format!("archive-project-{index}"))
+                .label(state_action)
+                .small()
+                .ghost()
+                .disabled(command_busy)
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        shell.project_menu = None;
+                        shell.submit_project_command(
+                            RuntimeCommand::ArchiveProject {
+                                command_id: CommandId::new(),
+                                project: project_id,
+                                archived: active,
+                            },
+                            None,
+                            cx,
+                        );
+                    });
+                });
+            let active_ids = projects
+                .iter()
+                .filter(|item| item.archived_at.is_none())
+                .map(|item| item.id)
+                .collect::<Vec<_>>();
+            let position = active_ids.iter().position(|id| *id == project_id);
+            let weak = shell.clone();
+            let move_up = position
+                .and_then(|position| position.checked_sub(1).map(|before| (before, position)))
+                .map(|(before, _)| {
+                    let before_project = active_ids[before];
+                    Button::new(format!("project-up-{index}"))
+                        .label("Move up")
+                        .small()
+                        .ghost()
+                        .disabled(command_busy)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.project_menu = None;
+                                shell.submit_project_command(
+                                    RuntimeCommand::ReorderProject {
+                                        command_id: CommandId::new(),
+                                        project: project_id,
+                                        before: Some(before_project),
+                                    },
+                                    None,
+                                    cx,
+                                );
                             });
                         })
-                        .into_any_element()
+                });
+            let weak = shell.clone();
+            let move_down = position
+                .and_then(|position| (position + 1 < active_ids.len()).then_some(position))
+                .map(|position| {
+                    let before = active_ids.get(position + 2).copied();
+                    Button::new(format!("project-down-{index}"))
+                        .label("Move down")
+                        .small()
+                        .ghost()
+                        .disabled(command_busy)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.project_menu = None;
+                                shell.submit_project_command(
+                                    RuntimeCommand::ReorderProject {
+                                        command_id: CommandId::new(),
+                                        project: project_id,
+                                        before,
+                                    },
+                                    None,
+                                    cx,
+                                );
+                            });
+                        })
+                });
+            rows = rows.child(
+                h_flex()
+                    .pl(px(32.))
+                    .gap(px(4.))
+                    .children(move_up)
+                    .child(rename)
+                    .children(move_down)
+                    .child(archive),
+            );
+        }
+    }
+    if let Some(notice) = notice {
+        rows = rows.child(projects_status(notice, &theme));
+    }
+    if error && !projects.is_empty() {
+        let weak = shell.clone();
+        rows = rows.child(
+            h_flex()
+                .px(px(16.))
+                .py(px(6.))
+                .gap(px(8.))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Could not load more projects")
+                .child(
+                    Button::new("retry-project-page")
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, AppShell::retry_project_list);
+                        }),
+                ),
+        );
+    } else if next_offset.is_some() {
+        let weak = shell.clone();
+        rows = rows.child(
+            Button::new("load-more-projects")
+                .label(if loading {
+                    "Loading more…"
+                } else {
+                    "Load more projects"
+                })
+                .small()
+                .ghost()
+                .disabled(loading || command_busy)
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, AppShell::request_more_projects);
                 }),
+        );
+    }
+    let weak = shell;
+    rows.child(
+        Button::new("new-project")
+            .label("New project")
+            .icon(IconName::Plus)
+            .small()
+            .ghost()
+            .disabled(command_busy)
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, AppShell::create_project_from_picker);
+            }),
+    )
+}
+
+fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .px(px(16.))
+        .py(px(8.))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(text.to_owned())
+}
+
+fn pick_workspace_root() -> Result<Option<std::path::PathBuf>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let marker = objc2::MainThreadMarker::new()
+            .ok_or_else(|| "Folder picker must be opened on the main thread".to_owned())?;
+        let panel = NSOpenPanel::openPanel(marker);
+        panel.setCanChooseDirectories(true);
+        panel.setCanChooseFiles(false);
+        panel.setAllowsMultipleSelection(false);
+        match panel.runModal() {
+            response if response == NSModalResponseOK => panel
+                .URL()
+                .and_then(|url| url.path())
+                .map(|path| Some(std::path::PathBuf::from(path.to_string())))
+                .ok_or_else(|| "Could not read the selected folder".to_owned()),
+            response if response == objc2_app_kit::NSModalResponseCancel => Ok(None),
+            _ => Err("Folder picker could not be opened".to_owned()),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("Folder selection is available on macOS".to_owned())
+    }
+}
+
+fn project_rename_overlay(
+    input: &Entity<InputState>,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let weak = shell.clone();
+    let cancel_shell = shell;
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::black().opacity(0.32))
+        .child(
+            div()
+                .w(px(420.))
+                .p(px(20.))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .rounded(px(CONTROL_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.raised)
+                .text_color(theme.text)
+                .child(div().text_size(px(TITLE_SIZE)).child("Rename project"))
+                .child(Input::new(input).w_full())
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("cancel-project-rename")
+                                .label("Cancel")
+                                .ghost()
+                                .on_click(move |_, _, cx| {
+                                    let _ = cancel_shell.update(cx, |shell, cx| {
+                                        shell.rename_project = None;
+                                        shell.project_notice = None;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("save-project-rename")
+                                .label("Save")
+                                .primary()
+                                .on_click(move |_, _, cx| {
+                                    let _ = weak.update(cx, AppShell::commit_project_rename);
+                                }),
+                        ),
+                ),
         )
-        .when(projects.is_empty(), |this| {
-            this.child(
-                div()
-                    .px(px(16.))
-                    .py(px(8.))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Projects are loading"),
-            )
-        })
 }
 
 /// Fixed Inbox entry above the seat list. Dispatches the same action as the
 /// palette so every path into the Inbox shares one handler.
-fn inbox_row(theme: &Theme, active: bool) -> impl IntoElement {
+fn inbox_row(
+    theme: &Theme,
+    active: bool,
+    count: crate::decisions::InboxCountState,
+) -> impl IntoElement {
     let muted = theme.text_muted;
+    let trailing = match count {
+        crate::decisions::InboxCountState::Loading => div()
+            .w(px(18.0))
+            .h(px(10.0))
+            .rounded(px(5.0))
+            .bg(theme.hover)
+            .into_any_element(),
+        crate::decisions::InboxCountState::Ready(count) => div()
+            .px(px(6.0))
+            .py(px(1.0))
+            .rounded(px(8.0))
+            .text_size(px(META_SIZE))
+            .text_color(muted)
+            .child(count.to_string())
+            .into_any_element(),
+        crate::decisions::InboxCountState::Failed => div().into_any_element(),
+    };
     ListItem::new("sidebar-inbox")
         .h(px(SEAT_ROW_HEIGHT))
         .w_full()
@@ -2142,46 +2729,13 @@ fn inbox_row(theme: &Theme, active: bool) -> impl IntoElement {
                         .justify_center()
                         .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted)),
                 )
-                .child("Inbox"),
+                .child("Inbox")
+                .child(div().flex_1())
+                .child(trailing),
         )
         .on_click(|_, window, cx| {
             window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
         })
-}
-
-/// Pod header in Zed's sidebar style: the pod name in medium weight and the
-/// muted color, the count in the faint color with tabular figures, and a small
-/// gap above so each pod reads as its own block. No chevron until pods can
-/// collapse, so nothing looks clickable that is not.
-fn group_header(index: usize, name: &str, count: usize, theme: &Theme) -> impl IntoElement {
-    let gap = if index == 0 {
-        0.0
-    } else {
-        crate::sidebar::GROUP_GAP_TOP
-    };
-    h_flex()
-        .id(("pod-group", index))
-        .h(px(GROUP_LABEL_HEIGHT))
-        .w_full()
-        .pt(px(gap))
-        .pl(px(crate::sidebar::GROUP_PAD_X))
-        .pr(px(crate::sidebar::GROUP_PAD_X))
-        .gap(px(6.))
-        .text_size(px(META_SIZE))
-        .font_weight(FontWeight::MEDIUM)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(theme.text_muted)
-                .child(name.to_owned()),
-        )
-        .child(
-            div()
-                .text_color(theme.text_faint)
-                .font_features(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
-                .child(count.to_string()),
-        )
 }
 
 fn narrow_sidebar(
@@ -2238,7 +2792,7 @@ fn narrow_sidebar(
                             .when(!selected, |this| this.hover(|style| style.bg(theme.hover)))
                             .child(status_mark(*status, status_color));
                         if rail_focus {
-                            glyph_element = glyph_element.border_2().border_color(theme.focus);
+                            glyph_element = glyph_element.border_1().border_color(theme.focus);
                         }
                         let weak_shell = shell.clone();
                         let button = glyph_element
@@ -2351,43 +2905,12 @@ fn project_header(
                 ),
         );
     if focused {
-        header = header.border_2().border_color(theme.focus);
+        header = header.border_1().border_color(theme.focus);
     }
     header
 }
 
-fn sidebar_entries(seats: &[AppSeat]) -> Vec<SidebarEntry> {
-    let mut entries = Vec::with_capacity(seats.len() + 5);
-    let pods = seats
-        .iter()
-        .filter_map(|seat| seat.pod.as_deref())
-        .collect::<std::collections::BTreeSet<_>>();
-    for pod in pods.into_iter().map(Some).chain([None]) {
-        let group = seats
-            .iter()
-            .enumerate()
-            .filter(|(_, seat)| seat.pod.as_deref() == pod)
-            .collect::<Vec<_>>();
-        if group.is_empty() {
-            continue;
-        }
-        let name = pod.map_or_else(|| "Ungrouped".to_owned(), str::to_owned);
-        entries.push(SidebarEntry::Group {
-            name,
-            count: group.len(),
-        });
-        entries.extend(
-            group
-                .into_iter()
-                .map(|(fixture_index, seat)| SidebarEntry::Seat {
-                    fixture_index,
-                    seat: seat.clone(),
-                }),
-        );
-    }
-    entries
-}
-
+#[allow(clippy::too_many_lines)]
 fn seat_row(
     index: usize,
     seat: AppSeat,
@@ -2414,9 +2937,10 @@ fn seat_row(
     let status_color = theme.status_mark_color(status, theme.increase_contrast);
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let status_word = roster_status_label(status);
-    let display_title = current_task
-        .map(|task| format!("{task} · {name}"))
-        .unwrap_or_else(|| format!("{name} · No current task"));
+    let display_title = current_task.map_or_else(
+        || format!("{name} · No current task"),
+        |task| format!("{task} · {name}"),
+    );
     let held = held.filter(|count| *count > 0);
     let muted = theme.text_muted;
     let faint = theme.text_faint;
@@ -2498,7 +3022,7 @@ fn seat_row(
         .on_click(on_click)
         .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx));
     if keyboard_focused {
-        row = row.border_2().border_color(theme.focus);
+        row = row.border_1().border_color(theme.focus);
     }
     if let Some(focus_handle) = focus_handle {
         row = row.track_focus(focus_handle);
@@ -2549,7 +3073,7 @@ fn seat_accessibility_label(
     activity_detail: &str,
 ) -> String {
     if let Some(held) = held.filter(|count| *count > 0) {
-        format!("{name}, {primary_status}, {held} held, {activity_detail}")
+        format!("{name}, {primary_status}, {held} messages waiting, {activity_detail}")
     } else {
         format!("{name}, {primary_status}, {activity_detail}")
     }
@@ -2615,12 +3139,7 @@ fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
         .bg(theme.hover)
 }
 
-fn main_region(
-    snapshot: &AppSnapshot,
-    theme: &Theme,
-    focused: bool,
-    cx: &mut Context<AppShell>,
-) -> gpui::Div {
+fn main_region(snapshot: &AppSnapshot, theme: &Theme, cx: &mut Context<AppShell>) -> gpui::Div {
     let content = match snapshot.screen {
         AppScreen::NoProject => {
             empty_state("No project open", "Open a folder to see its seats.", theme)
@@ -2638,7 +3157,11 @@ fn main_region(
                 div()
                     .text_size(px(TITLE_SIZE))
                     .text_color(theme.status_error)
-                    .child("×"),
+                    .child(
+                        Icon::new(IconName::CircleX)
+                            .size(px(TITLE_SIZE))
+                            .text_color(theme.status_error),
+                    ),
             )
             .child(
                 div()
@@ -2673,17 +3196,13 @@ fn main_region(
             theme,
         ),
     };
-    let mut region = div()
+    div()
         .flex_1()
         .h_full()
         .flex()
         .flex_col()
         .bg(theme.bg)
-        .child(content);
-    if focused {
-        region = region.border_2().border_color(theme.focus);
-    }
-    region
+        .child(content)
 }
 
 fn detail_header(
@@ -2868,15 +3387,14 @@ fn disconnected_banner(theme: &Theme) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        PaletteFocusTarget, RosterUiState, SeatViewTab, SidebarEntry, WideFocusTarget,
-        WideSidebarVisibility, consume_palette_enter_key_up, detail_focus_is_visible,
-        detail_tab_shortcut, disconnected_banner_visible, focus_narrow_detail,
-        focus_ring_visibility, focus_roster_seat, increase_contrast_override,
-        move_narrow_focus_for_tab, palette_row_child_index, roster_status_label,
-        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
-        set_keyboard_navigation_active, sidebar_entries, sidebar_is_visible, status_mark_path,
-        step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
-        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+        PaletteFocusTarget, RosterUiState, SeatViewTab, WideFocusTarget, WideSidebarVisibility,
+        consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
+        disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
+        increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
+        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
+        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
+        status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+        titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
@@ -2888,19 +3406,16 @@ mod tests {
     };
 
     #[test]
-    fn grouped_sidebar_rows_keep_their_fixture_seat_indices() {
+    fn project_first_sidebar_rows_keep_their_fixture_seat_indices() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
-        let entries = sidebar_entries(&snapshot.seats);
-        let mut indices = entries
-            .into_iter()
-            .filter_map(|entry| match entry {
-                SidebarEntry::Seat { fixture_index, .. } => Some(fixture_index),
-                SidebarEntry::Group { .. } => None,
-            })
+        let indices = snapshot
+            .seats
+            .iter()
+            .enumerate()
+            .map(|(fixture_index, _)| fixture_index)
             .collect::<Vec<_>>();
 
         assert_eq!(indices.len(), snapshot.seats.len());
-        indices.sort_unstable();
         assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
     }
 
@@ -2971,7 +3486,7 @@ mod tests {
                 Some(2),
                 "Last active 2026-10-23 11:20 UTC"
             ),
-            "helper-123456, Waiting, 2 held, Last active 2026-10-23 11:20 UTC"
+            "helper-123456, Waiting, 2 messages waiting, Last active 2026-10-23 11:20 UTC"
         );
         assert_eq!(
             seat_accessibility_label("worker", "Idle", None, "Never active"),

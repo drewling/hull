@@ -36,6 +36,14 @@ pub(crate) enum InboxStatus {
     Disconnected,
 }
 
+/// Count state shared with the sidebar. Unknown data is never rendered as zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InboxCountState {
+    Loading,
+    Ready(usize),
+    Failed,
+}
+
 pub(crate) struct InboxState {
     pub filter: DecisionInboxFilter,
     pub rows: Vec<DecisionSnapshot>,
@@ -118,10 +126,6 @@ impl InboxState {
         }
         match result {
             Ok(page) => {
-                let index = self
-                    .selected
-                    .and_then(|id| self.rows.iter().position(|r| r.request.id == id))
-                    .unwrap_or(0);
                 if !append {
                     self.rows.clear();
                 }
@@ -136,6 +140,10 @@ impl InboxState {
                         self.rows.push(row);
                     }
                 }
+                let index = self
+                    .selected
+                    .and_then(|id| self.rows.iter().position(|r| r.request.id == id))
+                    .unwrap_or(0);
                 if !self
                     .rows
                     .iter()

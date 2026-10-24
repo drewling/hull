@@ -11,7 +11,7 @@ pub struct PaletteShortcut {
 
 pub const TOGGLE_SIDEBAR_SHORTCUT: PaletteShortcut = PaletteShortcut {
     key: "\\",
-    label: "⌘\\",
+    label: "secondary-\\",
 };
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
