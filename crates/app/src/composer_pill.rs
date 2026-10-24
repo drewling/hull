@@ -197,7 +197,7 @@ impl ComposerPill {
             .size(px(COMPOSER_ACTION_SIZE))
             .ghost()
             .rounded_full()
-            .tooltip("Create a routine from this work")
+            .tooltip("Create a routine from this work (⌘⇧S)")
             .disabled(handler.is_none())
             .when_some(handler, |button, handler| {
                 button.on_click(move |event, window, cx| handler(event, window, cx))

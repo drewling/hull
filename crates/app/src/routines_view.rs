@@ -684,7 +684,13 @@ impl RoutinesView {
             .overflow_hidden();
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
-            rows = rows.child(self.render_row(routine, index + 1 < row_count, theme, cx));
+            rows = rows.child(self.render_row(
+                routine,
+                self.state.last_runs.get(&routine.id).copied().flatten(),
+                index + 1 < row_count,
+                theme,
+                cx,
+            ));
         }
         rows
     }
@@ -692,6 +698,7 @@ impl RoutinesView {
     fn render_row(
         &self,
         routine: &RoutineDefinition,
+        last_run: Option<hull_store::RoutineLastRun>,
         has_bottom_border: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -702,6 +709,9 @@ impl RoutinesView {
             .get(&routine.target)
             .map_or("Seat removed", String::as_str);
         let next = next_run_label(routine, self.state.previews.get(&routine.id));
+        let failed =
+            last_run.is_some_and(|run| run.state == hull_store::RoutineLastRunState::Failed);
+        let last_run = last_run_label(last_run);
         h_flex()
             .w_full()
             .min_w_0()
@@ -742,13 +752,13 @@ impl RoutinesView {
                     .gap(px(8.))
                     .child(
                         h_flex()
-                            .w(px(228.))
+                            .w(px(390.))
                             .flex_shrink_0()
                             .items_center()
-                            .justify_between()
+                            .gap(px(10.))
                             .child(
                                 h_flex()
-                                    .w(px(70.))
+                                    .w(px(54.))
                                     .flex_shrink_0()
                                     .items_center()
                                     .gap(px(6.))
@@ -772,7 +782,7 @@ impl RoutinesView {
                             )
                             .child(if routine.enabled {
                                 div()
-                                    .w(px(150.))
+                                    .w(px(125.))
                                     .flex_shrink_0()
                                     .px(px(8.))
                                     .py(px(4.))
@@ -783,8 +793,33 @@ impl RoutinesView {
                                     .truncate()
                                     .child(next)
                             } else {
-                                div().w(px(150.)).flex_shrink_0()
-                            }),
+                                div().w(px(125.)).flex_shrink_0()
+                            })
+                            .child(
+                                div()
+                                    .w(px(145.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(META_SIZE))
+                                            .text_color(theme.text_faint)
+                                            .child("Last run"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(META_SIZE))
+                                            .text_color(if failed {
+                                                theme.status_error
+                                            } else {
+                                                theme.text_muted
+                                            })
+                                            .truncate()
+                                            .child(last_run),
+                                    ),
+                            ),
                     )
                     .child(Self::render_routine_actions(routine, cx)),
             )
@@ -1473,6 +1508,22 @@ fn next_run_label(
     }
 }
 
+fn last_run_label(last_run: Option<hull_store::RoutineLastRun>) -> String {
+    let Some(last_run) = last_run else {
+        return "Not run yet".to_owned();
+    };
+    let state = match last_run.state {
+        hull_store::RoutineLastRunState::Ok => "Succeeded",
+        hull_store::RoutineLastRunState::Failed => "Failed",
+    };
+    let at = last_run
+        .at
+        .as_utc()
+        .with_timezone(&chrono::Local)
+        .format("%b %-d, %-I:%M %p");
+    format!("{state} · {at}")
+}
+
 fn weekday_label(monday_one_offset: i8) -> &'static str {
     ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         .get(usize::try_from(monday_one_offset - 1).unwrap_or_default())
@@ -1496,8 +1547,8 @@ fn clock_label(hour: i8, minute: i8) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_zone_label, clock_label, parse_clock, short_zone_label, unchanged_one_off,
-        weekday_label,
+        append_zone_label, clock_label, last_run_label, parse_clock, short_zone_label,
+        unchanged_one_off, weekday_label,
     };
     use hull_core::{Recurrence, Timestamp};
 
@@ -1569,5 +1620,17 @@ mod tests {
         assert_eq!(clock_label(9, 0), "9:00 AM");
         assert_eq!(clock_label(13, 5), "1:05 PM");
         assert_eq!(clock_label(0, 30), "12:30 AM");
+    }
+
+    #[test]
+    fn last_run_label_shows_never_run_and_terminal_outcome() {
+        use hull_store::{RoutineLastRun, RoutineLastRunState};
+
+        assert_eq!(last_run_label(None), "Not run yet");
+        let failed = last_run_label(Some(RoutineLastRun {
+            state: RoutineLastRunState::Failed,
+            at: Timestamp::now(),
+        }));
+        assert!(failed.starts_with("Failed · "));
     }
 }
