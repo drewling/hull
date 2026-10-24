@@ -18,6 +18,10 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 4. Open one PR per working slice of code, tests and docs together (no docs-only PRs unless a design blocks someone). CI is fmt only. Every PR shows what it built: a screenshot if it is visible, otherwise a clear list of what was added and the command or test that demonstrates it (see the PR template). One reviewer OK, then merge to main. Update that slice's `PROGRESS.md` in the same PR.
 5. Delete the branch. Take the next step.
 
+Builds from every worktree share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Do not override it or run `cargo clean`. Binaries are at `/Users/light/.hull-target/{debug,release}/`.
+
+Review is real: the reviewer reads the diff and the PR's "Show it" section, and runs or views the feature before approving. A rubber stamp is a miss.
+
 No other gates, status PRs, proof files or grade records. Never force-push or rebase. Merge `origin/main` into your branch if it moves.
 
 ## UI work
