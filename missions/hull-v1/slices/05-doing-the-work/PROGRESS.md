@@ -8,6 +8,13 @@ State 2026-10-24: in progress.
 - Runtime: routed decision commands and reads, work routing with User-only acceptance, routine scheduler boundary (awake-only, catch-up coalescing, Jiff named zones).
 - App: native decisions inbox (list and detail, typed answer outcomes, Retry on unknown commit, notices).
 - App: New Work composer model and GPUI view module with per-project drafts, plain-text Run now routing, auto or eligible-seat assignment, and visible Schedule-unavailable state. Runtime submission retains the same command ID on retry and reports confirmed task identity. AppShell mount, Cmd-N, selection/toast, and visual capture follow in the UI integration PR.
+- QA: `slice05_cli_fake_provider_acceptance_and_explicit_api_gaps` verifies a CLI ad-hoc send and persisted transcript, mission-slice work completion with evidence, and a one-command CLI decision answer using a TempDir and fake provider. It does not prove automatic seat continuation or routine waking.
+
+## Acceptance gaps
+
+- The CLI decision answer currently submits no continuation wake, so automatic seat resumption is not proven by this path. Add the continuation API before claiming that proof-contract item.
+- Routine domain types exist, but there is no Runtime/Store routine persistence and scheduler command path or CLI routine command in this checkout. The routine-wakes-dormant-seat proof remains blocked on that implementation.
+- The acceptance test creates mission and slice work through Runtime because the CLI has no mission, slice, or work creation commands yet.
 
 ## Next, in order
 
