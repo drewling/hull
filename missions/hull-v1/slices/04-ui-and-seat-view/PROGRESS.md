@@ -18,6 +18,11 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - Capture runs (`--capture-fixture`) honor `HULL_APPEARANCE` and `HULL_INCREASE_CONTRAST` in release builds, across the shell, Inbox, transcript and About, so grades cover dark mode on the release binary.
 - Slice 04 sidebar acceptance fixes: Inbox omits the seat header, seat rows show task titles or seat names and are nested under projects, project creation lives in the Projects header, and loading skeletons no longer coexist with the empty state. Verified with seeded Runtime captures in light and dark and 117 passing app tests.
 
+## Acceptance gaps
+
+- Proven: real Luna low OAuth run through `hull -p`; auth-type route-selection test passed.
+- Not proven: app streaming, takeover, typing guard, handback, and held replay. The release app cannot load the CLI-created project because its workspace root is null.
+
 ## Next, in order
 
 1. Complete projects-first sidebar navigation: show per-project Needs you, Active work and Seats sections, plus drag and keyboard reordering. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built.

@@ -11,9 +11,6 @@ State 2026-10-23: in progress. Design: [docs/architecture/autonomy.md](../../../
 
 - Automatic answers and the Runtime never-list/effect broker gate are not implemented. The detailed A2 contract is in [autonomy.md](../../../../docs/architecture/autonomy.md); see [RESEARCH.md](RESEARCH.md) for the implementation gap and reuse guidance.
 - The away switch and briefing screen have not been built or received the required designer pass.
-- Cross-slice Slice 04 release proof:
-  - Proven: real Luna low OAuth run through `hull -p`; auth-type route-selection test passed.
-  - Not proven: app streaming, takeover, typing guard, handback, and held replay. The release app cannot load the CLI-created project because its workspace root is null.
 
 ## Next, in order
 
