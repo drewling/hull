@@ -822,6 +822,9 @@ fn initialize_runtime(
             }
         })
         .map_err(|_| "Hull workspace could not be loaded".to_owned())?;
+    tokio
+        .block_on(async { runtime.start_routine_scheduler() })
+        .map_err(|_| "Hull routine scheduler could not start".to_owned())?;
     Ok((runtime, route_settings, project, project_name))
 }
 
