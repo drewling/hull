@@ -1,0 +1,17 @@
+#!/bin/sh
+# Keep normal cc linking, then restore Hull's stable development identity.
+set -eu
+
+/usr/bin/cc "$@"
+
+output=
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ] && [ "$#" -gt 1 ]; then
+        output=$2
+        break
+    fi
+    shift
+done
+
+[ -n "$output" ] || exit 0
+exec "$(dirname "$0")/sign-dev" auto "$output"

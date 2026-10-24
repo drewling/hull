@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Signing boundary tests. Run with python3 scripts/test-dev-signing.py."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parent
+
+
+class DevelopmentSigning(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="hull signing ")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.log = self.root / "signing.log"
+        self.env = dict(os.environ)
+        self.env.pop("HULL_DEV_SIGN_IDENTITY", None)
+        self.env.update(PATH=f"{self.root}:/usr/bin:/bin", SIGNING_LOG=str(self.log))
+        self.command("security", 'printf \'  1) ABCDEF "Apple Development: Test"\\n\'')
+        self.command("codesign", 'printf "%s\\n" "$*" >> "$SIGNING_LOG"')
+
+    def command(self, name, body):
+        path = self.root / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def sign(self, name):
+        target = self.root / name
+        target.touch()
+        return subprocess.run(
+            [str(SCRIPTS / "sign-dev"), "auto", str(target)],
+            env=self.env, capture_output=True, text=True, check=False,
+        )
+
+    def test_only_hull_executables_get_their_stable_identifier(self):
+        for name, identifier in [
+            ("hull", "com.hull.desktop.dev"),
+            ("hull-deadbeef", "com.hull.desktop.dev"),
+            ("hull-app", "com.hull.desktop.app"),
+            ("hull_app-deadbeef", "com.hull.desktop.app"),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(self.sign(name).returncode, 0)
+                self.assertIn(f"--sign ABCDEF --identifier {identifier}", self.log.read_text())
+                self.log.unlink()
+        for name in ["build-script-build", "libhull.dylib", "hull_store-deadbeef", "hull-not-a-hash"]:
+            with self.subTest(name=name):
+                self.assertEqual(self.sign(name).returncode, 0)
+                self.assertFalse(self.log.exists())
+
+    def test_machine_without_identity_does_not_attempt_signing(self):
+        self.command("security", "exit 1")
+        self.assertEqual(self.sign("hull").returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_signing_failure_is_not_silently_reported_as_success(self):
+        self.command("codesign", "exit 23")
+        self.assertEqual(self.sign("hull").returncode, 23)
+
+    @unittest.skipUnless(Path("/usr/bin/cc").exists(), "requires the macOS linker")
+    def test_failed_link_never_signs_an_existing_output(self):
+        target = self.root / "hull"
+        target.write_text("previous executable")
+        result = subprocess.run(
+            [str(SCRIPTS / "dev-linker"), "-o", str(target), str(self.root / "missing.o")],
+            env=self.env, capture_output=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.log.exists())
+        self.assertEqual(target.read_text(), "previous executable")
+
+
+if __name__ == "__main__":
+    unittest.main()
