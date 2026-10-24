@@ -617,11 +617,12 @@ impl RoutinesView {
                 row.border_b_1().border_color(theme.border)
             })
             .child(
-                h_flex()
+                div()
                     .min_w_0()
                     .flex_1()
-                    .items_center()
-                    .gap(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
                     .child(
                         div()
                             .min_w_0()
@@ -633,7 +634,7 @@ impl RoutinesView {
                     )
                     .child(
                         div()
-                            .flex_shrink_0()
+                            .min_w_0()
                             .truncate()
                             .text_size(px(12.))
                             .text_color(theme.text_muted)
