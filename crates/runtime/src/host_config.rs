@@ -725,7 +725,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            super::configured_oauth_profiles(directory.path()),
+            load_host_provider_routes(directory.path()),
             Err(HostProviderConfigError::Invalid)
         ));
     }
