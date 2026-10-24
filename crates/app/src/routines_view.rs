@@ -1,0 +1,1473 @@
+//! Project-scoped routines list. Runtime owns recurrence expansion and next-run truth.
+
+use std::{collections::HashMap, rc::Rc};
+
+use gpui::{Context, Entity, Render, Subscription, Task, Window, div, prelude::*, px};
+use gpui_component::{
+    Disableable, Icon, IconName, Sizable,
+    button::{Button, ButtonVariants},
+    h_flex,
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    menu::{DropdownMenu, PopupMenuItem},
+};
+use hull_core::{
+    CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
+    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, QueueItemId, Recurrence,
+    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
+    WakeId,
+};
+use hull_runtime::RoutineNextRunPreview;
+use hull_store::{
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
+    SetRoutinePausedInput,
+};
+
+use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
+use crate::{
+    shell::{AppShell, runtime_data::routines::RoutinesViewState},
+    theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, Theme},
+};
+
+const ROUTINES_MAX_WIDTH: f32 = 1120.;
+
+// Debug-only fixture for deterministic list-load error captures.
+#[cfg(debug_assertions)]
+fn routines_error_capture_fixture() -> bool {
+    std::env::var_os("HULL_ROUTINES_CAPTURE_ERROR").is_some_and(|value| value == "1")
+}
+
+#[cfg(not(debug_assertions))]
+fn routines_error_capture_fixture() -> bool {
+    false
+}
+
+#[derive(Clone, Copy)]
+enum RoutinesCaptureFixture {
+    LoadError,
+}
+
+impl RoutinesCaptureFixture {
+    fn from_environment() -> Option<Self> {
+        routines_error_capture_fixture().then_some(Self::LoadError)
+    }
+}
+
+pub(crate) struct RoutinesView {
+    data: RuntimeProjectData,
+    selection: ProjectSelection,
+    state: RoutinesViewState,
+    seat_names: HashMap<SeatId, String>,
+    shell: gpui::WeakEntity<AppShell>,
+    load_task: Option<Task<()>>,
+    preview_task: Option<Task<()>>,
+    pending_command: Option<PendingCommand>,
+    pending_author: Option<PendingAuthor>,
+    mutation_busy: bool,
+    mutation_error: Option<&'static str>,
+    editor_open: bool,
+    editing: Option<RoutineDefinition>,
+    confirm_delete: Option<RoutineDefinition>,
+    editor_error: Option<&'static str>,
+    outcome_input: Entity<InputState>,
+    instruction_input: Entity<TextareaState>,
+    time_input: Entity<InputState>,
+    _outcome_subscription: Subscription,
+    _instruction_subscription: Subscription,
+    _time_subscription: Subscription,
+    selected_target: Option<SeatId>,
+    weekly: bool,
+    capture_fixture: Option<RoutinesCaptureFixture>,
+}
+
+#[derive(Clone)]
+enum PendingCommand {
+    Pause(SetRoutinePausedInput),
+    Delete(DeleteRoutineInput),
+    RunNow(RunRoutineNowInput),
+    Create(CreateRoutineInput),
+    Edit(EditRoutineInput),
+}
+
+#[derive(Clone)]
+struct PendingAuthor {
+    selection: ProjectSelection,
+    request: CommandId,
+    instruction: String,
+    target: SeatId,
+    title: String,
+    hour: i8,
+    minute: i8,
+    weekly: bool,
+}
+
+impl PendingCommand {
+    fn command_id(&self) -> CommandId {
+        match self {
+            Self::Pause(input) => input.command_id,
+            Self::Delete(input) => input.command_id,
+            Self::RunNow(input) => input.command_id,
+            Self::Create(input) => input.command_id,
+            Self::Edit(input) => input.command_id,
+        }
+    }
+}
+
+impl RoutinesView {
+    pub(crate) fn new(
+        data: RuntimeProjectData,
+        seat_names: HashMap<SeatId, String>,
+        shell: gpui::WeakEntity<AppShell>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let outcome_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Name this routine"));
+        let instruction_input =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work to run"));
+        let time_input = cx.new(|cx| InputState::new(window, cx).placeholder("09:00"));
+        let outcome_subscription = cx.subscribe(&outcome_input, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let instruction_subscription = cx.subscribe(&instruction_input, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let time_subscription = cx.subscribe(&time_input, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let selection = ProjectSelection::new(data.project(), CommandId::new());
+        let capture_fixture = RoutinesCaptureFixture::from_environment();
+        let mut view = Self {
+            data,
+            selection,
+            state: RoutinesViewState::default(),
+            seat_names,
+            shell,
+            load_task: None,
+            preview_task: None,
+            pending_command: None,
+            pending_author: None,
+            mutation_busy: false,
+            mutation_error: None,
+            editor_open: false,
+            editing: None,
+            confirm_delete: None,
+            editor_error: None,
+            outcome_input,
+            instruction_input,
+            time_input,
+            _outcome_subscription: outcome_subscription,
+            _instruction_subscription: instruction_subscription,
+            _time_subscription: time_subscription,
+            selected_target: None,
+            weekly: false,
+            capture_fixture,
+        };
+        if capture_fixture.is_some() {
+            view.state.error = true;
+        } else {
+            view.reload(cx);
+        }
+        view
+    }
+
+    pub(crate) fn set_target(
+        &mut self,
+        data: RuntimeProjectData,
+        seat_names: HashMap<SeatId, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.selection.project() != data.project();
+        self.data = data;
+        self.seat_names = seat_names;
+        if changed {
+            self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
+            self.state = RoutinesViewState::default();
+            self.pending_command = None;
+            self.pending_author = None;
+            self.confirm_delete = None;
+            self.mutation_busy = false;
+            self.mutation_error = None;
+            if self.capture_fixture.is_some() {
+                self.state.error = true;
+            } else {
+                self.reload(cx);
+            }
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.capture_fixture.take().is_some() {
+            self.state = RoutinesViewState::default();
+        }
+        self.load_page(0, cx);
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        let Some(offset) = self.state.next_offset else {
+            return;
+        };
+        self.load_page(offset, cx);
+    }
+
+    fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.capture_fixture.is_some() {
+            return;
+        }
+        let selection = self.selection;
+        let request = CommandId::new();
+        if offset == 0 {
+            self.state.begin(selection, request);
+        } else {
+            self.state.begin_page(selection, request, offset);
+        }
+        let data = self.data.clone();
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = data.load_routines(selection, request, offset).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.state.apply(outcome) {
+                    view.load_task = None;
+                    view.load_missing_previews(cx);
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    fn load_missing_previews(&mut self, cx: &mut Context<Self>) {
+        if self.preview_task.is_some() {
+            return;
+        }
+        let selection = self.selection;
+        let data = self.data.clone();
+        let routines = self
+            .state
+            .rows
+            .iter()
+            .filter(|routine| !self.state.previews.contains_key(&routine.id))
+            .map(|routine| routine.id)
+            .collect::<Vec<_>>();
+        if routines.is_empty() {
+            return;
+        }
+
+        self.preview_task = Some(cx.spawn(async move |this, cx| {
+            for routine in routines {
+                let request = CommandId::new();
+                let accepted = this
+                    .update(cx, |view, _| {
+                        view.state.begin_preview(selection, routine, request)
+                    })
+                    .unwrap_or(false);
+                if !accepted {
+                    continue;
+                }
+                let outcome = data.load_routine_preview(selection, request, routine).await;
+                let _ = this.update(cx, |view, cx| {
+                    if view.state.apply_preview(outcome) {
+                        cx.notify();
+                    }
+                });
+            }
+            let _ = this.update(cx, |view, cx| {
+                view.preview_task = None;
+                view.load_missing_previews(cx);
+            });
+        }));
+    }
+
+    fn pause_or_resume(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
+        let input = SetRoutinePausedInput {
+            command_id: CommandId::new(),
+            routine: routine.id,
+            expected_revision: routine.revision,
+            paused_at: Timestamp::now(),
+            paused: routine.enabled,
+        };
+        self.submit_command(PendingCommand::Pause(input), cx);
+    }
+
+    fn delete(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
+        let input = DeleteRoutineInput {
+            command_id: CommandId::new(),
+            routine: routine.id,
+            expected_revision: routine.revision,
+            deleted_at: Timestamp::now(),
+        };
+        self.submit_command(PendingCommand::Delete(input), cx);
+    }
+
+    fn run_now(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
+        let command_id = CommandId::new();
+        let requested_at = Timestamp::now();
+        let occurrence = Occurrence {
+            id: OccurrenceId::new(),
+            key: OccurrenceKey::RunNow {
+                command: command_id,
+            },
+            routine: routine.id,
+            routine_revision: routine.revision,
+            timing: OccurrenceTiming::RunNow { requested_at },
+            disposition: OccurrenceDisposition::Pending,
+            task: Some(TaskId::new()),
+            obligation: Some(QueueItemId::new()),
+            wake: Some(WakeId::new()),
+            run: None,
+            created_at: requested_at,
+            delivered_at: None,
+            started_at: None,
+            finished_at: None,
+            result: None,
+        };
+        self.submit_command(
+            PendingCommand::RunNow(RunRoutineNowInput {
+                command_id,
+                routine: routine.id,
+                expected_revision: routine.revision,
+                requested_at,
+                occurrence,
+                title: routine.work.outcome.clone(),
+            }),
+            cx,
+        );
+    }
+
+    fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(routine) = self.confirm_delete.take() else {
+            return;
+        };
+        self.delete(&routine, cx);
+    }
+
+    fn open_editor(
+        &mut self,
+        routine: Option<&RoutineDefinition>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing.clone_from(&routine.cloned());
+        self.editor_error = None;
+        self.weekly = matches!(
+            routine.as_ref().map(|item| &item.recurrence),
+            Some(Recurrence::Weekly { .. })
+        );
+        let target = routine
+            .as_ref()
+            .map(|item| item.target)
+            .or_else(|| self.seat_names.keys().copied().min());
+        self.selected_target = target;
+        let title = routine
+            .as_ref()
+            .map_or_else(String::new, |item| item.work.outcome.clone());
+        let time = routine.as_ref().map_or_else(
+            || "09:00".to_owned(),
+            |item| recurrence_time(&item.recurrence),
+        );
+        self.outcome_input
+            .update(cx, |input, cx| input.set_value(title, window, cx));
+        self.time_input
+            .update(cx, |input, cx| input.set_value(time, window, cx));
+        self.instruction_input
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        self.editor_open = true;
+        self.editor_error = if target.is_none() {
+            Some("Add a seat to this project before creating a routine.")
+        } else {
+            None
+        };
+        cx.notify();
+    }
+
+    fn close_editor(&mut self, cx: &mut Context<Self>) {
+        self.editor_open = false;
+        self.editing = None;
+        self.editor_error = None;
+        cx.notify();
+    }
+
+    fn cycle_target(&mut self, cx: &mut Context<Self>) {
+        let mut targets = self.seat_names.keys().copied().collect::<Vec<_>>();
+        targets.sort();
+        if targets.is_empty() {
+            return;
+        }
+        let next = self
+            .selected_target
+            .and_then(|target| targets.iter().position(|id| *id == target))
+            .map_or(0, |index| (index + 1) % targets.len());
+        self.selected_target = targets.get(next).copied();
+        cx.notify();
+    }
+
+    fn toggle_weekly(&mut self, cx: &mut Context<Self>) {
+        self.weekly = !self.weekly;
+        cx.notify();
+    }
+
+    fn begin_save(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.outcome_input.read(cx).value().to_string();
+        let time_text = self.time_input.read(cx).value().to_string();
+        let Some(target) = self.selected_target else {
+            self.editor_error = Some("Add a seat to this project before creating a routine.");
+            cx.notify();
+            return;
+        };
+        let Some((hour, minute)) = parse_clock(&time_text) else {
+            self.editor_error = Some("Enter a valid local time, such as 09:00.");
+            cx.notify();
+            return;
+        };
+        if title.trim().is_empty() {
+            self.editor_error = Some("Add a name for this routine.");
+            cx.notify();
+            return;
+        }
+        let Ok(recurrence) = make_recurrence(self.weekly, hour, minute) else {
+            self.editor_error = Some("The local time zone is unavailable. Try again later.");
+            cx.notify();
+            return;
+        };
+        if let Some(original) = self.editing.clone() {
+            self.save_edit(&original, target, title.trim(), recurrence, cx);
+        } else {
+            let instruction = self.instruction_input.read(cx).value().to_string();
+            if instruction.trim().is_empty() {
+                self.editor_error = Some("Describe the work this routine should run.");
+                cx.notify();
+                return;
+            }
+            let author = PendingAuthor {
+                selection: self.selection,
+                request: CommandId::new(),
+                instruction,
+                target,
+                title: title.trim().to_owned(),
+                hour,
+                minute,
+                weekly: self.weekly,
+            };
+            self.pending_author = Some(author.clone());
+            self.author_new_routine(author, cx);
+        }
+    }
+
+    fn save_edit(
+        &mut self,
+        original: &RoutineDefinition,
+        target: SeatId,
+        title: &str,
+        recurrence: Recurrence,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(revision) = original.revision.next() else {
+            self.editor_error = Some("This routine has reached its revision limit.");
+            cx.notify();
+            return;
+        };
+        let mut definition = (*original).clone();
+        definition.revision = revision;
+        definition.target = target;
+        title.clone_into(&mut definition.work.outcome);
+        definition.recurrence = recurrence;
+        definition.next_due = None;
+        let input = EditRoutineInput {
+            command_id: CommandId::new(),
+            routine: original.id,
+            expected_revision: original.revision,
+            scheduled_at: Timestamp::now(),
+            definition,
+        };
+        self.editor_open = false;
+        self.submit_command(PendingCommand::Edit(input), cx);
+    }
+
+    fn author_new_routine(&mut self, author: PendingAuthor, cx: &mut Context<Self>) {
+        let selection = author.selection;
+        let data = self.data.clone();
+        let project = self.data.project();
+        self.mutation_busy = true;
+        self.editor_error = None;
+        self.editor_open = false;
+        cx.spawn(async move |this, cx| {
+            let artifact = data
+                .author_routine_input(selection, author.request, author.instruction.clone())
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.selection != selection {
+                    return;
+                }
+                if artifact.selection != selection || artifact.request != author.request {
+                    return;
+                }
+                let Ok(pins) = artifact.result else {
+                    view.mutation_busy = false;
+                    view.mutation_error =
+                        Some("Couldn't save the routine input. Retry the same request.");
+                    cx.notify();
+                    return;
+                };
+                let Ok(recurrence) = make_recurrence(author.weekly, author.hour, author.minute)
+                else {
+                    view.mutation_busy = false;
+                    view.mutation_error = Some("Routine time zone is unavailable.");
+                    cx.notify();
+                    return;
+                };
+                let definition = RoutineDefinition {
+                    id: RoutineId::new(),
+                    revision: RoutineRevision::FIRST,
+                    scope: Scope::new(project, None, None).expect("project scope is valid"),
+                    target: author.target,
+                    work: PinnedRoutineWork {
+                        outcome: author.title,
+                        done_condition: "The requested work is complete.".to_owned(),
+                        payload: pins.payload,
+                        source_revision: pins.source_revision,
+                    },
+                    recurrence,
+                    enabled: true,
+                    missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                    paused_ranges: Vec::new(),
+                    next_due: None,
+                };
+                let input = CreateRoutineInput {
+                    command_id: CommandId::new(),
+                    scheduled_at: Timestamp::now(),
+                    definition,
+                };
+                view.pending_author = None;
+                view.submit_command(PendingCommand::Create(input), cx);
+            });
+        })
+        .detach();
+    }
+
+    fn retry_command(&mut self, cx: &mut Context<Self>) {
+        if let Some(command) = self.pending_command.clone() {
+            self.submit_command(command, cx);
+        } else if let Some(author) = self.pending_author.clone() {
+            self.author_new_routine(author, cx);
+        }
+    }
+
+    fn submit_command(&mut self, command: PendingCommand, cx: &mut Context<Self>) {
+        self.pending_command = Some(command.clone());
+        self.mutation_busy = true;
+        self.mutation_error = None;
+        let selection = self.selection;
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let (outcome_selection, command_id, result) = match command {
+                PendingCommand::Pause(input) => {
+                    let outcome = data.set_routine_paused(selection, input).await;
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
+                }
+                PendingCommand::Delete(input) => {
+                    let outcome = data.delete_routine(selection, input).await;
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
+                }
+                PendingCommand::RunNow(input) => {
+                    let outcome = data.run_routine_now(selection, input).await;
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
+                }
+                PendingCommand::Create(input) => {
+                    let outcome = data.create_routine(selection, input).await;
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
+                }
+                PendingCommand::Edit(input) => {
+                    let outcome = data.edit_routine(selection, input).await;
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
+                }
+            };
+            let _ = this.update(cx, |view, cx| {
+                let matches_pending = view
+                    .pending_command
+                    .as_ref()
+                    .is_some_and(|pending| pending.command_id() == command_id);
+                if view.selection != outcome_selection || !matches_pending {
+                    return;
+                }
+                view.mutation_busy = false;
+                if result.is_ok() {
+                    view.pending_command = None;
+                    view.reload(cx);
+                } else {
+                    view.mutation_error = Some("Routine change failed. Retry the same command.");
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn render_rows(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .border_1()
+            .border_color(theme.border)
+            .rounded(px(8.))
+            .overflow_hidden();
+        let row_count = self.state.rows.len();
+        for (index, routine) in self.state.rows.iter().enumerate() {
+            rows = rows.child(self.render_row(routine, index + 1 < row_count, theme, cx));
+        }
+        rows
+    }
+
+    fn render_row(
+        &self,
+        routine: &RoutineDefinition,
+        has_bottom_border: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let schedule = recurrence_label(&routine.recurrence);
+        let seat = self
+            .seat_names
+            .get(&routine.target)
+            .map_or("Seat removed", String::as_str);
+        let next = next_run_label(routine, self.state.previews.get(&routine.id));
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(12.))
+            .px(px(16.))
+            .py(px(12.))
+            .id(format!("routine-row-{}", routine.id))
+            .focusable()
+            .focus(|style| style.border_1().border_color(theme.focus))
+            .hover(|style| style.bg(theme.hover))
+            .when(has_bottom_border, |row| {
+                row.border_b_1().border_color(theme.border)
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .when(!routine.enabled, |title| title.text_color(theme.text_muted))
+                    .child(routine.work.outcome.clone()),
+            )
+            .child(
+                div()
+                    .max_w(px(190.))
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(format!("{schedule} · {seat}")),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        h_flex()
+                            .w(px(228.))
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                h_flex()
+                                    .w(px(70.))
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(div().size(px(7.)).rounded_full().bg(
+                                        if routine.enabled {
+                                            theme.status_running
+                                        } else {
+                                            theme.text_faint
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(theme.text_muted)
+                                            .child(if routine.enabled {
+                                                "Active"
+                                            } else {
+                                                "Paused"
+                                            }),
+                                    ),
+                            )
+                            .child(if routine.enabled {
+                                div()
+                                    .w(px(150.))
+                                    .flex_shrink_0()
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(CONTROL_RADIUS))
+                                    .bg(theme.surface)
+                                    .text_size(px(12.))
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(next)
+                            } else {
+                                div().w(px(150.)).flex_shrink_0()
+                            }),
+                    )
+                    .child(Self::render_routine_actions(routine, cx)),
+            )
+    }
+
+    fn render_routine_actions(routine: &RoutineDefinition, cx: &mut Context<Self>) -> gpui::Div {
+        let routine_for_pause = routine.clone();
+        let routine_for_delete = routine.clone();
+        let routine_for_edit = routine.clone();
+        let routine_for_run = routine.clone();
+        let pause_handler = Rc::new(
+            cx.listener(move |this, _, _, cx| this.pause_or_resume(&routine_for_pause, cx)),
+        );
+        let edit_handler = Rc::new(cx.listener(move |this, _, window, cx| {
+            this.open_editor(Some(&routine_for_edit), window, cx);
+        }));
+        let delete_handler = Rc::new(cx.listener(move |this, _, _, cx| {
+            this.confirm_delete = Some(routine_for_delete.clone());
+            cx.notify();
+        }));
+        let enabled = routine.enabled;
+        h_flex()
+            .items_center()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new(format!("routine-run-{}", routine.id))
+                    .label("Run now")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_now(&routine_for_run, cx);
+                    })),
+            )
+            .child(
+                Button::new(format!("routine-actions-{}", routine.id))
+                    .icon(IconName::Ellipsis)
+                    .small()
+                    .outline()
+                    .tooltip("Routine actions")
+                    .accessibility_label("Routine actions")
+                    .dropdown_menu(move |menu, _, _| {
+                        menu.item(PopupMenuItem::new("Edit").on_click({
+                            let handler = Rc::clone(&edit_handler);
+                            move |event, window, app| handler(event, window, app)
+                        }))
+                        .item(
+                            PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click(
+                                {
+                                    let handler = Rc::clone(&pause_handler);
+                                    move |event, window, app| handler(event, window, app)
+                                },
+                            ),
+                        )
+                        .item(PopupMenuItem::new("Delete").on_click({
+                            let handler = Rc::clone(&delete_handler);
+                            move |event, window, app| handler(event, window, app)
+                        }))
+                    }),
+            )
+    }
+
+    fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let mut content = div().flex().flex_col().w_full().gap(px(16.));
+        if self.state.loading && self.state.rows.is_empty() {
+            content = content.child(
+                div()
+                    .py(px(12.))
+                    .text_color(theme.text_muted)
+                    .child("Loading routines…"),
+            );
+        } else if self.state.error && self.state.rows.is_empty() {
+            content = content.child(
+                h_flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_color(theme.text_muted)
+                            .child("Couldn't load routines."),
+                    )
+                    .child(
+                        Button::new("routines-retry")
+                            .label("Retry")
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                    ),
+            );
+        } else if self.state.rows.is_empty() {
+            content = content.child(empty_routines_state(theme));
+        } else {
+            content = content.child(self.render_rows(theme, cx));
+            if self.state.error {
+                content = content.child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .text_color(theme.status_error)
+                                .child("Couldn't load more routines."),
+                        )
+                        .child(
+                            Button::new("routines-retry-page")
+                                .label("Retry")
+                                .small()
+                                .disabled(self.state.loading)
+                                .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
+                        ),
+                );
+            }
+            if self.state.next_offset.is_some() {
+                content = content.child(
+                    Button::new("routines-load-more")
+                        .label(if self.state.loading {
+                            "Loading…"
+                        } else {
+                            "Load more routines"
+                        })
+                        .small()
+                        .disabled(self.state.loading)
+                        .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
+                );
+            }
+        }
+        if let Some(error) = self.mutation_error {
+            content = content.child(
+                h_flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().text_color(theme.status_error).child(error))
+                    .child(
+                        Button::new("routine-mutation-retry")
+                            .label("Retry")
+                            .small()
+                            .disabled(
+                                self.mutation_busy
+                                    || (self.pending_command.is_none()
+                                        && self.pending_author.is_none()),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_command(cx))),
+                    ),
+            );
+        } else if self.mutation_busy {
+            content = content.child(div().text_color(theme.text_muted).child("Saving routine…"));
+        }
+        content.into_any_element()
+    }
+
+    fn render_editor(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if !self.editor_open {
+            return div().into_any_element();
+        }
+        let target_name = self
+            .selected_target
+            .and_then(|id| self.seat_names.get(&id))
+            .map_or("No seat available", String::as_str);
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x0000_0033))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(520.))
+                    .mx(px(24.))
+                    .p(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_color(theme.text)
+                    .shadow_lg()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
+                                if self.editing.is_some() {
+                                    "Edit routine"
+                                } else {
+                                    "New routine"
+                                },
+                            ))
+                            .child(
+                                Button::new("routine-editor-close")
+                                    .label("Close")
+                                    .small()
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx))),
+                            ),
+                    )
+                    .child(self.render_editor_fields(target_name, theme, cx))
+                    .when_some(self.editor_error, |panel, error| {
+                        panel.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme.status_error)
+                                .child(error),
+                        )
+                    })
+                    .child(self.render_editor_actions(cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_delete_confirmation(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(routine) = self.confirm_delete.as_ref() else {
+            return div().into_any_element();
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x0000_0033))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(420.))
+                    .mx(px(24.))
+                    .p(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_color(theme.text)
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Delete routine?"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme.text_muted)
+                            .child(format!(
+                                "\"{}\" will be removed from this project.",
+                                routine.work.outcome
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(
+                                Button::new("routine-delete-cancel")
+                                    .label("Cancel")
+                                    .small()
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_delete = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("routine-delete-confirm")
+                                    .label("Delete")
+                                    .small()
+                                    .danger()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_delete(cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_editor_fields(
+        &self,
+        target_name: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child("Name"),
+            )
+            .child(Input::new(&self.outcome_input).w_full())
+            .when(self.editing.is_none(), |panel| {
+                panel
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_muted)
+                            .child("Work instruction"),
+                    )
+                    .child(Textarea::new(&self.instruction_input).w_full().h(px(96.)))
+            })
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_muted)
+                            .child("Schedule"),
+                    )
+                    .child(
+                        Button::new("routine-frequency")
+                            .label(if self.weekly { "Weekdays" } else { "Daily" })
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_weekly(cx))),
+                    )
+                    .child(Input::new(&self.time_input).w(px(110.)))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_muted)
+                            .child("local time"),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_muted)
+                            .child("Seat"),
+                    )
+                    .child(
+                        Button::new("routine-target")
+                            .label(target_name.to_owned())
+                            .small()
+                            .outline()
+                            .disabled(self.seat_names.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| this.cycle_target(cx))),
+                    ),
+            )
+    }
+
+    fn render_editor_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
+        h_flex()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("routine-editor-cancel")
+                    .label("Cancel")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx))),
+            )
+            .child(
+                Button::new("routine-editor-save")
+                    .label(if self.mutation_busy {
+                        "Saving…"
+                    } else {
+                        "Save routine"
+                    })
+                    .small()
+                    .primary()
+                    .disabled(self.mutation_busy || self.selected_target.is_none())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.begin_save(window, cx);
+                    })),
+            )
+    }
+}
+
+impl Render for RoutinesView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
+        let content_max_width = (window.bounds().size.width - px(96.)).min(px(ROUTINES_MAX_WIDTH));
+        let weak_shell = self.shell.clone();
+        let header = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        Button::new("routines-back")
+                            .label(self.data.project_name())
+                            .small()
+                            .ghost()
+                            .w_auto()
+                            .flex_shrink_0()
+                            .px_0()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let _ = weak_shell.update(cx, AppShell::show_project_home);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme.text_muted)
+                            .child("›"),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .whitespace_nowrap()
+                            .text_size(px(PAGE_TITLE_SIZE))
+                            .line_height(px(PAGE_TITLE_LINE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Routines"),
+                    )
+                    .child(
+                        Button::new("routines-new")
+                            .label("New routine")
+                            .outline()
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_editor(None, window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Work that runs on a schedule"),
+            );
+        let content = self.render_content(&theme, cx);
+        let editor = self.render_editor(&theme, cx);
+        let delete_confirmation = self.render_delete_confirmation(&theme, cx);
+
+        div()
+            .id("routines-view")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(theme.bg)
+            .text_color(theme.text)
+            .relative()
+            .child(
+                div().w_full().flex().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(content_max_width)
+                        .px(px(24.))
+                        .pt(px(64.))
+                        .pb(px(32.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(24.))
+                        .child(header)
+                        .child(content),
+                ),
+            )
+            .child(editor)
+            .child(delete_confirmation)
+    }
+}
+
+fn empty_routines_state(theme: &Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(10.))
+        .py(px(8.))
+        .child(
+            Icon::new(IconName::Calendar)
+                .size(px(20.))
+                .text_color(theme.text_faint),
+        )
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child("No routines yet"),
+        )
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child("Schedule work to run on its own, like a daily review."),
+        )
+}
+
+fn parse_clock(value: &str) -> Option<(i8, i8)> {
+    let (hour, minute) = value.split_once(':')?;
+    let hour = hour.parse::<i8>().ok()?;
+    let minute = minute.parse::<i8>().ok()?;
+    (0..=23).contains(&hour).then_some(())?;
+    (0..=59).contains(&minute).then_some(())?;
+    Some((hour, minute))
+}
+
+fn make_recurrence(weekly: bool, hour: i8, minute: i8) -> Result<Recurrence, ()> {
+    let system_zone = jiff::tz::TimeZone::system();
+    let zone_name = system_zone.iana_name().unwrap_or("Etc/UTC");
+    let zone = ValidatedZone::parse(zone_name).map_err(|_| ())?;
+    let at_local = jiff::civil::time(hour, minute, 0, 0);
+    if weekly {
+        Ok(Recurrence::Weekly {
+            weekdays: vec![
+                jiff::civil::Weekday::Monday,
+                jiff::civil::Weekday::Tuesday,
+                jiff::civil::Weekday::Wednesday,
+                jiff::civil::Weekday::Thursday,
+                jiff::civil::Weekday::Friday,
+            ],
+            at_local,
+            zone,
+        })
+    } else {
+        Ok(Recurrence::Daily { at_local, zone })
+    }
+}
+
+fn recurrence_time(recurrence: &Recurrence) -> String {
+    let time = match recurrence {
+        Recurrence::OneOff { at } => {
+            let local = at.as_utc().with_timezone(&chrono::Local);
+            return local.format("%H:%M").to_string();
+        }
+        Recurrence::Daily { at_local, .. } | Recurrence::Weekly { at_local, .. } => at_local,
+    };
+    format!("{:02}:{:02}", time.hour(), time.minute())
+}
+
+fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
+    let system_zone = jiff::tz::TimeZone::system();
+    let local_zone = system_zone.iana_name().unwrap_or("Etc/UTC");
+    match recurrence {
+        hull_core::Recurrence::OneOff { at } => format!(
+            "Once · {}",
+            at.as_utc()
+                .with_timezone(&chrono::Local)
+                .format("%a %-I:%M %p")
+        ),
+        hull_core::Recurrence::Daily { at_local, zone } => {
+            let schedule = format!("Daily {}", clock_label(at_local.hour(), at_local.minute()));
+            append_zone_label(schedule, zone.name(), local_zone)
+        }
+        hull_core::Recurrence::Weekly {
+            weekdays,
+            at_local,
+            zone,
+        } => {
+            let weekday_values = weekdays
+                .iter()
+                .map(|weekday| weekday.to_monday_one_offset())
+                .collect::<Vec<_>>();
+            let days = match weekday_values.as_slice() {
+                [1, 2, 3, 4, 5] => "Weekdays".to_owned(),
+                [1, 2, 3, 4, 5, 6, 7] => "Daily".to_owned(),
+                _ => weekdays
+                    .iter()
+                    .map(|weekday| weekday_label(weekday.to_monday_one_offset()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            let schedule = format!("{days} {}", clock_label(at_local.hour(), at_local.minute()));
+            append_zone_label(schedule, zone.name(), local_zone)
+        }
+    }
+}
+
+fn append_zone_label(schedule: String, zone: &str, local_zone: &str) -> String {
+    if zone == local_zone {
+        return schedule;
+    }
+    format!("{schedule} · {}", short_zone_label(zone))
+}
+
+fn short_zone_label(zone: &str) -> String {
+    let label = match zone {
+        "America/Los_Angeles" | "America/Vancouver" | "America/Tijuana" => "PT",
+        "America/Denver" | "America/Edmonton" | "America/Boise" => "MT",
+        "America/Chicago" | "America/Winnipeg" | "America/Mexico_City" => "CT",
+        "America/New_York" | "America/Toronto" | "America/Detroit" => "ET",
+        "America/Phoenix" => "MST",
+        "Etc/UTC" | "UTC" => "UTC",
+        _ => return zone.rsplit('/').next().unwrap_or(zone).replace('_', " "),
+    };
+    label.to_owned()
+}
+
+fn next_run_label(
+    routine: &RoutineDefinition,
+    preview: Option<&Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>>,
+) -> String {
+    let Some(Ok(RoutineNextRunPreview::Stored {
+        routine: preview_id,
+        revision,
+        due,
+    })) = preview
+    else {
+        return if preview.is_none() {
+            "Loading next run…".to_owned()
+        } else {
+            "Next run unavailable".to_owned()
+        };
+    };
+    if *preview_id != routine.id || *revision != routine.revision {
+        return "Next run unavailable".to_owned();
+    }
+    if due.resolved_at.is_none() {
+        return "Next run unavailable".to_owned();
+    }
+    match &due.nominal {
+        NominalScheduledOccurrenceKey::OneOff { .. } => {
+            let Some(resolved_at) = due.resolved_at else {
+                return "Next run unavailable".to_owned();
+            };
+            format!(
+                "Next: {}",
+                resolved_at
+                    .as_utc()
+                    .with_timezone(&chrono::Local)
+                    .format("%a %-I:%M %p")
+            )
+        }
+        NominalScheduledOccurrenceKey::Recurring { local, .. } => {
+            let weekday = weekday_label(local.date().weekday().to_monday_one_offset());
+            let time = local.time();
+            format!(
+                "Next: {} {}",
+                weekday,
+                clock_label(time.hour(), time.minute()),
+            )
+        }
+    }
+}
+
+fn weekday_label(monday_one_offset: i8) -> &'static str {
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        .get(usize::try_from(monday_one_offset - 1).unwrap_or_default())
+        .copied()
+        .unwrap_or("Day")
+}
+
+fn clock_label(hour: i8, minute: i8) -> String {
+    let hour = i32::from(hour);
+    let minute = i32::from(minute);
+    let display_hour = match hour % 12 {
+        0 => 12,
+        hour => hour,
+    };
+    format!(
+        "{display_hour}:{minute:02} {}",
+        if hour < 12 { "AM" } else { "PM" }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{append_zone_label, clock_label, parse_clock, short_zone_label, weekday_label};
+
+    #[test]
+    fn clock_input_accepts_only_hours_and_minutes_in_range() {
+        assert_eq!(parse_clock("09:05"), Some((9, 5)));
+        assert_eq!(parse_clock("0:0"), Some((0, 0)));
+        assert_eq!(parse_clock("24:00"), None);
+        assert_eq!(parse_clock("12:60"), None);
+        assert_eq!(parse_clock("noon"), None);
+    }
+
+    #[test]
+    fn weekday_schedule_uses_a_compact_label() {
+        assert_eq!(
+            append_zone_label(
+                "Weekdays 9:00 AM".to_owned(),
+                "Etc/UTC",
+                "America/Los_Angeles"
+            ),
+            "Weekdays 9:00 AM · UTC"
+        );
+    }
+
+    #[test]
+    fn local_zone_is_omitted_and_other_zones_use_friendly_labels() {
+        assert_eq!(
+            append_zone_label(
+                "Daily 9:00 AM".to_owned(),
+                "America/Los_Angeles",
+                "America/Los_Angeles"
+            ),
+            "Daily 9:00 AM"
+        );
+        assert_eq!(short_zone_label("America/Los_Angeles"), "PT");
+        assert_eq!(short_zone_label("America/New_York"), "ET");
+    }
+
+    #[test]
+    fn schedule_labels_use_readable_weekdays_and_12_hour_clock() {
+        assert_eq!(weekday_label(1), "Mon");
+        assert_eq!(weekday_label(7), "Sun");
+        assert_eq!(clock_label(9, 0), "9:00 AM");
+        assert_eq!(clock_label(13, 5), "1:05 PM");
+        assert_eq!(clock_label(0, 30), "12:30 AM");
+    }
+}
