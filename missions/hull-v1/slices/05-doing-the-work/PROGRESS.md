@@ -22,4 +22,3 @@ State 2026-10-24: in progress.
 2. Routine API: create, edit, pause, delete, run-now, and next-run preview with persisted Runtime/Store behavior and tests.
 3. Routines screen: list per project, New, Run now, Pause, Edit, next-run preview.
 4. End-to-end proof in the release app: ad-hoc task and a mission slice complete, one-tap answer continues the seat, a routine wakes a dormant seat.
-

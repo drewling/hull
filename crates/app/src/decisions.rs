@@ -184,7 +184,10 @@ impl InboxState {
             .selected
             .and_then(|id| visible.iter().position(|candidate| *candidate == id));
         let next = match current {
-            Some(index) => (index as isize + delta).clamp(0, visible.len() as isize - 1) as usize,
+            Some(index) if delta < 0 => index.saturating_sub(delta.unsigned_abs()),
+            Some(index) => index
+                .saturating_add(delta.unsigned_abs())
+                .min(visible.len() - 1),
             None if delta < 0 => visible.len() - 1,
             None => 0,
         };
@@ -203,7 +206,15 @@ impl InboxState {
             .position(|candidate| *candidate == id)
             .unwrap_or_default();
         self.snoozed.insert(id);
-        let next = self.ordered_visible_ids().get(position).copied();
+        let visible = self.ordered_visible_ids();
+        let next = visible
+            .get(position)
+            .or_else(|| {
+                position
+                    .checked_sub(1)
+                    .and_then(|previous| visible.get(previous))
+            })
+            .copied();
         self.select(next);
         Some(id)
     }

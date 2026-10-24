@@ -466,9 +466,9 @@ impl DecisionsView {
             .border_b_1()
             .border_color(theme.border);
         let waiting_label = match self.state.inbox_count {
-            crate::decisions::InboxCountState::Loading => "Waiting on you".to_owned(),
             crate::decisions::InboxCountState::Ready(count) => format!("Waiting on you  {count}"),
-            crate::decisions::InboxCountState::Failed => "Waiting on you".to_owned(),
+            crate::decisions::InboxCountState::Loading
+            | crate::decisions::InboxCountState::Failed => "Waiting on you".to_owned(),
         };
         for (index, label, filter) in [
             (
@@ -508,6 +508,85 @@ impl DecisionsView {
         tabs
     }
 
+    fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
+        let mut groups: Vec<(ProjectId, String, Vec<DecisionId>)> = Vec::new();
+        for row in self.state.visible_rows() {
+            let project = row.request.scope.project();
+            let name = self
+                .state
+                .project_names
+                .get(&project)
+                .cloned()
+                .unwrap_or_else(|| project.to_string());
+            if let Some((_, _, ids)) = groups.iter_mut().find(|(id, _, _)| *id == project) {
+                ids.push(row.request.id);
+            } else {
+                groups.push((project, name, vec![row.request.id]));
+            }
+        }
+        groups.sort_by(|(left_id, left, _), (right_id, right, _)| {
+            left.to_lowercase()
+                .cmp(&right.to_lowercase())
+                .then_with(|| left_id.cmp(right_id))
+        });
+        groups
+            .into_iter()
+            .map(|(_, name, ids)| (name, ids))
+            .collect()
+    }
+
+    fn render_decision_row(
+        &self,
+        id: DecisionId,
+        index: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let request = self
+            .state
+            .rows
+            .iter()
+            .find(|row| row.request.id == id)
+            .map(|row| &row.request)?;
+        Some(
+            div()
+                .id(("decision", index))
+                .h(px(58.))
+                .px_3()
+                .py_1()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .overflow_hidden()
+                .bg(if self.state.selected == Some(id) {
+                    theme.selected
+                } else {
+                    theme.bg
+                })
+                .hover(|s| s.bg(theme.hover))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .truncate()
+                        .child(request.question.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.text_muted)
+                        .truncate()
+                        .child(format!(
+                            "{} · {}",
+                            request.origin.requester, request.blocked.summary
+                        )),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select(id, window, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
     fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let theme = *theme;
         let mut list = div()
@@ -537,28 +616,8 @@ impl DecisionsView {
                     .child(self.state.empty_message()),
             );
         } else {
-            let mut groups: Vec<(ProjectId, String, Vec<DecisionId>)> = Vec::new();
-            for row in self.state.visible_rows() {
-                let project = row.request.scope.project();
-                let name = self
-                    .state
-                    .project_names
-                    .get(&project)
-                    .cloned()
-                    .unwrap_or_else(|| project.to_string());
-                if let Some((_, _, ids)) = groups.iter_mut().find(|(id, _, _)| *id == project) {
-                    ids.push(row.request.id);
-                } else {
-                    groups.push((project, name, vec![row.request.id]));
-                }
-            }
-            groups.sort_by(|(left_id, left, _), (right_id, right, _)| {
-                left.to_lowercase()
-                    .cmp(&right.to_lowercase())
-                    .then_with(|| left_id.cmp(right_id))
-            });
             let mut entries = Vec::new();
-            for (_project, name, ids) in groups {
+            for (name, ids) in self.grouped_visible_ids() {
                 entries.push((Some((name, ids.len())), None));
                 entries.extend(ids.into_iter().map(|id| (None, Some(id))));
             }
@@ -580,52 +639,9 @@ impl DecisionsView {
                     continue;
                 }
                 let Some(id) = decision else { continue };
-                let Some(request) = self
-                    .state
-                    .rows
-                    .iter()
-                    .find(|row| row.request.id == id)
-                    .map(|row| &row.request)
-                else {
-                    continue;
-                };
-                rows.push(
-                    div()
-                        .id(("decision", index))
-                        .h(px(58.))
-                        .px_3()
-                        .py_1()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .overflow_hidden()
-                        .bg(if self.state.selected == Some(id) {
-                            theme.selected
-                        } else {
-                            theme.bg
-                        })
-                        .hover(|s| s.bg(theme.hover))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .truncate()
-                                .child(request.question.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(theme.text_muted)
-                                .truncate()
-                                .child(format!(
-                                    "{} · {}",
-                                    request.origin.requester, request.blocked.summary
-                                )),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select(id, window, cx);
-                        }))
-                        .into_any_element(),
-                );
+                if let Some(row) = self.render_decision_row(id, index, &theme, cx) {
+                    rows.push(row);
+                }
             }
             list = list.child(
                 div()
@@ -671,8 +687,7 @@ impl DecisionsView {
                             self.state
                                 .project_names
                                 .get(&request.scope.project())
-                                .map(String::as_str)
-                                .unwrap_or("Unknown project")
+                                .map_or("Unknown project", String::as_str)
                         )),
                 )
                 .child(
