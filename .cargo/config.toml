@@ -3,3 +3,6 @@
 # heavy builds, and Cargo locks the directory itself.
 [build]
 target-dir = "/Users/light/.hull-target"
+# Only workspace outputs need signing. Do not change registry dependencies'
+# linker paths and invalidate the dependency cache for each seat worktree.
+rustc-workspace-wrapper = "scripts/dev-rustc"
