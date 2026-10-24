@@ -1,5 +1,5 @@
 use crate::fixtures::{AppSeat, AppSnapshot};
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 const MAX_VISIBLE_SEATS: usize = 50;
 
@@ -35,6 +35,8 @@ pub enum PaletteCommandId {
     OpenInbox,
     OpenRoutines,
     OpenUserModel,
+    NewWork,
+    StartWork,
     PreviewSampleVoiceDraft,
 }
 
@@ -95,6 +97,7 @@ impl PaletteResult {
 pub fn app_palette_results(
     snapshot: &AppSnapshot,
     selected_seat_id: Option<&str>,
+    start_work_reason: Option<&str>,
 ) -> Vec<PaletteResult> {
     let selected_seat_exists =
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
@@ -112,6 +115,7 @@ pub fn app_palette_results(
     let mut results = control_actions(selected_seat, &no_seat, &runtime_unavailable, disconnected);
     results.extend(project_actions(snapshot));
     results.extend(navigation_actions(snapshot, selected_seat_exists));
+    results.extend(work_actions(start_work_reason));
     if crate::shell::runtime_data::new_work::sample_voice_preview_enabled() {
         results.insert(
             0,
@@ -128,6 +132,33 @@ pub fn app_palette_results(
     }
     results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
+}
+
+fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
+    vec![
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::NewWork),
+            "Actions",
+            "New work".to_owned(),
+            "Open the composer for this project".to_owned(),
+            &["new", "work", "task", "composer"],
+            Some("cmd-n".to_owned()),
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::StartWork),
+            "Actions",
+            "Start".to_owned(),
+            start_work_reason
+                .unwrap_or("Start the current ask")
+                .to_owned(),
+            &["start", "run", "submit", "send"],
+            Some("cmd-enter".to_owned()),
+            start_work_reason.map_or(Availability::Available, |reason| {
+                Availability::Unavailable(reason.to_owned())
+            }),
+        ),
+    ]
 }
 
 fn control_actions(
@@ -431,13 +462,7 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
                 }?;
                 Some(total + label_tier * 100)
             })?;
-            let group_order = match item.group.as_str() {
-                "Seats" => 0,
-                "Projects" => 2,
-                _ => 1,
-            };
             Some((
-                group_order,
                 !item.availability.is_available(),
                 order,
                 score,
@@ -445,21 +470,42 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
             ))
         })
         .collect::<Vec<_>>();
+    let mut group_scores = HashMap::<String, (i32, usize)>::new();
+    for (_, order, score, item) in &scored {
+        group_scores
+            .entry(item.group.clone())
+            .and_modify(|best| {
+                if *score > best.0 {
+                    *best = (*score, *order);
+                }
+            })
+            .or_insert((*score, *order));
+    }
+    let mut ranked_groups = group_scores.into_iter().collect::<Vec<_>>();
+    ranked_groups.sort_by(
+        |(_, (left_score, left_order)), (_, (right_score, right_order))| {
+            right_score
+                .cmp(left_score)
+                .then_with(|| left_order.cmp(right_order))
+        },
+    );
+    let group_rank = ranked_groups
+        .into_iter()
+        .enumerate()
+        .map(|(rank, (group, _))| (group, rank))
+        .collect::<HashMap<_, _>>();
     scored.sort_by(
-        |(left_group, left_unavailable, left_order, left_score, left),
-         (right_group, right_unavailable, right_order, right_score, right)| {
-            left_group
-                .cmp(right_group)
+        |(left_unavailable, left_order, left_score, left),
+         (right_unavailable, right_order, right_score, right)| {
+            group_rank[&left.group]
+                .cmp(&group_rank[&right.group])
                 .then_with(|| left_unavailable.cmp(right_unavailable))
                 .then_with(|| right_score.cmp(left_score))
                 .then_with(|| left_order.cmp(right_order))
                 .then_with(|| left.id.cmp(&right.id))
         },
     );
-    scored
-        .into_iter()
-        .map(|(_, _, _, _, result)| result)
-        .collect()
+    scored.into_iter().map(|(_, _, _, result)| result).collect()
 }
 
 pub fn label_match_ranges(label: &str, query: &str) -> Vec<Range<usize>> {
@@ -994,7 +1040,7 @@ mod tests {
     #[test]
     fn fixture_registry_uses_stable_seat_ids_and_explains_unavailable_actions() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
-        let results = app_palette_results(&snapshot, None);
+        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let seat = results
             .iter()
             .find(|item| item.label == "impl")
@@ -1017,6 +1063,8 @@ mod tests {
                     PaletteResultId::Command(
                         PaletteCommandId::ToggleSidebar
                             | PaletteCommandId::OpenProjectSwitcher
+                            | PaletteCommandId::NewWork
+                            | PaletteCommandId::StartWork
                             | PaletteCommandId::PreviewSampleVoiceDraft
                     )
                 )
@@ -1025,7 +1073,11 @@ mod tests {
 
     #[test]
     fn routines_navigation_is_available_and_searchable() {
-        let results = app_palette_results(&fixture_snapshot(AppScreen::Populated), None);
+        let results = app_palette_results(
+            &fixture_snapshot(AppScreen::Populated),
+            None,
+            Some("Open New work first"),
+        );
         let routine = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenRoutines))
@@ -1038,8 +1090,53 @@ mod tests {
     }
 
     #[test]
+    fn new_work_is_searchable_and_start_explains_when_the_composer_is_closed() {
+        let results = app_palette_results(
+            &fixture_snapshot(AppScreen::Populated),
+            None,
+            Some("Open New work first"),
+        );
+        let new_work = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::NewWork))
+            .expect("New work command is registered");
+        assert_eq!(new_work.availability, Availability::Available);
+        assert_eq!(rank_results(&results, "composer")[0].id, new_work.id);
+
+        let start = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
+            .expect("Start command is registered");
+        assert_eq!(start.label, "Start");
+        assert_eq!(
+            start.availability,
+            Availability::Unavailable("Open New work first".to_owned())
+        );
+        assert_eq!(rank_results(&results, "start")[0].id, start.id);
+        let mut status_matches = results.clone();
+        for seat in status_matches
+            .iter_mut()
+            .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
+        {
+            seat.detail = "Idle · Not started".to_owned();
+        }
+        assert_eq!(rank_results(&status_matches, "start")[0].id, start.id);
+
+        let valid = app_palette_results(&fixture_snapshot(AppScreen::Populated), None, None);
+        let valid_start = valid
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
+            .expect("Start command remains registered");
+        assert_eq!(valid_start.availability, Availability::Available);
+    }
+
+    #[test]
     fn fixture_registry_explains_no_seats_and_disconnected_runtime() {
-        let no_seats = app_palette_results(&fixture_snapshot(AppScreen::NoSeats), None);
+        let no_seats = app_palette_results(
+            &fixture_snapshot(AppScreen::NoSeats),
+            None,
+            Some("Open New work first"),
+        );
         let open_selected = no_seats
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
@@ -1058,7 +1155,11 @@ mod tests {
         );
 
         let snapshot = fixture_snapshot(AppScreen::Disconnected);
-        let disconnected = app_palette_results(&snapshot, Some(&snapshot.seats[0].id));
+        let disconnected = app_palette_results(
+            &snapshot,
+            Some(&snapshot.seats[0].id),
+            Some("Open New work first"),
+        );
         let seat_results = disconnected
             .iter()
             .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
@@ -1080,7 +1181,7 @@ mod tests {
         let mut single_stale = fixture_snapshot(AppScreen::Populated);
         single_stale.seats.truncate(1);
         single_stale.seats[0].status = crate::fixtures::AppSeatStatus::Stale;
-        let single_stale = app_palette_results(&single_stale, None);
+        let single_stale = app_palette_results(&single_stale, None, Some("Open New work first"));
         let single_stale_seat = single_stale
             .iter()
             .find(|item| matches!(&item.id, PaletteResultId::Seat(_)))
@@ -1100,7 +1201,7 @@ mod tests {
     #[test]
     fn no_project_open_project_explains_recent_projects_and_unavailable_action() {
         let mut snapshot = fixture_snapshot(AppScreen::NoProject);
-        let results = app_palette_results(&snapshot, None);
+        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let open_project = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
@@ -1114,7 +1215,7 @@ mod tests {
         ));
 
         snapshot.recent_projects.clear();
-        let results = app_palette_results(&snapshot, None);
+        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let open_project = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))

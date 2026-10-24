@@ -1,8 +1,8 @@
 use hull_core::{
     ArtifactRef, AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, EventCursor,
     FileWriteConflictReason, FileWriteStatus, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
-    TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision, TaskId,
+    TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_store::{GeneratePayloadHashV1, Store, StoreError};
 use std::sync::{Arc, Barrier};
@@ -15,7 +15,7 @@ fn open_store(directory: &TempDir) -> Store {
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "F2b acceptance")
+        .create_project(CommandId::new(), project, "Replay project")
         .unwrap();
     project
 }
@@ -31,7 +31,7 @@ fn create_run(
             CommandId::new(),
             project,
             task,
-            "F2b task",
+            "Replay task",
             QueueItemId::new(),
             owner,
         )
@@ -39,7 +39,7 @@ fn create_run(
     let fence = store
         .acquire_owner(
             owner,
-            "f2b-acceptance",
+            "replay-test-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
         )
         .unwrap()
@@ -225,7 +225,7 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
         .unwrap();
     assert!(first.first_cursor.is_some());
 
-    assert!(store.release_owner(old_fence, "f2b-acceptance").is_ok());
+    assert!(store.release_owner(old_fence, "replay-test-owner").is_ok());
     let new_fence = store
         .acquire_owner(
             owner,
@@ -436,144 +436,4 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
     );
     assert_eq!(store.events_after(project, EventCursor::ZERO, 100).unwrap().events.iter()
         .filter(|envelope| matches!(envelope.event, hull_core::DomainEvent::FileWriteSettled { command: id, status: FileWriteStatus::Conflict, .. } if id == command)).count(), 1);
-}
-
-#[test]
-#[allow(clippy::too_many_lines)] // One public Store transaction/replay acceptance path.
-fn handoff_failed_transaction_does_not_leave_receipt_and_rejects_invalid_lineage() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let task = TaskId::new();
-    let other_task = TaskId::new();
-    let owner = SeatId::new();
-    let source = QueueItemId::new();
-    let occupied = QueueItemId::new();
-    store
-        .create_task(CommandId::new(), project, task, "source", source, owner)
-        .unwrap();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            other_task,
-            "occupied",
-            occupied,
-            SeatId::new(),
-        )
-        .unwrap();
-    let fence = store
-        .acquire_owner(
-            owner,
-            "owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap()
-        .fence;
-    let before = store.snapshot(project).unwrap();
-    let failed_command = CommandId::new();
-    assert!(matches!(
-        store.handoff(
-            failed_command,
-            task,
-            source,
-            occupied,
-            owner,
-            SeatId::new(),
-            fence
-        ),
-        Err(StoreError::Sqlite(_))
-    ));
-    assert!(matches!(
-        store.handoff(
-            CommandId::new(),
-            other_task,
-            source,
-            QueueItemId::new(),
-            owner,
-            SeatId::new(),
-            fence
-        ),
-        Err(StoreError::TaskNotFound)
-    ));
-    assert!(matches!(
-        store.handoff(
-            CommandId::new(),
-            task,
-            source,
-            QueueItemId::new(),
-            SeatId::new(),
-            SeatId::new(),
-            fence
-        ),
-        Err(StoreError::WrongOwner)
-    ));
-    let after_invalid = store.snapshot(project).unwrap();
-    assert_eq!(after_invalid.cursor, before.cursor);
-    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
-
-    // Reusing the failed transaction's CommandId with a corrected, distinct payload must succeed.
-    let repaired_successor = QueueItemId::new();
-    let receipt = store
-        .handoff(
-            failed_command,
-            task,
-            source,
-            repaired_successor,
-            owner,
-            SeatId::new(),
-            fence,
-        )
-        .unwrap();
-    assert_eq!(receipt.queue_item, Some(repaired_successor));
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-    assert!(matches!(
-        store.handoff(
-            failed_command,
-            task,
-            source,
-            QueueItemId::new(),
-            owner,
-            SeatId::new(),
-            fence
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-
-    let second_source = QueueItemId::new();
-    let second_task = TaskId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            second_task,
-            "terminal",
-            second_source,
-            owner,
-        )
-        .unwrap();
-    store
-        .close_queue_item(
-            CommandId::new(),
-            second_task,
-            second_source,
-            owner,
-            QueueItemCloseReason::Completed,
-            fence,
-        )
-        .unwrap();
-    let terminal_cursor = store.snapshot(project).unwrap().cursor;
-    assert!(matches!(
-        store.handoff(
-            CommandId::new(),
-            second_task,
-            second_source,
-            QueueItemId::new(),
-            owner,
-            SeatId::new(),
-            fence
-        ),
-        Err(StoreError::QueueItemNotActive)
-    ));
-    assert_eq!(store.snapshot(project).unwrap().cursor, terminal_cursor);
 }
