@@ -24,7 +24,7 @@ fn create_project_and_owner(store: &Store) -> (ProjectId, SeatId) {
     let project = ProjectId::new();
     let owner = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "W2a acceptance")
+        .create_project(CommandId::new(), project, "Workflow project")
         .unwrap();
     store
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")
@@ -102,7 +102,7 @@ fn owner_fence(store: &Store, owner: SeatId) -> OwnerFence {
     store
         .acquire_owner(
             owner,
-            "w2a-acceptance",
+            "workflow-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
         )
         .unwrap()
@@ -471,7 +471,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             ContentHash::sha256(b"source"),
         )],
         owner,
-        "w2a-blocked-admission",
+        "blocked-admission-workflow",
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
