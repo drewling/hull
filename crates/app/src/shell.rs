@@ -73,7 +73,7 @@ pub struct AppShell {
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
-    provider_usage: Vec<hull_runtime::ProviderUsageSnapshot>,
+    provider_usage: Vec<crate::provider_usage::ProviderUsage>,
     provider_usage_task: Option<Task<()>>,
     project_items: Vec<hull_runtime::ProjectListItem>,
     project_list_next_offset: Option<usize>,
@@ -394,6 +394,10 @@ impl AppShell {
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(&snapshot, None));
+        let provider_usage = launch
+            .provider_usage_fixture
+            .map(crate::launch::ProviderUsageFixture::providers)
+            .unwrap_or_default();
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let rename_subscription = cx.subscribe(&rename_input, |_shell, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -412,7 +416,7 @@ impl AppShell {
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
-            provider_usage: Vec::new(),
+            provider_usage,
             provider_usage_task: None,
             project_items: Vec::new(),
             project_list_next_offset: None,
@@ -514,7 +518,7 @@ impl AppShell {
             let _ = this.update(cx, |shell, cx| {
                 shell.provider_usage_task = None;
                 if let Ok(snapshot) = snapshot {
-                    shell.provider_usage = snapshot;
+                    shell.provider_usage = crate::provider_usage::from_snapshots(&snapshot);
                     cx.notify();
                 }
             });
@@ -2577,7 +2581,7 @@ fn sidebar_overlay(
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
-    provider_usage: &[hull_runtime::ProviderUsageSnapshot],
+    provider_usage: &[crate::provider_usage::ProviderUsage],
 ) -> impl IntoElement {
     div()
         .absolute()
@@ -3050,7 +3054,7 @@ fn sidebar(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
-    provider_usage: &[hull_runtime::ProviderUsageSnapshot],
+    provider_usage: &[crate::provider_usage::ProviderUsage],
     switcher: AnyElement,
 ) -> impl IntoElement {
     let mut sidebar = div()
@@ -3138,10 +3142,9 @@ fn sidebar(
 }
 
 fn provider_usage_footer(
-    snapshots: &[hull_runtime::ProviderUsageSnapshot],
+    providers: &[crate::provider_usage::ProviderUsage],
     theme: &Theme,
 ) -> impl IntoElement {
-    let providers = crate::provider_usage::from_snapshots(snapshots);
     div().when(!providers.is_empty(), |this| {
         this.w_full()
             .h(px(36.0))
@@ -4196,7 +4199,7 @@ fn project_switcher_only(
     snapshot: &AppSnapshot,
     theme: &Theme,
     switcher: AnyElement,
-    provider_usage: &[hull_runtime::ProviderUsageSnapshot],
+    provider_usage: &[crate::provider_usage::ProviderUsage],
 ) -> impl IntoElement {
     div()
         .w(px(width))
