@@ -394,6 +394,7 @@ impl DecisionsView {
                 selected_option: option,
                 payload,
                 proposal: None,
+                model_proposal: None,
                 note: None,
             },
             fence: None,

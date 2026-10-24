@@ -1206,6 +1206,7 @@ async fn answer_inbox(
         selected_option: option_id,
         payload,
         proposal: decision.request.proposal.clone(),
+        model_proposal: None,
         note: None,
     };
     let continuation_wake = matches!(
