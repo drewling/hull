@@ -1779,13 +1779,7 @@ fn project_home_view(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP))
-        .child(project_home_header(
-            project_name,
-            model,
-            snapshot,
-            theme,
-            shell,
-        ));
+        .child(project_home_header(project_name, model, theme, shell));
     if let Some(model) = model {
         content = content.child(project_home_sections(model, snapshot, theme, shell));
     }
@@ -1811,7 +1805,6 @@ fn project_home_view(
 fn project_home_header(
     project_name: &str,
     model: Option<&ProjectHomeModel>,
-    snapshot: &AppSnapshot,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
@@ -1852,7 +1845,7 @@ fn project_home_header(
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
                 let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
-                    match home_seat_status(seat, snapshot) {
+                    match home_seat_status(seat) {
                         AppSeatStatus::Running => (working + 1, idle),
                         AppSeatStatus::Idle => (working, idle + 1),
                         _ => (working, idle),
@@ -1908,16 +1901,8 @@ fn project_home_header(
         .child(metadata)
 }
 
-fn home_seat_status(
-    seat: &crate::project_home::ProjectHomeSeat,
-    snapshot: &AppSnapshot,
-) -> AppSeatStatus {
-    let seat_id = seat.view.seat.to_string();
-    snapshot
-        .seats
-        .iter()
-        .find(|app_seat| app_seat.id == seat_id)
-        .map_or(AppSeatStatus::Unknown, |app_seat| app_seat.status)
+fn home_seat_status(seat: &crate::project_home::ProjectHomeSeat) -> AppSeatStatus {
+    crate::fixtures::app_seat_status_for_view(&seat.view)
 }
 
 fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {

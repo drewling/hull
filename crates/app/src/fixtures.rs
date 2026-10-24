@@ -1,6 +1,6 @@
 use hull_core::{
     AttentionReason, LastActivity, PodId, SeatAttention, SeatLifecycleState, SeatTaskSummary,
-    SeatViewSnapshot, Timestamp, ViewAvailability,
+    SeatView, SeatViewSnapshot, Timestamp, ViewAvailability,
 };
 use std::collections::HashMap;
 
@@ -88,33 +88,7 @@ impl AppSnapshot {
             .seats
             .into_iter()
             .map(|seat| {
-                let status = match seat.attention {
-                    SeatAttention::NeedsAttention {
-                        reason: AttentionReason::Waiting | AttentionReason::Blocked,
-                    } => AppSeatStatus::Waiting,
-                    SeatAttention::NeedsAttention {
-                        reason: AttentionReason::Failed,
-                    } => AppSeatStatus::Failed,
-                    SeatAttention::NeedsAttention {
-                        reason: AttentionReason::Stale,
-                    } => AppSeatStatus::Stale,
-                    SeatAttention::Unknown => AppSeatStatus::Unknown,
-                    SeatAttention::None => {
-                        match (&seat.current_run, &seat.current_task, &seat.lifecycle) {
-                            (ViewAvailability::Available(Some(_)), _, _) => AppSeatStatus::Running,
-                            (
-                                ViewAvailability::Available(None),
-                                ViewAvailability::Available(None),
-                                ViewAvailability::Available(
-                                    SeatLifecycleState::Awake
-                                    | SeatLifecycleState::IdlePending
-                                    | SeatLifecycleState::Dormant,
-                                ),
-                            ) => AppSeatStatus::Idle,
-                            _ => AppSeatStatus::Unknown,
-                        }
-                    }
-                };
+                let status = app_seat_status_for_view(&seat);
                 let (age, activity_detail) = format_last_activity(seat.last_activity, observed_at);
                 let pod = match seat.pod {
                     ViewAvailability::Available(Some(pod)) => {
@@ -148,6 +122,34 @@ impl AppSnapshot {
             recent_projects: Vec::new(),
             seats,
         }
+    }
+}
+
+pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
+    match seat.attention {
+        SeatAttention::NeedsAttention {
+            reason: AttentionReason::Waiting | AttentionReason::Blocked,
+        } => AppSeatStatus::Waiting,
+        SeatAttention::NeedsAttention {
+            reason: AttentionReason::Failed,
+        } => AppSeatStatus::Failed,
+        SeatAttention::NeedsAttention {
+            reason: AttentionReason::Stale,
+        } => AppSeatStatus::Stale,
+        SeatAttention::Unknown => AppSeatStatus::Unknown,
+        SeatAttention::None => match (&seat.current_run, &seat.current_task, &seat.lifecycle) {
+            (ViewAvailability::Available(Some(_)), _, _) => AppSeatStatus::Running,
+            (
+                ViewAvailability::Available(None),
+                ViewAvailability::Available(None),
+                ViewAvailability::Available(
+                    SeatLifecycleState::Awake
+                    | SeatLifecycleState::IdlePending
+                    | SeatLifecycleState::Dormant,
+                ),
+            ) => AppSeatStatus::Idle,
+            _ => AppSeatStatus::Unknown,
+        },
     }
 }
 
