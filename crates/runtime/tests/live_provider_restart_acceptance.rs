@@ -18,7 +18,7 @@ use tempfile::TempDir;
 
 const AUTH_DATA_DIR: &str = "HULL_REAL_PROVIDER_AUTH_DATA_DIR";
 const RUN_ACCEPTANCE: &str = "HULL_RUN_REAL_PROVIDER_ACCEPTANCE";
-const ROUTE_ID: &str = "openai_siwc";
+const ROUTE_ID: &str = "luna";
 
 fn run_count(database: &Path, project: ProjectId) -> usize {
     let output = Command::new("sqlite3")
@@ -63,13 +63,13 @@ async fn real_luna_wake_survives_hull_run_kill_and_restart() {
         .map(std::path::PathBuf::from)
         .expect("set HULL_REAL_PROVIDER_AUTH_DATA_DIR to the Hull data dir with the signed-in Luna route");
     let temp = TempDir::new().expect("isolated test data directory");
-    let data_dir = temp.path();
+    let data_dir = temp.keep();
     for file in ["provider-routes.json", "provider-auth.json"] {
         fs::copy(source_data.join(file), data_dir.join(file))
             .unwrap_or_else(|_| panic!("could not copy Hull {file} metadata"));
     }
 
-    let configured = load_host_provider_routes(data_dir).expect("load copied Hull OAuth route");
+    let configured = load_host_provider_routes(&data_dir).expect("load copied Hull OAuth route");
     assert!(
         configured
             .default_route
@@ -196,7 +196,7 @@ async fn real_luna_wake_survives_hull_run_kill_and_restart() {
     let binary = env!("CARGO_BIN_EXE_hull");
     let mut child = Command::new(binary)
         .args(["run"])
-        .env("HULL_DATA_DIR", data_dir)
+        .env("HULL_DATA_DIR", &data_dir)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -221,7 +221,7 @@ async fn real_luna_wake_survives_hull_run_kill_and_restart() {
 
     let transcript = Command::new(binary)
         .args(["--json", "seat", &target.to_string(), "transcript"])
-        .env("HULL_DATA_DIR", data_dir)
+        .env("HULL_DATA_DIR", &data_dir)
         .output()
         .expect("read transcript after restarting Runtime");
     assert!(
@@ -233,7 +233,7 @@ async fn real_luna_wake_survives_hull_run_kill_and_restart() {
         transcript["messages"].as_array().is_some_and(|messages| {
             messages
                 .iter()
-                .any(|message| message["role"] == "assistant")
+                .any(|block| block["message"]["role"] == "assistant")
         }),
         "completed real-provider transcript must survive the process kill"
     );
@@ -245,7 +245,7 @@ async fn real_luna_wake_survives_hull_run_kill_and_restart() {
 
     let mut resumed = Command::new(binary)
         .args(["run"])
-        .env("HULL_DATA_DIR", data_dir)
+        .env("HULL_DATA_DIR", &data_dir)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -261,4 +261,5 @@ async fn real_luna_wake_survives_hull_run_kill_and_restart() {
         "Real Luna acceptance passed: one 'hi' wake completed, transcript persisted through SIGKILL, restart did not redispatch. Transcript: {}",
         transcript["messages"]
     );
+    fs::remove_dir_all(data_dir).expect("remove disposable live-provider test data");
 }
