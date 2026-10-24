@@ -23,7 +23,9 @@ const LIST_OVERDRAW: f32 = 180.0;
 pub(crate) struct TranscriptView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
+    seat_name: String,
     run: Option<RunId>,
+    history_lookup_allowed: bool,
     blocks: Vec<TranscriptMessageBlock>,
     next_cursor: Option<TranscriptCursor>,
     list: ListState,
@@ -45,10 +47,13 @@ impl TranscriptView {
     ) -> Self {
         let selection_matches = selection_matches(data.project(), target, &seat);
         let run = selection_matches.then(|| current_run(&seat)).flatten();
+        let history_lookup_allowed = selection_matches && known_no_current_run(&seat);
         let mut view = Self {
             data,
             target,
+            seat_name: seat.display_name.clone(),
             run,
+            history_lookup_allowed,
             blocks: Vec::new(),
             next_cursor: None,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
@@ -75,8 +80,14 @@ impl TranscriptView {
     ) {
         let selection_matches = selection_matches(data.project(), target, &seat);
         let run = selection_matches.then(|| current_run(&seat)).flatten();
-        if selection_matches && self.target == target && self.run == run {
+        let history_lookup_allowed = selection_matches && known_no_current_run(&seat);
+        if selection_matches
+            && self.target == target
+            && self.run == run
+            && self.history_lookup_allowed == history_lookup_allowed
+        {
             self.data = data;
+            self.seat_name = seat.display_name;
             return;
         }
 
@@ -84,7 +95,9 @@ impl TranscriptView {
         self.load_task = None;
         self.data = data;
         self.target = target;
+        self.seat_name = seat.display_name;
         self.run = run;
+        self.history_lookup_allowed = history_lookup_allowed;
         self.blocks.clear();
         self.next_cursor = None;
         self.list.reset(0);
@@ -102,7 +115,42 @@ impl TranscriptView {
             return;
         }
         let Some(run) = self.run else {
-            self.loading = false;
+            if !self.history_lookup_allowed {
+                self.loading = false;
+                return;
+            }
+            let target = self.target;
+            let request_generation = self.request_generation;
+            let seat = target.seat;
+            let data = self.data.clone();
+            self.loading = true;
+            self.error = None;
+            self.load_task = Some(cx.spawn(async move |this, cx| {
+                let result = match data.load_latest_run_for_seat(seat).await {
+                    Ok(Some(run)) => data
+                        .load_transcript_content_page(run, None)
+                        .await
+                        .map(|page| Some((run, page))),
+                    Ok(None) => Ok(None),
+                    Err(error) => Err(error),
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if this.target != target || this.request_generation != request_generation {
+                        return;
+                    }
+                    this.loading = false;
+                    match result {
+                        Ok(Some((run, page))) => {
+                            this.run = Some(run);
+                            this.accept_page(page);
+                        }
+                        Ok(None) => this.first_page_loaded = true,
+                        Err(error) => this.error = Some(transcript_error_copy(&error)),
+                    }
+                    cx.notify();
+                });
+            }));
+            cx.notify();
             return;
         };
         if self.first_page_loaded && self.next_cursor.is_none() {
@@ -158,14 +206,17 @@ impl TranscriptView {
 
     fn page_label(&self) -> Option<String> {
         if !self.first_page_loaded {
-            return Some(if self.run.is_some() {
-                "Loading transcript".to_owned()
-            } else {
-                "No current run".to_owned()
+            if self.run.is_none() && !self.loading {
+                return None;
+            }
+            return Some(match (self.run.is_some(), self.history_lookup_allowed) {
+                (true, _) => "Loading transcript".to_owned(),
+                (false, true) => "Loading latest transcript".to_owned(),
+                (false, false) => "No current run".to_owned(),
             });
         }
         if self.blocks.is_empty() {
-            return Some("No transcript entries yet".to_owned());
+            return None;
         }
         transcript_truncation_notice(self.next_cursor.is_some()).map(str::to_owned)
     }
@@ -223,7 +274,7 @@ impl TranscriptView {
                     .text_color(theme.status_error)
                     .child(error),
             );
-            if self.run.is_some() {
+            if self.run.is_some() || self.history_lookup_allowed {
                 toolbar = toolbar.child(
                     Button::new("transcript-retry-page")
                         .label("Retry")
@@ -237,16 +288,44 @@ impl TranscriptView {
     }
 
     fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        if self.run.is_none() && self.loading {
+            return div()
+                .flex_1()
+                .p_4()
+                .text_color(theme.text_muted)
+                .child("Loading latest transcript…");
+        }
         if self.run.is_none() {
+            if self.error.is_none() {
+                return div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(div().text_color(theme.text).child("Not started yet"))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_muted)
+                            .child(format!(
+                                "Send work to {} and the conversation shows here.",
+                                self.seat_name
+                            )),
+                    );
+            }
             return div()
                 .flex_1()
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_color(theme.text_muted)
-                .child(self.error.unwrap_or(
-                    "No transcript is available because this seat has no current run.",
-                ));
+                .child(self.error.unwrap_or(if self.history_lookup_allowed {
+                    "No completed run is available for this seat."
+                } else {
+                    "No transcript is available because this seat has no current run."
+                }));
         }
         if self.blocks.is_empty() && self.loading {
             return div()
@@ -326,6 +405,10 @@ fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
         | ViewAvailability::Unsupported
         | ViewAvailability::Unknown => None,
     }
+}
+
+fn known_no_current_run(seat: &RuntimeSeatView) -> bool {
+    matches!(seat.current_run, ViewAvailability::Available(None))
 }
 
 fn selection_matches(

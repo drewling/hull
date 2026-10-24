@@ -226,6 +226,28 @@ pub struct RuntimeProjectData {
 }
 
 impl RuntimeProjectData {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        project_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            runtime,
+            executor,
+            tracker: Arc::new(ReadTracker {
+                reads: Mutex::new(Reads {
+                    accepting: true,
+                    active: 0,
+                }),
+                changed: Notify::new(),
+            }),
+            project,
+            project_name: project_name.into(),
+        }
+    }
+
     pub fn project(&self) -> ProjectId {
         self.project
     }
@@ -680,7 +702,10 @@ mod tests {
         let projects = listed.result.unwrap().projects;
         let selected_item = projects.iter().find(|item| item.id == project).unwrap();
         assert_eq!(projects.len(), 2);
-        assert_eq!(selected_item.root.as_deref(), Some(workspace.as_path()));
+        assert_eq!(
+            selected_item.root.as_deref(),
+            Some(fs::canonicalize(&workspace).unwrap().as_path())
+        );
 
         let selected = data.for_project(project, selected_item.name.clone());
         assert_eq!(selected.project(), project);
