@@ -32,7 +32,7 @@ Start from the user's job in ia.md, then the proven pattern it names (Linear, Ze
 
 UI quality, kept light (no extra gates, tests or lints):
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing scale, radii) instead of raw numbers or colors. If one is missing, add it there.
-- Before building a row, list, sidebar or form, start from Zeron or gpui-component (both allow adapting code) and say in the PR what you started from. Hand-roll only with a reason.
+- Before building a row, list, sidebar, form or any widget, look through all ten references in `~/.openrig/workspace/reference` (its README says what each is good for: zeron and runner for agent surfaces, gpui-component for widgets, hummingbird and sonora for polish and motion, zedis for tables and forms, tty7 for terminal and palette, zed for panels, arbor and waku for agent sessions) and start from the closest. MIT and Apache ones (zeron, gpui-component, runner, arbor, tty7, zedis, hummingbird) may be adapted. GPL ones (zed, waku, sonora) are learn only. Say in the PR what you started from. Hand-roll only with a reason.
 - Every interactive row and button has hover, selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
 - For a new screen, the designer first posts one annotated reference crop to build to.
 - The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
