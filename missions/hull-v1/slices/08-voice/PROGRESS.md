@@ -6,6 +6,7 @@ State 2026-10-23: in progress. Design: [docs/architecture/voice.md](../../../../
 
 - Core voice contract and `Transcriber` seam.
 - `crates/voice`: local sherpa-onnx Parakeet adapter. Its build script downloads an archive without a hash; pin the hash.
+- Model/runtime options, published artifact digests, licenses, and unverified Apple Silicon latency are recorded in [RESEARCH.md](RESEARCH.md) (2026-10-24).
 
 ## Next, in order
 
