@@ -6,12 +6,17 @@
 
 use futures_util::StreamExt;
 pub mod cli;
+pub mod host_config;
 pub mod lifecycle;
 mod presence;
 mod seat_view;
 pub mod terminal;
 mod user_model;
 mod workflows;
+pub use host_config::{
+    HostProviderConfigError, HostProviderRoutes, host_provider_routes_path,
+    load_host_provider_routes,
+};
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
     SetPresenceInput,
