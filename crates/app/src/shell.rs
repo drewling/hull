@@ -2304,7 +2304,7 @@ fn sidebar(
                                 seat_row(
                                     seat_index,
                                     seat.clone(),
-                                    width,
+                                    width - 20.0,
                                     &theme,
                                     RowState {
                                         selected: !selection.inbox_active
