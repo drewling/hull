@@ -11,6 +11,9 @@ Write this for someone who has never seen the code. Two to five short sentences,
 ## User job (UI only)
 Which ia.md job this serves and the reference pattern it follows.
 
+## Polish check (UI only)
+In a few lines: what you compared against, what awkward cases you tried (long text, empty, error, small window, light and dark), and what you fixed because of it. See the polish bar in AGENTS.md.
+
 ## Checked
 - [ ] clippy -D warnings and tests on touched crates (fmt is the only CI)
 - [ ] Slice PROGRESS.md updated
