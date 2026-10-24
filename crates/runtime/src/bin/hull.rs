@@ -1,7 +1,7 @@
 use std::{
     env,
     io::{IsTerminal, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -110,7 +110,7 @@ async fn run() -> Result<(), (String, bool)> {
 }
 
 async fn run_pipe(
-    data_dir: &PathBuf,
+    data_dir: &Path,
     prompt: Option<&str>,
     output_format: cli::PipeOutputFormat,
 ) -> Result<(), (String, bool)> {
