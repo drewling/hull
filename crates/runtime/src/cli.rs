@@ -470,15 +470,20 @@ async fn send(
     .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     let route_id = route_id
         .map(str::to_owned)
-        .or_else(|| route_config.default_route.map(|route| route.to_string()))
+        .or_else(|| {
+            route_config
+                .default_route
+                .map(|route| route.as_str().to_owned())
+        })
         .ok_or_else(|| {
-            CliError(
-                "send needs a default route in provider-routes.json or --route ID".into(),
-            )
+            CliError("send needs a default route in provider-routes.json or --route ID".into())
         })?;
     let source_revision = if let Some(source_path) = source_path {
         let source = fs::read(source_path).map_err(|error| {
-            CliError(format!("read route source {}: {error}", source_path.display()))
+            CliError(format!(
+                "read route source {}: {error}",
+                source_path.display()
+            ))
         })?;
         let source_relative = source_path
             .to_str()
@@ -622,8 +627,11 @@ fn json_error(error: serde_json::Error) -> CliError {
 pub async fn run_foreground(
     runtime: &Runtime,
     project: ProjectId,
+    data_dir: &Path,
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
+    let host_routes = crate::load_host_provider_routes(data_dir)
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     let holder = format!("hull-cli-{}", std::process::id());
     let source_revision = SourceRevision::new(
@@ -637,7 +645,7 @@ pub async fn run_foreground(
             i64::try_from(idle_after_seconds.unwrap_or_default()).unwrap_or(i64::MAX),
         ),
     };
-    let run_result = loop {
+    let run_result = 'run: loop {
         tokio::select! {
             signal = tokio::signal::ctrl_c() => {
                 if let Err(error) = signal {
@@ -651,9 +659,36 @@ pub async fn run_foreground(
                     Ok(snapshot) => snapshot,
                     Err(error) => break Err(error.into()),
                 };
-                // Keep due wakes visible and unclaimed until a provider/route dispatcher exists.
-                if let Err(error) = runtime.pending_wakes_due(project, now, ROSTER_LIMIT).await {
-                    break Err(error.into());
+                let due_wakes = match runtime.pending_wakes_due(project, now, ROSTER_LIMIT).await {
+                    Ok(wakes) => wakes,
+                    Err(error) => break Err(error.into()),
+                };
+                if let (Some(route), Some(route_source)) = (
+                    host_routes.default_route.as_ref(),
+                    host_routes.route_source.as_ref(),
+                ) {
+                    for wake in due_wakes {
+                        let expires_at = Timestamp::from_utc(
+                            now.as_utc() + chrono::Duration::seconds(crate::OWNER_LEASE_SECONDS),
+                        );
+                        if let Err(error) = runtime
+                            .dispatch_wake(crate::WakeDispatchInput {
+                                project,
+                                wake,
+                                claim_command_id: CommandId::new(),
+                                generate_command_id: CommandId::new(),
+                                holder: holder.clone(),
+                                now,
+                                expires_at,
+                                route: route.clone(),
+                                route_source: route_source.clone(),
+                                max_output_tokens: None,
+                            })
+                            .await
+                        {
+                            break 'run Err(error.into());
+                        }
+                    }
                 }
                 if idle_policy.enabled {
                     for seat in snapshot.seats {
