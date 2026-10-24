@@ -3,6 +3,7 @@
 mod fallback;
 mod pricing;
 mod provider;
+mod rate_limit;
 mod sse;
 
 pub mod adapters;
@@ -14,8 +15,8 @@ pub use fallback::{
 };
 pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{
-    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest,
-    ProviderStream,
+    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
 };
 pub use sse::{SseDecoder, SseError};
 
