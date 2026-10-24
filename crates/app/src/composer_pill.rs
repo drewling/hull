@@ -308,7 +308,9 @@ impl RenderOnce for ComposerPill {
             .text_color(theme.text)
             .child(
                 Textarea::new(&self.props.editor)
+                    .appearance(false)
                     .bordered(false)
+                    .bg(gpui::rgba(0x0000_0000))
                     .h(editor_height)
                     .w_full()
                     .text_size(px(14.))

@@ -33,6 +33,7 @@ pub enum PaletteCommandId {
     OpenProject,
     ClearSearch,
     OpenInbox,
+    OpenRoutines,
     PreviewSampleVoiceDraft,
 }
 
@@ -294,6 +295,15 @@ fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec
             "Open Inbox".to_owned(),
             "Review questions waiting for you".to_owned(),
             &["inbox", "questions", "needs you"],
+            None,
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenRoutines),
+            "Navigation",
+            "Go to Routines".to_owned(),
+            "Open this project's routines".to_owned(),
+            &["routines", "automations", "schedule"],
             None,
             Availability::Available,
         ),
@@ -1001,6 +1011,20 @@ mod tests {
                     )
                 )
         }));
+    }
+
+    #[test]
+    fn routines_navigation_is_available_and_searchable() {
+        let results = app_palette_results(&fixture_snapshot(AppScreen::Populated), None);
+        let routine = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenRoutines))
+            .expect("Routines navigation command should be registered");
+
+        assert_eq!(routine.label, "Go to Routines");
+        assert_eq!(routine.detail, "Open this project's routines");
+        assert_eq!(routine.availability, Availability::Available);
+        assert_eq!(rank_results(&results, "routines")[0].id, routine.id);
     }
 
     #[test]

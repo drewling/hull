@@ -8,10 +8,9 @@ pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
     reason = "Project and Routines screens consume these adapters in their UI steps"
 )]
 pub(crate) use bootstrap::{
-    InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, routines,
+    InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, SeatControlRequest, StartedRun,
+    WorkStartPlan, routines,
 };
-pub(crate) use bootstrap::{SeatControlRequest, StartedRun, WorkStartPlan};
-
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeProjectData,
