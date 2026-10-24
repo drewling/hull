@@ -4,6 +4,8 @@ mod decisions;
 pub(crate) mod new_work;
 #[path = "project_home.rs"]
 mod project_home;
+#[path = "routines.rs"]
+pub(crate) mod routines;
 #[path = "seat_control.rs"]
 mod seat_control;
 #[path = "terminal.rs"]
