@@ -1353,6 +1353,7 @@ struct SidebarSelection {
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
     inbox_active: bool,
+    routines_active: bool,
 }
 
 fn render_titlebar(
@@ -1705,6 +1706,7 @@ impl AppShell {
                     selected_index: self.selected_index,
                     overlay_focus: None,
                     inbox_active: self.destination == AppDestination::Inbox,
+                    routines_active: self.destination == AppDestination::Routines,
                 },
                 cx.entity().downgrade(),
             ));
@@ -1731,6 +1733,7 @@ impl AppShell {
                     selected_index: self.selected_index,
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     inbox_active: self.destination == AppDestination::Inbox,
+                    routines_active: self.destination == AppDestination::Routines,
                 },
                 cx.entity().downgrade(),
             ));
@@ -3283,6 +3286,30 @@ fn project_list_rows(
                 shell,
             ));
         }
+        if selected {
+            let weak_routines = shell.clone();
+            rows = rows.child(
+                Button::new("project-routines")
+                    .label("Routines")
+                    .icon(IconName::Calendar)
+                    .ghost()
+                    .h(px(SEAT_ROW_HEIGHT))
+                    .w(px(sidebar_width - 2.0 * crate::sidebar::ROW_INSET_X))
+                    .mx(px(crate::sidebar::ROW_INSET_X))
+                    .pl(px(crate::sidebar::ROW_PAD_X + 16.))
+                    .justify_start()
+                    .rounded(px(CONTROL_RADIUS))
+                    .text_size(px(BODY_SIZE))
+                    .when(selection.routines_active, |button| {
+                        button.bg(theme.selected.opacity(0.8))
+                    })
+                    .focus(|style| style.border_1().border_color(theme.focus))
+                    .on_click(move |_, window, cx| {
+                        let _ =
+                            weak_routines.update(cx, |shell, cx| shell.open_routines(window, cx));
+                    }),
+            );
+        }
         if menu_is_open {
             let weak = shell.clone();
             let rename = Button::new(format!("rename-project-{index}"))
@@ -3448,6 +3475,7 @@ fn sidebar_seat_roster(
         selected_index: selection.selected_index,
         overlay_focus: selection.overlay_focus.clone(),
         inbox_active: selection.inbox_active,
+        routines_active: selection.routines_active,
     };
     let weak_shell = shell.clone();
     uniform_list("seat-roster", length, move |range, _window, _cx| {

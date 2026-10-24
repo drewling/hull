@@ -4,7 +4,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use gpui::{Context, Entity, Render, Subscription, Task, Window, div, prelude::*, px};
 use gpui_component::{
-    Disableable, IconName, Sizable,
+    Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -572,7 +572,7 @@ impl RoutinesView {
         cx.notify();
     }
 
-    fn render_rows(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_rows(&self, theme: &Theme, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
         let mut rows = div()
             .flex()
             .flex_col()
@@ -583,7 +583,7 @@ impl RoutinesView {
             .overflow_hidden();
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
-            rows = rows.child(self.render_row(routine, index + 1 < row_count, theme, cx));
+            rows = rows.child(self.render_row(routine, index + 1 < row_count, narrow, theme, cx));
         }
         rows
     }
@@ -592,6 +592,7 @@ impl RoutinesView {
         &self,
         routine: &RoutineDefinition,
         has_bottom_border: bool,
+        narrow: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -607,6 +608,7 @@ impl RoutinesView {
             .items_center()
             .justify_between()
             .gap(px(16.))
+            .when(narrow, |row| row.flex_col().items_start())
             .px(px(16.))
             .py(px(12.))
             .id(format!("routine-row-{}", routine.id))
@@ -642,22 +644,35 @@ impl RoutinesView {
             )
             .child(
                 h_flex()
+                    .w_full()
                     .items_center()
-                    .justify_end()
+                    .justify_between()
                     .gap(px(8.))
                     .child(
-                        div()
-                            .px(px(8.))
-                            .py(px(4.))
-                            .rounded(px(CONTROL_RADIUS))
-                            .bg(theme.surface)
-                            .text_size(px(12.))
-                            .text_color(theme.text_muted)
-                            .child(if routine.enabled {
-                                next
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().size(px(7.)).rounded_full().bg(if routine.enabled {
+                                theme.status_running
                             } else {
-                                "Paused".to_owned()
-                            }),
+                                theme.text_faint
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(theme.text_muted)
+                                    .child(if routine.enabled { "Active" } else { "Paused" }),
+                            )
+                            .child(
+                                div()
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(CONTROL_RADIUS))
+                                    .bg(theme.surface)
+                                    .text_size(px(12.))
+                                    .text_color(theme.text_muted)
+                                    .child(next),
+                            ),
                     )
                     .child(Self::render_routine_actions(routine, cx)),
             )
@@ -687,6 +702,7 @@ impl RoutinesView {
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
                     .small()
+                    .outline()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_now(&routine_for_run, cx);
                     })),
@@ -695,7 +711,8 @@ impl RoutinesView {
                 Button::new(format!("routine-actions-{}", routine.id))
                     .icon(IconName::Ellipsis)
                     .small()
-                    .ghost()
+                    .outline()
+                    .tooltip("Routine actions")
                     .accessibility_label("Routine actions")
                     .dropdown_menu(move |menu, _, _| {
                         menu.item(PopupMenuItem::new("Edit").on_click({
@@ -718,7 +735,12 @@ impl RoutinesView {
             )
     }
 
-    fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_content(
+        &self,
+        theme: &Theme,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let mut content = div().flex().flex_col().w_full().gap(px(16.));
         if self.state.loading && self.state.rows.is_empty() {
             content = content.child(
@@ -745,21 +767,9 @@ impl RoutinesView {
                     ),
             );
         } else if self.state.rows.is_empty() {
-            content = content.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(div().text_color(theme.text_muted).child("No routines yet"))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.text_muted)
-                            .child("Schedule work to run on its own, like a daily review."),
-                    ),
-            );
+            content = content.child(empty_routines_state(theme));
         } else {
-            content = content.child(self.render_rows(theme, cx));
+            content = content.child(self.render_rows(theme, narrow, cx));
             if self.state.error {
                 content = content.child(
                     h_flex()
@@ -1060,6 +1070,7 @@ impl Render for RoutinesView {
             false,
         );
         let weak_shell = self.shell.clone();
+        let narrow = window.bounds().size.width < px(1000.);
         let header = h_flex()
             .w_full()
             .items_center()
@@ -1081,6 +1092,8 @@ impl Render for RoutinesView {
                                     .label(self.data.project_name())
                                     .small()
                                     .ghost()
+                                    .max_w(px(240.))
+                                    .min_w_0()
                                     .ml(px(-8.))
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         let _ = weak_shell.update(cx, AppShell::show_project_home);
@@ -1111,7 +1124,7 @@ impl Render for RoutinesView {
                         cx.listener(|this, _, window, cx| this.open_editor(None, window, cx)),
                     ),
             );
-        let content = self.render_content(&theme, cx);
+        let content = self.render_content(&theme, narrow, cx);
         let editor = self.render_editor(&theme, cx);
         let delete_confirmation = self.render_delete_confirmation(&theme, cx);
 
@@ -1140,6 +1153,31 @@ impl Render for RoutinesView {
             .child(editor)
             .child(delete_confirmation)
     }
+}
+
+fn empty_routines_state(theme: &Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(10.))
+        .py(px(8.))
+        .child(
+            Icon::new(IconName::Calendar)
+                .size(px(20.))
+                .text_color(theme.text_faint),
+        )
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child("No routines yet"),
+        )
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child("Schedule work to run on its own, like a daily review."),
+        )
 }
 
 fn parse_clock(value: &str) -> Option<(i8, i8)> {
