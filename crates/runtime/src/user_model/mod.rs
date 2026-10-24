@@ -17,6 +17,9 @@ pub use matcher::{
 
 impl crate::Runtime {
     /// Reads the current persisted model state for one explicitly selected scope.
+    ///
+    /// # Errors
+    /// Returns a Store error or `ShuttingDown` if the Runtime is unavailable.
     pub async fn user_model_snapshot(
         &self,
         model: UserModelId,
@@ -27,6 +30,9 @@ impl crate::Runtime {
     }
 
     /// Reads a bounded evidence page, continuing only within its pinned high-water boundary.
+    ///
+    /// # Errors
+    /// Returns a Store error for an invalid cursor or page bound, or `ShuttingDown` if unavailable.
     pub async fn user_model_evidence_page(
         &self,
         model: UserModelId,
@@ -40,6 +46,9 @@ impl crate::Runtime {
     }
 
     /// Reads a bounded source page, continuing only within its pinned source-set boundary.
+    ///
+    /// # Errors
+    /// Returns a Store error for an invalid cursor or page bound, or `ShuttingDown` if unavailable.
     pub async fn user_model_sources_page(
         &self,
         model: UserModelId,
@@ -52,6 +61,9 @@ impl crate::Runtime {
     }
 
     /// Changes the user's explicit learn/use controls through the Store's CAS and receipt path.
+    ///
+    /// # Errors
+    /// Returns a Store error when the state revision is stale or the Store rejects the mutation.
     pub async fn set_user_model_controls(
         &self,
         command_id: hull_core::CommandId,

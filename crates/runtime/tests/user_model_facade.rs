@@ -29,14 +29,14 @@ async fn user_model_facade_reads_persisted_state_and_cas_updates_controls() {
         .user_model_evidence_page(model, scope.clone(), None, 10, 16 * 1024)
         .await
         .unwrap();
-    assert!(evidence.episodes.is_empty());
+    assert_eq!(evidence.episodes.len(), 0);
     assert!(evidence.next.is_none());
 
     let sources = runtime
         .user_model_sources_page(model, scope.clone(), None, 10)
         .await
         .unwrap();
-    assert!(sources.sources.is_empty());
+    assert_eq!(sources.sources.len(), 0);
     assert!(sources.next.is_none());
 
     runtime
