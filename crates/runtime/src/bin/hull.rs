@@ -1,6 +1,9 @@
 use std::{env, path::PathBuf, process::ExitCode};
 
-use hull_runtime::cli::{self, CliCommand};
+use hull_runtime::{
+    auth::{self, AuthCommand, AuthProvider},
+    cli::{self, CliCommand},
+};
 use serde_json::json;
 
 #[tokio::main]
@@ -21,6 +24,29 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), (String, bool)> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    let json_output = args.iter().any(|arg| arg == "--json");
+    if args.first().is_some_and(|arg| arg == "auth") {
+        let auth_args = args
+            .iter()
+            .filter(|arg| *arg != "--json")
+            .cloned()
+            .collect::<Vec<_>>();
+        let command =
+            auth::parse_args(&auth_args).map_err(|error| (error.to_string(), json_output))?;
+        let data_dir = env::var_os("HULL_DATA_DIR")
+            .map(PathBuf::from)
+            .map_or_else(cli::default_data_dir, Ok)
+            .map_err(|error| (error.to_string(), json_output))?;
+        let value = execute_auth(&data_dir, command)
+            .await
+            .map_err(|error| (error.to_string(), json_output))?;
+        println!(
+            "{}",
+            cli::render_output(&value, json_output)
+                .map_err(|error| (error.to_string(), json_output))?
+        );
+        return Ok(());
+    }
     let request = cli::parse_args(&args)
         .map_err(|error| (error.to_string(), args.iter().any(|arg| arg == "--json")))?;
     let json_output = request.json;
@@ -58,4 +84,76 @@ async fn run() -> Result<(), (String, bool)> {
             .map_err(|error| (error.to_string(), json_output))?
     );
     Ok(())
+}
+
+async fn execute_auth(
+    data_dir: &std::path::Path,
+    command: AuthCommand,
+) -> Result<serde_json::Value, String> {
+    use hull_runtime::configured_oauth_profiles;
+
+    let profiles = configured_oauth_profiles(data_dir)
+        .map_err(|_| "provider route configuration is invalid".to_owned())?;
+    match command {
+        AuthCommand::Status => {
+            let mut statuses = Vec::with_capacity(profiles.len());
+            for profile in profiles {
+                let status = auth::status(data_dir, profile.provider, &profile.route_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                statuses.push(json!({
+                    "provider": provider_name(status.provider),
+                    "route": profile.route_id,
+                    "signed_in": status.signed_in,
+                    "expires_at_unix_seconds": status.expires_at_unix_seconds,
+                }));
+            }
+            Ok(json!({"providers": statuses}))
+        }
+        AuthCommand::Login { provider, route } => {
+            let profile = select_profile(&profiles, provider, route.as_deref())?;
+            auth::login(data_dir, provider, &profile.route_id)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(
+                json!({"provider": provider_name(provider), "route": profile.route_id, "signed_in": true}),
+            )
+        }
+        AuthCommand::Logout { provider, route } => {
+            let profile = select_profile(&profiles, provider, route.as_deref())?;
+            auth::logout(data_dir, provider, &profile.route_id)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(
+                json!({"provider": provider_name(provider), "route": profile.route_id, "signed_in": false}),
+            )
+        }
+    }
+}
+
+fn select_profile<'a>(
+    profiles: &'a [hull_runtime::OAuthRouteProfile],
+    provider: AuthProvider,
+    route: Option<&str>,
+) -> Result<&'a hull_runtime::OAuthRouteProfile, String> {
+    let matching = profiles
+        .iter()
+        .filter(|profile| {
+            profile.provider == provider && route.is_none_or(|route| profile.route_id == route)
+        })
+        .collect::<Vec<_>>();
+    match matching.as_slice() {
+        [profile] => Ok(profile),
+        [] => Err(
+            "no matching OAuth route is configured; configure provider-routes.json first".into(),
+        ),
+        _ => Err("multiple OAuth routes are configured; specify --route ROUTE".into()),
+    }
+}
+
+fn provider_name(provider: AuthProvider) -> &'static str {
+    match provider {
+        AuthProvider::OpenAi => "openai",
+        AuthProvider::Anthropic => "anthropic",
+    }
 }

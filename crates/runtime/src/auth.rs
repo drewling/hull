@@ -178,6 +178,18 @@ fn credential_for(
     Ok(Some(CredentialRef::from(profile.credential_ref.as_str())))
 }
 
+/// Resolve only the opaque Hull profile reference for a configured OAuth route.
+///
+/// This is crate-private so host route loading can select the provider adapter without exposing
+/// credential material or inventing a second credential resolver.
+pub(crate) fn route_credential_reference(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+) -> Result<Option<CredentialRef>, AuthError> {
+    credential_for(data_dir, provider, route_profile)
+}
+
 fn set_credential(
     data_dir: &Path,
     provider: AuthProvider,

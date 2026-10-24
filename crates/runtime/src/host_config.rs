@@ -4,7 +4,9 @@ use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 use hull_providers::{
     Capability, CredentialRef, DisclosureCategory, ProviderEffort, ProviderId, Route,
     RouteCapabilities, RouteId,
-    adapters::{AnthropicAdapter, OpenAiAdapter},
+    adapters::{
+        AnthropicAdapter, AnthropicOAuthSessionManager, OpenAiAdapter, OpenAiSiwcSessionManager,
+    },
 };
 use serde::Deserialize;
 use std::{
@@ -16,6 +18,7 @@ use std::{
 use thiserror::Error;
 
 use crate::ProviderRegistration;
+use crate::auth::{self, AuthProvider};
 
 const CONFIG_FILE: &str = "provider-routes.json";
 const MAX_ROUTES: usize = 32;
@@ -66,8 +69,25 @@ struct RouteEntry {
     provider: ProviderKind,
     endpoint: String,
     model: String,
+    #[serde(default)]
+    auth: Option<RouteAuth>,
     effort: Option<ProviderEffort>,
     max_output_tokens: Option<u32>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum RouteAuth {
+    ApiKey,
+    OpenaiSiwc,
+    AnthropicSubscriptionOauth,
+}
+
+/// Configured route profiles eligible for Hull-managed OAuth login.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OAuthRouteProfile {
+    pub provider: AuthProvider,
+    pub route_id: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -132,12 +152,69 @@ pub fn load_host_provider_routes(
         if entry.max_output_tokens == Some(0) {
             return Err(HostProviderConfigError::Invalid);
         }
+        let auth_mode = entry.auth.unwrap_or(RouteAuth::ApiKey);
+        let (credential_ref, adapter): (CredentialRef, Arc<dyn hull_providers::Provider>) =
+            match (entry.provider, auth_mode) {
+                (ProviderKind::Openai, RouteAuth::ApiKey) => (
+                    CredentialRef::from(entry.provider_id.as_str()),
+                    Arc::new(OpenAiAdapter::from_env(
+                        provider_id.clone(),
+                        entry.endpoint.clone(),
+                    )),
+                ),
+                (ProviderKind::Anthropic, RouteAuth::ApiKey) => (
+                    CredentialRef::from(entry.provider_id.as_str()),
+                    Arc::new(AnthropicAdapter::from_env(
+                        provider_id.clone(),
+                        entry.endpoint.clone(),
+                    )),
+                ),
+                (ProviderKind::Openai, RouteAuth::OpenaiSiwc)
+                    if is_openai_endpoint(&entry.endpoint) =>
+                {
+                    let credential =
+                        auth::route_credential_reference(data_dir, AuthProvider::OpenAi, &entry.id)
+                            .map_err(|_| HostProviderConfigError::Invalid)?
+                            .ok_or(HostProviderConfigError::Invalid)?;
+                    let sessions = Arc::new(
+                        OpenAiSiwcSessionManager::new()
+                            .map_err(|_| HostProviderConfigError::Invalid)?,
+                    );
+                    (
+                        credential,
+                        Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions)),
+                    )
+                }
+                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth)
+                    if is_anthropic_endpoint(&entry.endpoint) =>
+                {
+                    let credential = auth::route_credential_reference(
+                        data_dir,
+                        AuthProvider::Anthropic,
+                        &entry.id,
+                    )
+                    .map_err(|_| HostProviderConfigError::Invalid)?
+                    .ok_or(HostProviderConfigError::Invalid)?;
+                    let sessions = Arc::new(
+                        AnthropicOAuthSessionManager::new()
+                            .map_err(|_| HostProviderConfigError::Invalid)?,
+                    );
+                    (
+                        credential,
+                        Arc::new(AnthropicAdapter::with_subscription_oauth(
+                            provider_id.clone(),
+                            sessions,
+                        )),
+                    )
+                }
+                _ => return Err(HostProviderConfigError::Invalid),
+            };
         let route = Route::new(
             route_id.clone(),
             provider_id.clone(),
             entry.endpoint.clone(),
             entry.model,
-            Some(CredentialRef::from(entry.provider_id.as_str())),
+            Some(credential_ref),
             RouteCapabilities {
                 required: [Capability::Streaming].into_iter().collect(),
                 available: [Capability::Streaming, Capability::ToolCalls]
@@ -146,15 +223,6 @@ pub fn load_host_provider_routes(
             },
             [DisclosureCategory::Project].into_iter().collect(),
         );
-        let adapter: Arc<dyn hull_providers::Provider> = match entry.provider {
-            ProviderKind::Openai => {
-                Arc::new(OpenAiAdapter::from_env(provider_id.clone(), entry.endpoint))
-            }
-            ProviderKind::Anthropic => Arc::new(AnthropicAdapter::from_env(
-                provider_id.clone(),
-                entry.endpoint,
-            )),
-        };
         providers.push(ProviderRegistration {
             id: provider_id,
             name: entry.provider_id,
@@ -184,6 +252,41 @@ pub fn load_host_provider_routes(
     })
 }
 
+/// Lists route profiles explicitly configured for provider-owned OAuth.
+///
+/// This reads only route metadata and is safe to call before opening the Runtime or Keychain.
+pub fn configured_oauth_profiles(
+    data_dir: &Path,
+) -> Result<Vec<OAuthRouteProfile>, HostProviderConfigError> {
+    let contents = match fs::read(data_dir.join(CONFIG_FILE)) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(HostProviderConfigError::Read(error)),
+    };
+    let file: RouteFile =
+        serde_json::from_slice(&contents).map_err(|_| HostProviderConfigError::Invalid)?;
+    let mut profiles = Vec::new();
+    for route in file.routes {
+        let auth = route.auth.unwrap_or(RouteAuth::ApiKey);
+        match (route.provider, auth) {
+            (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => profiles.push(OAuthRouteProfile {
+                provider: AuthProvider::OpenAi,
+                route_id: route.id,
+            }),
+            (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
+                profiles.push(OAuthRouteProfile {
+                    provider: AuthProvider::Anthropic,
+                    route_id: route.id,
+                });
+            }
+            (ProviderKind::Openai, RouteAuth::ApiKey)
+            | (ProviderKind::Anthropic, RouteAuth::ApiKey) => {}
+            _ => return Err(HostProviderConfigError::Invalid),
+        }
+    }
+    Ok(profiles)
+}
+
 fn valid_token(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -208,6 +311,14 @@ fn valid_endpoint(value: &str) -> bool {
         && !value
             .bytes()
             .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+}
+
+fn is_openai_endpoint(value: &str) -> bool {
+    value.trim_end_matches('/') == "https://api.openai.com/v1"
+}
+
+fn is_anthropic_endpoint(value: &str) -> bool {
+    value.trim_end_matches('/') == "https://api.anthropic.com"
 }
 
 /// Returns the standard configuration file path for host route setup and diagnostics.
@@ -297,5 +408,38 @@ mod tests {
             panic!("endpoint credentials must not be accepted");
         };
         assert_eq!(error.to_string(), "provider route configuration is invalid");
+    }
+
+    #[test]
+    fn explicit_oauth_route_is_discoverable_but_fails_closed_without_hull_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+        )
+        .unwrap();
+
+        let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].route_id, "main");
+        assert!(matches!(
+            load_host_provider_routes(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+    }
+
+    #[test]
+    fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"anthropic-main","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude","auth":"openai_siwc"}]}"#,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            super::configured_oauth_profiles(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
     }
 }
