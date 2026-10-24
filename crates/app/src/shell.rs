@@ -1104,7 +1104,8 @@ impl Render for AppShell {
                 .unwrap_or("No project"),
             focus,
             self.selected_index
-                .and_then(|index| self.snapshot.seats.get(index)),
+                .and_then(|index| self.snapshot.seats.get(index))
+                .filter(|_| self.seat_view.is_none() || self.destination != AppDestination::Seats),
             detail_layout,
             &theme,
         );
