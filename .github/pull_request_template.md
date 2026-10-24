@@ -11,8 +11,8 @@ Write this for someone who has never seen the code. Two to five short sentences,
 ## User job (UI only)
 Which ia.md job this serves and the reference pattern it follows.
 
-## Design check (UI only)
-One line each, answering the eight questions in AGENTS.md (long names, alignment, controls, state, wayfinding, empty/loading/error, space and contrast, distinct screenshots). Say "n/a" only if truly not relevant.
+## Polish check (UI only)
+In a few lines: what you compared against, what awkward cases you tried (long text, empty, error, small window, light and dark), and what you fixed because of it. See the polish bar in AGENTS.md.
 
 ## Checked
 - [ ] clippy -D warnings and tests on touched crates (fmt is the only CI)
