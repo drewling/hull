@@ -599,6 +599,7 @@ impl Runtime {
             route_source,
             Vec::new(),
             max_output_tokens,
+            None,
             false,
             None,
             Some(held),

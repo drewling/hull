@@ -279,6 +279,7 @@ fn generate_command(ids: Identity, command_id: CommandId, attempt: AttemptId) ->
                 text: "record the effect once, then finish after explicit retry".to_owned(),
             }],
         )],
+        effort: None,
         max_output_tokens: Some(64),
     }
 }

@@ -2,7 +2,8 @@
 
 use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 use hull_providers::{
-    Capability, CredentialRef, DisclosureCategory, ProviderId, Route, RouteCapabilities, RouteId,
+    Capability, CredentialRef, DisclosureCategory, ProviderEffort, ProviderId, Route,
+    RouteCapabilities, RouteId,
     adapters::{AnthropicAdapter, OpenAiAdapter},
 };
 use serde::Deserialize;
@@ -29,6 +30,14 @@ pub struct HostProviderRoutes {
     pub providers: Vec<ProviderRegistration>,
     pub default_route: Option<RouteId>,
     pub route_source: Option<SourceRevision>,
+    pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
+}
+
+/// Optional generation defaults for one configured provider route.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ProviderRequestDefaults {
+    pub effort: Option<ProviderEffort>,
+    pub max_output_tokens: Option<u32>,
 }
 
 /// A safe configuration-loading error that does not include config values or credentials.
@@ -57,6 +66,8 @@ struct RouteEntry {
     provider: ProviderKind,
     endpoint: String,
     model: String,
+    effort: Option<ProviderEffort>,
+    max_output_tokens: Option<u32>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -88,6 +99,7 @@ pub fn load_host_provider_routes(
                 providers: Vec::new(),
                 default_route: None,
                 route_source: None,
+                request_defaults: Vec::new(),
             });
         }
         Err(error) => return Err(HostProviderConfigError::Read(error)),
@@ -100,6 +112,7 @@ pub fn load_host_provider_routes(
 
     let mut routes = Vec::with_capacity(file.routes.len());
     let mut providers = Vec::with_capacity(file.routes.len());
+    let mut request_defaults = Vec::with_capacity(file.routes.len());
     let mut route_ids = HashSet::new();
     let mut provider_ids = HashSet::new();
     let mut has_default = false;
@@ -116,8 +129,11 @@ pub fn load_host_provider_routes(
         has_default |= entry.id == file.default_route;
         let provider_id = ProviderId::from(entry.provider_id.as_str());
         let route_id = RouteId::from(entry.id.as_str());
+        if entry.max_output_tokens == Some(0) {
+            return Err(HostProviderConfigError::Invalid);
+        }
         let route = Route::new(
-            route_id,
+            route_id.clone(),
             provider_id.clone(),
             entry.endpoint.clone(),
             entry.model,
@@ -144,6 +160,13 @@ pub fn load_host_provider_routes(
             name: entry.provider_id,
             adapter,
         });
+        request_defaults.push((
+            route_id,
+            ProviderRequestDefaults {
+                effort: entry.effort,
+                max_output_tokens: entry.max_output_tokens,
+            },
+        ));
         routes.push(route);
     }
     if !has_default {
@@ -157,6 +180,7 @@ pub fn load_host_provider_routes(
         providers,
         default_route: Some(RouteId::from(file.default_route.as_str())),
         route_source: Some(route_source),
+        request_defaults,
     })
 }
 
@@ -195,6 +219,7 @@ pub fn host_provider_routes_path(data_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{HostProviderConfigError, host_provider_routes_path, load_host_provider_routes};
+    use hull_providers::ProviderEffort;
     use std::fs;
 
     #[test]
@@ -212,7 +237,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             host_provider_routes_path(directory.path()),
-            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","effort":"low","max_output_tokens":128}]}"#,
         )
         .unwrap();
 
@@ -221,6 +246,27 @@ mod tests {
         assert_eq!(routes.providers.len(), 1);
         assert_eq!(routes.default_route.unwrap().as_str(), "main");
         assert!(routes.route_source.is_some());
+        assert_eq!(routes.request_defaults.len(), 1);
+        assert_eq!(
+            routes.request_defaults[0].1.effort,
+            Some(ProviderEffort::Low)
+        );
+        assert_eq!(routes.request_defaults[0].1.max_output_tokens, Some(128));
+    }
+
+    #[test]
+    fn rejects_zero_route_output_token_cap() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","max_output_tokens":0}]}"#,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            load_host_provider_routes(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
     }
 
     #[test]

@@ -220,6 +220,7 @@ fn generate_command(ids: &RestartIdentity) -> RuntimeCommand {
                 text: "write one durable checkpoint".into(),
             }],
         )],
+        effort: None,
         max_output_tokens: Some(64),
     }
 }

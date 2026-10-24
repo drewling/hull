@@ -406,6 +406,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
                     text: "blocked work must not generate".into(),
                 }],
             )],
+            effort: None,
             max_output_tokens: Some(64),
         })
         .await;
@@ -454,6 +455,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
                 text: "write the project result".into(),
             }],
         )],
+        effort: None,
         max_output_tokens: Some(64),
     };
     let generate_receipt = h.runtime.submit(generate()).await.unwrap();
@@ -708,6 +710,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
                     text: "foreign scope must not generate".into(),
                 }],
             )],
+            effort: None,
             max_output_tokens: Some(64),
         })
         .await;

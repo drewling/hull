@@ -323,6 +323,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         "messages":messages,
         "stream":true,
     });
+    if let Some(effort) = request.effort() {
+        body["output_config"] = json!({ "effort": effort.as_str() });
+    }
     if !system.is_empty() {
         body["system"] = Value::Array(system);
     }

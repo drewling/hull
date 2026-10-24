@@ -375,6 +375,7 @@ fn file_generate_command_parts(identity: FileCommandIdentity) -> RuntimeCommand 
                 text: "write the requested file".into(),
             }],
         )],
+        effort: None,
         max_output_tokens: Some(64),
     }
 }

@@ -2,7 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -18,8 +18,8 @@ use hull_core::{
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    DisclosureCategory, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
@@ -35,8 +35,10 @@ use tokio_util::sync::CancellationToken;
 const PROVIDER_ID: &str = "slice05-acceptance-provider";
 const ROUTE_ID: &str = "slice05-acceptance-route";
 const FAKE_REPLY: &str = "Slice 05 fake provider completed the request";
+type CapturedRequestOptions = (Option<ProviderEffort>, Option<u32>);
+type CapturedRequests = Arc<Mutex<Vec<CapturedRequestOptions>>>;
 
-struct AcceptanceProvider(Arc<AtomicUsize>);
+struct AcceptanceProvider(Arc<AtomicUsize>, CapturedRequests);
 
 impl Provider for AcceptanceProvider {
     fn capabilities(&self, _: &Route) -> CapabilityAvailability {
@@ -45,10 +47,14 @@ impl Provider for AcceptanceProvider {
 
     fn stream(
         &self,
-        _: ProviderRequest,
+        request: ProviderRequest,
         _: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        self.1
+            .lock()
+            .unwrap()
+            .push((request.effort(), request.max_output_tokens()));
         Box::pin(async {
             Ok(Box::pin(stream::iter([
                 Ok(ProviderEvent::TextDelta(FAKE_REPLY.into())),
@@ -73,7 +79,7 @@ fn route() -> Route {
     )
 }
 
-fn new_runtime(root: &Path, calls: &Arc<AtomicUsize>) -> Runtime {
+fn new_runtime(root: &Path, calls: &Arc<AtomicUsize>, requests: &CapturedRequests) -> Runtime {
     Runtime::new(
         Store::open(root.join("hull.sqlite")).unwrap(),
         root.join("artifacts"),
@@ -81,7 +87,7 @@ fn new_runtime(root: &Path, calls: &Arc<AtomicUsize>) -> Runtime {
         vec![ProviderRegistration {
             id: ProviderId::from(PROVIDER_ID),
             name: "Slice 05 fake provider".into(),
-            adapter: Arc::new(AcceptanceProvider(calls.clone())),
+            adapter: Arc::new(AcceptanceProvider(calls.clone(), requests.clone())),
         }],
     )
     .unwrap()
@@ -110,7 +116,8 @@ fn persist_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) -> PathBu
 async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
     let directory = TempDir::new().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
-    let runtime = new_runtime(directory.path(), &calls);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = new_runtime(directory.path(), &calls, &requests);
     let project = ProjectId::new();
     let seat = SeatId::new();
 
@@ -135,6 +142,14 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
         .unwrap();
 
     // The current CLI's seat-send path creates and completes an ad-hoc task.
+    // Host route defaults are loaded by the CLI and passed through Runtime to the fake provider.
+    fs::write(
+        directory.path().join("provider-routes.json"),
+        format!(
+            r#"{{"default_route":"{ROUTE_ID}","routes":[{{"id":"{ROUTE_ID}","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna","effort":"low","max_output_tokens":64}}]}}"#
+        ),
+    )
+    .unwrap();
     let source = "Cargo.toml";
     let seat_text = serde_json::to_value(seat)
         .unwrap()
@@ -186,6 +201,10 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
     .unwrap();
     assert_eq!(ad_hoc["completed"], true);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        requests.lock().unwrap().as_slice(),
+        &[(Some(ProviderEffort::Low), Some(64))]
+    );
     let transcript = cli::execute(
         &runtime,
         project,
@@ -265,6 +284,7 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
                     text: "Complete the mission slice".into(),
                 }],
             )],
+            effort: None,
             max_output_tokens: Some(64),
         })
         .await
