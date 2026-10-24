@@ -737,6 +737,7 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             command_id: CommandId::new(),
             project,
             name: "live-auth-proof".to_owned(),
+            root: Some(std::env::temp_dir()),
         })
         .await
         .map_err(|_| setup_failure())?;

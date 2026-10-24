@@ -30,6 +30,7 @@ async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: Se
             command_id: CommandId::new(),
             project,
             name: "W3b decision acceptance".into(),
+            root: Some(std::env::temp_dir()),
         })
         .await
         .unwrap();

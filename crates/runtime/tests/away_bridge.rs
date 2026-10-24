@@ -19,6 +19,7 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
             command_id: CommandId::new(),
             project,
             name: "Briefing fixture".into(),
+            root: Some(std::env::temp_dir()),
         })
         .await
         .unwrap();
