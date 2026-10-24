@@ -1582,7 +1582,7 @@ pub async fn run_foreground(
                 break Ok(());
             }
             () = tokio::time::sleep(Duration::from_secs(5)) => {
-                let now = Timestamp::now();
+                let now = runtime.scheduler_now()?;
                 let snapshot = match runtime.startup_snapshot(project, STARTUP_LIMIT).await {
                     Ok(snapshot) => snapshot,
                     Err(error) => break Err(error.into()),

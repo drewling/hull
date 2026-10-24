@@ -830,6 +830,7 @@ struct RuntimeInner {
     changed: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
     routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    routine_scheduler_clock: Mutex<Option<Arc<dyn SchedulerClock>>>,
     in_flight_store_calls: AtomicUsize,
     store_calls_changed: Notify,
     active_public_operations: AtomicUsize,
@@ -1042,6 +1043,7 @@ impl Runtime {
                 changed: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
+                routine_scheduler_clock: Mutex::new(None),
                 in_flight_store_calls: AtomicUsize::new(0),
                 store_calls_changed: Notify::new(),
                 active_public_operations: AtomicUsize::new(0),
@@ -1067,6 +1069,24 @@ impl Runtime {
         self.inner.admitted.subscribe()
     }
 
+    /// Reads wall time from the clock shared by scheduled routines and host wake dispatch.
+    ///
+    /// Before the scheduler starts, this uses the system clock. Once started, it uses the
+    /// scheduler's injected clock so wake eligibility and occurrence timestamps share one source.
+    ///
+    /// # Errors
+    /// Returns an error if the scheduler clock state lock is poisoned.
+    pub fn scheduler_now(&self) -> Result<Timestamp, RuntimeError> {
+        let clock = self
+            .inner
+            .routine_scheduler_clock
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(clock
+            .as_ref()
+            .map_or_else(Timestamp::now, |clock| clock.now()))
+    }
+
     /// Submits one project, task, generation or cancellation command.
     ///
     /// # Errors
@@ -1075,7 +1095,7 @@ impl Runtime {
     /// safely accepted or finalized.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<CommandReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        match command {
+        let result = match command {
             RuntimeCommand::StartTerminal(input) => self.start_terminal(input).await,
             RuntimeCommand::StopTerminal(input) => self.stop_terminal(input).await,
             command @ (RuntimeCommand::CreateProject { .. }
@@ -1149,7 +1169,11 @@ impl Runtime {
                 .await
             }
             RuntimeCommand::Cancel { command_id, run } => self.cancel(command_id, run).await,
+        };
+        if result.is_ok() {
+            self.inner.routine_scheduler_changed.notify_one();
         }
+        result
     }
 
     async fn submit_store_command(
@@ -9434,6 +9458,7 @@ mod tests {
         runtime
             .start_routine_scheduler_with_clock(clock.clone())
             .unwrap();
+        assert_eq!(runtime.scheduler_now().unwrap(), now);
         let admitted = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if runtime
