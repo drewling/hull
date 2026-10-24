@@ -11,3 +11,7 @@
 3. `grep`, `glob`, `list_dir`.
 4. Layered system prompt and `/context`.
 5. Context compaction, then prompt caching with per-seat hit rate.
+
+## Follow-ups
+
+- Add a seat tool to create routines safely with an explicit project, target, schedule and instruction, saved with command receipts and subject to approval rules. Then the composer's Schedule control can become a visible, removable Schedule chip that asks the agent to set up a routine from the user's words. The Routines editor handoff (#459) is the safe first step.
