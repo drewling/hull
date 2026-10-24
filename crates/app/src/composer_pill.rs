@@ -26,6 +26,7 @@ pub(crate) struct ComposerPillProps {
     pub seat: String,
     pub model: String,
     pub error: Option<String>,
+    pub send_disabled_reason: Option<String>,
     pub sending: bool,
     pub model_picker_enabled: bool,
     pub theme: Theme,
@@ -47,6 +48,53 @@ pub(crate) struct ComposerPillHandlers {
 pub(crate) struct ComposerPill {
     props: ComposerPillProps,
     handlers: ComposerPillHandlers,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct ComposerPillPresentation {
+    lines: usize,
+    send_disabled: bool,
+    send_accessibility_label: String,
+    send_hint: Option<String>,
+}
+
+fn presentation(
+    ask: &str,
+    sending: bool,
+    has_send_handler: bool,
+    disabled_reason: Option<&str>,
+) -> ComposerPillPresentation {
+    let lines = ask
+        .lines()
+        .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
+        .sum::<usize>()
+        .max(1)
+        .clamp(MIN_LINES, MAX_LINES);
+    let ask_is_empty = ask.trim().is_empty();
+    let send_disabled = sending || ask_is_empty || !has_send_handler || disabled_reason.is_some();
+    let send_accessibility_label = if sending {
+        "Sending work".to_owned()
+    } else if let Some(reason) = disabled_reason {
+        format!("Send work unavailable: {reason}")
+    } else if ask_is_empty {
+        "Send work, describe the work first".to_owned()
+    } else if !has_send_handler {
+        "Send work unavailable".to_owned()
+    } else {
+        "Send work".to_owned()
+    };
+    let send_hint = if !ask_is_empty && !sending {
+        disabled_reason.map(str::to_owned)
+    } else {
+        None
+    };
+
+    ComposerPillPresentation {
+        lines,
+        send_disabled,
+        send_accessibility_label,
+        send_hint,
+    }
 }
 
 impl ComposerPill {
@@ -113,19 +161,19 @@ impl ComposerPill {
         }
     }
 
-    fn toolbar(&self, theme: &Theme, ask_is_empty: bool) -> gpui::AnyElement {
+    fn toolbar(&self, theme: &Theme, presentation: &ComposerPillPresentation) -> gpui::AnyElement {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let model_handler = self
             .props
             .model_picker_enabled
             .then(|| self.handlers.model.clone())
             .flatten();
-        let send_fill = if ask_is_empty {
+        let send_fill = if presentation.send_disabled {
             theme.selected
         } else {
             theme.accent
         };
-        let send_text = if ask_is_empty {
+        let send_text = if presentation.send_disabled {
             theme.text_muted
         } else {
             theme.on_accent
@@ -160,11 +208,7 @@ impl ComposerPill {
             .child(
                 Button::new(id("send"))
                     .accessibility_id(id("send"))
-                    .accessibility_label(if self.props.sending {
-                        "Sending work"
-                    } else {
-                        "Send work"
-                    })
+                    .accessibility_label(presentation.send_accessibility_label.clone())
                     .icon(if self.props.sending {
                         IconName::LoaderCircle
                     } else {
@@ -174,7 +218,7 @@ impl ComposerPill {
                     .rounded_full()
                     .bg(send_fill)
                     .text_color(send_text)
-                    .disabled(self.props.sending || self.handlers.send.is_none())
+                    .disabled(presentation.send_disabled || self.handlers.send.is_none())
                     .when_some(self.handlers.send.clone(), |this, handler| {
                         this.on_click(move |event, window, cx| handler(event, window, cx))
                     }),
@@ -187,15 +231,16 @@ impl RenderOnce for ComposerPill {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
-        let lines = ask
-            .lines()
-            .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
-            .sum::<usize>()
-            .max(1)
-            .clamp(MIN_LINES, MAX_LINES);
-        let editor_height = px(std::iter::repeat_n(LINE_HEIGHT, lines).sum::<f32>() + 4.0);
+        let presentation = presentation(
+            &ask,
+            self.props.sending,
+            self.handlers.send.is_some(),
+            self.props.send_disabled_reason.as_deref(),
+        );
+        let editor_height =
+            px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 4.0);
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
-        let toolbar = self.toolbar(&theme, ask.trim().is_empty());
+        let toolbar = self.toolbar(&theme, &presentation);
 
         let mut pill = div()
             .id(id("surface"))
@@ -222,6 +267,15 @@ impl RenderOnce for ComposerPill {
                     .aria_label("Describe the work"),
             )
             .child(toolbar);
+
+        if let Some(hint) = presentation.send_hint {
+            pill = pill.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(hint),
+            );
+        }
 
         if let Some(error) = self.props.error {
             pill = pill.child(
@@ -251,5 +305,67 @@ impl RenderOnce for ComposerPill {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
         }
         pill.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_growth_stays_between_three_and_ten_lines() {
+        assert_eq!(presentation("", false, true, None).lines, 3);
+        assert_eq!(presentation(&"x".repeat(216), false, true, None).lines, 3);
+        assert_eq!(presentation(&"x".repeat(217), false, true, None).lines, 4);
+        assert_eq!(
+            presentation(&"x".repeat(72 * 12), false, true, None).lines,
+            10
+        );
+    }
+
+    #[test]
+    fn empty_ask_disables_send_until_work_is_described() {
+        let empty = presentation("  ", false, true, None);
+        assert!(empty.send_disabled);
+        assert_eq!(
+            empty.send_accessibility_label,
+            "Send work, describe the work first"
+        );
+        assert!(empty.send_hint.is_none());
+
+        let filled = presentation("Ship the feature", false, true, None);
+        assert!(!filled.send_disabled);
+        assert_eq!(filled.send_accessibility_label, "Send work");
+    }
+
+    #[test]
+    fn no_available_seat_disables_send_and_explains_recovery() {
+        let state = presentation(
+            "Ship the feature",
+            false,
+            true,
+            Some("No available seat. Add an idle seat to start work."),
+        );
+        assert!(state.send_disabled);
+        assert_eq!(
+            state.send_hint.as_deref(),
+            Some("No available seat. Add an idle seat to start work.")
+        );
+        assert!(state.send_accessibility_label.contains("No available seat"));
+    }
+
+    #[test]
+    fn sending_state_disables_send_and_announces_progress() {
+        let state = presentation("Ship the feature", true, true, None);
+        assert!(state.send_disabled);
+        assert_eq!(state.send_accessibility_label, "Sending work");
+        assert!(state.send_hint.is_none());
+    }
+
+    #[test]
+    fn missing_send_handler_disables_the_control() {
+        let state = presentation("Ship the feature", false, false, None);
+        assert!(state.send_disabled);
+        assert_eq!(state.send_accessibility_label, "Send work unavailable");
     }
 }

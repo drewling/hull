@@ -106,6 +106,10 @@ fn task_title(ask: &str) -> String {
     title
 }
 
+fn is_submit_shortcut(platform_modifier: bool, key: &str) -> bool {
+    platform_modifier && key.eq_ignore_ascii_case("enter")
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct StartedWork {
     pub project_name: String,
@@ -130,6 +134,7 @@ struct ComposerPresentation {
     seat_label: String,
     model_label: String,
     error: Option<String>,
+    send_disabled_reason: Option<String>,
 }
 
 pub(crate) struct NewWorkComposer {
@@ -196,6 +201,15 @@ impl NewWorkComposer {
                 _ => None,
             })
             .unwrap_or_else(|| "Model unavailable".to_owned());
+        let send_disabled_reason = if !self.status.seats_loaded {
+            Some("Available seats are still loading.".to_owned())
+        } else if available_seats.is_empty() {
+            Some("No available seat. Add an idle seat to start work.".to_owned())
+        } else if draft.seat.is_some() && selected_owner.is_none() {
+            Some("That seat is unavailable. Choose Auto or another seat.".to_owned())
+        } else {
+            None
+        };
         let error = self
             .submit_attempted
             .then(|| {
@@ -221,6 +235,7 @@ impl NewWorkComposer {
             seat_label,
             model_label,
             error,
+            send_disabled_reason,
         }
     }
 
@@ -549,7 +564,7 @@ impl NewWorkComposer {
         if key.eq_ignore_ascii_case("escape") {
             self.close(window, cx);
             window.prevent_default();
-        } else if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("enter") {
+        } else if is_submit_shortcut(event.keystroke.modifiers.platform, key) {
             self.begin_submit(cx);
             window.prevent_default();
         }
@@ -589,6 +604,7 @@ impl Render for NewWorkComposer {
             seat: presentation.seat_label,
             model: presentation.model_label,
             error: presentation.error,
+            send_disabled_reason: presentation.send_disabled_reason,
             sending: self.status.submitting,
             model_picker_enabled: false,
             theme,
@@ -654,5 +670,12 @@ mod tests {
         assert_eq!(input.title.chars().count(), MAX_TITLE_CHARS + 1);
         assert!(input.title.ends_with('…'));
         assert_eq!(input.scope.mission(), None);
+    }
+
+    #[test]
+    fn cmd_enter_is_the_submit_shortcut() {
+        assert!(is_submit_shortcut(true, "enter"));
+        assert!(!is_submit_shortcut(false, "enter"));
+        assert!(!is_submit_shortcut(true, "escape"));
     }
 }
