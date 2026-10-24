@@ -1,4 +1,4 @@
-use gpui::{Rgba, WindowAppearance, rgb, rgba};
+use gpui::{Rgba, Styled, WindowAppearance, rgb, rgba};
 
 use crate::fixtures::AppSeatStatus;
 
@@ -27,6 +27,20 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Apply the common interaction surface to a list row without changing its
+    /// content layout or padding. Callers keep their row's existing geometry,
+    /// while the background and pressed state always cover the full available
+    /// width.
+    pub fn list_row<T>(self, row: T, selected: bool) -> T
+    where
+        T: gpui::InteractiveElement + gpui::Styled,
+    {
+        let row = row.w_full();
+        let row = if selected { row.bg(self.selected) } else { row };
+
+        row.hover(move |style| style.bg(if selected { self.selected } else { self.hover }))
+    }
+
     pub fn for_appearance(appearance: WindowAppearance, increase_contrast: bool) -> Self {
         let dark = matches!(
             appearance,

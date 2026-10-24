@@ -7,8 +7,8 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable, h_flex, list::ListItem, menu::PopupMenu,
-    menu::PopupMenuItem, popover::Popover, tooltip::Tooltip,
+    Disableable, Icon, IconName, Sizable, h_flex, menu::PopupMenu, menu::PopupMenuItem,
+    popover::Popover, tooltip::Tooltip,
 };
 use std::cell::RefCell;
 use std::time::Duration;
@@ -2286,87 +2286,90 @@ fn project_home_sections(
                 let weak_answer = shell.clone();
                 let weak_snooze = shell.clone();
                 rows = rows.child(
-                    h_flex()
-                        .group(group_id.clone())
-                        .w_full()
-                        .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .px(px(spacing::MD))
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .child(
-                            Button::new(("project-home-needs-you", index))
-                                .ghost()
-                                .h_full()
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(0.))
-                                .justify_start()
-                                .accessibility_label(format!("Open decision: {title}"))
-                                .child(
-                                    h_flex().w_full().min_w_0().gap(px(spacing::SM)).child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(spacing::XXXS))
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(px(BODY_SIZE))
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap(px(spacing::XS))
-                                                    .text_size(px(META_SIZE))
-                                                    .text_color(theme.text_muted)
-                                                    .child(requester)
-                                                    .child("·")
-                                                    .child(waiting),
-                                            ),
-                                    ),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    let _ = weak.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(decision_id, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(("project-home-answer", index))
-                                .label("Answer")
-                                .ghost()
-                                .h(px(24.))
-                                .opacity(0.)
-                                .group_hover(group_id.clone(), |style| style.opacity(1.))
-                                .focus(|style| style.opacity(1.))
-                                .on_click(move |_, window, cx| {
-                                    let _ = weak_answer.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(decision_id, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(("project-home-snooze", index))
-                                .label("Snooze")
-                                .ghost()
-                                .h(px(24.))
-                                .opacity(0.)
-                                .group_hover(group_id, |style| style.opacity(1.))
-                                .focus(|style| style.opacity(1.))
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak_snooze.update(cx, |shell, cx| {
-                                        if let Some(home) = shell.project_home.as_mut() {
-                                            home.snoozed.insert(decision_id);
-                                        }
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
+                    theme.list_row(
+                        h_flex()
+                            .group(group_id.clone())
+                            .w_full()
+                            .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
+                            .items_center()
+                            .gap(px(spacing::XS))
+                            .px(px(spacing::MD))
+                            .when(index > 0, |this| {
+                                this.border_t_1().border_color(theme.border)
+                            })
+                            .child(
+                                Button::new(("project-home-needs-you", index))
+                                    .ghost()
+                                    .h_full()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .px(px(0.))
+                                    .justify_start()
+                                    .accessibility_label(format!("Open decision: {title}"))
+                                    .child(
+                                        h_flex().w_full().min_w_0().gap(px(spacing::SM)).child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(spacing::XXXS))
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(px(BODY_SIZE))
+                                                        .child(title),
+                                                )
+                                                .child(
+                                                    h_flex()
+                                                        .gap(px(spacing::XS))
+                                                        .text_size(px(META_SIZE))
+                                                        .text_color(theme.text_muted)
+                                                        .child(requester)
+                                                        .child("·")
+                                                        .child(waiting),
+                                                ),
+                                        ),
+                                    )
+                                    .on_click(move |_, window, cx| {
+                                        let _ = weak.update(cx, |shell, cx| {
+                                            shell.open_inbox_decision(decision_id, window, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new(("project-home-answer", index))
+                                    .label("Answer")
+                                    .ghost()
+                                    .h(px(24.))
+                                    .opacity(0.)
+                                    .group_hover(group_id.clone(), |style| style.opacity(1.))
+                                    .focus(|style| style.opacity(1.))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = weak_answer.update(cx, |shell, cx| {
+                                            shell.open_inbox_decision(decision_id, window, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new(("project-home-snooze", index))
+                                    .label("Snooze")
+                                    .ghost()
+                                    .h(px(24.))
+                                    .opacity(0.)
+                                    .group_hover(group_id, |style| style.opacity(1.))
+                                    .focus(|style| style.opacity(1.))
+                                    .on_click(move |_, _, cx| {
+                                        let _ = weak_snooze.update(cx, |shell, cx| {
+                                            if let Some(home) = shell.project_home.as_mut() {
+                                                home.snoozed.insert(decision_id);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
+                        false,
+                    ),
                 );
             }
             if needs_you.next.is_some() {
@@ -2448,108 +2451,115 @@ fn project_home_sections(
                 let weak_message = shell.clone();
                 let group_id = format!("project-home-seat-row-{index}");
                 list = list.child(
-                    h_flex()
-                        .group(group_id.clone())
-                        .h(px(PROJECT_HOME_ROW_HEIGHT))
-                        .w_full()
-                        .px(px(spacing::MD))
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .child(
-                            Button::new(("project-home-seat", index))
-                                .ghost()
-                                .h_full()
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(0.))
-                                .justify_start()
-                                .accessibility_label(format!(
-                                    "{}: {}, {role}, {}",
-                                    seat.view.display_name,
-                                    if has_task {
-                                        &task
-                                    } else {
-                                        "Idle or not started"
-                                    },
-                                    status.label()
-                                ))
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .min_w_0()
-                                        .gap(px(spacing::SM))
-                                        .child(status_dot(status, theme))
-                                        .child(
-                                            div()
-                                                .max_w(px(160.))
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(BODY_SIZE))
-                                                .child(seat.view.display_name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .max_w(px(100.))
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(META_SIZE))
-                                                .text_color(theme.text_muted)
-                                                .child(role),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(BODY_SIZE))
-                                                .text_color(theme.text_muted)
-                                                .child(task),
-                                        )
-                                        .when_some(live_age, |row, age| {
-                                            row.child(
-                                                div()
-                                                    .flex_none()
-                                                    .text_size(px(META_SIZE))
-                                                    .text_color(theme.text_faint)
-                                                    .child(age),
-                                            )
-                                        }),
-                                )
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak.update(cx, |shell, cx| {
-                                        if let Some(index) = shell
-                                            .snapshot
-                                            .seats
-                                            .iter()
-                                            .position(|seat| seat.id == seat_id)
-                                        {
-                                            shell.selected_index = Some(index);
-                                            shell.rail_index = index;
-                                            shell.destination = AppDestination::Seats;
-                                        }
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .when(status == AppSeatStatus::Idle, |row| {
-                            row.child(
-                                Button::new(("project-home-message", index))
-                                    .label("Message")
+                    theme.list_row(
+                        h_flex()
+                            .group(group_id.clone())
+                            .h(px(PROJECT_HOME_ROW_HEIGHT))
+                            .w_full()
+                            .px(px(spacing::MD))
+                            .when(index > 0, |this| {
+                                this.border_t_1().border_color(theme.border)
+                            })
+                            .items_center()
+                            .gap(px(spacing::XS))
+                            .child(
+                                Button::new(("project-home-seat", index))
                                     .ghost()
-                                    .h(px(24.))
-                                    .opacity(0.)
-                                    .group_hover(group_id, |style| style.opacity(1.))
-                                    .focus(|style| style.opacity(1.))
-                                    .on_click(move |_, window, cx| {
-                                        let _ = weak_message.update(cx, |shell, cx| {
-                                            shell.open_new_work_for_seat(seat_id_value, window, cx);
+                                    .h_full()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .px(px(0.))
+                                    .justify_start()
+                                    .accessibility_label(format!(
+                                        "{}: {}, {role}, {}",
+                                        seat.view.display_name,
+                                        if has_task {
+                                            &task
+                                        } else {
+                                            "Idle or not started"
+                                        },
+                                        status.label()
+                                    ))
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .min_w_0()
+                                            .gap(px(spacing::SM))
+                                            .child(status_dot(status, theme))
+                                            .child(
+                                                div()
+                                                    .max_w(px(160.))
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(BODY_SIZE))
+                                                    .child(seat.view.display_name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .max_w(px(100.))
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(META_SIZE))
+                                                    .text_color(theme.text_muted)
+                                                    .child(role),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(BODY_SIZE))
+                                                    .text_color(theme.text_muted)
+                                                    .child(task),
+                                            )
+                                            .when_some(live_age, |row, age| {
+                                                row.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_size(px(META_SIZE))
+                                                        .text_color(theme.text_faint)
+                                                        .child(age),
+                                                )
+                                            }),
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        let _ = weak.update(cx, |shell, cx| {
+                                            if let Some(index) = shell
+                                                .snapshot
+                                                .seats
+                                                .iter()
+                                                .position(|seat| seat.id == seat_id)
+                                            {
+                                                shell.selected_index = Some(index);
+                                                shell.rail_index = index;
+                                                shell.destination = AppDestination::Seats;
+                                            }
+                                            cx.notify();
                                         });
                                     }),
                             )
-                        }),
+                            .when(status == AppSeatStatus::Idle, |row| {
+                                row.child(
+                                    Button::new(("project-home-message", index))
+                                        .label("Message")
+                                        .ghost()
+                                        .h(px(24.))
+                                        .opacity(0.)
+                                        .group_hover(group_id, |style| style.opacity(1.))
+                                        .focus(|style| style.opacity(1.))
+                                        .on_click(move |_, window, cx| {
+                                            let _ = weak_message.update(cx, |shell, cx| {
+                                                shell.open_new_work_for_seat(
+                                                    seat_id_value,
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                )
+                            }),
+                        false,
+                    ),
                 );
             }
             sections = sections.child(project_home_section("Seats", list, theme));
@@ -2986,41 +2996,39 @@ fn palette_result_row(
     let click_result_id = result.id.clone();
     let hover_shell = (*shell).clone();
     let click_shell = (*shell).clone();
-    let mut row = div()
-        .id(("palette-row", index))
-        .h(px(32.0))
-        .w_full()
-        .flex_shrink_0()
-        .px(px(8.0))
-        .relative()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .text_size(px(BODY_SIZE))
-        .bg(if selected {
-            theme.selected
-        } else {
-            theme.raised
-        })
-        .on_mouse_move(move |_, _, cx| {
-            let _ = hover_shell.update(cx, |shell, cx| {
-                if shell.palette.selected_id() != Some(&hover_result_id)
-                    && shell.palette.select_result(&hover_result_id)
-                {
-                    shell.palette_notice = None;
-                    cx.notify();
-                }
-            });
-        })
-        .on_click(move |_, window, cx| {
-            let _ = click_shell.update(cx, |shell, cx| {
-                if shell.palette.select_result(&click_result_id) {
-                    shell.palette_notice = None;
-                    shell.activate_palette_selection(window, cx, false);
-                }
-            });
-        });
+    let mut row = theme.list_row(
+        div()
+            .id(("palette-row", index))
+            .h(px(32.0))
+            .w_full()
+            .flex_shrink_0()
+            .px(px(8.0))
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(px(BODY_SIZE))
+            .on_mouse_move(move |_, _, cx| {
+                let _ = hover_shell.update(cx, |shell, cx| {
+                    if shell.palette.selected_id() != Some(&hover_result_id)
+                        && shell.palette.select_result(&hover_result_id)
+                    {
+                        shell.palette_notice = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .on_click(move |_, window, cx| {
+                let _ = click_shell.update(cx, |shell, cx| {
+                    if shell.palette.select_result(&click_result_id) {
+                        shell.palette_notice = None;
+                        shell.activate_palette_selection(window, cx, false);
+                    }
+                });
+            }),
+        selected,
+    );
     if selected {
         row = row.child(
             div()
@@ -3435,55 +3443,55 @@ fn project_list_rows(
         let weak_select = shell.clone();
         let weak_menu = shell.clone();
         let menu_is_open = open_menu == Some(project_id);
-        let row = h_flex()
-            .id(("project-row-container", index))
-            .group(format!("project-row-group-{index}"))
-            .w(px(sidebar_width - 2.0 * crate::sidebar::ROW_INSET_X))
-            .h(px(28.))
-            .mx(px(crate::sidebar::ROW_INSET_X))
-            .rounded(px(CONTROL_RADIUS))
-            .when(selected, |this| this.bg(theme.selected.opacity(0.8)))
-            .when(!selected, |this| this.hover(|style| style.bg(theme.hover)))
-            .child(
-                Button::new(("project-row", index))
-                    .ghost()
-                    .h(px(28.))
-                    .flex_1()
-                    .min_w_0()
-                    .px(px(crate::sidebar::ROW_PAD_X - crate::sidebar::ROW_INSET_X))
-                    .rounded(px(CONTROL_RADIUS))
-                    .text_size(px(BODY_SIZE))
-                    .justify_start()
-                    .focus(|style| style.border_1().border_color(theme.focus))
-                    .accessibility_label(format!("Project {}", project.name))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(crate::sidebar::STATUS_GAP))
-                            .child(
-                                Icon::new(IconName::Folder)
-                                    .size(px(16.))
-                                    .text_color(theme.text_faint),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(project.name.clone())
-                                    .when(!active, |this| this.text_color(theme.text_muted)),
-                            ),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let _ = weak_select.update(cx, |shell, cx| {
-                            if active {
-                                shell.switch_project(project_id, project_name.clone(), cx);
-                            }
-                        });
-                    }),
-            );
+        let row = theme.list_row(
+            h_flex()
+                .id(("project-row-container", index))
+                .group(format!("project-row-group-{index}"))
+                .w(px(sidebar_width))
+                .h(px(28.))
+                .rounded(px(CONTROL_RADIUS))
+                .child(
+                    Button::new(("project-row", index))
+                        .ghost()
+                        .h(px(28.))
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(crate::sidebar::ROW_PAD_X))
+                        .rounded(px(CONTROL_RADIUS))
+                        .text_size(px(BODY_SIZE))
+                        .justify_start()
+                        .focus(|style| style.border_1().border_color(theme.focus))
+                        .accessibility_label(format!("Project {}", project.name))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(crate::sidebar::STATUS_GAP))
+                                .child(
+                                    Icon::new(IconName::Folder)
+                                        .size(px(16.))
+                                        .text_color(theme.text_faint),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(project.name.clone())
+                                        .when(!active, |this| this.text_color(theme.text_muted)),
+                                ),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_select.update(cx, |shell, cx| {
+                                if active {
+                                    shell.switch_project(project_id, project_name.clone(), cx);
+                                }
+                            });
+                        }),
+                ),
+            selected,
+        );
         let row = row.child(
             Button::new(format!("project-menu-{index}"))
                 .icon(IconName::Ellipsis)
@@ -3523,36 +3531,38 @@ fn project_list_rows(
         if selected {
             let weak_routines = shell.clone();
             rows = rows.child(
-                ListItem::new("project-routines")
-                    .h(px(SEAT_ROW_HEIGHT))
-                    .w_full()
-                    .mx(px(crate::sidebar::ROW_INSET_X))
-                    .px(px(crate::sidebar::ROW_PAD_X))
-                    .py_0()
-                    .gap_x(px(8.))
-                    .rounded(px(CONTROL_RADIUS))
-                    .text_size(px(BODY_SIZE))
-                    .selected(selection.routines_active)
-                    .focus(|style| style.border_1().border_color(theme.focus))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(crate::sidebar::STATUS_GAP))
-                            .child(
-                                div()
-                                    .w(px(crate::sidebar::STATUS_SLOT))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_center()
-                                    .child(Icon::new(IconName::Calendar).size(px(16.))),
-                            )
-                            .child(div().min_w_0().truncate().child("Routines")),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let _ =
-                            weak_routines.update(cx, |shell, cx| shell.open_routines(window, cx));
-                    }),
+                theme.list_row(
+                    h_flex()
+                        .id("project-routines")
+                        .h(px(SEAT_ROW_HEIGHT))
+                        .w_full()
+                        .px(px(crate::sidebar::ROW_PAD_X))
+                        .py_0()
+                        .gap_x(px(8.))
+                        .rounded(px(CONTROL_RADIUS))
+                        .text_size(px(BODY_SIZE))
+                        .focus(|style| style.border_1().border_color(theme.focus))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(crate::sidebar::STATUS_GAP))
+                                .child(
+                                    div()
+                                        .w(px(crate::sidebar::STATUS_SLOT))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .justify_center()
+                                        .child(Icon::new(IconName::Calendar).size(px(16.))),
+                                )
+                                .child(div().min_w_0().truncate().child("Routines")),
+                        )
+                        .on_click(move |_, window, cx| {
+                            let _ = weak_routines
+                                .update(cx, |shell, cx| shell.open_routines(window, cx));
+                        }),
+                    selection.routines_active,
+                ),
             );
         }
         if menu_is_open {
@@ -3766,7 +3776,6 @@ fn sidebar_seat_roster(
                 .into_any_element()
             }
         }))
-        .px(px(crate::sidebar::LIST_INSET_X))
         .pl(px(20.))
 }
 
@@ -3882,33 +3891,35 @@ fn inbox_row(
             .into_any_element(),
         crate::decisions::InboxCountState::Failed => div().into_any_element(),
     };
-    ListItem::new("sidebar-inbox")
-        .h(px(28.))
-        .w_full()
-        .mx(px(crate::sidebar::ROW_INSET_X))
-        .px(px(crate::sidebar::ROW_PAD_X))
-        .py_0()
-        .rounded(px(CONTROL_RADIUS))
-        .text_size(px(BODY_SIZE))
-        .selected(active)
-        .accessibility_label("Inbox")
-        .child(
-            h_flex()
-                .gap(px(crate::sidebar::STATUS_GAP))
-                .child(
-                    div()
-                        .w(px(crate::sidebar::STATUS_SLOT))
-                        .flex()
-                        .justify_center()
-                        .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted)),
-                )
-                .child("Inbox")
-                .child(div().flex_1())
-                .child(trailing),
-        )
-        .on_click(|_, window, cx| {
-            window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
-        })
+    theme.list_row(
+        h_flex()
+            .id("sidebar-inbox")
+            .h(px(28.))
+            .w_full()
+            .px(px(crate::sidebar::ROW_PAD_X))
+            .py_0()
+            .rounded(px(CONTROL_RADIUS))
+            .text_size(px(BODY_SIZE))
+            .aria_label("Inbox")
+            .child(
+                h_flex()
+                    .gap(px(crate::sidebar::STATUS_GAP))
+                    .child(
+                        div()
+                            .w(px(crate::sidebar::STATUS_SLOT))
+                            .flex()
+                            .justify_center()
+                            .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted)),
+                    )
+                    .child("Inbox")
+                    .child(div().flex_1())
+                    .child(trailing),
+            )
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+            }),
+        active,
+    )
 }
 
 fn narrow_sidebar(
@@ -3959,8 +3970,6 @@ fn narrow_sidebar(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .when(selected, |this| this.bg(theme.selected))
-                            .when(!selected, |this| this.hover(|style| style.bg(theme.hover)))
                             .child(status_dot(*status, &theme));
                         if rail_focus {
                             glyph_element = glyph_element.border_1().border_color(theme.focus);
@@ -3978,13 +3987,16 @@ fn narrow_sidebar(
                             .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip_name.clone()).build(window, cx)
                             });
-                        div()
-                            .h(px(SEAT_ROW_HEIGHT))
-                            .w(px(SIDEBAR_RAIL_WIDTH))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(button)
+                        theme.list_row(
+                            div()
+                                .h(px(SEAT_ROW_HEIGHT))
+                                .w(px(SIDEBAR_RAIL_WIDTH))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(button),
+                            selected,
+                        )
                     })
                     .collect::<Vec<_>>()
             })
@@ -3995,29 +4007,30 @@ fn narrow_sidebar(
 
 fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
     let muted = theme.text_muted;
-    div()
-        .h(px(SEAT_ROW_HEIGHT))
-        .w(px(SIDEBAR_RAIL_WIDTH))
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .id("rail-inbox")
-                .size(px(crate::sidebar::RAIL_BUTTON))
-                .rounded(px(crate::sidebar::RAIL_RADIUS))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(active, |this| this.bg(theme.selected))
-                .when(!active, |this| this.hover(|style| style.bg(theme.hover)))
-                .child(Icon::new(IconName::Inbox).size(px(16.)).text_color(muted))
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
-                })
-                .tooltip(|window, cx| Tooltip::new("Inbox").build(window, cx)),
-        )
+    theme.list_row(
+        div()
+            .h(px(SEAT_ROW_HEIGHT))
+            .w(px(SIDEBAR_RAIL_WIDTH))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .id("rail-inbox")
+                    .size(px(crate::sidebar::RAIL_BUTTON))
+                    .rounded(px(crate::sidebar::RAIL_RADIUS))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Inbox).size(px(16.)).text_color(muted))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+                    })
+                    .tooltip(|window, cx| Tooltip::new("Inbox").build(window, cx)),
+            ),
+        active,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4318,76 +4331,79 @@ fn seat_row(
         String::new()
     };
     let name = name.clone();
-    let mut row = ListItem::new(("seat-row", index))
-        .h(px(if has_task { 44.0 } else { 28.0 }))
-        .w_full()
-        .mx(px(crate::sidebar::ROW_INSET_X))
-        .px(px(8.0))
-        .py_0()
-        .rounded(px(6.0))
-        .text_size(px(13.0))
-        .selected(selected)
-        .focus(|style| style.border_1().border_color(theme.focus))
-        .accessibility_label(tooltip_text.clone())
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(px(if has_task { 2.0 } else { 0.0 }))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .w(px(16.0))
-                                .flex_none()
-                                .flex()
-                                .justify_center()
-                                .child(status_dot(status, theme)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(if selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .child(name),
-                        )
-                        .when(!age.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(11.0))
-                                    .text_color(theme.text_faint)
-                                    .child(age),
-                            )
-                        }),
-                )
-                .when_some(task, |this, task| {
-                    this.child(
-                        div()
-                            .pl(px(24.0))
+    let mut row = theme.list_row(
+        h_flex()
+            .id(("seat-row", index))
+            .h(px(if has_task { 44.0 } else { 28.0 }))
+            .w_full()
+            .pl(px(28.0))
+            .pr(px(8.0))
+            .py_0()
+            .rounded(px(6.0))
+            .text_size(px(13.0))
+            .focus(|style| style.border_1().border_color(theme.focus))
+            .aria_label(tooltip_text.clone())
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(if has_task { 2.0 } else { 0.0 }))
+                    .child(
+                        h_flex()
                             .w_full()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_muted)
-                            .child(task),
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .w(px(16.0))
+                                    .flex_none()
+                                    .flex()
+                                    .justify_center()
+                                    .child(status_dot(status, theme)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .child(name),
+                            )
+                            .when(!age.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_faint)
+                                        .child(age),
+                                )
+                            }),
                     )
-                }),
-        )
-        .on_click(on_click)
-        .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx));
+                    .when_some(task, |this, task| {
+                        this.child(
+                            div()
+                                .pl(px(24.0))
+                                .w_full()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.0))
+                                .text_color(theme.text_muted)
+                                .child(task),
+                        )
+                    }),
+            )
+            .on_click(on_click)
+            .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx)),
+        selected,
+    );
     if keyboard_focused {
         row = row.border_1().border_color(theme.focus).rounded(px(6.0));
     }
