@@ -14,4 +14,5 @@
 
 ## Follow-ups
 
-- Add a seat tool to create routines safely with an explicit project, target, schedule and instruction, saved with command receipts and subject to approval rules. Then the composer's Schedule control can become a visible, removable Schedule chip that asks the agent to set up a routine from the user's words. The Routines editor handoff (#459) is the safe first step.
+- Add a seat tool to create routines safely with an explicit project, target, schedule and instruction, saved with command receipts and subject to approval rules. The Routines editor handoff (#459) is the safe first step.
+- Composer modes are visible, removable chips. Schedule is the first mode. Turning it on adds a separate mode layer to the harness prompt sent with that message, alongside the base, seat, tool and `AGENTS.md` layers. It never inserts hidden instructions into the user's words. Removing the chip before sending removes that mode layer. The Schedule layer instructs the seat to set up a routine from the user's words using the create-routine tool, with the same receipt and approval rules.
