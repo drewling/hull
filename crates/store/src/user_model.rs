@@ -933,6 +933,7 @@ impl super::Store {
             }
             if revision.evidence_cursor() != evidence_cursor
                 || !controls.use_enabled()
+                || !controls.learn_enabled()
             {
                 return Err(super::StoreError::RevisionConflict);
             }
