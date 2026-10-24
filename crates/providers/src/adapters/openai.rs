@@ -177,6 +177,9 @@ impl Provider for OpenAiAdapter {
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("max_output_tokens");
+            body.as_object_mut()
+                .ok_or(ProviderError::InvalidRequest)?
+                .remove("reasoning");
             let send = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -194,12 +197,23 @@ impl Provider for OpenAiAdapter {
                 }
             };
             let response = checked_response(response).await?;
-            let bytes = response
-                .bytes()
-                .await
-                .map_err(|error| map_transport_error(&error))?;
-            if bytes.len() > 4096 {
+            if response
+                .content_length()
+                .is_some_and(|length| length > 4096)
+            {
                 return Err(ProviderError::Protocol);
+            }
+            let mut stream = response.bytes_stream();
+            let mut bytes = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                if cancellation.is_cancelled() {
+                    return Err(ProviderError::Cancelled);
+                }
+                let chunk = chunk.map_err(|error| map_transport_error(&error))?;
+                if bytes.len().saturating_add(chunk.len()) > 4096 {
+                    return Err(ProviderError::Protocol);
+                }
+                bytes.extend_from_slice(&chunk);
             }
             let value: Value =
                 serde_json::from_slice(&bytes).map_err(|_| ProviderError::Protocol)?;

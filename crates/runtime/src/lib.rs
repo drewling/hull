@@ -35,8 +35,8 @@ pub use terminal::{
 pub use user_model::{
     BehaviorIngestionProgress, BehaviorPair, ConversationMessage, ImportCandidate,
     ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview, MessageRole,
-    extract_behavior_pairs, is_decision_proposal, parse_import_bytes, preview_selected_files,
-    read_selected_file,
+    RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs, is_decision_proposal,
+    parse_import_bytes, preview_selected_files, read_selected_file,
 };
 mod tools;
 pub use hull_store::{
@@ -373,6 +373,14 @@ pub enum RuntimeError {
     UserModelImport(#[source] crate::ImportParseError),
     #[error("user-model input or scope is invalid")]
     InvalidUserModelInput,
+    #[error("user-model rewrite is unavailable for this provider route or policy")]
+    UserModelRewriteUnavailable,
+    #[error("user-model rewrite input exceeds the bounded evidence or token limit")]
+    UserModelRewriteLimitExceeded,
+    #[error("user-model rewrite output is invalid or does not match its evidence")]
+    InvalidUserModelRewriteOutput,
+    #[error("user-model state or source permissions changed during rewrite")]
+    UserModelRewriteStale,
 }
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
@@ -770,6 +778,7 @@ struct RuntimeInner {
     issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
     seat_control_observations: Mutex<HashMap<SeatControlKey, SeatControlObservation>>,
     reservations: Mutex<HashSet<RunId>>,
+    user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
@@ -781,6 +790,17 @@ struct RuntimeInner {
     terminals: Arc<terminal::TerminalRuntime>,
     terminal_input_gate: AsyncMutex<()>,
     terminal_input_queue: Semaphore,
+}
+
+#[derive(Clone)]
+struct UserModelRewriteDispatchPin {
+    model: UserModelId,
+    scope: hull_core::ModelScope,
+    state_revision: hull_core::ModelStateRevision,
+    evidence_cursor: hull_core::EvidenceCursor,
+    source_set_revision: u64,
+    route: RouteId,
+    sources: Vec<hull_core::ModelSource>,
 }
 
 /// The only owner of the initial headless run loop.
@@ -965,6 +985,7 @@ impl Runtime {
                 issued_control_leases: Mutex::new(HashMap::new()),
                 seat_control_observations: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
+                user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
@@ -1404,6 +1425,7 @@ impl Runtime {
             None,
             None,
             tool_dispatch,
+            None,
         )
         .await
     }
@@ -1476,6 +1498,7 @@ impl Runtime {
             None,
             None,
             ToolDispatchMode::Enabled,
+            None,
         )
         .await
     }
@@ -1526,6 +1549,7 @@ impl Runtime {
                     None,
                     None,
                     ToolDispatchMode::Enabled,
+                    None,
                 )
                 .await;
         }
@@ -1558,6 +1582,7 @@ impl Runtime {
             None,
             None,
             ToolDispatchMode::Enabled,
+            None,
         )
         .await
     }
@@ -1873,6 +1898,7 @@ impl Runtime {
                 None,
                 Some(wake_admission),
                 ToolDispatchMode::Enabled,
+                None,
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {
@@ -2408,6 +2434,7 @@ impl Runtime {
         held_submission: Option<hull_store::HeldGenerateAdmission>,
         wake_admission: Option<hull_store::WakeGenerateAdmission>,
         tool_dispatch: ToolDispatchMode,
+        rewrite_pin: Option<UserModelRewriteDispatchPin>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let route_plan_hash = route_plan.as_ref().map(|routes| {
             routes
@@ -2950,6 +2977,9 @@ impl Runtime {
             let mut committed_turn = false;
             let generation_result: Result<(), RuntimeError> = async {
                 loop {
+                    if let Some(pin) = &rewrite_pin {
+                        self.validate_user_model_rewrite_pin(pin).await?;
+                    }
                     let turn = self
                         .run_provider(
                             run,
