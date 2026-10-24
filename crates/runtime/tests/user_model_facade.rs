@@ -380,9 +380,19 @@ async fn changed_and_plain_text_sources_are_rejected_before_adoption() {
             hull_runtime::ImportParseError::ChangedSincePreview
         ))
     ));
-    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await.unwrap();
+    let snapshot = runtime
+        .user_model_snapshot(model, scope.clone())
+        .await
+        .unwrap();
     assert_eq!(snapshot.evidence_cursor.get(), 0);
-    assert!(runtime.user_model_sources_page(model, scope, None, 10).await.unwrap().sources.is_empty());
+    assert!(
+        runtime
+            .user_model_sources_page(model, scope, None, 10)
+            .await
+            .unwrap()
+            .sources
+            .is_empty()
+    );
 }
 
 async fn adopt_preview(
