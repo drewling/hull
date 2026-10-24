@@ -17,14 +17,15 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - Sidebar project list loads bounded pages and supports selecting, creating from a native folder picker, renaming, archiving/restoring, and reordering projects. The Inbox row shows an unanswered count only after the full active-project list and count are loaded, with loading and failure kept distinct from zero. The default project label comes from the actual data directory.
 - Capture runs (`--capture-fixture`) honor `HULL_APPEARANCE` and `HULL_INCREASE_CONTRAST` in release builds, across the shell, Inbox, transcript and About, so grades cover dark mode on the release binary.
 - Slice 04 sidebar acceptance fixes: Inbox omits the seat header, seat rows show task titles or seat names and are nested under projects, project creation lives in the Projects header, and loading skeletons no longer coexist with the empty state. Verified with seeded Runtime captures in light and dark and 117 passing app tests.
+- Proven: real low-OAuth run through `hull -p`; auth-type route-selection test passed.
 
 ## Acceptance gaps
 
-- [x] A selected seat shows its latest completed run transcript when no run is active. Implemented with a Runtime-backed latest-run lookup and transcript fallback in the seat view. App formatting, strict checks and tests passed before the follow-up takeover proof was requested; rerun the app suite with the final changes.
-- [ ] Take-over, typing guard, handback and exactly-once held-message replay. Add a GPUI test-context proof using a fake provider stream. Release-app click-through remains blocked because automation cannot press Start; test evidence and captures where supported will be attached to this PR.
+- [x] A selected seat shows its latest completed run transcript when no run is active. Implemented with a Runtime-backed latest-run lookup and transcript fallback in the seat view; final app tests are part of this PR's validation.
+- [x] Take-over, typing guard, handback and exactly-once held-message replay. Proven by `seat_view::tests::taking_control_protects_held_delivery_until_handback_and_replays_once` using rendered GPUI actions, a gated fake provider stream, durable rejection while controlled, handback, and receipt replay without a second dispatch. The separate release-app click-through remains under core-qa review.
 - [x] Project Home seat-chip status dots match the sidebar status colors. Verified in seeded light and dark captures and reviewer confirmation.
 - [ ] Project menu is visibly open in the attached light and dark captures. Capture the actual overflow menu state and attach both images to this PR.
-- [ ] Composer keyboard submission and navigation: Cmd+Enter starts work, and Tab moves focus out of the editor to the next control. Fix and verify this key path, or document why it remains blocked.
+- [ ] Release keyboard path: Cmd+Enter submission and Tab navigation are implemented, but still need behavioral verification. Release automation could not activate Start because the seeded fixture had no available seat.
 
 ## Next, in order
 

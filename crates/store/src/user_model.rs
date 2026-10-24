@@ -6,11 +6,13 @@ use hull_core::{
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 const MIN_PAGE_LIMIT: usize = 1;
 const MAX_PAGE_LIMIT: usize = 100;
 const MIN_EVIDENCE_PAGE_BYTES: usize = 1;
 const MAX_EVIDENCE_PAGE_BYTES: usize = 1024 * 1024;
+const IMPORTED_DECISION_PARSER_VERSION: &str = "decision-jsonl-v1";
 
 const USER_MODEL_SCHEMA_VERSION: i64 = 18;
 
@@ -178,6 +180,30 @@ pub struct RecordEvidenceInput {
     pub source: ModelSource,
     /// Provenance-linked evidence episode.
     pub episode: EvidenceEpisode,
+}
+
+/// One source and its selected imported episodes in an atomic adoption batch.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ImportedEvidenceSource {
+    /// Pinned source revision and owner permissions.
+    pub source: ModelSource,
+    /// Validated imported episodes attributed to the source records.
+    pub episodes: Vec<EvidenceEpisode>,
+}
+
+/// Owner-authorized, replay-safe adoption of one or more imported sources.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AdoptImportedEvidenceInput {
+    /// Stable idempotency identity for this exact adoption payload.
+    pub command_id: CommandId,
+    /// Model identity.
+    pub model: UserModelId,
+    /// Explicit owner-global or project scope.
+    pub scope: ModelScope,
+    /// Model state observed before preview selection.
+    pub expected_state: ModelStateRevision,
+    /// All selected source records and their adopted episodes.
+    pub sources: Vec<ImportedEvidenceSource>,
 }
 
 /// One complete replacement of the current model revision.
@@ -479,6 +505,76 @@ fn record_evidence_hash(
     super::payload_hash("record_user_model_evidence", input)
 }
 
+fn imported_evidence_hash(
+    input: &AdoptImportedEvidenceInput,
+) -> Result<hull_core::ContentHash, super::StoreError> {
+    super::payload_hash("adopt_imported_user_model_evidence", input)
+}
+
+fn validate_imported_batch(input: &AdoptImportedEvidenceInput) -> Result<(), super::StoreError> {
+    const MAX_SOURCES: usize = 5;
+    const MAX_EPISODES: usize = 1_000;
+    const MAX_BATCH_BYTES: usize = 10 * 1024 * 1024;
+    if input.sources.is_empty() || input.sources.len() > MAX_SOURCES {
+        return Err(super::StoreError::LimitExceeded);
+    }
+    let mut source_ids = BTreeSet::new();
+    let mut episode_ids = BTreeSet::new();
+    let mut total = 0usize;
+    let mut encoded_bytes = 0usize;
+    for source_batch in &input.sources {
+        let source = &source_batch.source;
+        if !source_ids.insert(source.id())
+            || source.scope() != &input.scope
+            || source.status() != SourceStatus::Active
+            || !source.permissions().learn()
+            || source.parser_version() != IMPORTED_DECISION_PARSER_VERSION
+            || source_batch.episodes.is_empty()
+        {
+            return Err(super::StoreError::UserModelNotAuthorized);
+        }
+        for episode in &source_batch.episodes {
+            total = total.saturating_add(1);
+            encoded_bytes = encoded_bytes.saturating_add(serde_json::to_vec(episode)?.len());
+            if total > MAX_EPISODES
+                || encoded_bytes > MAX_BATCH_BYTES
+                || !episode_ids.insert(episode.id())
+                || episode.scope() != &input.scope
+                || episode.source() != source.id()
+                || episode.source_revision() != source.revision()
+                || episode.actor() != Actor::System
+                || episode.trust() != EvidenceTrust::ImportedAttributed
+                || episode.origin_event().is_some()
+            {
+                return Err(super::StoreError::UserModelNotAuthorized);
+            }
+        }
+        encoded_bytes = encoded_bytes.saturating_add(serde_json::to_vec(source)?.len());
+        if encoded_bytes > MAX_BATCH_BYTES {
+            return Err(super::StoreError::LimitExceeded);
+        }
+    }
+    Ok(())
+}
+
+fn advance_n(value: u64, count: usize) -> Result<u64, super::StoreError> {
+    value
+        .checked_add(u64::try_from(count).map_err(|_| super::StoreError::LimitExceeded)?)
+        .ok_or(super::StoreError::LimitExceeded)
+}
+
+fn same_record_ignoring_timestamp(left: &str, right: &str) -> Result<bool, super::StoreError> {
+    let mut left: serde_json::Value = serde_json::from_str(left)?;
+    let mut right: serde_json::Value = serde_json::from_str(right)?;
+    if let Some(fields) = left.as_object_mut() {
+        fields.remove("recorded_at");
+    }
+    if let Some(fields) = right.as_object_mut() {
+        fields.remove("recorded_at");
+    }
+    Ok(left == right)
+}
+
 fn controls_hash(
     input: &SetLearningControlsInput,
 ) -> Result<hull_core::ContentHash, super::StoreError> {
@@ -678,6 +774,177 @@ fn validate_evidence_provenance(
 }
 
 impl super::Store {
+    /// Atomically registers imported sources and records their selected evidence episodes.
+    ///
+    /// # Errors
+    /// Returns an error for invalid provenance, stale state, disabled learning, conflicting
+    /// command replay, invalid bounds, or any source/episode mismatch. No partial batch commits.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    pub fn adopt_imported_evidence(
+        &self,
+        input: AdoptImportedEvidenceInput,
+    ) -> Result<super::CommitReceipt, super::StoreError> {
+        validate_imported_batch(&input)?;
+        let payload = imported_evidence_hash(&input)?;
+        self.with_connection(|connection| {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) =
+                super::replay_receipt(&transaction, input.command_id, &payload)?
+            {
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            authorize_actor(&transaction, Actor::User, None, &input.scope)?;
+            require_model(&transaction, input.model, &input.scope)?;
+            let (state, evidence, source_set, controls, _) =
+                read_state_controls(&transaction, input.model)?;
+            if state != input.expected_state {
+                return Err(super::StoreError::RevisionConflict);
+            }
+            if !controls.learn_enabled() {
+                return Err(super::StoreError::ControlBlocked);
+            }
+
+            let mut sources_to_register = Vec::new();
+            let mut episodes_to_insert = Vec::new();
+            for source_batch in &input.sources {
+                let source = &source_batch.source;
+                let source_json = serde_json::to_string(source)?;
+                let existing_source: Option<String> = transaction
+                    .query_row(
+                        "SELECT source_json FROM user_model_sources WHERE model_id=?1 AND source_id=?2",
+                        params![input.model.to_string(), source.id().to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(existing_json) = existing_source {
+                    if !same_record_ignoring_timestamp(&existing_json, &source_json)? {
+                        return Err(super::StoreError::CommandPayloadConflict);
+                    }
+                } else {
+                    sources_to_register.push((source, source_json));
+                }
+                for episode in &source_batch.episodes {
+                    let episode_json = serde_json::to_string(episode)?;
+                    let existing: Option<(String, String)> = transaction
+                        .query_row(
+                            "SELECT episode_id,episode_json FROM user_model_episodes WHERE model_id=?1 AND source_id=?2 AND dedup_key=?3",
+                            params![input.model.to_string(), source.id().to_string(), episode.dedup_key()],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .optional()?;
+                    if let Some((episode_id, stored_json)) = existing {
+                        if episode_id != episode.id().to_string()
+                            || !same_record_ignoring_timestamp(&stored_json, &episode_json)?
+                        {
+                            return Err(super::StoreError::CommandPayloadConflict);
+                        }
+                    } else {
+                        let id_exists: bool = transaction.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM user_model_episodes WHERE model_id=?1 AND episode_id=?2)",
+                            params![input.model.to_string(), episode.id().to_string()],
+                            |row| row.get(0),
+                        )?;
+                        if id_exists {
+                            return Err(super::StoreError::CommandPayloadConflict);
+                        }
+                        episodes_to_insert.push((source, episode, episode_json));
+                    }
+                }
+            }
+
+            if episodes_to_insert.is_empty() {
+                let receipt = empty_receipt(input.command_id);
+                super::save_receipt(&transaction, &payload, &receipt)?;
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+
+            let next_source_set = advance_n(source_set, sources_to_register.len())?;
+            let next_evidence = advance_n(evidence.get(), episodes_to_insert.len())?;
+            let next_state = advance(state.get())?;
+            for (index, (source, source_json)) in sources_to_register.iter().enumerate() {
+                transaction.execute(
+                    "INSERT INTO user_model_sources(model_id,source_id,registered_revision,source_json) VALUES(?1,?2,?3,?4)",
+                    params![
+                        input.model.to_string(),
+                        source.id().to_string(),
+                        to_i64(source_set + u64::try_from(index + 1).map_err(|_| super::StoreError::LimitExceeded)?)?,
+                        source_json,
+                    ],
+                )?;
+            }
+            let mut first_cursor = None;
+            let mut last_cursor = None;
+            for (index, (source, episode, episode_json)) in episodes_to_insert.iter().enumerate() {
+                let evidence_cursor = EvidenceCursor::new(
+                    evidence.get() + u64::try_from(index + 1).map_err(|_| super::StoreError::LimitExceeded)?,
+                );
+                transaction.execute(
+                    "INSERT INTO user_model_episodes(model_id,evidence_cursor,episode_id,source_id,dedup_key,episode_json) VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![
+                        input.model.to_string(),
+                        to_i64(evidence_cursor.get())?,
+                        episode.id().to_string(),
+                        source.id().to_string(),
+                        episode.dedup_key(),
+                        episode_json,
+                    ],
+                )?;
+                let version = super::next_aggregate_version(
+                    &transaction,
+                    "user_model",
+                    &input.model.to_string(),
+                )?;
+                let event_cursor = super::append_event_with_scope(
+                    &transaction,
+                    journal_scope(&input.scope)?,
+                    AggregateId::UserModel(input.model),
+                    version,
+                    input.command_id,
+                    Actor::User,
+                    DomainEvent::UserModelChanged {
+                        change: UserModelChange {
+                            command: input.command_id,
+                            actor: Actor::User,
+                            scope: input.scope.clone(),
+                            state_revision: ModelStateRevision::new(next_state),
+                            occurred_at: hull_core::Timestamp::now(),
+                            event: UserModelEvent::EvidenceRecorded {
+                                episode: episode.id(),
+                                source: source.id(),
+                                cursor: evidence_cursor,
+                            },
+                        },
+                    },
+                )?;
+                first_cursor.get_or_insert(event_cursor);
+                last_cursor = Some(event_cursor);
+            }
+            transaction.execute(
+                "UPDATE user_model_aggregates SET state_revision=?2,evidence_cursor=?3,source_set_revision=?4,last_actor_json=?5 WHERE model_id=?1",
+                params![
+                    input.model.to_string(),
+                    to_i64(next_state)?,
+                    to_i64(next_evidence)?,
+                    to_i64(next_source_set)?,
+                    serde_json::to_string(&Actor::User)?,
+                ],
+            )?;
+            let receipt = super::CommitReceipt {
+                command_id: input.command_id,
+                first_cursor,
+                last_cursor,
+                task: None,
+                queue_item: None,
+            };
+            super::save_receipt(&transaction, &payload, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Records one provenance-linked episode and its source in the same transaction.
     ///
     /// # Errors

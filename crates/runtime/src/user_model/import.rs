@@ -6,6 +6,7 @@ use std::{
     path::Path,
 };
 
+use hull_core::ContentHash;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -88,6 +89,7 @@ impl fmt::Debug for ImportCandidate {
 pub struct ImportPreview {
     sources: Vec<ImportSourcePreview>,
     candidate_count: usize,
+    previewed_at: hull_core::Timestamp,
 }
 
 impl ImportPreview {
@@ -95,6 +97,12 @@ impl ImportPreview {
     #[must_use]
     pub const fn candidate_count(&self) -> usize {
         self.candidate_count
+    }
+
+    /// Returns the stable timestamp used for source and episode records from this preview.
+    #[must_use]
+    pub const fn previewed_at(&self) -> hull_core::Timestamp {
+        self.previewed_at
     }
 
     /// Returns per-selection results in the order the files were supplied.
@@ -110,6 +118,33 @@ pub struct ImportSourcePreview {
     selection_index: usize,
     candidates: Vec<ImportCandidate>,
     error: Option<ImportParseError>,
+    content_hash: Option<ContentHash>,
+    parser_version: Option<&'static str>,
+    decision_schema: Option<u32>,
+}
+
+/// Explicit owner selection and permissions for one source in a prior preview.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportAdoptionSelection {
+    pub(super) selection_index: usize,
+    pub(super) candidate_ids: Vec<String>,
+    pub(super) permissions: hull_core::SourcePermissions,
+}
+
+impl ImportAdoptionSelection {
+    /// Creates an adoption choice for selected candidate IDs from one preview source.
+    #[must_use]
+    pub const fn new(
+        selection_index: usize,
+        candidate_ids: Vec<String>,
+        permissions: hull_core::SourcePermissions,
+    ) -> Self {
+        Self {
+            selection_index,
+            candidate_ids,
+            permissions,
+        }
+    }
 }
 
 impl ImportSourcePreview {
@@ -130,7 +165,27 @@ impl ImportSourcePreview {
     pub const fn error(&self) -> Option<ImportParseError> {
         self.error
     }
+
+    /// Returns the content hash captured during local preview, when the file was readable.
+    #[must_use]
+    pub const fn content_hash(&self) -> Option<&ContentHash> {
+        self.content_hash.as_ref()
+    }
+
+    /// Returns the parser contract used for this preview.
+    #[must_use]
+    pub const fn parser_version(&self) -> Option<&'static str> {
+        self.parser_version
+    }
+
+    /// Returns the structured decision schema version, or `None` for plain text.
+    #[must_use]
+    pub const fn decision_schema(&self) -> Option<u32> {
+        self.decision_schema
+    }
 }
+
+pub(super) const DECISION_PARSER_VERSION: &str = "decision-jsonl-v1";
 
 /// Fixed import failure categories. These deliberately omit paths and selected text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
@@ -177,6 +232,12 @@ pub enum ImportParseError {
     /// The number of selected files exceeds the accepted batch bound.
     #[error("import selection exceeds the file count limit")]
     TooManyFiles,
+    /// The selected file changed after its preview was created.
+    #[error("import source changed after preview")]
+    ChangedSincePreview,
+    /// The selection contains a candidate that cannot be adopted as a decision.
+    #[error("selected import candidate is not an adoptable decision")]
+    NotAdoptable,
 }
 
 #[derive(Deserialize)]
@@ -307,8 +368,14 @@ pub fn preview_selected_files(
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        let parsed =
-            read_selected_file(path).and_then(|bytes| parse_import_bytes(file_name, &bytes));
+        let read = read_selected_file(path);
+        let content_hash = read.as_ref().ok().map(|bytes| ContentHash::sha256(bytes));
+        let parsed = read.and_then(|bytes| parse_import_bytes(file_name, &bytes));
+        let decision_schema = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("jsonl"))
+            .then_some(1);
         let (candidates, error) = match parsed {
             Ok(candidates)
                 if candidate_count.saturating_add(candidates.len()) <= MAX_IMPORT_ITEMS =>
@@ -323,12 +390,16 @@ pub fn preview_selected_files(
             selection_index,
             candidates,
             error,
+            content_hash,
+            parser_version: (decision_schema == Some(1)).then_some(DECISION_PARSER_VERSION),
+            decision_schema,
         });
     }
 
     Ok(ImportPreview {
         sources,
         candidate_count,
+        previewed_at: hull_core::Timestamp::now(),
     })
 }
 
