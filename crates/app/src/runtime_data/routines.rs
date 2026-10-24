@@ -552,6 +552,7 @@ mod tests {
                 next_due: None,
             },
             deleted_at: None,
+            last_run: None,
         }
     }
 }

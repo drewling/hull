@@ -58,7 +58,8 @@ pub use hull_store::{
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
     EditRoutineInput, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor,
     HeldDeliveryInput, HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem,
-    ProjectListPage, RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineListItem,
+    ProjectListPage, RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineLastRun,
+    RoutineLastRunState, RoutineListItem,
     RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
     SetRoutinePausedInput, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };

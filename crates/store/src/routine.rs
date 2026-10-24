@@ -205,6 +205,21 @@ pub struct DeleteRoutineInput {
 pub struct RoutineListItem {
     pub definition: RoutineDefinition,
     pub deleted_at: Option<Timestamp>,
+    #[serde(default)]
+    pub last_run: Option<RoutineLastRun>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineLastRunState {
+    Ok,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RoutineLastRun {
+    pub state: RoutineLastRunState,
+    pub at: Timestamp,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -661,6 +676,7 @@ impl Store {
                 let definition: RoutineDefinition =
                     serde_json::from_str(&row.get::<_, String>(0)?)?;
                 routines.push(RoutineListItem {
+                    last_run: latest_terminal_run(&transaction, project, definition.id)?,
                     definition,
                     deleted_at: row
                         .get::<_, Option<String>>(1)?
@@ -723,6 +739,7 @@ impl Store {
                 routines.push(RoutineListItem {
                     definition,
                     deleted_at: None,
+                    last_run: None,
                 });
             }
             drop(rows);
@@ -1639,6 +1656,42 @@ fn load_routine(
     load_routine_optional(transaction, project, routine)?.ok_or(StoreError::RoutineNotFound)
 }
 
+fn latest_terminal_run(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    routine: RoutineId,
+) -> Result<Option<RoutineLastRun>, StoreError> {
+    let occurrence_json: Option<String> = transaction
+        .query_row(
+            "SELECT occurrence_json FROM routine_occurrences
+             WHERE project_id=?1 AND routine_id=?2
+               AND disposition IN ('completed','cancelled','failed')
+               AND json_extract(occurrence_json,'$.run') IS NOT NULL
+               AND json_extract(occurrence_json,'$.finished_at') IS NOT NULL
+               AND NOT (disposition='failed' AND
+                        json_extract(occurrence_json,'$.disposition.state.reason')='effect_uncertain')
+             ORDER BY json_extract(occurrence_json,'$.finished_at') DESC, occurrence_id DESC
+             LIMIT 1",
+            params![project.to_string(), routine.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    occurrence_json
+        .map(|json| {
+            let occurrence: Occurrence = serde_json::from_str(&json)?;
+            let state = match occurrence.disposition {
+                OccurrenceDisposition::Completed => RoutineLastRunState::Ok,
+                OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
+                    RoutineLastRunState::Failed
+                }
+                _ => return Err(StoreError::MalformedRecord),
+            };
+            let at = occurrence.finished_at.ok_or(StoreError::MalformedRecord)?;
+            Ok(RoutineLastRun { state, at })
+        })
+        .transpose()
+}
+
 fn load_routine_optional(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
@@ -1653,6 +1706,7 @@ fn load_routine_optional(
         .optional()?;
     row.map(|(json, deleted_at)| {
         Ok(RoutineListItem {
+            last_run: latest_terminal_run(transaction, project, routine)?,
             definition: serde_json::from_str(&json)?,
             deleted_at: deleted_at.as_deref().map(parse_timestamp).transpose()?,
         })
@@ -2458,6 +2512,12 @@ mod tests {
             (RunState::Cancelled, OccurrenceDisposition::Cancelled),
         ] {
             let fixture = fixture();
+            let project = fixture
+                .store
+                .routine_with_project(fixture.input.routine)
+                .unwrap()
+                .unwrap()
+                .0;
             let (_, run, fence) = start_routine_run(&fixture, "terminal-routine-test");
             fixture
                 .store
@@ -2469,6 +2529,18 @@ mod tests {
                 .unwrap();
             assert_eq!(replay.occurrence.run, Some(run));
             assert_eq!(replay.occurrence.disposition, expected);
+            let listed = fixture.store.list_routines(project, 0, 1).unwrap();
+            assert_eq!(
+                listed.routines[0].last_run,
+                Some(RoutineLastRun {
+                    state: if run_state == RunState::Completed {
+                        RoutineLastRunState::Ok
+                    } else {
+                        RoutineLastRunState::Failed
+                    },
+                    at: replay.occurrence.finished_at.unwrap(),
+                })
+            );
             assert!(replay.occurrence.finished_at.is_some());
         }
     }

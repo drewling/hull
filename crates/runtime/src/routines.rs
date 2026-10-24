@@ -636,6 +636,7 @@ mod tests {
             preview_item(Some(RoutineListItem {
                 definition,
                 deleted_at: None,
+                last_run: None,
             })),
             RoutineNextRunPreview::Disabled
         );
