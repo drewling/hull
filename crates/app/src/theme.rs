@@ -1,4 +1,4 @@
-use gpui::{Rgba, SpringConfig, WindowAppearance, rgb};
+use gpui::{Rgba, WindowAppearance, rgb};
 
 use crate::fixtures::AppSeatStatus;
 
@@ -195,13 +195,16 @@ pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
+pub const PAGE_TITLE_SIZE: f32 = 22.0;
+pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const POPOVER_RADIUS: f32 = 8.0;
 pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
+pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const PROJECT_HOME_DECISION_ROW_HEIGHT: f32 = 52.0;
-pub const PROJECT_HOME_STATUS_DOT_SIZE: f32 = 7.0;
-pub const SHORT_STATE_SPRING: SpringConfig = SpringConfig::new(900.0, 60.0, 1.0);
+pub const PROJECT_HOME_CARD_RADIUS: f32 = 8.0;
+pub const PROJECT_HOME_SEAT_NAME_WIDTH: f32 = 120.0;
 
 pub mod spacing {
     pub const XXXS: f32 = 2.0;
