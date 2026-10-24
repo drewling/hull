@@ -44,14 +44,15 @@ pub use user_model::{
 };
 mod tools;
 pub use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    CreateMissionInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
-    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
-    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
-    EditRoutineInput, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor,
-    HeldDeliveryInput, HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem,
-    ProjectListPage, RetireHeldDeliveryInput, RoutineListItem, RoutineListPage, RunRoutineNowInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput,
+    CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreateRoutineInput,
+    CreateSliceInput, CreateWorkInput, DecisionHistoryCursor, DecisionHistoryPage,
+    DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
+    DecisionNotification, DecisionNotificationEligibility, DecisionNotificationKind,
+    DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput,
+    EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
+    HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
+    RetireHeldDeliveryInput, RoutineListItem, RoutineListPage, RunRoutineNowInput,
     RunRoutineNowOutcome, SetRoutinePausedInput, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{

@@ -9,9 +9,9 @@ use hull_core::{
     SourceStatus, UserModelId,
 };
 use hull_store::{
-    AdoptImportedEvidenceInput, EvidenceEpisodePage, EvidencePageCursor, ImportedEvidenceSource,
-    ModelSourcePage, ModelSourcePageCursor, RecordEvidenceInput, SetLearningControlsInput,
-    UserModelSnapshot,
+    AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
+    EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor,
+    RecordEvidenceInput, SetLearningControlsInput, UserModelSnapshot,
 };
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -26,6 +26,22 @@ pub use matcher::{
 pub use rewrite::{RewriteUserModelInput, RewriteUserModelOutcome};
 
 impl crate::Runtime {
+    /// Records a direct owner correction of one existing evidence episode.
+    ///
+    /// The Store verifies the active source and superseded episode in one transaction, records
+    /// the correction as explicit user evidence, and leaves the original episode unchanged.
+    ///
+    /// # Errors
+    /// Returns a Store error for stale state, disabled learning, invalid provenance, or a missing
+    /// or removed source/episode, or `ShuttingDown` if the Runtime is unavailable.
+    pub async fn correct_user_model(
+        &self,
+        input: CorrectUserModelEvidenceInput,
+    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+        self.store_call(move |store| store.correct_user_model_evidence(input))
+            .await
+    }
+
     /// Reads selected local files into a preview without adopting candidates or contacting a provider.
     ///
     /// # Errors

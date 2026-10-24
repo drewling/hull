@@ -7,13 +7,12 @@ State 2026-10-23: in progress. Design: [docs/architecture/user-model.md](../../.
 - Core values and Store persistence for episodes, model revisions and proposals.
 - Runtime import preview stays local. Explicit adoption accepts selected versioned JSONL decisions only, rechecks the previewed content hash and parsed candidates, requires learning permission, preserves `ImportedAttributed` provenance separately from the user's adoption event, and commits the batch atomically with replay-safe IDs. Plain-text candidates remain preview-only. Acceptance tests cover changed files, non-adoptable text, repeated commands, duplicate re-import and all-or-nothing rollback after a late identity conflict.
 - Runtime facade reads persisted model snapshots and bounded evidence/source pages, updates learn/use controls through Store CAS and receipts, supports local import preview plus explicit selected adoption, and ingests explicitly answered manual text choices from the project journal with event-identity deduplication. Store rejects model replacement if learning was disabled after generation admission. Acceptance covers disabled defaults, bounded reads, CAS conflicts, import safety, manual-only ingestion, and the learning-disable race.
+- Owners can correct an observed choice with explicitly attributed evidence that supersedes, but does not rewrite, the original episode. Forgetting a source immediately removes its episodes and purges dependent retained model revisions in the same SQLite transaction; a clean replacement can be built after restart. The original external file is not touched.
 - Explicit project-scoped model rewrite through the Runtime provider/run/attempt path. It pins selected active sources, evidence cursor, state and disclosure policy, sends a bounded low-effort text-only request, validates the complete typed response and evidence references, then commits through Store CAS. API-key routes use exact provider token counting; signed-in SIWC routes use a conservative local estimate (serialized request bytes / 3 plus 256 tokens) because the input-token endpoint rejects SIWC authentication. Fake-provider acceptance covers the end-to-end rewrite. A real Luna low smoke passed on October 24, 2026 at 06:42Z using synthetic disposable evidence; one tentative belief was produced and no secrets were printed.
 - Evaluation rubric and holdout extractor. Current holdout: 38 scorable lineages.
 
 ## Acceptance gaps
 
-- Direct corrections with owner attribution and supersedes linkage are not implemented.
-- Forgetting a source does not yet perform restart-safe purge of dependent retained content.
 - Proposed answers with calibrated confidence and inbox review are not implemented; self-answer remains off.
 - The evaluation holdout has 38 scorable lineages, below Tayo's 50-lineage bar. Score at 38 and grow only from Hull's journal, then re-score at 50.
 - App inspection/correction, import preview and proposal-inbox detail have not been built or accepted.
@@ -25,7 +24,6 @@ Keep the 50 scorable-lineage bar. Score the current 38 now. Grow the holdout fro
 
 ## Next, in order
 
-1. Remaining Runtime facade: direct corrections and durable content purge on forget.
-2. Proposed answers with confidence in the inbox. Self-answer stays off until the holdout bar passes.
-3. App: inspect and correct the model, import preview, proposals in inbox detail.
-4. Score at 38 now, re-score at 50.
+1. Proposed answers with confidence in the inbox. Self-answer stays off until the holdout bar passes.
+2. App: inspect and correct the model, import preview, proposals in inbox detail.
+3. Score at 38 now, re-score at 50.
