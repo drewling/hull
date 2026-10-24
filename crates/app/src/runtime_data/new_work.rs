@@ -82,44 +82,6 @@ pub(crate) fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatVie
     })
 }
 
-fn roster_seat_ids(
-    project: ProjectId,
-    seats: &[hull_core::SeatView],
-    authoritative: bool,
-) -> Vec<SeatId> {
-    if authoritative {
-        available_seat_ids(project, seats)
-    } else {
-        Vec::new()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum StartSeatError {
-    Unavailable,
-    NoAvailableSeat,
-}
-
-fn start_owner(
-    requested: Option<SeatId>,
-    eligible: &[SeatId],
-    authoritative_empty: bool,
-) -> Result<(SeatId, Option<SeatId>), StartSeatError> {
-    if let Some(seat) = requested {
-        return eligible
-            .contains(&seat)
-            .then_some((seat, Some(seat)))
-            .ok_or(StartSeatError::Unavailable);
-    }
-    if let Some(seat) = eligible.first().copied() {
-        return Ok((seat, None));
-    }
-    if authoritative_empty {
-        return Ok((SeatId::new(), None));
-    }
-    Err(StartSeatError::NoAvailableSeat)
-}
-
 pub(crate) fn resolve_schedule_target(
     requested: Option<SeatId>,
     eligible: &[SeatId],
@@ -211,7 +173,6 @@ struct ComposerStatus {
     selected_project: Option<ProjectId>,
     seat_selection: Option<crate::shell::runtime_data::ProjectSelection>,
     seats: Vec<hull_core::SeatView>,
-    seats_authoritative: bool,
     projects_loaded: bool,
     seats_loaded: bool,
     error: Option<String>,
@@ -297,7 +258,7 @@ impl NewWorkComposer {
             .status
             .selected_project
             .map_or_else(Vec::new, |project| {
-                roster_seat_ids(project, &self.status.seats, self.status.seats_authoritative)
+                available_seat_ids(project, &self.status.seats)
             });
         let auto_owner = available_seats.first().copied();
         let selected_owner = draft
@@ -323,20 +284,13 @@ impl NewWorkComposer {
                     })
             })
             .unwrap_or_else(|| "Model unavailable".to_owned());
-        let send_disabled_reason = if !self.status.seats_loaded {
-            Some("Available seats are still loading.".to_owned())
-        } else {
+        let send_disabled_reason = if self.status.seats_loaded {
             default_route.disabled_reason
+        } else {
+            Some("Available seats are still loading.".to_owned())
         };
         let fallback = (self.status.seats_loaded && available_seats.is_empty())
-            .then(|| {
-                if self.status.seats_authoritative {
-                    "No available seat. Choose a seat or try again later.".to_owned()
-                } else {
-                    "Seat availability could not be confirmed. Refresh the project and try again."
-                        .to_owned()
-                }
-            })
+            .then(|| "No available seat. Choose a seat or try again later.".to_owned())
             .or_else(|| {
                 (draft.seat.is_some() && selected_owner.is_none())
                     .then(|| "That seat is unavailable. Choose Auto or another seat.".to_owned())
@@ -456,8 +410,7 @@ impl NewWorkComposer {
             return;
         }
 
-        let eligible =
-            roster_seat_ids(project, &self.status.seats, self.status.seats_authoritative);
+        let eligible = available_seat_ids(project, &self.status.seats);
         let target = match resolve_schedule_target(
             self.drafts.get(&project).and_then(|draft| draft.seat),
             &eligible,
@@ -471,12 +424,10 @@ impl NewWorkComposer {
                 return;
             }
             Err(ScheduleTargetError::NoAvailableSeat) => {
-                let message = if !self.status.seats_authoritative {
-                    "Seat availability could not be confirmed. Refresh the project and try again."
-                } else {
-                    "No available seat. Add an idle seat before scheduling work."
-                };
-                self.show_schedule_error(message, cx);
+                self.show_schedule_error(
+                    "No available seat. Add an idle seat before scheduling work.",
+                    cx,
+                );
                 return;
             }
         };
@@ -524,7 +475,6 @@ impl NewWorkComposer {
             editor.set_value(draft.ask.clone(), window, cx);
         });
         self.status.seats.clear();
-        self.status.seats_authoritative = false;
         self.status.seats_loaded = false;
         self.sample_voice = SampleVoiceState::Idle;
         self.sample_voice_previous_text = None;
@@ -576,17 +526,11 @@ impl NewWorkComposer {
                 }
                 match outcome.result {
                     Ok(snapshot) => {
-                        this.status.seats_authoritative =
-                            matches!(snapshot.availability, ViewAvailability::Available(()));
                         this.status.seats = snapshot.seats;
                         this.status.seats_loaded = true;
                         if let Some(requested) = this.requested_seat.take()
-                            && roster_seat_ids(
-                                selection.project(),
-                                &this.status.seats,
-                                this.status.seats_authoritative,
-                            )
-                            .contains(&requested)
+                            && available_seat_ids(selection.project(), &this.status.seats)
+                                .contains(&requested)
                         {
                             let draft =
                                 this.drafts.entry(selection.project()).or_insert_with(|| {
@@ -630,7 +574,7 @@ impl NewWorkComposer {
         let Some(project) = self.status.selected_project else {
             return;
         };
-        let choices = roster_seat_ids(project, &self.status.seats, self.status.seats_authoritative);
+        let choices = available_seat_ids(project, &self.status.seats);
         let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
             project: Some(project),
             ..WorkDraft::default()
@@ -677,28 +621,23 @@ impl NewWorkComposer {
         let plan = if let Some(plan) = self.status.pending.clone() {
             plan
         } else {
-            let available_seats =
-                roster_seat_ids(project, &self.status.seats, self.status.seats_authoritative);
-            let authoritative_empty = self.status.seats_authoritative
-                && self.status.seats.is_empty()
-                && draft.seat.is_none();
-            let (owner, _explicit_seat) =
-                match start_owner(draft.seat, &available_seats, authoritative_empty) {
-                    Ok(selection) => selection,
-                    Err(StartSeatError::Unavailable) => {
-                        self.status.error = Some(
-                            "That seat is no longer available. Choose Auto or another seat.".into(),
-                        );
-                        cx.notify();
-                        return;
-                    }
-                    Err(StartSeatError::NoAvailableSeat) => {
-                        self.status.error =
-                            Some("No available seat. Choose a seat or try again later.".to_owned());
-                        cx.notify();
-                        return;
-                    }
-                };
+            let available_seats = available_seat_ids(project, &self.status.seats);
+            let selected = draft
+                .seat
+                .filter(|selected| available_seats.contains(selected))
+                .or_else(|| {
+                    draft
+                        .seat
+                        .is_none()
+                        .then(|| available_seats.first().copied())
+                        .flatten()
+                });
+            let Some(owner) = selected else {
+                self.status.error =
+                    Some("No available seat. Choose a seat or try again later.".to_owned());
+                cx.notify();
+                return;
+            };
             let Some(plan) = work_start_plan(&draft, owner) else {
                 self.status.error = Some("Add an ask and choose Run now.".to_owned());
                 cx.notify();
@@ -975,42 +914,6 @@ mod tests {
             visible_error_after_attempt(true, None, None, unavailable.clone()),
             unavailable
         );
-    }
-
-    #[test]
-    fn auto_start_creates_a_candidate_only_for_an_authoritative_empty_roster() {
-        let (candidate, explicit) = start_owner(None, &[], true).unwrap();
-        assert_eq!(explicit, None);
-        assert_eq!(
-            start_owner(None, &[], false),
-            Err(StartSeatError::NoAvailableSeat)
-        );
-        assert_eq!(
-            start_owner(Some(SeatId::new()), &[], true),
-            Err(StartSeatError::Unavailable)
-        );
-
-        let draft = WorkDraft {
-            project: Some(ProjectId::new()),
-            ask: "Review the latest feedback".into(),
-            seat: None,
-        };
-        let plan = work_start_plan(&draft, candidate).unwrap();
-        let retry = plan.clone();
-        assert_eq!(plan.create.owner, candidate);
-        assert_eq!(retry.create.owner, candidate);
-        assert_eq!(retry.create.command_id, plan.create.command_id);
-    }
-
-    #[test]
-    fn auto_start_keeps_the_selected_existing_seat_as_auto_policy() {
-        let seat = SeatId::new();
-        assert_eq!(start_owner(None, &[seat], false), Ok((seat, None)));
-        assert_eq!(
-            start_owner(Some(seat), &[seat], false),
-            Ok((seat, Some(seat)))
-        );
-        assert!(roster_seat_ids(ProjectId::new(), &[], false).is_empty());
     }
 
     #[test]
