@@ -29,8 +29,8 @@ use crate::{
 pub(crate) mod runtime_data;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
 use runtime_data::{
-    ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
-    RuntimeProjectData,
+    ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,6 +47,10 @@ pub struct AppShell {
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
+    project_items: Vec<hull_runtime::ProjectListItem>,
+    project_list_loading: bool,
+    project_list_error: bool,
+    project_list_task: Option<Task<()>>,
     runtime_seats: Vec<hull_core::SeatView>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
@@ -355,6 +359,10 @@ impl AppShell {
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
+            project_items: Vec::new(),
+            project_list_loading: false,
+            project_list_error: false,
+            project_list_task: None,
             runtime_seats: Vec::new(),
             seat_view: None,
             seat_view_target: None,
@@ -415,6 +423,7 @@ impl AppShell {
                 if let Ok(host) = result {
                     shell.runtime_data = Some(host.data());
                     shell.runtime_host = Some(host);
+                    shell.request_project_list(cx);
                     shell.request_project_load(cx);
                 } else {
                     shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
@@ -422,6 +431,37 @@ impl AppShell {
                 }
             });
         }));
+    }
+
+    fn request_project_list(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        self.project_list_loading = true;
+        self.project_list_error = false;
+        let task = cx.spawn(async move |this, cx| {
+            let outcome = data.load_projects(0, 500).await;
+            let _ = this.update(cx, |shell, cx| shell.finish_project_list_load(outcome, cx));
+        });
+        self.project_list_task = Some(task);
+        cx.notify();
+    }
+
+    fn finish_project_list_load(
+        &mut self,
+        outcome: ProjectListLoadOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_list_loading = false;
+        match outcome.result {
+            Ok(page) => {
+                self.project_items = page.projects;
+                self.project_list_error = false;
+            }
+            Err(_) => self.project_list_error = true,
+        }
+        drop(self.project_list_task.take());
+        cx.notify();
     }
 
     fn request_project_load(&mut self, cx: &mut Context<Self>) {
@@ -611,6 +651,10 @@ impl AppShell {
                 PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
                     self.palette.set_query("");
                     self.palette_notice = None;
+                }
+                PaletteResultId::Command(PaletteCommandId::OpenInbox) => {
+                    self.close_palette(window, cx);
+                    self.destination = AppDestination::Inbox;
                 }
                 PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
                     if !self.snapshot.seats.is_empty() {
@@ -1197,6 +1241,8 @@ impl AppShell {
                 layout.sidebar_width,
                 layout.narrow,
                 &self.snapshot,
+                &self.project_items,
+                self.runtime_data.as_ref().map(RuntimeProjectData::project),
                 theme,
                 SidebarSelection {
                     rail_index: self.rail_index,
@@ -1214,6 +1260,8 @@ impl AppShell {
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
                 &self.snapshot,
+                &self.project_items,
+                self.runtime_data.as_ref().map(RuntimeProjectData::project),
                 theme,
                 SidebarSelection {
                     rail_index: self.rail_index,
@@ -1361,6 +1409,8 @@ fn app_shell_palette_overlay(
 
 fn sidebar_overlay(
     snapshot: &AppSnapshot,
+    projects: &[hull_runtime::ProjectListItem],
+    selected_project: Option<hull_core::ProjectId>,
     theme: &Theme,
     selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -1376,6 +1426,8 @@ fn sidebar_overlay(
             SIDEBAR_WIDTH,
             false,
             snapshot,
+            projects,
+            selected_project,
             theme,
             selection,
             shell,
@@ -1816,6 +1868,8 @@ fn sidebar(
     width: f32,
     narrow: bool,
     snapshot: &AppSnapshot,
+    projects: &[hull_runtime::ProjectListItem],
+    selected_project: Option<hull_core::ProjectId>,
     theme: &Theme,
     selection: SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -1837,10 +1891,22 @@ fn sidebar(
     if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar
             .child(inbox_row(theme, selection.inbox_active))
+            .child(project_list_rows(
+                projects,
+                selected_project,
+                theme,
+                shell.clone(),
+            ))
             .child(loading_sidebar(theme));
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
             .child(inbox_row(theme, selection.inbox_active))
+            .child(project_list_rows(
+                projects,
+                selected_project,
+                theme,
+                shell.clone(),
+            ))
             .child(
                 div()
                     .px(px(16.))
@@ -1856,6 +1922,12 @@ fn sidebar(
         let weak_shell = shell.clone();
         sidebar = sidebar
             .child(inbox_row(&theme, selection.inbox_active))
+            .child(project_list_rows(
+                projects,
+                selected_project,
+                &theme,
+                shell.clone(),
+            ))
             .child(
                 uniform_list("seat-roster", length, move |range, _window, _cx| {
                     range
@@ -1909,6 +1981,63 @@ fn sidebar(
             );
     }
     sidebar
+}
+
+fn project_list_rows(
+    projects: &[hull_runtime::ProjectListItem],
+    selected_project: Option<hull_core::ProjectId>,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let theme = *theme;
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children(
+            projects
+                .iter()
+                .enumerate()
+                .filter(|(_, project)| project.archived_at.is_none())
+                .map(|(index, project)| {
+                    let project_id = project.id;
+                    let project_name = project.name.clone();
+                    let shell = shell.clone();
+                    ListItem::new(("project-row", index))
+                        .h(px(SEAT_ROW_HEIGHT))
+                        .w_full()
+                        .px(px(crate::sidebar::ROW_PAD_X))
+                        .py_0()
+                        .rounded(px(0.))
+                        .text_size(px(BODY_SIZE))
+                        .selected(selected_project == Some(project_id))
+                        .accessibility_label(format!("Project {}", project.name))
+                        .child(h_flex().gap(px(8.)).child(project.name.clone()))
+                        .on_click(move |_, _, cx| {
+                            let _ = shell.update(cx, |shell, cx| {
+                                if let Some(data) = shell.runtime_data.as_ref() {
+                                    shell.runtime_data =
+                                        Some(data.for_project(project_id, project_name.clone()));
+                                }
+                                shell.destination = AppDestination::Seats;
+                                shell.selected_index = None;
+                                shell.seat_view_target = None;
+                                shell.request_project_load(cx);
+                            });
+                        })
+                        .into_any_element()
+                }),
+        )
+        .when(projects.is_empty(), |this| {
+            this.child(
+                div()
+                    .px(px(16.))
+                    .py(px(8.))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Projects are loading"),
+            )
+        })
 }
 
 /// Fixed Inbox entry above the seat list. Dispatches the same action as the
@@ -2130,9 +2259,17 @@ fn project_header(
         .bg(theme.surface)
         .child(
             div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(format!("{project_name}  ⌄")),
+                .child(project_name.to_owned())
+                .child(
+                    Icon::new(IconName::ChevronsUpDown)
+                        .size(px(14.))
+                        .text_color(theme.text_muted),
+                ),
         );
     if focused {
         header = header.border_2().border_color(theme.focus);
@@ -2198,11 +2335,9 @@ fn seat_row(
     let status_color = theme.status_mark_color(status, theme.increase_contrast);
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let status_word = roster_status_label(status);
-    let display_title = format!(
-        "{} · {}",
-        current_task.unwrap_or_else(|| "No current task".to_owned()),
-        name
-    );
+    let display_title = current_task
+        .map(|task| format!("{task} · {name}"))
+        .unwrap_or_else(|| format!("{name} · No current task"));
     let held = held.filter(|count| *count > 0);
     let muted = theme.text_muted;
     let faint = theme.text_faint;
@@ -2255,7 +2390,11 @@ fn seat_row(
                     this.child(div().text_color(muted).child(word))
                 })
                 .when_some(held, |this, held| {
-                    this.child(div().text_color(muted).child(format!("{held} held")))
+                    this.child(
+                        div()
+                            .text_color(muted)
+                            .child(format!("{held} messages waiting")),
+                    )
                 })
                 .child(
                     div()
@@ -2263,7 +2402,18 @@ fn seat_row(
                         .text_right()
                         .text_color(faint)
                         .font_features(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
-                        .child(age.clone()),
+                        .child(match status {
+                            AppSeatStatus::Waiting if !age.is_empty() => {
+                                format!("Waiting on you {age}")
+                            }
+                            AppSeatStatus::Failed if !age.is_empty() => {
+                                format!("Failed {age} ago")
+                            }
+                            AppSeatStatus::Stale => "Offline".to_owned(),
+                            AppSeatStatus::Human => "You have control".to_owned(),
+                            _ if age == "Not started" => age.clone(),
+                            _ => String::new(),
+                        }),
                 )
         })
         .on_click(on_click)

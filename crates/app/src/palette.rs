@@ -31,6 +31,7 @@ pub enum PaletteCommandId {
     SwitchProject,
     OpenProject,
     ClearSearch,
+    OpenInbox,
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -190,9 +191,9 @@ fn control_actions(
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ReviewHeldMessages),
             "Actions",
-            "Review held messages…".to_owned(),
+            "Review waiting messages…".to_owned(),
             "Inspect messages waiting for review".to_owned(),
-            &["held", "approval", "review"],
+            &["waiting", "approval", "review"],
             None,
             runtime_unavailable.to_owned(),
         ),
@@ -262,6 +263,15 @@ fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
 
 fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec<PaletteResult> {
     vec![
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenInbox),
+            "Navigation",
+            "Open Inbox".to_owned(),
+            "Review questions waiting for you".to_owned(),
+            &["inbox", "questions", "needs you"],
+            None,
+            Availability::Available,
+        ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
             "Actions",

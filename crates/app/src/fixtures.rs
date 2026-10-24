@@ -163,7 +163,7 @@ fn current_task_title(current_task: ViewAvailability<Option<SeatTaskSummary>>) -
 
 fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (String, String) {
     match activity {
-        LastActivity::NeverActive => ("Never".to_owned(), "Never active".to_owned()),
+        LastActivity::NeverActive => ("Not started".to_owned(), "Never active".to_owned()),
         LastActivity::At(at) => {
             let age = format_relative_age(
                 observed_at
@@ -174,7 +174,7 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
             let detail = format!("Last active {}", at.as_utc().format("%Y-%m-%d %H:%M UTC"));
             (age, detail)
         }
-        LastActivity::Unknown => ("?".to_owned(), "Activity time unavailable".to_owned()),
+        LastActivity::Unknown => (String::new(), "Activity time unavailable".to_owned()),
     }
 }
 
