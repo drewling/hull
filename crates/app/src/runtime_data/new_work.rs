@@ -25,6 +25,17 @@ use crate::{
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
 
+fn sample_voice_preview_enabled() -> bool {
+    sample_voice_preview_enabled_for(
+        cfg!(debug_assertions),
+        std::env::var("HULL_VOICE_PREVIEW").ok().as_deref(),
+    )
+}
+
+fn sample_voice_preview_enabled_for(debug_build: bool, override_value: Option<&str>) -> bool {
+    debug_build || override_value == Some("1")
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum WorkTiming {
     #[default]
@@ -611,6 +622,9 @@ impl NewWorkComposer {
     }
 
     fn insert_sample_voice_draft(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+        if !sample_voice_preview_enabled() {
+            return;
+        }
         let Some(project) = self.status.selected_project else {
             return;
         };
@@ -660,6 +674,9 @@ impl NewWorkComposer {
     }
 
     fn sample_voice_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        if !sample_voice_preview_enabled() {
+            return div();
+        }
         let voice_action = if self.sample_voice == SampleVoiceState::Draft {
             Button::new("new-work.voice-discard")
                 .accessibility_id("new-work.voice-discard")
@@ -773,6 +790,15 @@ impl Render for NewWorkComposer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sample_voice_preview_is_hidden_in_release_unless_explicitly_enabled() {
+        assert!(!sample_voice_preview_enabled_for(false, None));
+        assert!(!sample_voice_preview_enabled_for(false, Some("0")));
+        assert!(!sample_voice_preview_enabled_for(false, Some("true")));
+        assert!(sample_voice_preview_enabled_for(false, Some("1")));
+        assert!(sample_voice_preview_enabled_for(true, None));
+    }
 
     #[test]
     fn composer_requires_project_and_nonempty_ask_and_disables_schedule() {
