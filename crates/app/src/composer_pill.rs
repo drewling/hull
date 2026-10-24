@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use gpui::{App, ClickEvent, Entity, RenderOnce, Styled, Window, div, prelude::*, px};
 use gpui_component::{
-    Icon, IconName,
+    Disableable, Icon, IconName, Sizable,
+    button::{Button, ButtonVariants},
     input::{Textarea, TextareaState},
 };
 
@@ -66,36 +67,119 @@ impl ComposerPill {
         label: String,
         icon: IconName,
         handler: Option<Listener>,
-        theme: Theme,
+        theme: &Theme,
     ) -> impl IntoElement {
-        let mut chip = div()
-            .id(id)
-            .h(px(24.))
-            .px(px(6.))
+        if let Some(handler) = handler {
+            Button::new(id.clone())
+                .accessibility_id(id)
+                .accessibility_label(format!("Choose {label}"))
+                .icon(icon)
+                .label(label)
+                .small()
+                .ghost()
+                .rounded(px(6.))
+                .h(px(24.))
+                .px(px(6.))
+                .gap(px(5.))
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .border_1()
+                .border_color(theme.border)
+                .dropdown_caret(true)
+                .on_click(move |event, window, cx| handler(event, window, cx))
+                .into_any_element()
+        } else {
+            div()
+                .id(id)
+                .h(px(24.))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child(Icon::new(icon).size(px(12.)))
+                .child(
+                    div()
+                        .max_w(px(184.))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(label),
+                )
+                .into_any_element()
+        }
+    }
+
+    fn toolbar(&self, theme: &Theme, ask_is_empty: bool) -> gpui::AnyElement {
+        let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
+        let model_handler = self
+            .props
+            .model_picker_enabled
+            .then(|| self.handlers.model.clone())
+            .flatten();
+        let send_fill = if ask_is_empty {
+            theme.selected
+        } else {
+            theme.accent
+        };
+        let send_text = if ask_is_empty {
+            theme.text_muted
+        } else {
+            theme.on_accent
+        };
+
+        div()
             .flex()
             .items_center()
-            .gap(px(5.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(12.))
-            .text_color(theme.text_muted)
-            .child(Icon::new(icon).size(px(12.)))
+            .gap(px(6.))
+            .child(Self::chip(
+                id("project"),
+                self.props.project.clone(),
+                IconName::Folder,
+                self.handlers.project.clone(),
+                theme,
+            ))
+            .child(Self::chip(
+                id("seat"),
+                self.props.seat.clone(),
+                IconName::User,
+                self.handlers.seat.clone(),
+                theme,
+            ))
+            .child(Self::chip(
+                id("model"),
+                self.props.model.clone(),
+                IconName::Cpu,
+                model_handler,
+                theme,
+            ))
+            .child(div().flex_1())
             .child(
-                div()
-                    .max_w(px(184.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(label),
-            );
-        if let Some(handler) = handler {
-            chip = chip
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.hover))
-                .child(Icon::new(IconName::ChevronDown).size(px(10.)))
-                .on_click(move |event, window, cx| handler(event, window, cx));
-        }
-        chip
+                Button::new(id("send"))
+                    .accessibility_id(id("send"))
+                    .accessibility_label(if self.props.sending {
+                        "Sending work"
+                    } else {
+                        "Send work"
+                    })
+                    .icon(if self.props.sending {
+                        IconName::LoaderCircle
+                    } else {
+                        IconName::ArrowUp
+                    })
+                    .size(px(28.))
+                    .rounded_full()
+                    .bg(send_fill)
+                    .text_color(send_text)
+                    .disabled(self.props.sending || self.handlers.send.is_none())
+                    .when_some(self.handlers.send.clone(), |this, handler| {
+                        this.on_click(move |event, window, cx| handler(event, window, cx))
+                    }),
+            )
+            .into_any_element()
     }
 }
 
@@ -109,23 +193,9 @@ impl RenderOnce for ComposerPill {
             .sum::<usize>()
             .max(1)
             .clamp(MIN_LINES, MAX_LINES);
-        let editor_height = px(LINE_HEIGHT * lines as f32 + 4.0);
+        let editor_height = px(std::iter::repeat_n(LINE_HEIGHT, lines).sum::<f32>() + 4.0);
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
-        let model_handler = self
-            .props
-            .model_picker_enabled
-            .then(|| self.handlers.model.clone())
-            .flatten();
-        let send_fill = if ask.trim().is_empty() {
-            theme.selected
-        } else {
-            theme.accent
-        };
-        let send_text = if ask.trim().is_empty() {
-            theme.text_muted
-        } else {
-            theme.on_accent
-        };
+        let toolbar = self.toolbar(&theme, ask.trim().is_empty());
 
         let mut pill = div()
             .id(id("surface"))
@@ -151,55 +221,7 @@ impl RenderOnce for ComposerPill {
                     .accessibility_id(id("input"))
                     .aria_label("Describe the work"),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(Self::chip(
-                        id("project"),
-                        self.props.project,
-                        IconName::Folder,
-                        self.handlers.project,
-                        theme,
-                    ))
-                    .child(Self::chip(
-                        id("seat"),
-                        self.props.seat,
-                        IconName::User,
-                        self.handlers.seat,
-                        theme,
-                    ))
-                    .child(Self::chip(
-                        id("model"),
-                        self.props.model,
-                        IconName::Cpu,
-                        model_handler,
-                        theme,
-                    ))
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .id(id("send"))
-                            .size(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(send_fill)
-                            .text_color(send_text)
-                            .cursor_pointer()
-                            .when(self.props.sending, |this| this.opacity(0.6))
-                            .child(if self.props.sending {
-                                Icon::new(IconName::LoaderCircle).size(px(14.))
-                            } else {
-                                Icon::new(IconName::ArrowUp).size(px(15.))
-                            })
-                            .when_some(self.handlers.send, |this, handler| {
-                                this.on_click(move |event, window, cx| handler(event, window, cx))
-                            }),
-                    ),
-            );
+            .child(toolbar);
 
         if let Some(error) = self.props.error {
             pill = pill.child(
@@ -212,15 +234,13 @@ impl RenderOnce for ComposerPill {
                     .child(error)
                     .when_some(self.handlers.retry, |this, handler| {
                         this.child(
-                            div()
-                                .id(id("retry"))
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(5.))
+                            Button::new(id("retry"))
+                                .accessibility_id(id("retry"))
+                                .label("Retry")
+                                .small()
+                                .ghost()
+                                .rounded(px(6.))
                                 .text_color(theme.text_muted)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(theme.hover))
-                                .child("Retry")
                                 .on_click(move |event, window, cx| handler(event, window, cx)),
                         )
                     }),

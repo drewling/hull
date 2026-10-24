@@ -125,6 +125,13 @@ struct ComposerStatus {
     submitting: bool,
 }
 
+struct ComposerPresentation {
+    project_name: String,
+    seat_label: String,
+    model_label: String,
+    error: Option<String>,
+}
+
 pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
@@ -137,6 +144,86 @@ pub(crate) struct NewWorkComposer {
 }
 
 impl NewWorkComposer {
+    fn presentation(&self) -> ComposerPresentation {
+        let project = self
+            .status
+            .projects
+            .iter()
+            .find(|item| Some(item.id) == self.status.selected_project);
+        let project_name = project.map_or_else(
+            || {
+                if self.status.selected_project.is_some() {
+                    self.data.project_name().to_owned()
+                } else {
+                    "Choose project".to_owned()
+                }
+            },
+            |item| item.name.clone(),
+        );
+        let draft = self
+            .status
+            .selected_project
+            .and_then(|project| self.drafts.get(&project))
+            .cloned()
+            .unwrap_or_default();
+        let has_project = self.status.selected_project.is_some();
+        let visible_validation = draft.visible_validation_reason(
+            self.status.projects_loaded,
+            has_project,
+            self.submit_attempted,
+        );
+        let available_seats = self
+            .status
+            .selected_project
+            .map_or_else(Vec::new, |project| {
+                available_seat_ids(project, &self.status.seats)
+            });
+        let auto_owner = available_seats.first().copied();
+        let selected_owner = draft
+            .seat
+            .filter(|selected| available_seats.contains(selected));
+        let seat_label = draft
+            .seat
+            .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
+            .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
+        let model_label = selected_owner
+            .or(auto_owner)
+            .and_then(|owner| self.status.seats.iter().find(|seat| seat.seat == owner))
+            .and_then(|seat| match &seat.route_label {
+                ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
+                    Some(label.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| "Model unavailable".to_owned());
+        let error = self
+            .submit_attempted
+            .then(|| {
+                self.status
+                    .error
+                    .clone()
+                    .or_else(|| visible_validation.map(str::to_owned))
+                    .or_else(|| {
+                        (self.status.seats_loaded && available_seats.is_empty()).then(|| {
+                            "No available seat. Choose a seat or try again later.".to_owned()
+                        })
+                    })
+                    .or_else(|| {
+                        (draft.seat.is_some() && selected_owner.is_none()).then(|| {
+                            "That seat is unavailable. Choose Auto or another seat.".to_owned()
+                        })
+                    })
+            })
+            .flatten();
+
+        ComposerPresentation {
+            project_name,
+            seat_label,
+            model_label,
+            error,
+        }
+    }
+
     pub(crate) fn new(
         data: RuntimeProjectData,
         window: &mut Window,
@@ -154,6 +241,7 @@ impl NewWorkComposer {
                 }
                 this.status.pending = None;
                 this.status.error = None;
+                this.submit_attempted = false;
                 cx.notify();
             }
         });
@@ -477,76 +565,7 @@ impl Render for NewWorkComposer {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
-        let project = self
-            .status
-            .projects
-            .iter()
-            .find(|item| Some(item.id) == self.status.selected_project);
-        let project_name = project.map_or_else(
-            || {
-                if self.status.selected_project.is_some() {
-                    self.data.project_name().to_owned()
-                } else {
-                    "Choose project".to_owned()
-                }
-            },
-            |item| item.name.clone(),
-        );
-        let draft = self
-            .status
-            .selected_project
-            .and_then(|project| self.drafts.get(&project))
-            .cloned()
-            .unwrap_or_default();
-        let has_project = self.status.selected_project.is_some();
-        let visible_validation = draft.visible_validation_reason(
-            self.status.projects_loaded,
-            has_project,
-            self.submit_attempted,
-        );
-        let available_seats = self
-            .status
-            .selected_project
-            .map_or_else(Vec::new, |project| {
-                available_seat_ids(project, &self.status.seats)
-            });
-        let auto_owner = available_seats.first().copied();
-        let selected_owner = draft
-            .seat
-            .filter(|selected| available_seats.contains(selected));
-        let seat_label = draft
-            .seat
-            .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
-            .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let model_label = selected_owner
-            .or(auto_owner)
-            .and_then(|owner| self.status.seats.iter().find(|seat| seat.seat == owner))
-            .and_then(|seat| match &seat.route_label {
-                ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
-                    Some(label.clone())
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| "Model unavailable".to_owned());
-        let error = self
-            .submit_attempted
-            .then(|| {
-                self.status
-                    .error
-                    .clone()
-                    .or_else(|| visible_validation.map(str::to_owned))
-                    .or_else(|| {
-                        (self.status.seats_loaded && available_seats.is_empty()).then(|| {
-                            "No available seat. Choose a seat or try again later.".to_owned()
-                        })
-                    })
-                    .or_else(|| {
-                        (draft.seat.is_some() && selected_owner.is_none()).then(|| {
-                            "That seat is unavailable. Choose Auto or another seat.".to_owned()
-                        })
-                    })
-            })
-            .flatten();
+        let presentation = self.presentation();
         let handlers = ComposerPillHandlers {
             project: Some(Rc::new(
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
@@ -566,10 +585,10 @@ impl Render for NewWorkComposer {
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),
-            project: project_name,
-            seat: seat_label,
-            model: model_label,
-            error,
+            project: presentation.project_name,
+            seat: presentation.seat_label,
+            model: presentation.model_label,
+            error: presentation.error,
             sending: self.status.submitting,
             model_picker_enabled: false,
             theme,
