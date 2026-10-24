@@ -381,6 +381,7 @@ impl Render for UserModelView {
                 ),
         );
         let project_scope = matches!(self.scope, ModelScope::Project(_));
+        let compact = window.bounds().size.width < px(1024.);
         let snapshot = bundle.map(|bundle| &bundle.snapshot);
         let learning = snapshot.is_some_and(|snapshot| snapshot.controls.learn_enabled());
         let use_model = snapshot.is_some_and(|snapshot| snapshot.controls.use_enabled());
@@ -405,52 +406,77 @@ impl Render for UserModelView {
                 .filter(|episode| episode.recorded_at().as_utc() > revision.committed_at().as_utc())
                 .count()
         });
+        let choice_summary = if let Some(bundle) = bundle {
+            if bundle.evidence.next.is_some() {
+                format!("{}+ choices", bundle.evidence.episodes.len())
+            } else {
+                format!("{} choices", bundle.evidence.episodes.len())
+            }
+        } else {
+            "Loading choices".to_owned()
+        };
+        let choice_summary = updated.as_ref().map_or(choice_summary.clone(), |updated| {
+            format!("{choice_summary} · Updated {updated}")
+        });
         let scope_weak = weak.clone();
         let learn_weak = weak.clone();
         let use_weak = weak.clone();
-        let control_bar = h_flex()
+        let control_bar = div()
             .w_full()
+            .flex()
             .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(spacing::SM))
-            .border_1()
+            .when(compact, |this| {
+                this.flex_col().items_stretch().justify_start()
+            })
+            .border_b_1()
             .border_color(theme.border)
-            .rounded(px(CONTROL_RADIUS))
-            .px(px(spacing::SM))
-            .py(px(spacing::XS))
+            .pb(px(spacing::SM))
             .child(
                 h_flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(spacing::XS))
+                    .gap(px(spacing::SM))
                     .child(
-                        Button::new("user-model-scope-project")
-                            .label("This project")
-                            .small()
-                            .selected(project_scope)
-                            .on_click(move |_, _, cx| {
-                                let _ = scope_weak.update(cx, |view, cx| {
-                                    if !matches!(view.scope, ModelScope::Project(_)) {
-                                        view.toggle_scope(cx);
-                                    }
-                                });
-                            }),
-                    )
-                    .child(
-                        Button::new("user-model-scope-everywhere")
-                            .label("Everywhere")
-                            .small()
-                            .selected(!project_scope)
-                            .on_click({
-                                let weak = weak.clone();
-                                move |_, _, cx| {
-                                    let _ = weak.update(cx, |view, cx| {
-                                        if matches!(view.scope, ModelScope::Project(_)) {
-                                            view.toggle_scope(cx);
+                        h_flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .p(px(2.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .rounded(px(CONTROL_RADIUS))
+                            .bg(theme.surface)
+                            .child(
+                                Button::new("user-model-scope-project")
+                                    .label("This project")
+                                    .small()
+                                    .selected(project_scope)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = scope_weak.update(cx, |view, cx| {
+                                            if !matches!(view.scope, ModelScope::Project(_)) {
+                                                view.toggle_scope(cx);
+                                            }
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("user-model-scope-everywhere")
+                                    .label("Everywhere")
+                                    .small()
+                                    .selected(!project_scope)
+                                    .on_click({
+                                        let weak = weak.clone();
+                                        move |_, _, cx| {
+                                            let _ = weak.update(cx, |view, cx| {
+                                                if matches!(view.scope, ModelScope::Project(_)) {
+                                                    view.toggle_scope(cx);
+                                                }
+                                            });
                                         }
-                                    });
-                                }
-                            }),
+                                    }),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -484,18 +510,7 @@ impl Render for UserModelView {
                     .gap(px(spacing::SM))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(if let Some(bundle) = bundle {
-                        if bundle.evidence.next.is_some() {
-                            format!("{}+ choices", bundle.evidence.episodes.len())
-                        } else {
-                            format!("{} choices", bundle.evidence.episodes.len())
-                        }
-                    } else {
-                        "Loading choices".to_owned()
-                    })
-                    .when_some(updated, |this, updated| {
-                        this.child(format!("Updated {updated}"))
-                    })
+                    .child(choice_summary)
                     .child(
                         Button::new("user-model-update")
                             .label("Update now")
@@ -504,14 +519,16 @@ impl Render for UserModelView {
                             .disabled(true)
                             .tooltip("Rewriting the model is not available yet."),
                     ),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_faint)
-                    .child("Rewriting the model is not available yet."),
             );
         content = content.child(control_bar);
+        if snapshot.is_some_and(|snapshot| !snapshot.controls.learn_enabled()) {
+            content = content.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Learning is off. Hull keeps what it learned but won't add to it."),
+            );
+        }
         if new_choices > 0 {
             content = content.child(
                 h_flex()
@@ -521,11 +538,16 @@ impl Render for UserModelView {
                     .text_color(theme.text_muted)
                     .child(div().size(px(6.)).rounded(px(3.)).bg(theme.status_waiting))
                     .child(format!(
-                        "{} new choices since the last update.",
+                        "{} new {} since the last update.",
                         if bundle.is_some_and(|bundle| bundle.evidence.next.is_some()) {
                             format!("{new_choices}+")
                         } else {
                             new_choices.to_string()
+                        },
+                        if new_choices == 1 {
+                            "choice"
+                        } else {
+                            "choices"
                         }
                     )),
             );
@@ -563,7 +585,35 @@ impl Render for UserModelView {
             );
         } else if let Some(bundle) = bundle {
             if bundle.snapshot.active_revision.is_none() {
-                content = content.child(div().py(px(spacing::LG)).text_color(theme.text_muted).child("Hull has not learned anything yet. Answer a few questions in the Inbox."));
+                content = content.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(spacing::MD))
+                        .p(px(spacing::MD))
+                        .rounded(px(CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.raised)
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(BODY_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Hull has not learned anything yet. Answer a few questions in the Inbox."),
+                        )
+                        .child(
+                            Button::new("user-model-go-to-inbox")
+                                .label("Go to Inbox")
+                                .small()
+                                .outline()
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+                                }),
+                        ),
+                );
             } else {
                 if let Some(revision) = bundle.snapshot.active_revision.as_ref() {
                     for dimension in [

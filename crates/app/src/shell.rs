@@ -3513,7 +3513,7 @@ fn project_list_rows(
             rows = rows.child(
                 ListItem::new("project-routines")
                     .h(px(SEAT_ROW_HEIGHT))
-                    .w_full()
+                    .w(px(sidebar_width - 2.0 * crate::sidebar::ROW_INSET_X))
                     .mx(px(crate::sidebar::ROW_INSET_X))
                     .px(px(crate::sidebar::ROW_PAD_X))
                     .py_0()
@@ -3546,7 +3546,7 @@ fn project_list_rows(
             rows = rows.child(
                 ListItem::new("project-user-model")
                     .h(px(SEAT_ROW_HEIGHT))
-                    .w_full()
+                    .w(px(sidebar_width - 2.0 * crate::sidebar::ROW_INSET_X))
                     .mx(px(crate::sidebar::ROW_INSET_X))
                     .px(px(crate::sidebar::ROW_PAD_X))
                     .py_0()
@@ -3965,6 +3965,22 @@ fn narrow_sidebar(
             &theme,
             destination == AppDestination::Inbox,
         ))
+        .child(rail_destination_button(
+            &theme,
+            destination == AppDestination::Routines,
+            IconName::Calendar,
+            "Routines",
+            shell.clone(),
+            AppDestination::Routines,
+        ))
+        .child(rail_destination_button(
+            &theme,
+            destination == AppDestination::UserModel,
+            IconName::CircleUser,
+            "What Hull has learned",
+            shell.clone(),
+            AppDestination::UserModel,
+        ))
         .child(
             uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
                 range
@@ -3972,8 +3988,11 @@ fn narrow_sidebar(
                         let (status, name) = &statuses[index];
                         let selected =
                             destination != AppDestination::Inbox && selected_index == Some(index);
-                        let rail_focus =
-                            keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
+                        let rail_focus = keyboard_row_is_focused(
+                            keyboard_navigation_active && destination == AppDestination::Seats,
+                            rail_index,
+                            index,
+                        );
                         let tooltip_name = name.clone();
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
@@ -4014,6 +4033,50 @@ fn narrow_sidebar(
             })
             .flex_1()
             .w_full(),
+        )
+}
+
+fn rail_destination_button(
+    theme: &Theme,
+    active: bool,
+    icon: IconName,
+    label: &'static str,
+    shell: gpui::WeakEntity<AppShell>,
+    destination: AppDestination,
+) -> impl IntoElement {
+    let theme = *theme;
+    div()
+        .h(px(SEAT_ROW_HEIGHT))
+        .w(px(SIDEBAR_RAIL_WIDTH))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(match destination {
+                    AppDestination::Routines => "rail-routines",
+                    AppDestination::UserModel => "rail-user-model",
+                    _ => "rail-destination",
+                })
+                .focusable()
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .rounded(px(crate::sidebar::RAIL_RADIUS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(active, |this| this.bg(theme.selected))
+                .when(!active, |this| this.hover(|style| style.bg(theme.hover)))
+                .focus(|style| style.border_1().border_color(theme.focus))
+                .child(Icon::new(icon).size(px(16.)).text_color(theme.text_muted))
+                .on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| match destination {
+                        AppDestination::Routines => shell.open_routines(window, cx),
+                        AppDestination::UserModel => shell.open_user_model(window, cx),
+                        _ => {}
+                    });
+                })
+                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx)),
         )
 }
 
