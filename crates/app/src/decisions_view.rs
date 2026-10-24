@@ -14,16 +14,19 @@ use gpui_component::{
 };
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionConstraint, DecisionId,
-    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
-    SeatId, WakeId,
+    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue,
+    EvidenceEpisode, EvidenceTrust, ModelProposalContent, ModelProposalStatus, ProjectId, SeatId,
+    Timestamp, UserModelProposal, UserModelProposalId, WakeId,
 };
-use hull_store::{AnswerDecisionInput, DecisionInboxFilter};
+use hull_runtime::TransitionDecisionProposalInput;
+use hull_store::{AnswerDecisionInput, DecisionInboxFilter, ProposalTerminalTransition};
 
 use crate::{
     decisions::{InboxState, InboxStatus},
     notices::Notices,
     shell::runtime_data::{
-        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
+        AnswerSubmissionError, ProjectLoadError, ProjectSelection, ProposalTransitionError,
+        RuntimeProjectData,
     },
     theme::Theme,
 };
@@ -46,6 +49,10 @@ pub(crate) struct DecisionsView {
     _editor_subscription: Subscription,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
+    proposal_evidence: HashMap<(DecisionId, UserModelProposalId), Vec<EvidenceEpisode>>,
+    proposal_evidence_errors: HashMap<(DecisionId, UserModelProposalId), &'static str>,
+    proposal_transition: Option<TransitionDecisionProposalInput>,
+    proposal_transition_in_flight: bool,
     _clock: Task<()>,
 }
 
@@ -101,6 +108,10 @@ impl DecisionsView {
             _editor_subscription: subscription,
             load_task: None,
             answer_task: None,
+            proposal_evidence: HashMap::new(),
+            proposal_evidence_errors: HashMap::new(),
+            proposal_transition: None,
+            proposal_transition_in_flight: false,
             _clock: clock,
         };
         view.reload(false, cx);
@@ -186,6 +197,7 @@ impl DecisionsView {
                     this.editor_decision = None;
                     this.refresh_history(cx);
                 }
+                this.refresh_proposal_evidence(cx);
                 this.notices.disconnected = disconnected;
                 if disconnected {
                     this.state.status = InboxStatus::Disconnected;
@@ -222,6 +234,13 @@ impl DecisionsView {
         let Some(snapshot) = self.state.selected() else {
             return;
         };
+        if let Some(proposal) = snapshot.model_proposal.as_ref()
+            && matches!(&proposal.status, ModelProposalStatus::Proposed)
+            && proposal.request_revision == snapshot.request.revision
+        {
+            self.accept_model_proposal(proposal.clone(), cx);
+            return;
+        }
         let Some(option) = snapshot.request.response_options.first() else {
             return;
         };
@@ -271,8 +290,12 @@ impl DecisionsView {
                 self.snooze_selected(cx);
                 window.prevent_default();
             }
-            "enter" if self.state.can_answer() => {
+            "enter" if self.current_proposal_is_actionable() => {
                 self.accept_selected(cx);
+                window.prevent_default();
+            }
+            "x" if self.current_proposal_is_actionable() => {
+                self.reject_model_proposal(cx);
                 window.prevent_default();
             }
             _ => {}
@@ -288,8 +311,19 @@ impl DecisionsView {
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.refresh_history(cx);
+            self.refresh_proposal_evidence(cx);
             cx.notify();
         }
+    }
+
+    fn current_proposal_is_actionable(&self) -> bool {
+        self.state.can_answer()
+            && self.state.selected().is_some_and(|snapshot| {
+                snapshot.model_proposal.as_ref().is_some_and(|proposal| {
+                    matches!(&proposal.status, ModelProposalStatus::Proposed)
+                        && proposal.request_revision == snapshot.request.revision
+                })
+            })
     }
 
     pub(crate) fn open_decision(&mut self, id: DecisionId, cx: &mut Context<Self>) {
@@ -301,6 +335,7 @@ impl DecisionsView {
             self.editor_decision = None;
             self.confirmation = None;
             self.refresh_history(cx);
+            self.refresh_proposal_evidence(cx);
         }
         cx.notify();
     }
@@ -371,6 +406,147 @@ impl DecisionsView {
                 cx.notify();
             });
         }));
+    }
+
+    fn refresh_proposal_evidence(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let Some(proposal) = snapshot.model_proposal.as_ref() else {
+            return;
+        };
+        let ModelProposalContent::Suggested(answer) = &proposal.content else {
+            return;
+        };
+        let decision = snapshot.request.id;
+        if self
+            .proposal_evidence
+            .contains_key(&(decision, proposal.id))
+            || self
+                .proposal_evidence_errors
+                .contains_key(&(decision, proposal.id))
+        {
+            return;
+        }
+        let model = proposal.model;
+        let scope = proposal.scope.clone();
+        let ids = answer.evidence.clone();
+        let proposal_id = proposal.id;
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let result = data.load_proposal_evidence(model, scope, ids).await.result;
+            let _ = this.update(cx, |this, cx| {
+                if this.state.selected != Some(decision)
+                    || this
+                        .state
+                        .selected()
+                        .and_then(|row| row.model_proposal.as_ref())
+                        .map(|p| p.id)
+                        != Some(proposal_id)
+                {
+                    return;
+                }
+                match result {
+                    Ok(evidence) => {
+                        this.proposal_evidence
+                            .insert((decision, proposal_id), evidence);
+                    }
+                    Err(error) => {
+                        this.proposal_evidence_errors
+                            .insert((decision, proposal_id), read_error(&error));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[allow(clippy::needless_pass_by_value)]
+    fn accept_model_proposal(&mut self, proposal: UserModelProposal, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let ModelProposalContent::Suggested(answer) = &proposal.content else {
+            return;
+        };
+        if proposal.request_revision != snapshot.request.revision || !self.state.can_answer() {
+            return;
+        }
+        let input = AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: snapshot.request.id,
+                expected_revision: proposal.request_revision,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: answer.option,
+                payload: answer.payload.clone(),
+                proposal: None,
+                model_proposal: Some(proposal.pin()),
+                note: None,
+            },
+            fence: None,
+            continuation_wake: continuation_wake(&answer.payload),
+        };
+        self.begin_submission(input, cx);
+    }
+
+    fn reject_model_proposal(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let Some(proposal) = snapshot.model_proposal.as_ref() else {
+            return;
+        };
+        if !self.state.can_answer() || !matches!(&proposal.status, ModelProposalStatus::Proposed) {
+            return;
+        }
+        self.proposal_transition = Some(TransitionDecisionProposalInput {
+            command_id: CommandId::new(),
+            decision: snapshot.request.id,
+            expected_request_revision: proposal.request_revision,
+            expected_proposal: proposal.pin(),
+            at: Timestamp::now(),
+            transition: ProposalTerminalTransition::Reject,
+        });
+        self.submit_proposal_transition(cx);
+    }
+
+    fn submit_proposal_transition(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.proposal_transition.clone() else {
+            return;
+        };
+        if self.proposal_transition_in_flight {
+            return;
+        }
+        self.proposal_transition_in_flight = true;
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let result = data.transition_model_proposal(input).await;
+            let _ = this.update(cx, |this, cx| {
+                this.proposal_transition_in_flight = false;
+                match result {
+                    Ok(_) => {
+                        this.proposal_transition = None;
+                        this.state.answer_status = Some("Suggestion rejected".into());
+                        this.reload(false, cx);
+                    }
+                    Err(ProposalTransitionError::Stale) => {
+                        this.proposal_transition = None;
+                        this.state.answer_status =
+                            Some("Suggestion is out of date. Review the updated question.".into());
+                        this.reload(false, cx);
+                    }
+                    Err(ProposalTransitionError::Retry(error)) => {
+                        this.state.answer_status =
+                            Some(format!("{}. Retry the same request.", read_error(&error)));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn choose(
@@ -456,8 +632,18 @@ impl DecisionsView {
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if let Some(input) = self.state.retry_answer() {
+        if self.proposal_transition.is_some() {
+            self.submit_proposal_transition(cx);
+        } else if let Some(input) = self.state.retry_answer() {
             self.submit(input, cx);
+        } else if let Some(key) = self.state.selected().and_then(|snapshot| {
+            snapshot
+                .model_proposal
+                .as_ref()
+                .map(|proposal| (snapshot.request.id, proposal.id))
+        }) && self.proposal_evidence_errors.remove(&key).is_some()
+        {
+            self.reload(false, cx);
         } else {
             self.reload(false, cx);
         }
@@ -586,11 +772,16 @@ impl DecisionsView {
                 .ghost()
                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
         );
+        let proposal_hint = if self.current_proposal_is_actionable() {
+            "J/K move · Enter accept suggestion · X reject · H snooze"
+        } else {
+            "J/K move · H snooze"
+        };
         tabs = tabs.child(
             div()
                 .text_size(px(10.))
                 .text_color(theme.text_muted)
-                .child("J/K move · Enter accept · H snooze"),
+                .child(proposal_hint),
         );
         tabs
     }
@@ -629,12 +820,8 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let request = self
-            .state
-            .rows
-            .iter()
-            .find(|row| row.request.id == id)
-            .map(|row| &row.request)?;
+        let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
+        let request = &snapshot.request;
         let requester = seat_name(
             request.scope.project(),
             request.origin.requester,
@@ -649,7 +836,7 @@ impl DecisionsView {
         Some(
             div()
                 .id(("decision", index))
-                .h(px(58.))
+                .h(px(68.))
                 .px_3()
                 .py_1()
                 .flex()
@@ -675,6 +862,48 @@ impl DecisionsView {
                         .truncate()
                         .child(subtitle),
                 )
+                .when_some(snapshot.model_proposal.as_ref(), |row, proposal| {
+                    let status = match (&proposal.content, &proposal.status) {
+                        (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed)
+                            if proposal.request_revision == request.revision =>
+                        {
+                            "✦ Suggested"
+                        }
+                        (
+                            _,
+                            ModelProposalStatus::Expired { .. }
+                            | ModelProposalStatus::Invalidated { .. }
+                            | ModelProposalStatus::Superseded { .. },
+                        )
+                        | (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed) => {
+                            "Suggestion out of date"
+                        }
+                        _ => "",
+                    };
+                    if status.is_empty() {
+                        row
+                    } else if status == "✦ Suggested" {
+                        row.child(
+                            div().flex().child(
+                                div()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .border_1()
+                                    .border_color(theme.accent)
+                                    .text_size(px(10.))
+                                    .text_color(theme.accent)
+                                    .child(status),
+                            ),
+                        )
+                    } else {
+                        row.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(theme.text_faint)
+                                .child(status),
+                        )
+                    }
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select(id, window, cx);
                 }))
@@ -769,7 +998,7 @@ impl DecisionsView {
             .flex_col()
             .gap_3();
         if let Some(snapshot) = self.state.selected().cloned() {
-            let request = snapshot.request;
+            let request = snapshot.request.clone();
             detail = detail
                 .child(div().text_size(px(17.)).child(request.question.clone()))
                 .child(
@@ -828,13 +1057,7 @@ impl DecisionsView {
                     format!("Evidence: {} · {}", evidence.path, evidence.content_hash),
                 ));
             }
-            detail = detail.child(div().text_size(px(11.)).text_color(theme.text_muted).child(
-                if request.proposal.is_some() {
-                    "A pinned proposal is attached"
-                } else {
-                    "No suggestion yet"
-                },
-            ));
+            detail = self.render_model_proposal(detail, &snapshot, theme, cx);
             if let Some(banner) = self.notices.banner() {
                 detail = detail.child(div().text_color(theme.status_waiting).child(banner));
             }
@@ -859,27 +1082,23 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         if self.state.can_answer() {
+            if self
+                .state
+                .selected()
+                .is_some_and(|snapshot| snapshot.model_proposal.is_some())
+            {
+                detail = detail.child(
+                    div()
+                        .py_2()
+                        .text_size(px(10.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.text_faint)
+                        .child("OR ANSWER YOURSELF"),
+                );
+            }
             detail = detail
                 .child(div().text_size(px(12.)).child("Your answer"))
                 .child(Textarea::new(&self.editor).h(px(76.)));
-            let mut actions = div().flex().items_center().gap_2();
-            if request.proposal.is_some() {
-                actions = actions.child(
-                    Button::new("accept-decision")
-                        .label("Accept")
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
-                );
-            }
-            actions = actions.child(
-                Button::new("snooze-decision")
-                    .label("Snooze (H)")
-                    .small()
-                    .ghost()
-                    .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
-            );
-            detail = detail.child(actions);
             for (index, option) in request.response_options.iter().enumerate() {
                 if let Some(action) = &option.action {
                     detail = detail.child(div().p_3().bg(theme.surface).text_size(px(12.)).child(
@@ -912,6 +1131,16 @@ impl DecisionsView {
                     );
                 }
             }
+            detail = detail.child(
+                div().flex().items_center().gap_2().child(
+                    Button::new("snooze-decision")
+                        .label("Snooze (H)")
+                        .small()
+                        .ghost()
+                        .disabled(self.state.answer_in_flight)
+                        .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
+                ),
+            );
         }
         if let Some(input) = self.confirmation.clone() {
             detail = detail
@@ -941,6 +1170,238 @@ impl DecisionsView {
         detail
     }
 
+    #[allow(clippy::too_many_lines)]
+    fn render_model_proposal(
+        &self,
+        mut detail: gpui::Stateful<gpui::Div>,
+        snapshot: &hull_core::DecisionSnapshot,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let Some(proposal) = snapshot.model_proposal.as_ref() else {
+            return detail;
+        };
+        if let ModelProposalContent::Abstained { reason } = &proposal.content {
+            return detail.child(
+                div()
+                    .mt_2()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(format!("Hull didn’t suggest an answer: {reason}")),
+            );
+        }
+        if matches!(
+            &proposal.status,
+            ModelProposalStatus::Accepted { .. } | ModelProposalStatus::Rejected { .. }
+        ) {
+            let text = match &proposal.status {
+                ModelProposalStatus::Accepted { at } => {
+                    format!("Suggestion accepted · {}", at.as_utc().format("%b %e"))
+                }
+                ModelProposalStatus::Rejected { at } => {
+                    format!("Suggestion rejected · {}", at.as_utc().format("%b %e"))
+                }
+                _ => unreachable!(),
+            };
+            return detail.child(
+                div()
+                    .mt_2()
+                    .text_size(px(11.))
+                    .text_color(theme.text_muted)
+                    .child(text),
+            );
+        }
+        let ModelProposalContent::Suggested(answer) = &proposal.content else {
+            return detail;
+        };
+        let current = matches!(&proposal.status, ModelProposalStatus::Proposed)
+            && proposal.request_revision == snapshot.request.revision;
+        let stale_note = match &proposal.status {
+            ModelProposalStatus::Expired { .. } => {
+                Some("Expired before it could be reviewed".to_owned())
+            }
+            ModelProposalStatus::Invalidated { reason, .. } => {
+                Some(format!("Out of date · {reason}"))
+            }
+            ModelProposalStatus::Superseded { .. } => {
+                Some("Out of date · replaced by a newer suggestion".to_owned())
+            }
+            ModelProposalStatus::Proposed if !current => {
+                Some("Out of date · this question has changed".to_owned())
+            }
+            _ => None,
+        };
+        let option_label = snapshot
+            .request
+            .response_options
+            .iter()
+            .find(|option| option.id == answer.option)
+            .map_or_else(
+                || "Option no longer available".to_owned(),
+                |option| option_button_label(&option.label, &answer.payload),
+            );
+        let mut card = div()
+            .mt_2()
+            .w_full()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.raised)
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2();
+        if current {
+            card = card.border_l_2().border_color(theme.accent);
+        }
+        let attribution = if current {
+            "✦ Suggested by Hull"
+        } else {
+            "Suggested by Hull"
+        };
+        let mut heading = div().flex().items_center().justify_between().gap_2().child(
+            div()
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(attribution),
+        );
+        if current {
+            heading = heading.child(
+                Button::new("proposal-confidence")
+                    .label("Unevaluated")
+                    .small()
+                    .ghost()
+                    .border_1()
+                    .border_dashed()
+                    .border_color(theme.border_strong)
+                    .tooltip("Confidence has not been checked against past answers. No score is available."),
+            );
+        }
+        card = card.child(heading);
+        if let Some(note) = stale_note {
+            card = card.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.text_muted)
+                    .child(note),
+            );
+        }
+        let option = div()
+            .w_full()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .text_size(px(12.))
+            .child(option_label);
+        card = card.child(if current {
+            option
+        } else {
+            option.line_through().text_color(theme.text_faint)
+        });
+        card = card.child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child(answer.basis.clone()),
+        );
+        let evidence_key = (snapshot.request.id, proposal.id);
+        if let Some(evidence) = self.proposal_evidence.get(&evidence_key) {
+            for episode in evidence.iter().take(3) {
+                let label = match episode.trust() {
+                    EvidenceTrust::ObservedUserChoice => "You chose",
+                    EvidenceTrust::ExplicitUser => "You said",
+                    EvidenceTrust::ImportedAttributed => "Imported choice",
+                    EvidenceTrust::AgentInference => "Observed pattern",
+                };
+                let when = episode
+                    .occurred_at()
+                    .unwrap_or_else(|| episode.recorded_at());
+                card = card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(11.))
+                                .child(format!("{label} · {}", episode.selection_or_correction())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(theme.text_faint)
+                                .child(when.as_utc().format("%b %e").to_string()),
+                        ),
+                );
+            }
+            if answer.evidence.len() > 3 {
+                card = card.child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(theme.text_faint)
+                        .child(format!("{} more", answer.evidence.len() - 3)),
+                );
+            }
+        } else if !answer.evidence.is_empty() {
+            let label = if self.proposal_evidence_errors.contains_key(&evidence_key) {
+                "Couldn’t load cited choices. Use Retry to try again."
+            } else if self.proposal_evidence.contains_key(&evidence_key) {
+                "Cited choices are no longer available"
+            } else {
+                "Loading cited choices…"
+            };
+            card = card.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.text_faint)
+                    .child(label),
+            );
+        }
+        detail = detail
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.text_faint)
+                    .child("HULL’S SUGGESTION"),
+            )
+            .child(card);
+        if current {
+            let actions = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("accept-model-proposal")
+                        .label(if self.state.answer_in_flight {
+                            "Accepting…"
+                        } else {
+                            "Accept suggestion ↵"
+                        })
+                        .small()
+                        .primary()
+                        .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
+                        .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
+                )
+                .child(
+                    Button::new("reject-model-proposal")
+                        .label("Reject X")
+                        .small()
+                        .ghost()
+                        .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
+                        .on_click(cx.listener(|this, _, _, cx| this.reject_model_proposal(cx))),
+                );
+            detail = detail.child(actions);
+        }
+        detail
+    }
+
     fn render_detail_status(
         &self,
         mut detail: gpui::Stateful<gpui::Div>,
@@ -966,12 +1427,19 @@ impl DecisionsView {
         if self.state.error.is_some()
             || self.notices.error.is_some()
             || self.state.can_retry_answer()
+            || self.proposal_transition.is_some()
+            || self.state.selected().is_some_and(|snapshot| {
+                snapshot.model_proposal.as_ref().is_some_and(|proposal| {
+                    self.proposal_evidence_errors
+                        .contains_key(&(snapshot.request.id, proposal.id))
+                })
+            })
         {
             detail = detail.child(
                 Button::new("retry-inbox")
                     .label("Retry")
                     .small()
-                    .disabled(self.state.answer_in_flight)
+                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
             );
         }
