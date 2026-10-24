@@ -641,6 +641,171 @@ async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evi
 }
 
 #[tokio::test]
+async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observed_choice() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = ingestion_fixture(&directory).await;
+    fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer_payload(
+            &fixture.manual,
+            Actor::User,
+            hull_core::AnswerOrigin::Manual,
+        )))
+        .await
+        .unwrap();
+    let ingested = fixture
+        .runtime
+        .ingest_user_behavior(
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.source.clone(),
+            fixture.before_answers.event_cursor,
+            fixture.before_answers.state_revision,
+            100,
+        )
+        .await
+        .unwrap();
+    let before = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    let original = before.episodes[0].clone();
+    let command_id = CommandId::new();
+    let correction = EvidenceEpisode::new(EvidenceEpisodeInput {
+        id: EvidenceEpisodeId::new(),
+        source: fixture.source.id(),
+        source_revision: fixture.source.revision().clone(),
+        origin_event: None,
+        dedup_key: format!("correction-{command_id}"),
+        scope: fixture.scope.clone(),
+        actor: Actor::User,
+        trust: EvidenceTrust::ExplicitUser,
+        situation: original.situation().to_owned(),
+        options: original.options().to_vec(),
+        selection_or_correction: "replace is correct after all".to_owned(),
+        rationale: Some("I corrected the earlier answer".to_owned()),
+        supersedes: Some(original.id()),
+        occurred_at: None,
+        recorded_at: Timestamp::now(),
+    })
+    .unwrap();
+    let input = hull_runtime::CorrectUserModelEvidenceInput {
+        command_id,
+        model: fixture.model,
+        scope: fixture.scope.clone(),
+        expected_state: ingested.state_revision,
+        source: fixture.source.clone(),
+        episode: correction,
+    };
+
+    let receipt = fixture
+        .runtime
+        .correct_user_model(input.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.command_id, command_id);
+    let replay = fixture.runtime.correct_user_model(input).await.unwrap();
+    assert_eq!(replay, receipt);
+
+    assert_changed_correction_payload_conflicts(
+        &fixture,
+        &original,
+        command_id,
+        ingested.state_revision,
+    )
+    .await;
+
+    let after = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(after.episodes.len(), 2);
+    assert_eq!(after.episodes[0], original);
+    let recorded_correction = &after.episodes[1];
+    assert_eq!(recorded_correction.actor(), Actor::User);
+    assert_eq!(recorded_correction.trust(), EvidenceTrust::ExplicitUser);
+    assert_eq!(recorded_correction.origin_event(), None);
+    assert_eq!(recorded_correction.supersedes(), Some(original.id()));
+    assert_eq!(recorded_correction.source(), original.source());
+    assert_eq!(after.high_water.get(), before.high_water.get() + 1);
+    assert_correction_event(&fixture, recorded_correction.id(), original.id());
+}
+
+async fn assert_changed_correction_payload_conflicts(
+    fixture: &IngestionFixture,
+    original: &EvidenceEpisode,
+    command_id: CommandId,
+    expected_state: hull_core::ModelStateRevision,
+) {
+    let changed_episode = EvidenceEpisode::new(EvidenceEpisodeInput {
+        id: EvidenceEpisodeId::new(),
+        source: fixture.source.id(),
+        source_revision: fixture.source.revision().clone(),
+        origin_event: None,
+        dedup_key: format!("changed-correction-{command_id}"),
+        scope: fixture.scope.clone(),
+        actor: Actor::User,
+        trust: EvidenceTrust::ExplicitUser,
+        situation: original.situation().to_owned(),
+        options: original.options().to_vec(),
+        selection_or_correction: "a different correction".to_owned(),
+        rationale: None,
+        supersedes: Some(original.id()),
+        occurred_at: None,
+        recorded_at: Timestamp::now(),
+    })
+    .unwrap();
+    let conflict = fixture
+        .runtime
+        .correct_user_model(hull_runtime::CorrectUserModelEvidenceInput {
+            command_id,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: fixture.source.clone(),
+            episode: changed_episode,
+        })
+        .await;
+    assert!(matches!(
+        conflict,
+        Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
+    ));
+}
+
+fn assert_correction_event(
+    fixture: &IngestionFixture,
+    corrected: EvidenceEpisodeId,
+    superseded: EvidenceEpisodeId,
+) {
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("ingestion fixture is project scoped"),
+    };
+    let journal = fixture
+        .store
+        .events_after(project, fixture.before_answers.event_cursor, 100)
+        .unwrap();
+    assert!(journal.events.iter().any(|event| {
+        matches!(
+            &event.event,
+            hull_core::DomainEvent::UserModelChanged { change }
+                if change.actor == Actor::User
+                    && matches!(
+                        &change.event,
+                        hull_core::UserModelEvent::EvidenceCorrected {
+                            episode,
+                            supersedes,
+                            ..
+                        } if *episode == corrected && *supersedes == superseded
+                    )
+        )
+    }));
+}
+
+#[tokio::test]
 async fn bounded_rewrite_uses_approved_evidence_and_text_only_generation() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = ingestion_fixture(&directory).await;
@@ -811,6 +976,7 @@ fn rewrite_input(
 }
 
 struct IngestionFixture {
+    store: Store,
     runtime: Runtime,
     model: UserModelId,
     requester: SeatId,
@@ -936,6 +1102,7 @@ async fn seeded_ingestion_fixture(
     )
     .unwrap();
     IngestionFixture {
+        store,
         runtime,
         model,
         requester,
