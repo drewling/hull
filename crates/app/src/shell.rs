@@ -3289,21 +3289,32 @@ fn project_list_rows(
         if selected {
             let weak_routines = shell.clone();
             rows = rows.child(
-                Button::new("project-routines")
-                    .label("Routines")
-                    .icon(IconName::Calendar)
-                    .ghost()
+                ListItem::new("project-routines")
                     .h(px(SEAT_ROW_HEIGHT))
-                    .w(px(sidebar_width - 2.0 * crate::sidebar::ROW_INSET_X))
+                    .w_full()
                     .mx(px(crate::sidebar::ROW_INSET_X))
-                    .pl(px(crate::sidebar::ROW_PAD_X + 16.))
-                    .justify_start()
+                    .px(px(crate::sidebar::ROW_PAD_X))
+                    .py_0()
+                    .gap_x(px(8.))
                     .rounded(px(CONTROL_RADIUS))
                     .text_size(px(BODY_SIZE))
-                    .when(selection.routines_active, |button| {
-                        button.bg(theme.selected.opacity(0.8))
-                    })
+                    .selected(selection.routines_active)
                     .focus(|style| style.border_1().border_color(theme.focus))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(crate::sidebar::STATUS_GAP))
+                            .child(
+                                div()
+                                    .w(px(crate::sidebar::STATUS_SLOT))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .justify_center()
+                                    .child(Icon::new(IconName::Calendar).size(px(16.))),
+                            )
+                            .child(div().min_w_0().truncate().child("Routines")),
+                    )
                     .on_click(move |_, window, cx| {
                         let _ =
                             weak_routines.update(cx, |shell, cx| shell.open_routines(window, cx));

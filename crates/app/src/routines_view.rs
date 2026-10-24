@@ -25,10 +25,32 @@ use hull_store::{
 use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
-    theme::{BODY_SIZE, CONTROL_RADIUS, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, Theme},
+    theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, Theme},
 };
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
+
+// Debug-only fixture for deterministic list-load error captures.
+#[cfg(debug_assertions)]
+fn routines_error_capture_fixture() -> bool {
+    std::env::var_os("HULL_ROUTINES_CAPTURE_ERROR").is_some_and(|value| value == "1")
+}
+
+#[cfg(not(debug_assertions))]
+fn routines_error_capture_fixture() -> bool {
+    false
+}
+
+#[derive(Clone, Copy)]
+enum RoutinesCaptureFixture {
+    LoadError,
+}
+
+impl RoutinesCaptureFixture {
+    fn from_environment() -> Option<Self> {
+        routines_error_capture_fixture().then_some(Self::LoadError)
+    }
+}
 
 pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
@@ -54,6 +76,7 @@ pub(crate) struct RoutinesView {
     _time_subscription: Subscription,
     selected_target: Option<SeatId>,
     weekly: bool,
+    capture_fixture: Option<RoutinesCaptureFixture>,
 }
 
 #[derive(Clone)]
@@ -118,6 +141,7 @@ impl RoutinesView {
             }
         });
         let selection = ProjectSelection::new(data.project(), CommandId::new());
+        let capture_fixture = RoutinesCaptureFixture::from_environment();
         let mut view = Self {
             data,
             selection,
@@ -142,8 +166,13 @@ impl RoutinesView {
             _time_subscription: time_subscription,
             selected_target: None,
             weekly: false,
+            capture_fixture,
         };
-        view.reload(cx);
+        if capture_fixture.is_some() {
+            view.state.error = true;
+        } else {
+            view.reload(cx);
+        }
         view
     }
 
@@ -164,13 +193,20 @@ impl RoutinesView {
             self.confirm_delete = None;
             self.mutation_busy = false;
             self.mutation_error = None;
-            self.reload(cx);
+            if self.capture_fixture.is_some() {
+                self.state.error = true;
+            } else {
+                self.reload(cx);
+            }
         } else {
             cx.notify();
         }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.capture_fixture.take().is_some() {
+            self.state = RoutinesViewState::default();
+        }
         self.load_page(0, cx);
     }
 
@@ -182,6 +218,9 @@ impl RoutinesView {
     }
 
     fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.capture_fixture.is_some() {
+            return;
+        }
         let selection = self.selection;
         let request = CommandId::new();
         if offset == 0 {
@@ -659,30 +698,48 @@ impl RoutinesView {
                     .gap(px(8.))
                     .child(
                         h_flex()
+                            .w(px(228.))
+                            .flex_shrink_0()
                             .items_center()
-                            .gap(px(6.))
-                            .child(div().size(px(7.)).rounded_full().bg(if routine.enabled {
-                                theme.status_running
-                            } else {
-                                theme.text_faint
-                            }))
+                            .justify_between()
                             .child(
+                                h_flex()
+                                    .w(px(70.))
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(div().size(px(7.)).rounded_full().bg(
+                                        if routine.enabled {
+                                            theme.status_running
+                                        } else {
+                                            theme.text_faint
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(theme.text_muted)
+                                            .child(if routine.enabled {
+                                                "Active"
+                                            } else {
+                                                "Paused"
+                                            }),
+                                    ),
+                            )
+                            .child(if routine.enabled {
                                 div()
+                                    .w(px(150.))
+                                    .flex_shrink_0()
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(CONTROL_RADIUS))
+                                    .bg(theme.surface)
                                     .text_size(px(12.))
                                     .text_color(theme.text_muted)
-                                    .child(if routine.enabled { "Active" } else { "Paused" }),
-                            )
-                            .when(routine.enabled, |state| {
-                                state.child(
-                                    div()
-                                        .px(px(8.))
-                                        .py(px(4.))
-                                        .rounded(px(CONTROL_RADIUS))
-                                        .bg(theme.surface)
-                                        .text_size(px(12.))
-                                        .text_color(theme.text_muted)
-                                        .child(next),
-                                )
+                                    .truncate()
+                                    .child(next)
+                            } else {
+                                div().w(px(150.)).flex_shrink_0()
                             }),
                     )
                     .child(Self::render_routine_actions(routine, cx)),
@@ -1094,9 +1151,11 @@ impl Render for RoutinesView {
                             .label(self.data.project_name())
                             .small()
                             .ghost()
-                            .max_w(px(240.))
-                            .min_w_0()
-                            .ml(px(-8.))
+                            .w_auto()
+                            .flex_shrink_0()
+                            .px_0()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 let _ = weak_shell.update(cx, AppShell::show_project_home);
                             })),

@@ -641,7 +641,7 @@ impl Render for NewWorkComposer {
             .items_start()
             .justify_center()
             .pt(px(56.))
-            .bg(gpui::rgba(0x3300_0000))
+            .bg(theme.overlay_scrim)
             .occlude()
             .child(pill)
             .into_any_element()
