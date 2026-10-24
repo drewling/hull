@@ -15,6 +15,10 @@
 
 - Real-provider acceptance uses the configured Luna route at low effort with the authored prompt `hi`; it verifies one completed run and transcript survive SIGKILL, then restart does not redispatch the wake.
 
+## Acceptance gaps
+
+- `hull -p pipe mode`
+
 ## Next
 
 1. Add pipe mode (`hull -p`) per requirement 7 in `SPEC.md`.
