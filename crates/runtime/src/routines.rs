@@ -170,12 +170,12 @@ fn collect_due_nominals(
 }
 
 fn prepare_scheduled_input(
-    definition: RoutineDefinition,
+    definition: &RoutineDefinition,
     routine: RoutineId,
     expected_due: NextDue,
     now: Timestamp,
 ) -> Option<AdmitScheduledOccurrenceInput> {
-    let (missed, has_more_due) = collect_due_nominals(&definition, expected_due.clone(), now);
+    let (missed, has_more_due) = collect_due_nominals(definition, expected_due.clone(), now);
     let last_index = missed.len().checked_sub(1)?;
     let cutoff = now
         .as_utc()
@@ -245,7 +245,7 @@ fn prepare_scheduled_input(
         result: None,
     };
     let following_due = crate::routine_scheduler::following_due(
-        &definition,
+        definition,
         &anchor.due.nominal,
         &anchor.resolution,
     );
@@ -331,7 +331,7 @@ impl Runtime {
             return Ok(None);
         };
         Ok(prepare_scheduled_input(
-            definition,
+            &definition,
             routine,
             expected_due,
             now,
