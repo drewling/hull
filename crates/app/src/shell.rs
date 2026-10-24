@@ -4259,7 +4259,10 @@ mod tests {
             project_home_activity_label(hull_core::LastActivity::NeverActive),
             "Not started yet"
         );
-        assert!(project_home_activity_label(hull_core::LastActivity::Unknown).is_empty());
+        assert_eq!(
+            project_home_activity_label(hull_core::LastActivity::Unknown),
+            ""
+        );
         assert!(
             project_home_activity_label(hull_core::LastActivity::At(hull_core::Timestamp::now()))
                 .starts_with("Idle since ")
