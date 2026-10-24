@@ -28,6 +28,7 @@ use crate::{
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
+use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeProjectData,
@@ -41,6 +42,9 @@ enum AppDestination {
 
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
+    new_work: Option<gpui::Entity<NewWorkComposer>>,
+    new_work_subscription: Option<Subscription>,
+    new_work_notice: Option<String>,
     destination: AppDestination,
     snapshot: AppSnapshot,
     capture_mode: bool,
@@ -349,6 +353,9 @@ impl AppShell {
         let palette = PaletteState::new(app_palette_results(&snapshot, None));
         let mut shell = Self {
             inbox: None,
+            new_work: None,
+            new_work_subscription: None,
+            new_work_notice: None,
             destination: AppDestination::Seats,
             snapshot,
             capture_mode,
@@ -694,6 +701,11 @@ impl AppShell {
                 self.focus_handle.focus(window, cx);
             }
             cx.notify();
+            return;
+        }
+        if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("n") && !event.is_held {
+            self.open_new_work(window, cx);
+            window.prevent_default();
             return;
         }
         if self.palette.is_open() {
@@ -1117,6 +1129,7 @@ impl Render for AppShell {
         );
 
         self.initialize_inbox(window, cx);
+        self.initialize_new_work(window, cx);
         let body = self.render_body(layout, focus, &theme, window, cx);
 
         let mut root = div()
@@ -1135,6 +1148,12 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
                 &self.palette_scroll_handle,
             ));
+        }
+        if let Some(composer) = &self.new_work {
+            root = root.child(composer.clone());
+        }
+        if let Some(notice) = &self.new_work_notice {
+            root = root.child(new_work_started_notice(notice, &theme));
         }
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
@@ -1156,6 +1175,49 @@ impl Render for AppShell {
 }
 
 impl AppShell {
+    fn initialize_new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_work.is_some() {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        let composer = cx.new(|cx| NewWorkComposer::new(data, window, cx));
+        self.new_work_subscription = Some(cx.observe(&composer, |shell, composer, cx| {
+            let started = composer.update(cx, |composer, _| composer.take_started_work());
+            if let Some(started) = started {
+                let notice = format!("Started in {}", started.project_name);
+                shell.new_work_notice = Some(notice.clone());
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    let _ = this.update(cx, |shell, cx| {
+                        if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
+                            shell.new_work_notice = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+                cx.notify();
+            }
+        }));
+        self.new_work = Some(composer);
+    }
+
+    fn open_new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.initialize_new_work(window, cx);
+        if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
+            let project = data.project();
+            let project_name = data.project_name().to_owned();
+            composer.update(cx, |composer, cx| {
+                composer.open_for_project(project, project_name, window, cx);
+            });
+        } else {
+            self.new_work_notice = Some("Connect to Runtime before starting work".to_owned());
+            cx.notify();
+        }
+    }
+
     fn initialize_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination == AppDestination::Inbox
             && self.inbox.is_none()
@@ -1357,6 +1419,23 @@ fn app_shell_palette_overlay(
         shell,
         scroll_handle,
     )
+}
+
+fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .absolute()
+        .bottom(px(20.0))
+        .right(px(20.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.raised)
+        .text_color(theme.text)
+        .text_size(px(LABEL_SIZE))
+        .shadow_md()
+        .child(notice.to_owned())
 }
 
 fn sidebar_overlay(
