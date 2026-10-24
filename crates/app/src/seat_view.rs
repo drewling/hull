@@ -137,6 +137,15 @@ impl SeatView {
         }
         self.data = data;
         self.seat = seat;
+        if self.control_lease.is_none()
+            && self
+                .control_request
+                .is_some_and(|request| request.input.generation.is_some())
+            && matches!(self.seat.current_run, ViewAvailability::Available(None))
+        {
+            self.control_request = None;
+            self.control = ControlPresentation::Observing;
+        }
         if self.tab == SeatViewTab::Terminal && self.terminal_request_target != Some(self.target) {
             self.load_terminal(cx);
         }
@@ -199,7 +208,13 @@ impl SeatView {
                             request_id: Some(request_id),
                             ..pending
                         });
-                        this.control = ControlPresentation::TakingControl;
+                        this.control = if pending.input.generation.is_none()
+                            && matches!(this.seat.current_run, ViewAvailability::Available(None))
+                        {
+                            ControlPresentation::ControlReady
+                        } else {
+                            ControlPresentation::TakingControl
+                        };
                     }
                     Err(_) => this.control = ControlPresentation::Blocked,
                 }
@@ -387,8 +402,11 @@ impl SeatView {
     }
 
     fn control_request_input(&self) -> Option<crate::shell::runtime_data::SeatControlRequest> {
-        let generation = match &self.seat.generation {
-            ViewAvailability::Available(generation) => *generation,
+        let generation = match (&self.seat.current_run, &self.seat.generation) {
+            (ViewAvailability::Available(Some(_)), ViewAvailability::Available(generation)) => {
+                *generation
+            }
+            (ViewAvailability::Available(None), _) => None,
             _ => return None,
         };
         let control_revision = match &self.seat.delivery.control_revision {
@@ -445,7 +463,7 @@ impl SeatView {
     fn task_title(&self) -> &str {
         match &self.seat.current_task {
             ViewAvailability::Available(Some(task)) => &task.title,
-            _ => "No current task",
+            _ => &self.seat.display_name,
         }
     }
 
@@ -646,6 +664,410 @@ fn tab_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::stream;
+    use gpui::Modifiers;
+    use hull_core::{
+        Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DeliveryGuardState,
+        DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
+        HeldDeliverySource, Message, MessageId, ProjectRelativePath, QueueItemId, Role, Scope,
+        SourceRevision, ViewAvailability,
+    };
+    use hull_providers::{
+        Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
+        DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+        ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    };
+    use hull_runtime::{
+        HeldDeliveryInput, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
+        SubmitHeldDeliveryInput,
+    };
+    use hull_store::Store;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tempfile::TempDir;
+    use tokio::sync::Notify;
+    use tokio_util::sync::CancellationToken;
+
+    struct GatedSeatProvider {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Provider for GatedSeatProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            let started = self.started.clone();
+            let release = self.release.clone();
+            let calls = self.calls.clone();
+            Box::pin(async move {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    started.notify_one();
+                    Ok(Box::pin(stream::once(async move {
+                        release.notified().await;
+                        Ok(ProviderEvent::Completed)
+                    })) as ProviderStream)
+                } else {
+                    Ok(Box::pin(stream::iter(vec![
+                        Ok(ProviderEvent::TextDelta("held input accepted".into())),
+                        Ok(ProviderEvent::Completed),
+                    ])) as ProviderStream)
+                }
+            })
+        }
+    }
+
+    fn takeover_test_route() -> Route {
+        Route::new(
+            RouteId::from("seat-takeover-test-route"),
+            ProviderId::from("seat-takeover-test-provider"),
+            "https://example.invalid",
+            "fixture-model",
+            None,
+            RouteCapabilities {
+                required: CapabilityRequirements::from_iter([Capability::Streaming]),
+                available: CapabilityAvailability::from_iter([Capability::Streaming]),
+            },
+            DisclosureApprovals::from_iter([DisclosureCategory::Project]),
+        )
+    }
+
+    #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This verifies rendered seat actions against durable Runtime control and delivery behavior."
+    )]
+    async fn taking_control_protects_held_delivery_until_handback_and_replays_once(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let directory = TempDir::new().unwrap();
+        let artifact_root = directory.path().join("artifacts");
+        let database = directory.path().join("hull.sqlite3");
+        let project = hull_core::ProjectId::new();
+        let seat_id = hull_core::SeatId::new();
+        let task = hull_core::TaskId::new();
+        let delivery = HeldDeliveryId::new();
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let provider_started = Arc::new(Notify::new());
+        let provider_release = Arc::new(Notify::new());
+        let store = Store::open(&database).unwrap();
+        let runtime = Runtime::new(
+            store.clone(),
+            &artifact_root,
+            vec![takeover_test_route()],
+            vec![ProviderRegistration {
+                id: ProviderId::from("seat-takeover-test-provider"),
+                name: "seat-takeover-fixture".into(),
+                adapter: Arc::new(GatedSeatProvider {
+                    started: provider_started.clone(),
+                    release: provider_release.clone(),
+                    calls: provider_calls.clone(),
+                }),
+            }],
+        )
+        .unwrap();
+        tokio_runtime
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Control proof".into(),
+                root: Some(directory.path().to_owned()),
+            }))
+            .unwrap();
+        tokio_runtime
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: seat_id,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            }))
+            .unwrap();
+        tokio_runtime
+            .block_on(runtime.submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task,
+                title: "Active work".into(),
+                queue_item: QueueItemId::new(),
+                owner: seat_id,
+            }))
+            .unwrap();
+        tokio_runtime
+            .block_on(runtime.set_seat_delivery_policy(
+                CommandId::new(),
+                project,
+                seat_id,
+                None,
+                0,
+                DeliveryPolicy::Paused,
+            ))
+            .unwrap();
+        let held_message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "send after handback".into(),
+            }],
+        );
+        let held_bytes = serde_json::to_vec(&held_message).unwrap();
+        let held_path = ProjectRelativePath::new("held/input.json").unwrap();
+        let held_file = artifact_root.join(held_path.as_str());
+        std::fs::create_dir_all(held_file.parent().unwrap()).unwrap();
+        std::fs::write(&held_file, &held_bytes).unwrap();
+        tokio_runtime
+            .block_on(runtime.record_held_delivery(
+                CommandId::new(),
+                HeldDeliveryInput {
+                    id: delivery,
+                    project,
+                    seat: seat_id,
+                    expected_generation: None,
+                    source: HeldDeliverySource {
+                        actor: Actor::User,
+                        command: CommandId::new(),
+                    },
+                    payload: ArtifactRef {
+                        path: held_path,
+                        content_hash: ContentHash::sha256(&held_bytes),
+                        media_type: Some("application/json".into()),
+                    },
+                    reason: HeldDeliveryReason::DeliveryPaused,
+                    expected_control_revision: 1,
+                },
+            ))
+            .unwrap();
+        tokio_runtime
+            .block_on(runtime.set_seat_delivery_policy(
+                CommandId::new(),
+                project,
+                seat_id,
+                None,
+                1,
+                DeliveryPolicy::Automatic,
+            ))
+            .unwrap();
+
+        let run = hull_core::RunId::new();
+        let initial_generate = {
+            let runtime = runtime.clone();
+            tokio_runtime.spawn(async move {
+                runtime
+                    .submit(RuntimeCommand::Generate {
+                        command_id: CommandId::new(),
+                        run,
+                        attempt: AttemptId::new(),
+                        task,
+                        scope: Scope::new(project, None, None).unwrap(),
+                        owner: seat_id,
+                        route: RouteId::from("seat-takeover-test-route"),
+                        route_source: SourceRevision::new(
+                            ProjectRelativePath::new("routes/takeover.toml").unwrap(),
+                            ContentHash::sha256(b"seat takeover fixture route"),
+                        ),
+                        messages: Vec::new(),
+                        effort: None,
+                        max_output_tokens: Some(8),
+                    })
+                    .await
+            })
+        };
+        tokio_runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(3), provider_started.notified()).await
+            })
+            .expect("fake provider entered its active stream");
+
+        let snapshot = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        let seat = snapshot.seats[0].clone();
+        let target = SeatViewTarget {
+            project,
+            seat: seat_id,
+            epoch: 1,
+        };
+        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+            runtime.clone(),
+            tokio_runtime.handle().clone(),
+            project,
+            "Control proof",
+        );
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (view, test_cx) = test_cx.add_window_view(|window, cx| {
+            SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = test_cx
+            .debug_bounds("seat-control-action")
+            .expect("Take control action is rendered");
+        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        test_cx
+            .condition(&view, |view, _| {
+                view.control_request
+                    .is_some_and(|request| request.request_id.is_some())
+            })
+            .await;
+
+        let protected = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        assert_eq!(
+            protected.seats[0].delivery.effective_guard,
+            DeliveryGuardState::Protected,
+            "the rendered takeover request immediately protects delivery"
+        );
+        assert!(matches!(
+            store
+                .held_delivery(project, seat_id, delivery)
+                .unwrap()
+                .disposition,
+            HeldDeliveryDisposition::Held
+        ));
+
+        provider_release.notify_one();
+        tokio_runtime.block_on(initial_generate).unwrap().unwrap();
+        let quiescent = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        assert!(matches!(
+            quiescent.seats[0].current_run,
+            ViewAvailability::Available(None)
+        ));
+        view.update_in(test_cx, |view, window, cx| {
+            view.set_target(data.clone(), target, quiescent.seats[0].clone(), window, cx);
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = test_cx
+            .debug_bounds("seat-control-action")
+            .expect("a fresh takeover request is available after the run drains");
+        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::ControlReady
+            })
+            .await;
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = test_cx
+            .debug_bounds("seat-control-action")
+            .expect("the drained seat requests explicit takeover confirmation");
+        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::YouHaveControl
+            })
+            .await;
+
+        let controlled = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        assert_eq!(
+            controlled.seats[0].delivery.effective_guard,
+            DeliveryGuardState::Protected
+        );
+        let ViewAvailability::Available(control_revision) =
+            controlled.seats[0].delivery.control_revision
+        else {
+            panic!("control lease persists a control revision");
+        };
+        let submit_command = CommandId::new();
+        let submit = SubmitHeldDeliveryInput {
+            command_id: submit_command,
+            delivery,
+            seat: seat_id,
+            expected_delivery_revision: 1,
+            expected_generation: None,
+            expected_control_revision: control_revision,
+            actor: Actor::User,
+            run: hull_core::RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            route: RouteId::from("seat-takeover-test-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes/takeover.toml").unwrap(),
+                ContentHash::sha256(b"seat takeover fixture route"),
+            ),
+            max_output_tokens: Some(32),
+        };
+        assert!(matches!(
+            tokio_runtime.block_on(runtime.submit_held_delivery(submit.clone())),
+            Err(hull_runtime::RuntimeError::Store(
+                hull_store::StoreError::ControlBlocked
+            ))
+        ));
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            store
+                .held_delivery(project, seat_id, delivery)
+                .unwrap()
+                .disposition,
+            HeldDeliveryDisposition::Held
+        ));
+
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = test_cx
+            .debug_bounds("seat-control-action")
+            .expect("Hand back action is rendered");
+        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::Observing
+            })
+            .await;
+        let after_handback = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        let ViewAvailability::Available(released_control_revision) =
+            after_handback.seats[0].delivery.control_revision
+        else {
+            panic!("handback persists a control revision");
+        };
+        let released_submit = SubmitHeldDeliveryInput {
+            expected_control_revision: released_control_revision,
+            ..submit.clone()
+        };
+        let receipt = tokio_runtime
+            .block_on(runtime.submit_held_delivery(released_submit.clone()))
+            .unwrap();
+        assert_eq!(receipt.command_id, submit_command);
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            tokio_runtime
+                .block_on(runtime.submit_held_delivery(released_submit.clone()))
+                .unwrap(),
+            receipt,
+            "replaying the same held message returns its original receipt"
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert!(matches!(
+            store.held_delivery(project, seat_id, delivery).unwrap().disposition,
+            HeldDeliveryDisposition::Submitted { new_command, .. } if new_command == submit_command
+        ));
+
+        tokio_runtime
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+        drop(view);
+        drop(runtime);
+        drop(store);
+    }
 
     #[test]
     fn selected_tab_is_explicit_and_defaults_to_transcript() {

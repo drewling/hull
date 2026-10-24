@@ -460,6 +460,13 @@ impl NewWorkComposer {
         if key.eq_ignore_ascii_case("escape") {
             self.close(window, cx);
             window.prevent_default();
+        } else if key.eq_ignore_ascii_case("tab") {
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
         } else if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("enter") {
             self.begin_submit(cx);
             window.prevent_default();
