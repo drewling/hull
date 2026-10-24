@@ -45,6 +45,38 @@ pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A provider response stream. Events are emitted only after their wire event is complete.
 pub type ProviderStream = Pin<Box<dyn Stream<Item = Result<ProviderEvent, ProviderError>> + Send>>;
 
+/// Documented request or token rate window observed on an OAuth model response.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum RateLimitWindowKind {
+    Requests,
+    Tokens,
+    ProjectTokens,
+    InputTokens,
+    OutputTokens,
+}
+
+impl RateLimitWindowKind {
+    /// User-facing label that explicitly identifies this as a request rate limit, not a plan cap.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Requests => "request rate limit",
+            Self::Tokens => "token rate limit",
+            Self::ProjectTokens => "project token rate limit",
+            Self::InputTokens => "input token rate limit",
+            Self::OutputTokens => "output token rate limit",
+        }
+    }
+}
+
+/// A provider-reported rate window. Missing or invalid headers are represented as unknown values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderRateLimitWindow {
+    pub kind: RateLimitWindowKind,
+    pub used_fraction: Option<f32>,
+    pub resets_at_unix_seconds: Option<u64>,
+}
+
 /// Immutable, attempt-scoped input for one generation request.
 ///
 /// This type deliberately does not implement `Debug`: message content and tool schemas may be
@@ -145,6 +177,7 @@ pub enum ProviderEvent {
         arguments: serde_json::Value,
     },
     Usage(TokenUsage),
+    RateLimitWindow(ProviderRateLimitWindow),
     Completed,
     Incomplete,
 }
@@ -155,6 +188,8 @@ pub enum ProviderEvent {
 pub enum ProviderError {
     #[error("provider authentication failed")]
     Authentication,
+    #[error("provider credential state is unavailable")]
+    CredentialStateUnavailable,
     #[error("provider rate limited the request")]
     RateLimited { retry_after: Option<Duration> },
     #[error("provider request failed temporarily")]
@@ -203,6 +238,20 @@ pub enum ProviderError {
 pub trait Provider: Send + Sync {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability;
 
+    /// Window kinds this OAuth route can report. `None` means the route is not OAuth-backed.
+    fn oauth_rate_limit_window_kinds(&self, _route: &Route) -> Option<Vec<RateLimitWindowKind>> {
+        None
+    }
+
+    /// Returns `Some` only for an OAuth-backed route. `Ok(None)` means no saved session, while an
+    /// error means credential state could not be read and must not be treated as signed out.
+    fn oauth_session_expires_at(
+        &self,
+        _route: &Route,
+    ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
+        None
+    }
+
     /// Counts the exact model input for a request when the provider offers a trusted preflight.
     ///
     /// Implementations without an exact provider-side counter fail closed. Callers must not
@@ -228,6 +277,7 @@ impl ProviderError {
     pub fn failure_kind(&self) -> FailureKind {
         match self {
             Self::Authentication => FailureKind::Authentication,
+            Self::CredentialStateUnavailable => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
             Self::Transient => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,

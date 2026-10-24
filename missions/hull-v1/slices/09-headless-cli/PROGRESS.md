@@ -16,6 +16,7 @@
 - Real-provider acceptance uses the configured Luna route at low effort with the authored prompt `hi`; it verifies one completed run and transcript survive SIGKILL, then restart does not redispatch the wake.
 - Added `hull -p [PROMPT]` with optional stdin context, final-answer-only stdout, progress and tool-call output on stderr, and `--output-format stream-json` events with usage and cost. A fresh dedicated CLI seat is configured for automatic delivery; existing user pause or human-control state remains respected.
 - Real-provider pipe acceptance used Luna at low effort with `hull -p hi`; stdout contained only `Hi! How can I help?` and progress stayed on stderr.
+- `hull -p hi --output-format stream-json` now includes the signed-in providers' observed response rate-limit windows in `turn.completed`. One real low-effort Luna run through the signed Hull binary returned request, token, and project-token windows with `used_fraction` and reset time all unknown because the response had no recognized rate-limit headers. This is observed request-rate data, not plan or subscription quota.
 
 ## Acceptance gaps
 
