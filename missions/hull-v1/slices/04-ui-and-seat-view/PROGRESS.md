@@ -27,7 +27,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - [x] Take-over, typing guard, handback and exactly-once held-message replay. Proven by `seat_view::tests::taking_control_protects_held_delivery_until_handback_and_replays_once` using rendered GPUI actions, a gated fake provider stream, durable rejection while controlled, handback, and receipt replay without a second dispatch. The separate release-app click-through remains under core-qa review.
 - [x] Project Home seat-chip status dots match the sidebar status colors. Verified in seeded light and dark captures and reviewer confirmation.
 - [ ] Project menu light/dark evidence. The current capture flow did not activate the overflow control, so an open-menu capture remains unverified and must not be represented by the closed-menu images.
-- [ ] Release keyboard path: Cmd+Enter submission and Tab navigation are implemented, but still need behavioral verification. Release automation could not activate Start because the seeded fixture had no available seat.
+- [ ] Release-app proof remains pending: run OpenAI Luna low from the composer, verify Cmd+Enter submission and Tab navigation, then exercise streaming takeover, typing guard, handback, and held-message replay. Capture light and dark release-app screenshots. The app's fake-provider Start and crash/restart recovery checks pass, but the real release run is paused until the Keychain dialog and crash reporter are cleared. Neither dialog was touched.
 - Proven: real low-OAuth run through `hull -p`; auth-type route-selection test passed.
 
 ## Next, in order
