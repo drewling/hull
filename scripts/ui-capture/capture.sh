@@ -31,7 +31,7 @@ while (($#)); do
   shift
 done
 W=${SIZE%x*} H=${SIZE#*x}
-BIN=${HULL_APP_BIN:-$ROOT/target/debug/hull-app}
+BIN=${HULL_APP_BIN:-/Users/light/.hull-target/debug/hull-app}
 TOOLS=${HULL_CAPTURE_TOOLS:-$ROOT/target/ui-capture}
 mkdir -p "$OUT" "$TOOLS"
 for t in keys wid park; do

@@ -1,0 +1,5 @@
+# One shared build directory for every seat worktree, so dependencies compile once
+# and disk use stays small (was ~4 GB per worktree). cargo-gate already serializes
+# heavy builds, and Cargo locks the directory itself.
+[build]
+target-dir = "/Users/light/.hull-target"
