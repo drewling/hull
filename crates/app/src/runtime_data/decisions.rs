@@ -44,7 +44,57 @@ pub struct InboxLoadOutcome {
     pub request: CommandId,
     pub result: Result<DecisionInboxPage, ProjectLoadError>,
 }
+
+pub struct InboxCountOutcome {
+    pub result: Result<usize, ProjectLoadError>,
+}
+
 impl RuntimeProjectData {
+    /// Counts every waiting decision across the authorized project set, following bounded pages.
+    pub async fn load_inbox_count(&self, projects: Vec<ProjectId>) -> InboxCountOutcome {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => {
+                return InboxCountOutcome {
+                    result: Err(ProjectLoadError::Busy),
+                };
+            }
+            ReadAdmission::Closed => {
+                return InboxCountOutcome {
+                    result: Err(ProjectLoadError::ExecutorStopped),
+                };
+            }
+        };
+        let runtime = self.runtime.clone();
+        let result = self
+            .executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(projects)?;
+                let mut cursor = None;
+                let mut count = 0usize;
+                loop {
+                    let page = runtime
+                        .decision_inbox_page(
+                            &context,
+                            DecisionInboxFilter::WaitingOnYou,
+                            cursor,
+                            100,
+                        )
+                        .await?;
+                    count = count.saturating_add(page.decisions.len());
+                    cursor = page.next;
+                    if cursor.is_none() {
+                        return Ok::<usize, RuntimeError>(count);
+                    }
+                }
+            })
+            .await
+            .map_err(super::map_join_error)
+            .and_then(|result| result.map_err(ProjectLoadError::from));
+        InboxCountOutcome { result }
+    }
+
     pub async fn load_inbox(
         &self,
         request: CommandId,
@@ -321,6 +371,12 @@ mod tests {
         .unwrap();
         assert_eq!(inbox.decisions.len(), 1);
         assert_eq!(inbox.decisions[0].request.id, answer.answer.decision);
+        assert_eq!(
+            block_on_without_tokio(data.load_inbox_count(vec![project]))
+                .result
+                .unwrap(),
+            1
+        );
         let receipt = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         let replay = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         assert_eq!(receipt, replay);
@@ -349,6 +405,12 @@ mod tests {
             .decisions
             .len(),
             1
+        );
+        assert_eq!(
+            block_on_without_tokio(data.load_inbox_count(vec![project]))
+                .result
+                .unwrap(),
+            0
         );
         assert_ne!(
             block_on_without_tokio(data.load_decision_history(
@@ -389,6 +451,12 @@ mod tests {
         ));
         assert_eq!(outcome.request, request);
         assert_eq!(outcome.result.unwrap().decisions.len(), 0);
+        assert_eq!(
+            block_on_without_tokio(data.load_inbox_count(projects.clone()))
+                .result
+                .unwrap(),
+            0
+        );
         let invalid = block_on_without_tokio(data.load_inbox(
             request,
             vec![],
