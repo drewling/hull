@@ -8381,7 +8381,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_start_attempt_admission_is_terminalized_and_releases_the_owner() {
+    async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
         let root = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let runtime = test_runtime_with(
@@ -8394,6 +8394,16 @@ mod tests {
         let seat = SeatId::new();
         let task = TaskId::new();
         create_project_and_task(&runtime, project, seat, task).await;
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "assistant".into(),
+            })
+            .await
+            .unwrap();
         let scope = Scope::new(project, None, None).unwrap();
         let failed_run = RunId::new();
         let failed_attempt = AttemptId::new();
@@ -8434,6 +8444,13 @@ mod tests {
             )
             .await
             .unwrap();
+
+        let after_failure = runtime.seat_view_snapshot(project, 10).await.unwrap();
+        assert_eq!(
+            after_failure.seats.len(),
+            1,
+            "failed start admission keeps the project's native seat"
+        );
 
         let events = runtime
             .events_after(project, EventCursor::ZERO)
