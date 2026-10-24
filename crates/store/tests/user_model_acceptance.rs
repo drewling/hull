@@ -916,7 +916,7 @@ fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
             .store
             .evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
             .unwrap();
-        assert!(forgotten_page.episodes.is_empty());
+        assert_eq!(forgotten_page.episodes, []);
 
         let replacement_source = source(&fixture, ModelSourceId::new());
         let replacement_evidence = episode(&fixture, &replacement_source, "lineage-next-evidence");
