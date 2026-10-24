@@ -2,10 +2,6 @@ mod bootstrap;
 pub(crate) use bootstrap::AnswerSubmissionError;
 pub(crate) use bootstrap::ProjectHomeLoadOutcome;
 pub(crate) use bootstrap::SeatControlRequest;
-#[expect(
-    unused_imports,
-    reason = "AppShell mounts the composer after its component API lands"
-)]
 pub(crate) use bootstrap::new_work;
 pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
 #[expect(
