@@ -13,6 +13,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 const MAX_ROUTINE_LIST_LIMIT: usize = 200;
+const MAX_SCHEDULED_HISTORY_ROWS: usize = 128;
 
 pub(super) fn occurrence_delivered(
     transaction: &Transaction<'_>,
@@ -261,6 +262,15 @@ pub struct AdmitScheduledOccurrenceInput {
     pub expected_due: hull_core::NextDue,
     pub following_due: Option<hull_core::NextDue>,
     pub scheduled_at: Timestamp,
+    pub occurrence: hull_core::Occurrence,
+    /// Bounded missed-key history committed with the admitted or catch-up anchor occurrence.
+    pub history: Vec<ScheduledOccurrenceHistory>,
+}
+
+/// One frozen history row attached to a scheduled admission transaction.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ScheduledOccurrenceHistory {
+    pub command_id: super::CommandId,
     pub occurrence: hull_core::Occurrence,
 }
 
@@ -1141,6 +1151,26 @@ impl Store {
                     timestamp_text(input.scheduled_at)],
             )?;
 
+            for history in &input.history {
+                let historical = &history.occurrence;
+                transaction.execute(
+                    "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                    params![
+                        project.to_string(),
+                        historical.id.to_string(),
+                        input.routine.to_string(),
+                        i64::try_from(input.expected_revision.get())
+                            .map_err(|_| StoreError::LimitExceeded)?,
+                        serde_json::to_string(&historical.key)?,
+                        occurrence_disposition_label(&historical.disposition),
+                        history.command_id.to_string(),
+                        serde_json::to_string(historical)?,
+                        timestamp_text(input.scheduled_at),
+                    ],
+                )?;
+            }
+
             let (first, last) = if creates_work {
                 let task = task.ok_or(StoreError::InvalidRoutine)?;
                 let obligation = obligation.ok_or(StoreError::InvalidRoutine)?;
@@ -1334,6 +1364,7 @@ fn scheduled_occurrence_payload_hash(
             &input.following_due,
             input.scheduled_at,
             &input.occurrence,
+            &input.history,
         ),
     )
 }
@@ -1376,6 +1407,101 @@ fn validate_run_now_occurrence(input: &RunRoutineNowInput) -> Result<(), StoreEr
         .map_err(|_| StoreError::InvalidRoutine)
 }
 
+fn validate_scheduled_history(
+    input: &AdmitScheduledOccurrenceInput,
+    anchor_key: &NominalScheduledOccurrenceKey,
+) -> Result<(), StoreError> {
+    for (index, record) in input.history.iter().enumerate() {
+        let occurrence = &record.occurrence;
+        let OccurrenceKey::Scheduled(key) = &occurrence.key else {
+            return Err(StoreError::InvalidRoutine);
+        };
+        if record.command_id == input.command_id
+            || occurrence.id == input.occurrence.id
+            || occurrence.routine != input.routine
+            || occurrence.routine_revision != input.expected_revision
+            || !nominal_key_precedes(key, anchor_key)
+            || input.history[..index].iter().any(|prior| {
+                prior.command_id == record.command_id
+                    || prior.occurrence.id == occurrence.id
+                    || prior.occurrence.key == occurrence.key
+            })
+        {
+            return Err(StoreError::InvalidRoutine);
+        }
+        match &occurrence.disposition {
+            OccurrenceDisposition::Coalesced { into, covered, .. }
+                if *into == input.occurrence.id
+                    && nominal_key_precedes_or_matches(
+                        &input.expected_due.nominal,
+                        &covered.first,
+                    )
+                    && nominal_key_precedes(&covered.last, anchor_key) => {}
+            OccurrenceDisposition::Skipped {
+                reason:
+                    hull_core::SkipReason::DstGap
+                    | hull_core::SkipReason::RoutinePaused
+                    | hull_core::SkipReason::SupersededByCatchUp,
+            } => {}
+            _ => return Err(StoreError::InvalidRoutine),
+        }
+        occurrence
+            .validate()
+            .map_err(|_| StoreError::InvalidRoutine)?;
+    }
+    Ok(())
+}
+
+fn nominal_key_precedes_or_matches(
+    left: &NominalScheduledOccurrenceKey,
+    right: &NominalScheduledOccurrenceKey,
+) -> bool {
+    left == right || nominal_key_precedes(left, right)
+}
+
+fn nominal_key_precedes(
+    left: &NominalScheduledOccurrenceKey,
+    right: &NominalScheduledOccurrenceKey,
+) -> bool {
+    match (left, right) {
+        (
+            NominalScheduledOccurrenceKey::OneOff {
+                routine: left_id,
+                at: left_at,
+                ..
+            },
+            NominalScheduledOccurrenceKey::OneOff {
+                routine: right_id,
+                at: right_at,
+                ..
+            },
+        ) => left_id == right_id && left_at < right_at,
+        (
+            NominalScheduledOccurrenceKey::Recurring {
+                routine: left_id,
+                revision: left_revision,
+                local: left_local,
+                zone_name: left_zone,
+                tzdata_revision: left_tzdata,
+            },
+            NominalScheduledOccurrenceKey::Recurring {
+                routine: right_id,
+                revision: right_revision,
+                local: right_local,
+                zone_name: right_zone,
+                tzdata_revision: right_tzdata,
+            },
+        ) => {
+            left_id == right_id
+                && left_revision == right_revision
+                && left_zone == right_zone
+                && left_tzdata == right_tzdata
+                && left_local < right_local
+        }
+        _ => false,
+    }
+}
+
 fn validate_scheduled_occurrence_input(
     input: &AdmitScheduledOccurrenceInput,
 ) -> Result<(), StoreError> {
@@ -1386,8 +1512,9 @@ fn validate_scheduled_occurrence_input(
     };
     if occurrence.routine != input.routine
         || occurrence.routine_revision != input.expected_revision
-        || key != &input.expected_due.nominal
+        || (key != &input.expected_due.nominal && input.history.is_empty())
         || occurrence.run.is_some()
+        || input.history.len() > MAX_SCHEDULED_HISTORY_ROWS
     {
         return Err(StoreError::InvalidRoutine);
     }
@@ -1398,7 +1525,8 @@ fn validate_scheduled_occurrence_input(
             },
             OccurrenceDisposition::Pending,
         ) if *scheduled_for <= input.scheduled_at
-            && input.expected_due.resolved_at == Some(*scheduled_for)
+            && (key != &input.expected_due.nominal
+                || input.expected_due.resolved_at == Some(*scheduled_for))
             && occurrence.task.is_some()
             && occurrence.obligation.is_some()
             && occurrence.wake.is_some() => {}
@@ -1410,7 +1538,8 @@ fn validate_scheduled_occurrence_input(
                 reason: hull_core::HoldReason::ActiveOccurrence,
             },
         ) if *scheduled_for <= input.scheduled_at
-            && input.expected_due.resolved_at == Some(*scheduled_for)
+            && (key != &input.expected_due.nominal
+                || input.expected_due.resolved_at == Some(*scheduled_for))
             && occurrence.task.is_none()
             && occurrence.obligation.is_none()
             && occurrence.wake.is_none() => {}
@@ -1421,10 +1550,20 @@ fn validate_scheduled_occurrence_input(
             OccurrenceDisposition::Skipped {
                 reason: hull_core::SkipReason::DstGap,
             },
-        ) if matches!(
-            &input.expected_due.nominal,
-            NominalScheduledOccurrenceKey::Recurring { .. }
-        ) && input.expected_due.resolved_at.is_none()
+        ) if matches!(key, NominalScheduledOccurrenceKey::Recurring { .. })
+            && (key != &input.expected_due.nominal || input.expected_due.resolved_at.is_none())
+            && occurrence.task.is_none()
+            && occurrence.obligation.is_none()
+            && occurrence.wake.is_none() => {}
+        (
+            OccurrenceTiming::Scheduled {
+                resolution: hull_core::OccurrenceResolution::Resolved { scheduled_for, .. },
+            },
+            OccurrenceDisposition::Skipped {
+                reason:
+                    hull_core::SkipReason::SupersededByCatchUp | hull_core::SkipReason::RoutinePaused,
+            },
+        ) if *scheduled_for <= input.scheduled_at
             && occurrence.task.is_none()
             && occurrence.obligation.is_none()
             && occurrence.wake.is_none() => {}
@@ -1435,7 +1574,7 @@ fn validate_scheduled_occurrence_input(
             OccurrenceDisposition::Held {
                 reason: hull_core::HoldReason::ResolutionError,
             },
-        ) if input.expected_due.resolved_at.is_none()
+        ) if (key != &input.expected_due.nominal || input.expected_due.resolved_at.is_none())
             && occurrence.task.is_none()
             && occurrence.obligation.is_none()
             && occurrence.wake.is_none() => {}
@@ -1458,14 +1597,26 @@ fn validate_scheduled_occurrence_input(
     }
     occurrence
         .validate()
-        .map_err(|_| StoreError::InvalidRoutine)
+        .map_err(|_| StoreError::InvalidRoutine)?;
+    validate_scheduled_history(input, key)
 }
 
 fn validate_scheduled_occurrence_definition(
     input: &AdmitScheduledOccurrenceInput,
     definition: &RoutineDefinition,
 ) -> Result<(), StoreError> {
-    if !scheduled_occurrence_identity_matches(input, definition) {
+    let OccurrenceKey::Scheduled(anchor_key) = &input.occurrence.key else {
+        return Err(StoreError::InvalidRoutine);
+    };
+    if !scheduled_occurrence_identity_matches(input, definition)
+        || !scheduled_nominal_matches(anchor_key, definition)
+        || input.history.iter().any(|record| {
+            let OccurrenceKey::Scheduled(key) = &record.occurrence.key else {
+                return true;
+            };
+            !scheduled_nominal_matches(key, definition)
+        })
+    {
         return Err(StoreError::InvalidRoutine);
     }
     validate_following_due(input, definition)
@@ -1475,7 +1626,14 @@ fn scheduled_occurrence_identity_matches(
     input: &AdmitScheduledOccurrenceInput,
     definition: &RoutineDefinition,
 ) -> bool {
-    match (&definition.recurrence, &input.expected_due.nominal) {
+    scheduled_nominal_matches(&input.expected_due.nominal, definition)
+}
+
+fn scheduled_nominal_matches(
+    key: &NominalScheduledOccurrenceKey,
+    definition: &RoutineDefinition,
+) -> bool {
+    match (&definition.recurrence, key) {
         (
             hull_core::Recurrence::OneOff { at },
             NominalScheduledOccurrenceKey::OneOff {
@@ -1529,7 +1687,9 @@ fn validate_following_due(
     input: &AdmitScheduledOccurrenceInput,
     definition: &RoutineDefinition,
 ) -> Result<(), StoreError> {
-    let key = &input.expected_due.nominal;
+    let OccurrenceKey::Scheduled(key) = &input.occurrence.key else {
+        return Err(StoreError::InvalidRoutine);
+    };
     match (&definition.recurrence, &input.following_due) {
         (hull_core::Recurrence::OneOff { .. }, None) => Ok(()),
         (hull_core::Recurrence::Daily { at_local, zone }, Some(next)) => {
@@ -2035,6 +2195,7 @@ mod tests {
                 finished_at: None,
                 result: None,
             },
+            history: Vec::new(),
         }
     }
 
@@ -2265,6 +2426,7 @@ mod tests {
             following_due: None,
             scheduled_at,
             occurrence,
+            history: Vec::new(),
         };
 
         let committed = fixture
@@ -2360,6 +2522,7 @@ mod tests {
                 finished_at: None,
                 result: None,
             },
+            history: Vec::new(),
         };
 
         let held = fixture.store.admit_scheduled_occurrence(input).unwrap();
@@ -2610,6 +2773,7 @@ mod tests {
                 following_due: None,
                 scheduled_at: now,
                 occurrence,
+                history: Vec::new(),
             })
             .unwrap();
 

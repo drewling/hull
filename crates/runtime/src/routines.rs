@@ -1,20 +1,266 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, Occurrence,
-    OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceResolution, OccurrenceTiming,
-    ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition, RoutineId,
-    RoutineRevision, SourceRevision, TaskId, Timestamp, WakeId,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
+    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
+    OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role,
+    RoutineDefinition, RoutineId, RoutineRevision, SkipReason, SourceRevision, TaskId, Timestamp,
+    WakeId,
 };
 use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CommitReceipt,
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, ScheduledOccurrenceHistory,
+    SetRoutinePausedInput,
 };
 use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
 };
+
+const MAX_SCHEDULED_CATCH_UP_KEYS: usize = 128;
+
+struct DueNominal {
+    due: NextDue,
+    resolution: OccurrenceResolution,
+    paused: bool,
+}
+
+fn due_is_paused(definition: &RoutineDefinition, resolution: &OccurrenceResolution) -> bool {
+    let OccurrenceResolution::Resolved { scheduled_for, .. } = resolution else {
+        return false;
+    };
+    definition.paused_ranges.iter().any(|range| {
+        *scheduled_for >= range.paused_at
+            && range
+                .resumed_at
+                .is_none_or(|resumed_at| *scheduled_for < resumed_at)
+    })
+}
+
+fn append_catch_up_history(
+    missed: &[DueNominal],
+    anchor: OccurrenceId,
+    cutoff: Option<Timestamp>,
+    now: Timestamp,
+    history: &mut Vec<ScheduledOccurrenceHistory>,
+) {
+    let mut coalesced = Vec::<&DueNominal>::new();
+    let flush = |group: &mut Vec<&DueNominal>, history: &mut Vec<ScheduledOccurrenceHistory>| {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else {
+            return;
+        };
+        let key = first.due.nominal.clone();
+        let occurrence = scheduled_history_occurrence(
+            first,
+            now,
+            OccurrenceDisposition::Coalesced {
+                into: anchor,
+                covered: NominalRange {
+                    first: key.clone(),
+                    last: last.due.nominal.clone(),
+                },
+                count: u64::try_from(group.len()).unwrap_or(u64::MAX),
+            },
+        );
+        history.push(ScheduledOccurrenceHistory {
+            command_id: hull_core::CommandId::new(),
+            occurrence,
+        });
+        group.clear();
+    };
+
+    for item in missed {
+        match (&item.resolution, item.paused) {
+            (OccurrenceResolution::Resolved { scheduled_for, .. }, false)
+                if cutoff.is_none_or(|cutoff| *scheduled_for >= cutoff) =>
+            {
+                coalesced.push(item);
+            }
+            (resolution, paused) => {
+                flush(&mut coalesced, history);
+                let reason = if paused {
+                    SkipReason::RoutinePaused
+                } else if matches!(resolution, OccurrenceResolution::SkippedGap { .. }) {
+                    SkipReason::DstGap
+                } else {
+                    SkipReason::SupersededByCatchUp
+                };
+                history.push(ScheduledOccurrenceHistory {
+                    command_id: hull_core::CommandId::new(),
+                    occurrence: scheduled_history_occurrence(
+                        item,
+                        now,
+                        OccurrenceDisposition::Skipped { reason },
+                    ),
+                });
+            }
+        }
+    }
+    flush(&mut coalesced, history);
+}
+
+fn scheduled_history_occurrence(
+    item: &DueNominal,
+    now: Timestamp,
+    disposition: OccurrenceDisposition,
+) -> Occurrence {
+    Occurrence {
+        id: OccurrenceId::new(),
+        key: OccurrenceKey::Scheduled(item.due.nominal.clone()),
+        routine: match &item.due.nominal {
+            NominalScheduledOccurrenceKey::OneOff { routine, .. }
+            | NominalScheduledOccurrenceKey::Recurring { routine, .. } => *routine,
+        },
+        routine_revision: match &item.due.nominal {
+            NominalScheduledOccurrenceKey::OneOff { revision, .. }
+            | NominalScheduledOccurrenceKey::Recurring { revision, .. } => *revision,
+        },
+        timing: OccurrenceTiming::Scheduled {
+            resolution: item.resolution.clone(),
+        },
+        disposition,
+        task: None,
+        obligation: None,
+        wake: None,
+        run: None,
+        created_at: now,
+        delivered_at: None,
+        started_at: None,
+        finished_at: None,
+        result: None,
+    }
+}
+
+fn collect_due_nominals(
+    definition: &RoutineDefinition,
+    first_due: NextDue,
+    now: Timestamp,
+) -> (Vec<DueNominal>, bool) {
+    let mut due = first_due;
+    let mut missed = Vec::new();
+    for _ in 0..=MAX_SCHEDULED_CATCH_UP_KEYS {
+        let resolution = crate::routine_scheduler::resolve_nominal(&due.nominal);
+        if !crate::routine_scheduler::is_due(&due.nominal, &resolution, now) {
+            return (missed, false);
+        }
+        let paused = due_is_paused(definition, &resolution);
+        let item = DueNominal {
+            due: due.clone(),
+            resolution: resolution.clone(),
+            paused,
+        };
+        missed.push(item);
+        let Some(following) =
+            crate::routine_scheduler::following_due(definition, &due.nominal, &resolution)
+        else {
+            return (missed, false);
+        };
+        if missed.len() > MAX_SCHEDULED_CATCH_UP_KEYS {
+            let following_resolution =
+                crate::routine_scheduler::resolve_nominal(&following.nominal);
+            return (
+                missed,
+                crate::routine_scheduler::is_due(&following.nominal, &following_resolution, now),
+            );
+        }
+        due = following;
+    }
+    (missed, false)
+}
+
+fn prepare_scheduled_input(
+    definition: RoutineDefinition,
+    routine: RoutineId,
+    expected_due: NextDue,
+    now: Timestamp,
+) -> Option<AdmitScheduledOccurrenceInput> {
+    let (missed, has_more_due) = collect_due_nominals(&definition, expected_due.clone(), now);
+    let last_index = missed.len().checked_sub(1)?;
+    let cutoff = now
+        .as_utc()
+        .checked_sub_signed(chrono::Duration::hours(24))
+        .map(Timestamp::from_utc);
+    let eligible_anchor = missed.iter().rposition(|item| {
+        !item.paused
+            && matches!(item.resolution, OccurrenceResolution::Resolved { scheduled_for, .. }
+                if cutoff.is_none_or(|cutoff| scheduled_for >= cutoff))
+    });
+    let anchor_index = if has_more_due {
+        last_index
+    } else {
+        eligible_anchor.unwrap_or(last_index)
+    };
+    let anchor = &missed[anchor_index];
+    let command_id = hull_core::CommandId::new();
+    let occurrence_id = OccurrenceId::new();
+    let mut history = Vec::new();
+    append_catch_up_history(
+        &missed[..anchor_index],
+        occurrence_id,
+        cutoff,
+        now,
+        &mut history,
+    );
+
+    let is_candidate = !has_more_due && eligible_anchor == Some(anchor_index);
+    let disposition = if is_candidate {
+        OccurrenceDisposition::Pending
+    } else {
+        let reason = if anchor.paused {
+            SkipReason::RoutinePaused
+        } else if matches!(anchor.resolution, OccurrenceResolution::SkippedGap { .. }) {
+            SkipReason::DstGap
+        } else {
+            SkipReason::SupersededByCatchUp
+        };
+        OccurrenceDisposition::Skipped { reason }
+    };
+    let (task, obligation, wake) = if is_candidate {
+        (
+            Some(TaskId::new()),
+            Some(QueueItemId::new()),
+            Some(WakeId::new()),
+        )
+    } else {
+        (None, None, None)
+    };
+    let occurrence = Occurrence {
+        id: occurrence_id,
+        key: OccurrenceKey::Scheduled(anchor.due.nominal.clone()),
+        routine,
+        routine_revision: definition.revision,
+        timing: OccurrenceTiming::Scheduled {
+            resolution: anchor.resolution.clone(),
+        },
+        disposition,
+        task,
+        obligation,
+        wake,
+        run: None,
+        created_at: now,
+        delivered_at: None,
+        started_at: None,
+        finished_at: None,
+        result: None,
+    };
+    let following_due = crate::routine_scheduler::following_due(
+        &definition,
+        &anchor.due.nominal,
+        &anchor.resolution,
+    );
+
+    Some(AdmitScheduledOccurrenceInput {
+        command_id,
+        routine,
+        expected_revision: definition.revision,
+        expected_due,
+        following_due,
+        scheduled_at: now,
+        occurrence,
+        history,
+    })
+}
 
 /// Immutable artifact pins created from a user-authored routine instruction.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,56 +330,12 @@ impl Runtime {
         let Some(expected_due) = definition.next_due.clone() else {
             return Ok(None);
         };
-        let resolution = crate::routine_scheduler::resolve_nominal(&expected_due.nominal);
-        if !crate::routine_scheduler::is_due(&expected_due.nominal, &resolution, now) {
-            return Ok(None);
-        }
-        let following_due = crate::routine_scheduler::following_due(&definition, &resolution, now);
-        let command_id = hull_core::CommandId::new();
-        let (disposition, task, obligation, wake) = match &resolution {
-            OccurrenceResolution::Resolved { .. } => (
-                OccurrenceDisposition::Pending,
-                Some(TaskId::new()),
-                Some(QueueItemId::new()),
-                Some(WakeId::new()),
-            ),
-            OccurrenceResolution::SkippedGap { .. } => (
-                OccurrenceDisposition::Skipped {
-                    reason: hull_core::SkipReason::DstGap,
-                },
-                None,
-                None,
-                None,
-            ),
-            OccurrenceResolution::Error { .. } => return Ok(None),
-        };
-        let occurrence = Occurrence {
-            id: OccurrenceId::new(),
-            key: OccurrenceKey::Scheduled(expected_due.nominal.clone()),
+        Ok(prepare_scheduled_input(
+            definition,
             routine,
-            routine_revision: definition.revision,
-            timing: OccurrenceTiming::Scheduled { resolution },
-            disposition,
-            task,
-            obligation,
-            wake,
-            run: None,
-            created_at: now,
-            delivered_at: None,
-            started_at: None,
-            finished_at: None,
-            result: None,
-        };
-        let input = AdmitScheduledOccurrenceInput {
-            command_id,
-            routine,
-            expected_revision: definition.revision,
             expected_due,
-            following_due,
-            scheduled_at: now,
-            occurrence,
-        };
-        Ok(Some(input))
+            now,
+        ))
     }
 
     /// Atomically admits a frozen occurrence after replay lookup and payload verification.
@@ -553,6 +755,66 @@ fn preview_item(item: Option<RoutineListItem>) -> RoutineNextRunPreview {
 mod tests {
     use super::*;
     use hull_core::{NominalScheduledOccurrenceKey, RoutineRevision, Timestamp};
+
+    #[test]
+    fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
+        let routine = RoutineId::new();
+        let revision = RoutineRevision::FIRST;
+        let now = Timestamp::now();
+        let due = |hours_ago| {
+            let at = Timestamp::from_utc(now.as_utc() - chrono::Duration::hours(hours_ago));
+            DueNominal {
+                due: NextDue {
+                    nominal: NominalScheduledOccurrenceKey::OneOff {
+                        routine,
+                        revision,
+                        at,
+                    },
+                    resolved_at: Some(at),
+                },
+                resolution: OccurrenceResolution::Resolved {
+                    scheduled_for: at,
+                    offset_seconds: 0,
+                },
+                paused: hours_ago == 2,
+            }
+        };
+        let missed = vec![due(4), due(3), due(2), due(1)];
+        let anchor = OccurrenceId::new();
+        let mut history = Vec::new();
+
+        append_catch_up_history(
+            &missed,
+            anchor,
+            Some(Timestamp::from_utc(
+                now.as_utc() - chrono::Duration::hours(24),
+            )),
+            now,
+            &mut history,
+        );
+
+        assert_eq!(history.len(), 3);
+        assert!(matches!(
+            &history[0].occurrence.disposition,
+            OccurrenceDisposition::Coalesced { into, count: 2, .. } if *into == anchor
+        ));
+        assert!(matches!(
+            &history[1].occurrence.disposition,
+            OccurrenceDisposition::Skipped {
+                reason: SkipReason::RoutinePaused
+            }
+        ));
+        assert!(matches!(
+            &history[2].occurrence.disposition,
+            OccurrenceDisposition::Coalesced { into, count: 1, .. } if *into == anchor
+        ));
+        let OccurrenceDisposition::Coalesced { covered, .. } = &history[0].occurrence.disposition
+        else {
+            unreachable!("the first resolved range is coalesced");
+        };
+        assert_eq!(covered.first, missed[0].due.nominal);
+        assert_eq!(covered.last, missed[1].due.nominal);
+    }
 
     #[test]
     fn authored_instruction_is_readable_from_its_project_scoped_hash_pin() {
