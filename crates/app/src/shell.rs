@@ -28,10 +28,10 @@ use crate::{
     theme::{
         BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE,
         PAGE_TITLE_SIZE, PROJECT_HOME_CARD_RADIUS, PROJECT_HOME_DECISION_ROW_HEIGHT,
-        PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SEAT_NAME_WIDTH,
-        PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE,
-        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
+        PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT,
+        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+        TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
     },
 };
 
@@ -724,10 +724,14 @@ impl AppShell {
             return;
         };
         let selection = ProjectSelection::new(data.project(), CommandId::new());
-        self.project_home = Some(ProjectHomeModel::new(
-            selection,
-            data.project_name().to_owned(),
-        ));
+        let snoozed = self
+            .project_home
+            .as_ref()
+            .map(|home| home.snoozed.clone())
+            .unwrap_or_default();
+        let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
+        home.snoozed = snoozed;
+        self.project_home = Some(home);
         let project_name = data.project_name().to_owned();
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.load_project_home(selection).await;
@@ -1543,6 +1547,25 @@ impl AppShell {
         }
     }
 
+    fn open_new_work_for_seat(
+        &mut self,
+        seat: hull_core::SeatId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.initialize_new_work(window, cx);
+        if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
+            let project = data.project();
+            let project_name = data.project_name().to_owned();
+            composer.update(cx, |composer, cx| {
+                composer.open_for_seat(project, project_name, seat, window, cx);
+            });
+        } else {
+            self.new_work_notice = Some("Connect to Runtime before starting work".to_owned());
+            cx.notify();
+        }
+    }
+
     fn initialize_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination == AppDestination::Inbox
             && self.inbox.is_none()
@@ -1551,6 +1574,20 @@ impl AppShell {
             self.inbox =
                 Some(cx.new(|cx| crate::decisions_view::DecisionsView::new(data, window, cx)));
         }
+    }
+
+    fn open_inbox_decision(
+        &mut self,
+        id: hull_core::DecisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.destination = AppDestination::Inbox;
+        self.initialize_inbox(window, cx);
+        if let Some(inbox) = &self.inbox {
+            inbox.update(cx, |inbox, cx| inbox.open_decision(id, cx));
+        }
+        cx.notify();
     }
 
     fn render_body(
@@ -1742,7 +1779,13 @@ fn project_home_view(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP))
-        .child(project_home_header(project_name, model, theme, shell));
+        .child(project_home_header(
+            project_name,
+            model,
+            snapshot,
+            theme,
+            shell,
+        ));
     if let Some(model) = model {
         content = content.child(project_home_sections(model, snapshot, theme, shell));
     }
@@ -1768,6 +1811,7 @@ fn project_home_view(
 fn project_home_header(
     project_name: &str,
     model: Option<&ProjectHomeModel>,
+    snapshot: &AppSnapshot,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
@@ -1781,7 +1825,11 @@ fn project_home_header(
             ProjectHomeSection::Ready(_) => match model.project_root() {
                 Some(root) => {
                     let path = root.display().to_string();
-                    let short_path = shorten_project_path(&path);
+                    let folder_name = root
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or(&path)
+                        .to_owned();
                     let tooltip_path = path.clone();
                     metadata = metadata.child(
                         h_flex()
@@ -1791,7 +1839,7 @@ fn project_home_header(
                                 Tooltip::new(tooltip_path.clone()).build(window, cx)
                             })
                             .child(Icon::new(IconName::Folder).size(px(14.)))
-                            .child(short_path),
+                            .child(folder_name),
                     );
                 }
                 None => metadata = metadata.child("Folder not set"),
@@ -1803,22 +1851,26 @@ fn project_home_header(
         }
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
-                metadata = metadata.child(
-                    h_flex()
-                        .gap(px(spacing::XXXS))
-                        .child(Icon::new(IconName::User).size(px(14.)))
-                        .child(format!("{} seats", seats.len())),
-                );
+                let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
+                    match home_seat_status(seat, snapshot) {
+                        AppSeatStatus::Running => (working + 1, idle),
+                        AppSeatStatus::Idle => (working, idle + 1),
+                        _ => (working, idle),
+                    }
+                });
+                metadata = metadata.child(seat_state_summary(working, idle, theme));
             }
             ProjectHomeSection::Loading => metadata = metadata.child("Loading seats"),
             ProjectHomeSection::Failed(_) => metadata = metadata.child("Seat count unavailable"),
         }
-        metadata = metadata.child(
-            h_flex()
-                .gap(px(spacing::XXXS))
-                .child(Icon::new(IconName::ChartPie).size(px(14.)))
-                .child(project_cost_label(model)),
-        );
+        if model.cost.coverage != ProjectCostCoverage::Unknown {
+            metadata = metadata.child(
+                h_flex()
+                    .gap(px(spacing::XXXS))
+                    .child(Icon::new(IconName::ChartPie).size(px(14.)))
+                    .child(project_cost_label(model)),
+            );
+        }
     }
     let weak = shell.clone();
     div()
@@ -1844,8 +1896,8 @@ fn project_home_header(
                 .child(
                     Button::new("project-home-new-work")
                         .label("New work")
-                        .primary()
-                        .h(px(32.))
+                        .outline()
+                        .h(px(28.))
                         .rounded(px(CONTROL_RADIUS))
                         .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
                         .on_click(move |_, window, cx| {
@@ -1854,6 +1906,40 @@ fn project_home_header(
                 ),
         )
         .child(metadata)
+}
+
+fn home_seat_status(
+    seat: &crate::project_home::ProjectHomeSeat,
+    snapshot: &AppSnapshot,
+) -> AppSeatStatus {
+    let seat_id = seat.view.seat.to_string();
+    snapshot
+        .seats
+        .iter()
+        .find(|app_seat| app_seat.id == seat_id)
+        .map_or(AppSeatStatus::Unknown, |app_seat| app_seat.status)
+}
+
+fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {
+    h_flex()
+        .gap(px(spacing::XXXS))
+        .items_center()
+        .child(status_dot(AppSeatStatus::Running, theme))
+        .child(format!("{working} working"))
+        .child("·")
+        .child(status_dot(AppSeatStatus::Idle, theme))
+        .child(format!("{idle} idle"))
+}
+
+fn project_home_activity_label(activity: hull_core::LastActivity) -> String {
+    match activity {
+        hull_core::LastActivity::At(at) => format!(
+            "Idle since {}",
+            at.as_utc().with_timezone(&chrono::Local).format("%H:%M")
+        ),
+        hull_core::LastActivity::NeverActive => "Not started yet".to_owned(),
+        hull_core::LastActivity::Unknown => String::new(),
+    }
 }
 
 #[allow(
@@ -1872,92 +1958,145 @@ fn project_home_sections(
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
     let needs_you = match &model.needs_you {
-        ProjectHomeSection::Ready(needs_you) if !needs_you.rows.is_empty() => Some(needs_you),
+        ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,
     };
     if let Some(needs_you) = needs_you {
-        let mut rows = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .border_1()
-            .border_color(theme.border)
-            .rounded(px(PROJECT_HOME_CARD_RADIUS))
-            .overflow_hidden();
-        for (index, row) in needs_you.rows.iter().enumerate() {
-            let title = row.decision.request.question.clone();
-            let summary = row.decision.request.blocked.summary.clone();
-            let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
-            let waiting = waiting_time_label(row.waiting_seconds);
-            let weak = shell.clone();
-            rows = rows.child(
-                Button::new(("project-home-needs-you", index))
-                    .ghost()
-                    .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
-                    .w_full()
-                    .px(px(spacing::MD))
-                    .justify_start()
-                    .when(index > 0, |this| {
-                        this.border_t_1().border_color(theme.border)
-                    })
-                    .accessibility_label(format!("Open decision: {title}"))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(spacing::SM))
-                            .child(status_dot(AppSeatStatus::Human, theme))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(spacing::XXXS))
-                                    .child(div().truncate().text_size(px(BODY_SIZE)).child(title))
-                                    .child(
-                                        h_flex()
-                                            .gap(px(spacing::XS))
-                                            .text_size(px(META_SIZE))
-                                            .text_color(theme.text_muted)
-                                            .child(requester)
-                                            .child("·")
-                                            .child(waiting)
+        let visible_rows = needs_you
+            .rows
+            .iter()
+            .filter(|row| !model.snoozed.contains(&row.decision.request.id))
+            .collect::<Vec<_>>();
+        if visible_rows.is_empty() {
+            sections = sections.child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Nothing needs you"),
+            );
+        } else {
+            let mut rows = div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .border_1()
+                .border_color(theme.border)
+                .rounded(px(PROJECT_HOME_CARD_RADIUS))
+                .overflow_hidden();
+            for (index, row) in visible_rows.iter().enumerate() {
+                let title = row.decision.request.question.clone();
+                let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
+                let waiting = waiting_time_label(row.waiting_seconds);
+                let decision_id = row.decision.request.id;
+                let group_id = format!("project-home-needs-row-{index}");
+                let weak = shell.clone();
+                let weak_answer = shell.clone();
+                let weak_snooze = shell.clone();
+                rows = rows.child(
+                    h_flex()
+                        .group(group_id.clone())
+                        .w_full()
+                        .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .px(px(spacing::MD))
+                        .when(index > 0, |this| {
+                            this.border_t_1().border_color(theme.border)
+                        })
+                        .child(
+                            Button::new(("project-home-needs-you", index))
+                                .ghost()
+                                .h_full()
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(0.))
+                                .justify_start()
+                                .accessibility_label(format!("Open decision: {title}"))
+                                .child(
+                                    h_flex().w_full().min_w_0().gap(px(spacing::SM)).child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(spacing::XXXS))
                                             .child(
-                                                div().flex_1().min_w_0().truncate().child(summary),
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(BODY_SIZE))
+                                                    .child(title),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap(px(spacing::XS))
+                                                    .text_size(px(META_SIZE))
+                                                    .text_color(theme.text_muted)
+                                                    .child(requester)
+                                                    .child("·")
+                                                    .child(waiting),
                                             ),
                                     ),
-                            ),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let _ = weak.update(cx, |shell, cx| {
-                            shell.destination = AppDestination::Inbox;
-                            shell.initialize_inbox(window, cx);
-                            cx.notify();
-                        });
-                    }),
-            );
+                                )
+                                .on_click(move |_, window, cx| {
+                                    let _ = weak.update(cx, |shell, cx| {
+                                        shell.open_inbox_decision(decision_id, window, cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new(("project-home-answer", index))
+                                .label("Answer")
+                                .ghost()
+                                .h(px(24.))
+                                .opacity(0.)
+                                .group_hover(group_id.clone(), |style| style.opacity(1.))
+                                .focus(|style| style.opacity(1.))
+                                .on_click(move |_, window, cx| {
+                                    let _ = weak_answer.update(cx, |shell, cx| {
+                                        shell.open_inbox_decision(decision_id, window, cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new(("project-home-snooze", index))
+                                .label("Snooze")
+                                .ghost()
+                                .h(px(24.))
+                                .opacity(0.)
+                                .group_hover(group_id, |style| style.opacity(1.))
+                                .focus(|style| style.opacity(1.))
+                                .on_click(move |_, _, cx| {
+                                    let _ = weak_snooze.update(cx, |shell, cx| {
+                                        if let Some(home) = shell.project_home.as_mut() {
+                                            home.snoozed.insert(decision_id);
+                                        }
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                );
+            }
+            if needs_you.next.is_some() {
+                let weak = shell.clone();
+                rows = rows.child(
+                    Button::new("project-home-more-decisions")
+                        .label("See all in Inbox")
+                        .ghost()
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.destination = AppDestination::Inbox;
+                                shell.initialize_inbox(window, cx);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            sections = sections.child(project_home_section(
+                format!("Needs you · {}", visible_rows.len()),
+                rows,
+                theme,
+            ));
         }
-        if needs_you.next.is_some() {
-            let weak = shell.clone();
-            rows = rows.child(
-                Button::new("project-home-more-decisions")
-                    .label("See all in Inbox")
-                    .ghost()
-                    .on_click(move |_, window, cx| {
-                        let _ = weak.update(cx, |shell, cx| {
-                            shell.destination = AppDestination::Inbox;
-                            shell.initialize_inbox(window, cx);
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
-        sections = sections.child(project_home_section(
-            format!("Needs you · {}", needs_you.rows.len()),
-            rows,
-            theme,
-        ));
     }
     match &model.needs_you {
         ProjectHomeSection::Ready(_) => {}
@@ -1980,11 +2119,16 @@ fn project_home_sections(
                 .rounded(px(PROJECT_HOME_CARD_RADIUS))
                 .overflow_hidden();
             for (index, seat) in seats.iter().enumerate() {
+                let has_task = matches!(
+                    &seat.view.current_task,
+                    hull_core::ViewAvailability::Available(Some(_))
+                );
                 let task = match &seat.view.current_task {
                     hull_core::ViewAvailability::Available(Some(task)) => task.title.clone(),
-                    _ => String::new(),
+                    _ => project_home_activity_label(seat.view.last_activity),
                 };
                 let seat_id = seat.view.seat.to_string();
+                let seat_id_value = seat.view.seat;
                 let status = snapshot
                     .seats
                     .iter()
@@ -1992,73 +2136,101 @@ fn project_home_sections(
                     .map_or(AppSeatStatus::Unknown, |app_seat| app_seat.status);
                 let role = seat.role.as_deref().unwrap_or("Seat").to_owned();
                 let weak = shell.clone();
+                let weak_message = shell.clone();
+                let group_id = format!("project-home-seat-row-{index}");
                 list = list.child(
-                    Button::new(("project-home-seat", index))
-                        .ghost()
+                    h_flex()
+                        .group(group_id.clone())
                         .h(px(PROJECT_HOME_ROW_HEIGHT))
                         .w_full()
                         .px(px(spacing::MD))
-                        .justify_start()
                         .when(index > 0, |this| {
                             this.border_t_1().border_color(theme.border)
                         })
-                        .accessibility_label(format!(
-                            "{}: {}, {role}, {}",
-                            seat.view.display_name,
-                            if task.is_empty() {
-                                "No current task"
-                            } else {
-                                &task
-                            },
-                            status.label()
-                        ))
+                        .items_center()
+                        .gap(px(spacing::XS))
                         .child(
-                            h_flex()
-                                .w_full()
+                            Button::new(("project-home-seat", index))
+                                .ghost()
+                                .h_full()
+                                .flex_1()
                                 .min_w_0()
-                                .gap(px(spacing::SM))
-                                .child(status_dot(status, theme))
+                                .px(px(0.))
+                                .justify_start()
+                                .accessibility_label(format!(
+                                    "{}: {}, {role}, {}",
+                                    seat.view.display_name,
+                                    if has_task {
+                                        &task
+                                    } else {
+                                        "Idle or not started"
+                                    },
+                                    status.label()
+                                ))
                                 .child(
-                                    div()
-                                        .w(px(PROJECT_HOME_SEAT_NAME_WIDTH))
-                                        .flex_shrink_0()
-                                        .truncate()
-                                        .text_size(px(BODY_SIZE))
-                                        .child(seat.view.display_name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
+                                    h_flex()
+                                        .w_full()
                                         .min_w_0()
-                                        .truncate()
-                                        .text_size(px(BODY_SIZE))
-                                        .text_color(theme.text_muted)
-                                        .child(task),
+                                        .gap(px(spacing::SM))
+                                        .child(status_dot(status, theme))
+                                        .child(
+                                            div()
+                                                .max_w(px(160.))
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(BODY_SIZE))
+                                                .child(seat.view.display_name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .max_w(px(100.))
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(META_SIZE))
+                                                .text_color(theme.text_muted)
+                                                .child(role),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(BODY_SIZE))
+                                                .text_color(theme.text_muted)
+                                                .child(task),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .w(px(90.))
-                                        .flex_shrink_0()
-                                        .text_right()
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_faint)
-                                        .child(role),
-                                ),
+                                .on_click(move |_, _, cx| {
+                                    let _ = weak.update(cx, |shell, cx| {
+                                        if let Some(index) = shell
+                                            .snapshot
+                                            .seats
+                                            .iter()
+                                            .position(|seat| seat.id == seat_id)
+                                        {
+                                            shell.selected_index = Some(index);
+                                            shell.rail_index = index;
+                                            shell.destination = AppDestination::Seats;
+                                        }
+                                        cx.notify();
+                                    });
+                                }),
                         )
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                if let Some(index) = shell
-                                    .snapshot
-                                    .seats
-                                    .iter()
-                                    .position(|seat| seat.id == seat_id)
-                                {
-                                    shell.selected_index = Some(index);
-                                    shell.rail_index = index;
-                                    shell.destination = AppDestination::Seats;
-                                }
-                                cx.notify();
-                            });
+                        .when(status == AppSeatStatus::Idle, |row| {
+                            row.child(
+                                Button::new(("project-home-message", index))
+                                    .label("Message")
+                                    .ghost()
+                                    .h(px(24.))
+                                    .opacity(0.)
+                                    .group_hover(group_id, |style| style.opacity(1.))
+                                    .focus(|style| style.opacity(1.))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = weak_message.update(cx, |shell, cx| {
+                                            shell.open_new_work_for_seat(seat_id_value, window, cx);
+                                        });
+                                    }),
+                            )
                         }),
                 );
             }
@@ -2073,35 +2245,6 @@ fn project_home_sections(
         ProjectHomeSection::Ready(_) => {}
     }
 
-    if let ProjectHomeSection::Ready(needs_you) = &model.needs_you
-        && needs_you.rows.is_empty()
-        && matches!(&model.seats, ProjectHomeSection::Ready(seats) if seats.is_empty())
-    {
-        let weak = shell.clone();
-        sections = sections.child(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .items_center()
-                .gap(px(spacing::SM))
-                .py(px(48.))
-                .child(
-                    div()
-                        .text_size(px(TITLE_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Nothing running here yet"),
-                )
-                .child(
-                    Button::new("empty-project-new-work")
-                        .label("New work")
-                        .primary()
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| shell.open_new_work(window, cx));
-                        }),
-                ),
-        );
-    }
     sections
 }
 
@@ -2200,18 +2343,6 @@ fn project_cost_label(model: &ProjectHomeModel) -> String {
         ""
     };
     format!("{prefix}{}", totals.join(" · "))
-}
-
-fn shorten_project_path(path: &str) -> String {
-    let components = std::path::Path::new(path)
-        .components()
-        .filter_map(|component| component.as_os_str().to_str())
-        .collect::<Vec<_>>();
-    match components.as_slice() {
-        [] => path.to_owned(),
-        [last] => (*last).to_owned(),
-        [.., parent, last] => format!("…/{parent}/{last}"),
-    }
 }
 
 fn waiting_time_label(seconds: i64) -> String {
@@ -4073,9 +4204,9 @@ mod tests {
         consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
         disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
         increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
-        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
-        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
-        status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+        project_home_activity_label, roster_status_label, seat_accessibility_label,
+        seat_name_has_id_suffix, selected_seat_unavailability, set_keyboard_navigation_active,
+        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
         titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
@@ -4120,6 +4251,19 @@ mod tests {
     fn project_header_and_roster_rows_use_their_token_heights() {
         assert!((GROUP_LABEL_HEIGHT - 32.0).abs() < f32::EPSILON);
         assert!((SEAT_ROW_HEIGHT - 36.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn project_home_activity_labels_distinguish_idle_new_and_unknown() {
+        assert_eq!(
+            project_home_activity_label(hull_core::LastActivity::NeverActive),
+            "Not started yet"
+        );
+        assert!(project_home_activity_label(hull_core::LastActivity::Unknown).is_empty());
+        assert!(
+            project_home_activity_label(hull_core::LastActivity::At(hull_core::Timestamp::now()))
+                .starts_with("Idle since ")
+        );
     }
 
     #[test]
