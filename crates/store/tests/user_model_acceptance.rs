@@ -855,8 +855,8 @@ fn replacement_is_rejected_when_learning_was_disabled_after_generation_admission
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn replacement_after_dependent_source_removal_continues_lineage_after_reopen() {
-    let (_directory, database, model, scope, first_id, replacement_id) = {
+fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
+    let (_directory, database, model, scope, forgotten_source, forgotten_episode, replacement_id) = {
         let fixture = fixture();
         let expected_state = enable_learning(&fixture);
         let first_source = source(&fixture, ModelSourceId::new());
@@ -882,7 +882,6 @@ fn replacement_after_dependent_source_removal_continues_lineage_after_reopen() {
             None,
             state_after_evidence,
         );
-        let first_id = first.id();
         fixture
             .store
             .replace_user_model(ReplaceUserModelInput {
@@ -913,6 +912,11 @@ fn replacement_after_dependent_source_removal_continues_lineage_after_reopen() {
             .user_model_snapshot(fixture.model, fixture.scope.clone())
             .unwrap();
         assert!(after_removal.active_revision.is_none());
+        let forgotten_page = fixture
+            .store
+            .evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
+            .unwrap();
+        assert!(forgotten_page.episodes.is_empty());
 
         let replacement_source = source(&fixture, ModelSourceId::new());
         let replacement_evidence = episode(&fixture, &replacement_source, "lineage-next-evidence");
@@ -932,8 +936,8 @@ fn replacement_after_dependent_source_removal_continues_lineage_after_reopen() {
             replacement_evidence.id(),
             before_replacement.evidence_cursor.get(),
             completed_generation(&fixture),
-            2,
-            Some(first_id),
+            1,
+            None,
             before_replacement.state_revision,
         );
         let replacement_id = replacement.id();
@@ -952,18 +956,35 @@ fn replacement_after_dependent_source_removal_continues_lineage_after_reopen() {
             fixture.database,
             fixture.model,
             fixture.scope,
-            first_id,
+            first_source.id(),
+            first_evidence.id(),
             replacement_id,
         )
     };
     let reopened_store = Store::open(database).unwrap();
-    let reopened = reopened_store.user_model_snapshot(model, scope).unwrap();
+    let reopened = reopened_store
+        .user_model_snapshot(model, scope.clone())
+        .unwrap();
     let active = reopened
         .active_revision
         .expect("replacement is active after reopen");
     assert_eq!(active.id(), replacement_id);
-    assert_eq!(active.previous(), Some(first_id));
-    assert_eq!(active.revision().get(), 2);
+    assert_eq!(active.previous(), None);
+    assert_eq!(active.revision().get(), 1);
+    let reopened_page = reopened_store
+        .evidence_page(model, scope.clone(), None, 10, 16 * 1024)
+        .unwrap();
+    assert_eq!(reopened_page.episodes.len(), 1);
+    assert_ne!(reopened_page.episodes[0].id(), forgotten_episode);
+    let source_page = reopened_store
+        .model_sources_page(model, scope, None, 10)
+        .unwrap();
+    let forgotten_source = source_page
+        .sources
+        .iter()
+        .find(|source| source.id() == forgotten_source)
+        .expect("forgetting retains a non-content source tombstone");
+    assert_eq!(forgotten_source.status(), SourceStatus::Removed);
 }
 
 #[test]
