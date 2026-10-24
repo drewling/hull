@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use gpui::{Context, Entity, Render, Subscription, Task, Window, div, prelude::*, px};
+use gpui::{Context, Entity, Focusable, Render, Subscription, Task, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -10,11 +10,13 @@ use gpui_component::{
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
 };
+#[cfg(debug_assertions)]
+use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, SourceRevision};
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NominalScheduledOccurrenceKey,
-    Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceTiming,
-    PinnedRoutineWork, ProjectRelativePath, QueueItemId, Recurrence, RoutineDefinition, RoutineId,
-    RoutineRevision, Scope, SeatId, SourceRevision, TaskId, Timestamp, ValidatedZone, WakeId,
+    CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
+    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, QueueItemId, Recurrence,
+    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
+    WakeId,
 };
 use hull_runtime::RoutineNextRunPreview;
 use hull_store::{
@@ -41,11 +43,7 @@ fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
     }
 }
 
-#[cfg(not(debug_assertions))]
-fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
-    None
-}
-
+#[cfg(debug_assertions)]
 #[derive(Clone, Copy)]
 enum RoutinesCaptureFixture {
     LoadError,
@@ -77,6 +75,7 @@ pub(crate) struct RoutinesView {
     _time_subscription: Subscription,
     selected_target: Option<SeatId>,
     weekly: Option<bool>,
+    #[cfg(debug_assertions)]
     capture_fixture: Option<RoutinesCaptureFixture>,
 }
 
@@ -142,8 +141,9 @@ impl RoutinesView {
             }
         });
         let selection = ProjectSelection::new(data.project(), CommandId::new());
+        #[cfg(debug_assertions)]
         let capture_fixture = routines_capture_fixture();
-        let mut view = Self {
+        let view = Self {
             data,
             selection,
             state: RoutinesViewState::default(),
@@ -167,37 +167,50 @@ impl RoutinesView {
             _time_subscription: time_subscription,
             selected_target: None,
             weekly: None,
+            #[cfg(debug_assertions)]
             capture_fixture,
         };
-        match capture_fixture {
-            Some(RoutinesCaptureFixture::LoadError) => view.state.error = true,
-            Some(RoutinesCaptureFixture::LastRuns) => {
-                if !view.load_last_runs_capture() {
-                    view.state.error = true;
+        #[cfg(debug_assertions)]
+        let view = {
+            let mut view = view;
+            match capture_fixture {
+                Some(RoutinesCaptureFixture::LoadError) => view.state.error = true,
+                Some(RoutinesCaptureFixture::LastRuns) => {
+                    if !view.load_last_runs_capture() {
+                        view.state.error = true;
+                    }
                 }
+                Some(RoutinesCaptureFixture::PrefilledEditor) => {
+                    let target = view
+                        .seat_names
+                        .keys()
+                        .copied()
+                        .min()
+                        .unwrap_or_else(SeatId::new);
+                    view.seat_names
+                        .entry(target)
+                        .or_insert_with(|| "Builder".to_owned());
+                    view.open_new_routine(
+                        target,
+                        "Review the latest customer feedback".to_owned(),
+                        window,
+                        cx,
+                    );
+                }
+                None => view.reload(cx),
             }
-            Some(RoutinesCaptureFixture::PrefilledEditor) => {
-                let target = view
-                    .seat_names
-                    .keys()
-                    .copied()
-                    .min()
-                    .unwrap_or_else(SeatId::new);
-                view.seat_names
-                    .entry(target)
-                    .or_insert_with(|| "Builder".to_owned());
-                view.open_new_routine(
-                    target,
-                    "Review the latest customer feedback".to_owned(),
-                    window,
-                    cx,
-                );
-            }
-            None => view.reload(cx),
-        }
+            view
+        };
+        #[cfg(not(debug_assertions))]
+        let view = {
+            let mut view = view;
+            view.reload(cx);
+            view
+        };
         view
     }
 
+    #[cfg(debug_assertions)]
     fn load_last_runs_capture(&mut self) -> bool {
         let Some(zone) = ValidatedZone::parse("America/Los_Angeles").ok() else {
             return false;
@@ -296,6 +309,7 @@ impl RoutinesView {
             self.confirm_delete = None;
             self.mutation_busy = false;
             self.mutation_error = None;
+            #[cfg(debug_assertions)]
             match self.capture_fixture {
                 Some(RoutinesCaptureFixture::LoadError) => self.state.error = true,
                 Some(RoutinesCaptureFixture::LastRuns) => {
@@ -306,12 +320,15 @@ impl RoutinesView {
                 Some(RoutinesCaptureFixture::PrefilledEditor) => {}
                 None => self.reload(cx),
             }
+            #[cfg(not(debug_assertions))]
+            self.reload(cx);
         } else {
             cx.notify();
         }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
         if self.capture_fixture.take().is_some() {
             self.state = RoutinesViewState::default();
         }
@@ -326,6 +343,7 @@ impl RoutinesView {
     }
 
     fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
         if self.capture_fixture.is_some() {
             return;
         }
@@ -486,6 +504,10 @@ impl RoutinesView {
         self.instruction_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         self.editor_open = true;
+        self.outcome_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
         self.editor_error = if target.is_none() {
             Some("Add a seat to this project before creating a routine.")
         } else {
@@ -1654,7 +1676,6 @@ fn render_last_run(
                 } else {
                     theme.text_muted
                 })
-                .truncate()
                 .child(label),
         )
 }
