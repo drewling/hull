@@ -1,7 +1,8 @@
 use super::{CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRequest, ProviderStream, SseDecoder,
+    ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
+    SseDecoder,
 };
 use futures_util::{
     StreamExt,
@@ -125,6 +126,48 @@ impl Provider for OpenAiAdapter {
         [Capability::Streaming, Capability::ToolCalls]
             .into_iter()
             .collect()
+    }
+
+    fn oauth_rate_limit_window_kinds(
+        &self,
+        route: &crate::Route,
+    ) -> Option<Vec<RateLimitWindowKind>> {
+        matches!(&self.credentials, OpenAiCredentials::Siwc(_))
+            .then_some(
+                [
+                    RateLimitWindowKind::Requests,
+                    RateLimitWindowKind::Tokens,
+                    RateLimitWindowKind::ProjectTokens,
+                ]
+                .into(),
+            )
+            .filter(|_| {
+                route.provider == self.provider_id
+                    && route.endpoint().trim_end_matches('/') == self.base_url
+                    && route.credential.is_some()
+            })
+    }
+
+    fn oauth_session_expires_at(
+        &self,
+        route: &crate::Route,
+    ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
+        let OpenAiCredentials::Siwc(sessions) = &self.credentials else {
+            return None;
+        };
+        if route.provider != self.provider_id
+            || route.endpoint().trim_end_matches('/') != self.base_url
+        {
+            return None;
+        }
+        let sessions = Arc::clone(sessions);
+        let credential_ref = route.credential.clone()?;
+        Some(Box::pin(async move {
+            sessions
+                .session_expires_at(&credential_ref)
+                .await
+                .map_err(|_| ProviderError::CredentialStateUnavailable)
+        }))
     }
 
     fn count_input_tokens(
@@ -281,7 +324,12 @@ impl Provider for OpenAiAdapter {
                 }
             };
             let response = checked_response(response).await?;
-            let state = OpenAiStreamState::new(response, cancellation, tool_names);
+            let rate_limits = if siwc {
+                crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
+            } else {
+                Vec::new()
+            };
+            let state = OpenAiStreamState::new(response, cancellation, tool_names, rate_limits);
             let stream =
                 futures_util::stream::unfold(
                     state,
@@ -521,7 +569,12 @@ impl OpenAiStreamState {
         response: Response,
         cancellation: CancellationToken,
         tool_names: BTreeMap<String, String>,
+        rate_limits: Vec<ProviderRateLimitWindow>,
     ) -> Self {
+        let pending = rate_limits
+            .into_iter()
+            .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
+            .collect();
         Self {
             body: response
                 .bytes_stream()
@@ -529,7 +582,7 @@ impl OpenAiStreamState {
                 .boxed(),
             cancellation,
             decoder: SseDecoder::default(),
-            pending: VecDeque::new(),
+            pending,
             tools: BTreeMap::new(),
             tool_names,
             seen_call_ids: BTreeSet::new(),
