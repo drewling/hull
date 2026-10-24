@@ -6,15 +6,17 @@ mod decisions;
     reason = "The AppShell composer mount is being integrated separately by ui-impl"
 )]
 pub(crate) mod new_work;
+#[path = "project_home.rs"]
+mod project_home;
 #[path = "seat_control.rs"]
 mod seat_control;
 #[path = "terminal.rs"]
-mod terminal;
+pub(crate) mod terminal;
 #[path = "transcript.rs"]
 mod transcript;
 pub(crate) use decisions::AnswerSubmissionError;
+pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub(crate) use seat_control::SeatControlRequest;
-pub(crate) use terminal::TerminalReadAvailability;
 
 use hull_core::{CommandId, ProjectId, SeatViewSnapshot};
 use hull_runtime::{
