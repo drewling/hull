@@ -40,8 +40,9 @@ pub use routine::{
     RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
 };
 pub use seat_view::{
-    AcquireSeatControlInput, AcquireSeatControlResult, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
+    AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
+    EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
+    HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
     RetireHeldDeliveryInput, SeatControlStatus, UpdateSeatControlOutcomeInput,
 };
 use seat_view::{

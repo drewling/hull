@@ -6,9 +6,10 @@ use hull_core::{
 };
 use hull_providers::RouteId;
 use hull_store::{
-    AcquireSeatControlInput, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
+    AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
+    EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
     HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
-    RetireHeldDeliveryInput, SeatControlStatus,
+    RetireHeldDeliveryInput, SeatControlStatus, StoreError,
 };
 
 use crate::{CommandReceipt, Runtime, RuntimeError};
@@ -16,6 +17,19 @@ use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read};
 
 const MAX_HELD_DELIVERY_ARTIFACT_BYTES: usize = 1_048_576;
+const MAX_START_SEAT_ROSTER: usize = 500;
+
+/// Request to reuse or provision the seat for one Start request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct EnsureNativeSeatForStart {
+    /// Stable across retries of the same Start request.
+    pub request_id: CommandId,
+    pub project: ProjectId,
+    /// Frozen fallback seat ID used only when a native seat must be created.
+    pub candidate_seat: SeatId,
+    /// Present only for a user-explicit seat selection. Auto mode must pass `None`.
+    pub explicitly_selected_seat: Option<SeatId>,
+}
 
 /// One verified transcript artifact decoded into its immutable message value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -350,6 +364,43 @@ impl ControlLease {
 }
 
 impl Runtime {
+    /// Reuses an eligible seat or ensures one native assistant for a Start request.
+    ///
+    /// Callers must preflight the configured route and sign-in state before invoking this method.
+    /// The Store records the chosen seat in the request receipt, so replay with the same request
+    /// ID returns the same seat. A changed roster is reread and re-evaluated before any write.
+    ///
+    /// # Errors
+    /// Returns an error when the authoritative roster is unavailable, no seat is safely eligible,
+    /// admission is fenced, or persistence fails.
+    pub async fn ensure_native_seat_for_start(
+        &self,
+        input: EnsureNativeSeatForStart,
+    ) -> Result<EnsureNativeSeatReceipt, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        for _ in 0..4 {
+            let project = input.project;
+            let snapshot = self
+                .store_call(move |store| store.seat_view_snapshot(project, MAX_START_SEAT_ROSTER))
+                .await?;
+            let store_input = StoreEnsureNativeSeatInput {
+                command_id: input.request_id,
+                project,
+                candidate: input.candidate_seat,
+                explicitly_selected: input.explicitly_selected_seat,
+                expected_cursor: snapshot.cursor,
+            };
+            match self
+                .store_call(move |store| store.ensure_native_seat_for_start(store_input))
+                .await
+            {
+                Err(RuntimeError::Store(StoreError::RevisionConflict)) => continue,
+                result => return result,
+            }
+        }
+        Err(RuntimeError::Store(StoreError::RevisionConflict))
+    }
+
     /// Reads a bounded page of committed transcript artifact references without waking the run.
     ///
     /// The first page captures a fixed high-water sequence and project event cursor. Later pages

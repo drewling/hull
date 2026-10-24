@@ -35,8 +35,8 @@ pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use routines::RoutineNextRunPreview;
 pub use seat_view::{
-    ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
-    TranscriptMessageBlock,
+    ControlLease, EnsureNativeSeatForStart, SeatControlAcquisition, SubmitHeldDeliveryInput,
+    TranscriptContentPage, TranscriptMessageBlock,
 };
 pub use terminal::{
     StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
@@ -57,12 +57,12 @@ pub use hull_store::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EvidenceEpisodePage,
-    EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, ModelSourcePage,
-    ModelSourcePageCursor, ProjectListItem, ProjectListPage, ProposalTerminalTransition,
-    RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
-    UserModelSnapshot, WakeIntent, WorkSnapshot,
+    DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EnsureNativeSeatReceipt,
+    EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
+    HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
+    ProposalTerminalTransition, RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
+    SetRoutinePausedInput, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
