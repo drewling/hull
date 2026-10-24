@@ -505,15 +505,23 @@ fn initialize_runtime(
         .block_on(async {
             match runtime.project_roster(project, 1).await {
                 Ok(roster) => Ok(roster.project.name),
-                Err(RuntimeError::Store(StoreError::ProjectNotFound)) => runtime
-                    .submit(RuntimeCommand::CreateProject {
-                        command_id: CommandId::new(),
-                        project,
-                        name: "My workspace".to_owned(),
-                        root: None,
-                    })
-                    .await
-                    .map(|_| "My workspace".to_owned()),
+                Err(RuntimeError::Store(StoreError::ProjectNotFound)) => {
+                    let name = root
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or("Hull")
+                        .to_owned();
+                    runtime
+                        .submit(RuntimeCommand::CreateProject {
+                            command_id: CommandId::new(),
+                            project,
+                            name: name.clone(),
+                            root: None,
+                        })
+                        .await
+                        .map(|_| name)
+                }
                 Err(error) => Err(error),
             }
         })
