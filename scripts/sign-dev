@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-    printf '%s\n' "usage: scripts/sign-dev <live-proof|app> <binary-or-app-path>" >&2
+    printf '%s\n' "usage: scripts/sign-dev <auto|live-proof|app> <binary-or-app-path>" >&2
     exit 2
 }
 
@@ -12,11 +12,44 @@ target=$2
 [ -n "$target" ] || usage
 
 case "$kind" in
+    auto)
+        # rustc links into deps/ using a crate name plus a hexadecimal hash.
+        # Do not sign dependencies, build scripts or unrelated executables.
+        name=${target##*/}
+        case "$name" in
+            hull|hull-app) ;;
+            hull-*|hull_app-*)
+                hash=${name##*-}
+                case "$hash" in
+                    ''|*[!0-9a-f]*) exit 0 ;;
+                esac
+                name=${name%-*}
+                ;;
+            *) exit 0 ;;
+        esac
+        case "$name" in
+            hull) identifier=com.hull.desktop.dev ;;
+            hull-app|hull_app) identifier=com.hull.desktop.app ;;
+            *) exit 0 ;;
+        esac
+        # Select a valid certificate fingerprint, not an ambiguous display name.
+        # Other machines and CI keep the linker's ordinary ad-hoc signature.
+        command -v security >/dev/null 2>&1 || exit 0
+        command -v codesign >/dev/null 2>&1 || exit 0
+        identity=${HULL_DEV_SIGN_IDENTITY:-}
+        if [ -z "$identity" ]; then
+            identity=$(security find-identity -v -p codesigning 2>/dev/null |
+                awk '/"Apple Development:/ { print $2; exit }')
+        fi
+        [ -n "$identity" ] || exit 0
+        ;;
     live-proof)
         identifier=com.hull.desktop.live-proof
+        identity='Apple Development'
         ;;
     app)
         identifier=com.hull.desktop
+        identity='Apple Development'
         ;;
     *)
         usage
@@ -32,5 +65,5 @@ command -v codesign >/dev/null 2>&1 || {
     exit 127
 }
 
-codesign --force --sign 'Apple Development' --identifier "$identifier" "$target"
+codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$target"
 codesign --verify --strict "$target"

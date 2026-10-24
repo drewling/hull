@@ -3,3 +3,8 @@
 # heavy builds, and Cargo locks the directory itself.
 [build]
 target-dir = "/Users/light/.hull-target"
+
+# Sign each linked Hull executable before Cargo copies it out of deps/. The
+# relative executable path is resolved from the directory above .cargo/.
+[target.'cfg(target_os = "macos")']
+linker = "scripts/dev-linker"
