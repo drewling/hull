@@ -2,8 +2,8 @@
 
 use gpui::{Context, Entity, Render, Task, Window, div, prelude::*, px};
 use hull_core::{
-    CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatView as RuntimeSeatView,
-    UsageCoverage, ViewAvailability,
+    CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
+    SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
 };
 use hull_runtime::ControlLease;
 
@@ -336,38 +336,12 @@ impl SeatView {
         }
     }
 
-    fn model_label(&self) -> &str {
-        match &self.seat.route_label {
-            ViewAvailability::Available(Some(label)) => label,
-            _ => "Model unknown",
-        }
+    fn model_label(&self) -> Option<&str> {
+        model_label(&self.seat)
     }
 
-    fn cost_label(&self) -> String {
-        let ViewAvailability::Available(usage) = &self.seat.usage else {
-            return "Cost unknown".to_owned();
-        };
-        if usage.costs.is_empty() {
-            return "Cost not reported".to_owned();
-        }
-        let amounts = usage
-            .costs
-            .iter()
-            .map(|amount| {
-                format!(
-                    "{} {}.{:06}",
-                    amount.currency.as_str(),
-                    amount.micros / 1_000_000,
-                    amount.micros % 1_000_000
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-        match usage.cost_coverage {
-            UsageCoverage::Complete => format!("Cost {amounts}"),
-            UsageCoverage::Partial => format!("Known cost {amounts} · partial"),
-            UsageCoverage::Unknown => "Cost unknown".to_owned(),
-        }
+    fn cost_label(&self) -> Option<String> {
+        cost_label(&self.seat.usage)
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -400,40 +374,83 @@ impl SeatView {
     }
 }
 
+fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
+    match &seat.route_label {
+        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
+        _ => None,
+    }
+}
+
+fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
+    let ViewAvailability::Available(usage) = availability else {
+        return None;
+    };
+    if usage.costs.is_empty() || usage.cost_coverage == UsageCoverage::Unknown {
+        return None;
+    }
+    let amounts = usage
+        .costs
+        .iter()
+        .map(|amount| {
+            format!(
+                "{} {}.{:06}",
+                amount.currency.as_str(),
+                amount.micros / 1_000_000,
+                amount.micros % 1_000_000
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(match usage.cost_coverage {
+        UsageCoverage::Complete => format!("Cost {amounts}"),
+        UsageCoverage::Partial => format!("At least {amounts}"),
+        UsageCoverage::Unknown => return None,
+    })
+}
+
 impl Render for SeatView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut header = div()
+            .w_full()
+            .px(px(18.))
+            .py(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().text_size(px(16.)).child(self.task_title().to_owned()))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(self.theme.text_muted)
+                    .child(format!(
+                        "{} · {} · {}",
+                        self.seat.display_name,
+                        self.data.project_name(),
+                        self.status_label()
+                    )),
+            );
+        if let Some(model) = self.model_label() {
+            header = header.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(self.theme.text_muted)
+                    .child(model.to_owned()),
+            );
+        }
+        if let Some(cost) = self.cost_label() {
+            header = header.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(self.theme.text_muted)
+                    .child(cost),
+            );
+        }
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(self.theme.bg)
-            .child(
-                div()
-                    .w_full()
-                    .px(px(18.))
-                    .py(px(14.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(div().text_size(px(16.)).child(self.task_title().to_owned()))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(self.theme.text_muted)
-                            .child(format!(
-                                "{} · {} · {}",
-                                self.seat.display_name,
-                                self.data.project_name(),
-                                self.status_label()
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(self.theme.text_muted)
-                            .child(format!("{} · {}", self.model_label(), self.cost_label())),
-                    ),
-            )
+            .child(header)
             .child(self.render_tabs(cx))
             .child(if self.tab == SeatViewTab::Terminal {
                 crate::terminal::render(&self.terminal, &self.theme).into_any_element()
@@ -531,5 +548,65 @@ mod tests {
     fn selected_tab_is_explicit_and_defaults_to_transcript() {
         assert_eq!(SeatViewTab::default(), SeatViewTab::Transcript);
         assert_ne!(SeatViewTab::Transcript, SeatViewTab::Terminal);
+    }
+
+    #[test]
+    fn unknown_model_and_cost_are_omitted() {
+        assert_eq!(
+            model_label(&seat_view_with_route(ViewAvailability::Unknown)),
+            None
+        );
+        assert_eq!(cost_label(&ViewAvailability::Unknown), None);
+        assert_eq!(cost_label(&usage_with_cost(UsageCoverage::Unknown)), None);
+    }
+
+    #[test]
+    fn partial_cost_is_labeled_as_a_lower_bound() {
+        let usage = usage_with_cost(UsageCoverage::Partial);
+        assert_eq!(cost_label(&usage).as_deref(), Some("At least USD 1.250000"));
+    }
+
+    fn usage_with_cost(coverage: UsageCoverage) -> ViewAvailability<SeatUsage> {
+        ViewAvailability::Available(SeatUsage {
+            status: hull_core::UsageStatus::ProviderReported,
+            token_coverage: UsageCoverage::Unknown,
+            tokens: None,
+            cost_coverage: coverage,
+            costs: vec![hull_core::CostAmount {
+                micros: 1_250_000,
+                currency: hull_core::CurrencyCode::new("USD").unwrap(),
+            }],
+            catalog_revisions: Vec::new(),
+        })
+    }
+
+    fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatView {
+        use hull_core::{
+            DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
+            SeatAttention, SeatDeliveryControl, SeatLifecycleState,
+        };
+        RuntimeSeatView {
+            project: hull_core::ProjectId::new(),
+            seat: hull_core::SeatId::new(),
+            pod: ViewAvailability::Unknown,
+            generation: ViewAvailability::Unknown,
+            display_name: "Seat".into(),
+            lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
+            attention: SeatAttention::None,
+            current_task: ViewAvailability::Available(None),
+            current_run: ViewAvailability::Available(None),
+            route_label: route,
+            last_activity: LastActivity::Unknown,
+            usage: ViewAvailability::Unknown,
+            delivery: SeatDeliveryControl {
+                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
+                effective_guard: DeliveryGuardState::Unknown,
+                execution: ExecutionState::Unknown,
+                quiescence: QuiescenceState::Unknown,
+                control_revision: ViewAvailability::Unknown,
+                held_delivery_count: ViewAvailability::Unknown,
+                reason: None,
+            },
+        }
     }
 }
