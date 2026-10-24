@@ -1267,6 +1267,7 @@ impl AppShell {
                     return;
                 }
                 self.selected_index = Some(self.rail_index);
+                self.destination = AppDestination::Seats;
                 if !wide_mode {
                     focus_narrow_detail(&mut self.ui.roster);
                 }
@@ -1691,12 +1692,7 @@ impl AppShell {
                 .into_any_element();
         }
         if self.destination == AppDestination::ProjectHome {
-            return project_home_view(
-                self.project_home.as_ref(),
-                &self.snapshot,
-                theme,
-                &cx.entity().downgrade(),
-            );
+            return project_home_view(self.project_home.as_ref(), theme, &cx.entity().downgrade());
         }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
@@ -1769,7 +1765,6 @@ impl AppShell {
 
 fn project_home_view(
     model: Option<&ProjectHomeModel>,
-    snapshot: &AppSnapshot,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> gpui::AnyElement {
@@ -1781,7 +1776,7 @@ fn project_home_view(
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(project_home_header(project_name, model, theme, shell));
     if let Some(model) = model {
-        content = content.child(project_home_sections(model, snapshot, theme, shell));
+        content = content.child(project_home_sections(model, theme, shell));
     }
     div()
         .id("project-home-scroll")
@@ -1933,7 +1928,6 @@ fn project_home_activity_label(activity: hull_core::LastActivity) -> String {
 )]
 fn project_home_sections(
     model: &ProjectHomeModel,
-    snapshot: &AppSnapshot,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
@@ -2114,11 +2108,7 @@ fn project_home_sections(
                 };
                 let seat_id = seat.view.seat.to_string();
                 let seat_id_value = seat.view.seat;
-                let status = snapshot
-                    .seats
-                    .iter()
-                    .find(|app_seat| app_seat.id == seat_id)
-                    .map_or(AppSeatStatus::Unknown, |app_seat| app_seat.status);
+                let status = home_seat_status(seat);
                 let role = seat.role.as_deref().unwrap_or("Seat").to_owned();
                 let weak = shell.clone();
                 let weak_message = shell.clone();

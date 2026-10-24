@@ -1242,6 +1242,25 @@ fn json_error(error: serde_json::Error) -> CliError {
     CliError(format!("JSON encoding failed: {error}"))
 }
 
+fn provider_usage_events(snapshots: Vec<crate::ProviderUsageSnapshot>) -> Vec<Value> {
+    snapshots
+        .into_iter()
+        .map(|snapshot| {
+            json!({
+                "provider_id": snapshot.provider_id.as_str(),
+                "provider_name": snapshot.provider_name,
+                "route_id": snapshot.route_id.as_str(),
+                "plan_name": snapshot.plan_name,
+                "windows": snapshot.windows.into_iter().map(|window| json!({
+                    "label": window.label,
+                    "used_fraction": window.used_fraction,
+                    "resets_at_unix_seconds": window.resets_at_unix_seconds,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
 /// Runs one prompt to completion on the dedicated CLI seat and returns only transcript content.
 ///
 /// # Errors
@@ -1325,6 +1344,7 @@ pub async fn run_pipe_prompt(
         .to_owned();
     let after_usage = pipe_seat_usage(runtime, project, seat).await?;
     let usage = usage_delta(&before_usage, &after_usage);
+    let provider_usage = provider_usage_events(runtime.provider_usage_snapshot().await?);
     let mut events = vec![json!({"type": "turn.started", "run": run})];
     events.extend(assistant_messages);
     events.push(json!({
@@ -1332,6 +1352,7 @@ pub async fn run_pipe_prompt(
         "run": run,
         "usage": usage["tokens"],
         "cost": usage["costs"],
+        "provider_usage": provider_usage,
     }));
     Ok(json!({"run": run, "answer": answer, "usage": usage, "events": events}))
 }

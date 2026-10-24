@@ -71,8 +71,8 @@ use hull_core::{
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
     Capability, DisclosureCategory, PRICE_CATALOG_REVISION, Provider, ProviderEffort,
-    ProviderError, ProviderEvent, ProviderId, ProviderRequest, ProviderStream, Route, RouteId,
-    calculate_usage_cost,
+    ProviderError, ProviderEvent, ProviderId, ProviderRateLimitWindow, ProviderRequest,
+    ProviderStream, Route, RouteId, calculate_usage_cost,
 };
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
@@ -344,6 +344,8 @@ pub enum RuntimeError {
     InvalidToolRegistration,
     #[error("MCP server registration or discovery failed")]
     McpSetup,
+    #[error("provider usage snapshot is unavailable")]
+    ProviderUsageUnavailable,
     #[error("MCP session shutdown failed")]
     McpShutdown,
     #[error("MCP invocation was rejected before dispatch")]
@@ -639,6 +641,25 @@ pub struct ProviderRegistration {
     pub adapter: Arc<dyn Provider>,
 }
 
+/// Current in-memory rate-limit view for one signed-in OAuth route.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderUsageSnapshot {
+    pub provider_id: ProviderId,
+    pub provider_name: String,
+    pub route_id: RouteId,
+    /// OAuth subscription plan quota is not exposed by this snapshot.
+    pub plan_name: Option<String>,
+    pub windows: Vec<ProviderUsageWindow>,
+}
+
+/// A documented request-rate or token-rate window, or Unknown when response headers were absent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderUsageWindow {
+    pub label: String,
+    pub used_fraction: Option<f32>,
+    pub resets_at_unix_seconds: Option<u64>,
+}
+
 #[derive(Clone)]
 struct ActiveRun {
     cancellation: CancellationToken,
@@ -776,6 +797,7 @@ struct RuntimeInner {
     artifact_root: PathBuf,
     routes: HashMap<RouteId, Route>,
     providers: HashMap<ProviderId, ProviderRegistration>,
+    provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_permits: Arc<Semaphore>,
@@ -983,6 +1005,7 @@ impl Runtime {
                 artifact_root: artifact_root.into(),
                 routes: route_map,
                 providers: provider_map,
+                provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
                 mcp_sessions,
                 store_permits: Arc::new(Semaphore::new(STORE_CONCURRENCY)),
@@ -1605,6 +1628,66 @@ impl Runtime {
     pub async fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.snapshot(project)).await
+    }
+
+    /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
+    /// for signed-in routes that have not returned usable headers yet. This is not plan quota data.
+    ///
+    /// # Errors
+    /// Returns an error if a provider's saved OAuth credential state cannot be read.
+    pub async fn provider_usage_snapshot(
+        &self,
+    ) -> Result<Vec<ProviderUsageSnapshot>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let observations = self
+            .inner
+            .provider_rate_limits
+            .lock()
+            .map_err(|_| RuntimeError::ProviderUsageUnavailable)?
+            .clone();
+        let mut snapshots = Vec::new();
+        for route in self.inner.routes.values() {
+            let Some(provider) = self.inner.providers.get(&route.provider) else {
+                continue;
+            };
+            let Some(kinds) = provider.adapter.oauth_rate_limit_window_kinds(route) else {
+                continue;
+            };
+            let Some(session_status) = provider.adapter.oauth_session_expires_at(route) else {
+                continue;
+            };
+            if session_status.await?.is_none() {
+                continue;
+            }
+            let observed = observations.get(&route.id);
+            let windows = kinds
+                .into_iter()
+                .map(|kind| {
+                    let current =
+                        observed.and_then(|values| values.iter().find(|value| value.kind == kind));
+                    ProviderUsageWindow {
+                        label: kind.label().to_owned(),
+                        used_fraction: current.and_then(|value| value.used_fraction),
+                        resets_at_unix_seconds: current
+                            .and_then(|value| value.resets_at_unix_seconds),
+                    }
+                })
+                .collect();
+            snapshots.push(ProviderUsageSnapshot {
+                provider_id: provider.id.clone(),
+                provider_name: provider.name.clone(),
+                route_id: route.id.clone(),
+                plan_name: None,
+                windows,
+            });
+        }
+        snapshots.sort_by(|left, right| {
+            left.provider_id
+                .as_str()
+                .cmp(right.provider_id.as_str())
+                .then_with(|| left.route_id.as_str().cmp(right.route_id.as_str()))
+        });
+        Ok(snapshots)
     }
 
     /// Returns a coherent, bounded Store view used to reconcile Runtime state after startup.
@@ -3413,6 +3496,15 @@ impl Runtime {
         Err(RuntimeError::Provider(ProviderError::Transient))
     }
 
+    fn observe_rate_limit_window(&self, route: &RouteId, window: ProviderRateLimitWindow) {
+        let Ok(mut observations) = self.inner.provider_rate_limits.lock() else {
+            return;
+        };
+        let route_windows = observations.entry(route.clone()).or_default();
+        route_windows.retain(|observed| observed.kind != window.kind);
+        route_windows.push(window);
+    }
+
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -3431,6 +3523,7 @@ impl Runtime {
         route_deadline: Option<tokio::time::Instant>,
         cancellation: CancellationToken,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
+        let route_id = route.id.clone();
         let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens)
             .with_effort(effort);
         let stream: ProviderStream = tokio::select! {
@@ -3464,6 +3557,9 @@ impl Runtime {
                     });
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
+                Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
+                    self.observe_rate_limit_window(&route_id, window);
+                }
                 Some(Ok(ProviderEvent::ToolCallStarted {
                     index,
                     provider_call_id,
@@ -5097,7 +5193,8 @@ mod tests {
         ToolCallId, ToolResult, ToolSchema,
     };
     use hull_providers::{
-        CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
+        CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
+        RateLimitWindowKind, RouteCapabilities, RouteId,
     };
     use std::{
         collections::BTreeSet,
@@ -5107,6 +5204,117 @@ mod tests {
 
     struct ScriptedProvider {
         calls: Option<Arc<AtomicUsize>>,
+    }
+
+    struct OAuthUsageProvider;
+
+    impl Provider for OAuthUsageProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn oauth_rate_limit_window_kinds(&self, route: &Route) -> Option<Vec<RateLimitWindowKind>> {
+            route
+                .credential
+                .as_ref()
+                .map(|_| vec![RateLimitWindowKind::Requests, RateLimitWindowKind::Tokens])
+        }
+
+        fn oauth_session_expires_at(
+            &self,
+            route: &Route,
+        ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
+            let signed_in = route
+                .credential
+                .as_ref()
+                .is_some_and(|reference| reference.as_str() == "signed-in");
+            Some(Box::pin(
+                async move { Ok(signed_in.then_some(1_900_000_000)) },
+            ))
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async {
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::RateLimitWindow(ProviderRateLimitWindow {
+                        kind: RateLimitWindowKind::Requests,
+                        used_fraction: Some(0.25),
+                        resets_at_unix_seconds: Some(1_900_000_100),
+                    })),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn oauth_usage_snapshot_keeps_missing_headers_unknown_and_updates_after_a_run() {
+        let root = tempfile::tempdir().unwrap();
+        let provider_id = ProviderId::from("openai");
+        let route = usage_test_route("signed-in", "signed-in");
+        let routes = vec![route.clone(), usage_test_route("signed-out", "signed-out")];
+        let adapter = Arc::new(OAuthUsageProvider);
+        let runtime = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            routes,
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "OpenAI".into(),
+                adapter: adapter.clone(),
+            }],
+        )
+        .unwrap();
+
+        let before = runtime.provider_usage_snapshot().await.unwrap();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].plan_name, None);
+        assert_eq!(before[0].windows[0].label, "request rate limit");
+        assert_eq!(before[0].windows[0].used_fraction, None);
+        assert_eq!(before[0].windows[1].used_fraction, None);
+
+        let result = runtime
+            .run_provider(
+                RunId::new(),
+                AttemptId::new(),
+                route,
+                adapter,
+                Vec::new(),
+                Vec::new(),
+                None,
+                None,
+                None,
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(result.is_ok(), "provider turn should complete");
+
+        let after = runtime.provider_usage_snapshot().await.unwrap();
+        assert_eq!(after[0].windows[0].used_fraction, Some(0.25));
+        assert_eq!(
+            after[0].windows[0].resets_at_unix_seconds,
+            Some(1_900_000_100)
+        );
+        assert_eq!(after[0].windows[1].used_fraction, None);
+    }
+
+    fn usage_test_route(route_id: &str, credential: &str) -> Route {
+        Route::new(
+            RouteId::from(route_id),
+            ProviderId::from("openai"),
+            "https://api.openai.com/v1",
+            "gpt-6-luna",
+            Some(CredentialRef::from(credential)),
+            RouteCapabilities {
+                required: [Capability::Streaming].into_iter().collect(),
+                available: [Capability::Streaming].into_iter().collect(),
+            },
+            [DisclosureCategory::Project].into_iter().collect(),
+        )
     }
 
     struct RetryHistoryProvider {
