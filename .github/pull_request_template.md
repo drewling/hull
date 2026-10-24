@@ -1,4 +1,4 @@
-<!-- Title: plain English, what a person can now do. No feat(...) or fix(...) prefixes. -->
+<!-- Title: keep the prefix, then plain English: feat(app): Projects now show their seats in the sidebar -->
 ## What was built
 Plain description a non-engineer can follow, in a few lines, no internal names or file paths. What can the user (or the next seat) now do that they could not before?
 
