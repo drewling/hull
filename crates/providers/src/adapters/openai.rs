@@ -208,7 +208,7 @@ fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, Provider
     if !siwc && let Some(max_output_tokens) = request.max_output_tokens() {
         body["max_output_tokens"] = json!(max_output_tokens);
     }
-    if !siwc && let Some(effort) = request.effort() {
+    if let Some(effort) = request.effort() {
         body["reasoning"] = json!({ "effort": effort.as_str() });
     }
     if siwc {
