@@ -100,7 +100,9 @@ pub enum OccurrenceDisposition {
     Enqueued,
     Delivered,
     Running,
+    Interrupted,
     Completed,
+    Cancelled,
     Failed {
         reason: OccurrenceFailureReason,
     },
@@ -291,7 +293,7 @@ impl Occurrence {
                     && self.started_at.is_none()
                     && self.finished_at.is_none()
             }
-            OccurrenceDisposition::Running => {
+            OccurrenceDisposition::Running | OccurrenceDisposition::Interrupted => {
                 self.delivered_at.is_some()
                     && self.started_at.is_some()
                     && self.finished_at.is_none()
@@ -301,7 +303,9 @@ impl Occurrence {
                     && self.started_at.is_some()
                     && self.finished_at.is_some()
             }
-            OccurrenceDisposition::Failed { .. } => self.finished_at.is_some(),
+            OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
+                self.finished_at.is_some()
+            }
         };
         if !observations_valid
             || self
