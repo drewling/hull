@@ -14,7 +14,7 @@ fn open_store(directory: &TempDir) -> Store {
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Acceptance project")
+        .create_project(CommandId::new(), project, "Transaction project")
         .expect("project should be created");
     project
 }
@@ -1285,10 +1285,21 @@ fn invalid_handoff_edges_fail_without_mutating_source_or_wake_outbox() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let task = TaskId::new();
+    let unrelated_task = TaskId::new();
     let owner = SeatId::new();
     let source = QueueItemId::new();
     store
         .create_task(CommandId::new(), project, task, "Task", source, owner)
+        .unwrap();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            unrelated_task,
+            "Unrelated task",
+            QueueItemId::new(),
+            SeatId::new(),
+        )
         .unwrap();
     let lease = store
         .acquire_owner(
@@ -1298,6 +1309,7 @@ fn invalid_handoff_edges_fail_without_mutating_source_or_wake_outbox() {
         )
         .unwrap();
 
+    let cursor_before_invalid_handoffs = store.snapshot(project).unwrap().cursor;
     assert!(matches!(
         store.handoff(
             CommandId::new(),
@@ -1322,8 +1334,33 @@ fn invalid_handoff_edges_fail_without_mutating_source_or_wake_outbox() {
         ),
         Err(StoreError::SameOwnerHandoff)
     ));
+    assert!(matches!(
+        store.handoff(
+            CommandId::new(),
+            unrelated_task,
+            source,
+            QueueItemId::new(),
+            owner,
+            SeatId::new(),
+            lease.fence
+        ),
+        Err(StoreError::TaskNotFound)
+    ));
+    assert!(matches!(
+        store.handoff(
+            CommandId::new(),
+            task,
+            source,
+            QueueItemId::new(),
+            SeatId::new(),
+            SeatId::new(),
+            lease.fence
+        ),
+        Err(StoreError::WrongOwner)
+    ));
 
     let snapshot = store.snapshot(project).unwrap();
+    assert_eq!(snapshot.cursor, cursor_before_invalid_handoffs);
     assert_eq!(snapshot.tasks[0].queue_items.len(), 1);
     assert_eq!(snapshot.tasks[0].queue_items[0].state, "pending");
     assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
@@ -1520,11 +1557,12 @@ fn failed_handoff_rolls_back_source_successor_events_receipt_and_wake() {
         .unwrap();
     let before = store.snapshot(project).unwrap();
     let before_cursor = before.cursor;
+    let failed_command = CommandId::new();
 
     // The source update occurs before the colliding successor INSERT. SQLite must roll it back.
     assert!(matches!(
         store.handoff(
-            CommandId::new(),
+            failed_command,
             first_task,
             source,
             occupied_successor_id,
@@ -1551,6 +1589,80 @@ fn failed_handoff_rolls_back_source_successor_events_receipt_and_wake() {
     assert_eq!(first_task_snapshot.queue_items[0].state, "pending");
     assert_eq!(second_task_snapshot.queue_items.len(), 1);
     assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
+
+    // A rolled-back command leaves no receipt, so the same ID can be retried with a corrected payload.
+    let repaired_successor = QueueItemId::new();
+    let receipt = store
+        .handoff(
+            failed_command,
+            first_task,
+            source,
+            repaired_successor,
+            owner,
+            SeatId::new(),
+            lease.fence,
+        )
+        .unwrap();
+    assert_eq!(receipt.queue_item, Some(repaired_successor));
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+    assert!(matches!(
+        store.handoff(
+            failed_command,
+            first_task,
+            source,
+            QueueItemId::new(),
+            owner,
+            SeatId::new(),
+            lease.fence,
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+
+    assert_terminal_queue_item_cannot_be_handed_off(&store, project, owner, lease.fence);
+}
+
+fn assert_terminal_queue_item_cannot_be_handed_off(
+    store: &Store,
+    project: ProjectId,
+    owner: SeatId,
+    fence: OwnerFence,
+) {
+    let task = TaskId::new();
+    let source = QueueItemId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Terminal source",
+            source,
+            owner,
+        )
+        .unwrap();
+    store
+        .close_queue_item(
+            CommandId::new(),
+            task,
+            source,
+            owner,
+            QueueItemCloseReason::Completed,
+            fence,
+        )
+        .unwrap();
+    let terminal_cursor = store.snapshot(project).unwrap().cursor;
+    assert!(matches!(
+        store.handoff(
+            CommandId::new(),
+            task,
+            source,
+            QueueItemId::new(),
+            owner,
+            SeatId::new(),
+            fence,
+        ),
+        Err(StoreError::QueueItemNotActive)
+    ));
+    assert_eq!(store.snapshot(project).unwrap().cursor, terminal_cursor);
 }
 
 #[test]

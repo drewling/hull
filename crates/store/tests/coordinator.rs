@@ -17,10 +17,10 @@ use std::{
 };
 use tempfile::TempDir;
 
-const MODE: &str = "HULL_F6_STORE_CONCURRENCY_MODE";
-const DATABASE: &str = "HULL_F6_STORE_CONCURRENCY_DATABASE";
-const PROJECT: &str = "HULL_F6_STORE_CONCURRENCY_PROJECT";
-const SEAT: &str = "HULL_F6_STORE_CONCURRENCY_SEAT";
+const MODE: &str = "HULL_STORE_COORDINATOR_MODE";
+const DATABASE: &str = "HULL_STORE_COORDINATOR_DATABASE";
+const PROJECT: &str = "HULL_STORE_COORDINATOR_PROJECT";
+const SEAT: &str = "HULL_STORE_COORDINATOR_SEAT";
 
 struct TwoSeatFixture {
     project: ProjectId,
@@ -33,7 +33,7 @@ struct TwoSeatFixture {
 fn source_revision() -> SourceRevision {
     SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"F6 Store concurrency acceptance"),
+        ContentHash::sha256(b"Store coordinator race fixture"),
     )
 }
 
@@ -42,14 +42,14 @@ fn expiry() -> Timestamp {
 }
 
 fn open_store(directory: &TempDir) -> Store {
-    Store::open(directory.path().join("f6-concurrency.sqlite3")).unwrap()
+    Store::open(directory.path().join("coordinator-concurrency.sqlite3")).unwrap()
 }
 
 fn child_command(mode: &str, database: &Path) -> Command {
     let mut command = Command::new(env::current_exe().expect("integration-test executable"));
     command
         .arg("--exact")
-        .arg("f6_store_concurrency_child")
+        .arg("coordinator_child")
         .arg("--nocapture")
         .env(MODE, mode)
         .env(DATABASE, database);
@@ -86,7 +86,7 @@ fn seed_project_with_seat(store: &Store) -> (ProjectId, SeatId, TaskId) {
     let seat = SeatId::new();
     let task = TaskId::new();
     store
-        .create_project(CommandId::new(), project, "F6 Store concurrency")
+        .create_project(CommandId::new(), project, "Store coordinator")
         .unwrap();
     store
         .create_task(
@@ -121,11 +121,11 @@ fn seed_project_with_two_owned_seats(store: &Store) -> TwoSeatFixture {
             .unwrap();
     }
     let first_fence = store
-        .acquire_owner(first_seat, "f6-clone-a", expiry())
+        .acquire_owner(first_seat, "coordinator-clone-a", expiry())
         .unwrap()
         .fence;
     let second_fence = store
-        .acquire_owner(second_seat, "f6-clone-b", expiry())
+        .acquire_owner(second_seat, "coordinator-clone-b", expiry())
         .unwrap()
         .fence;
     TwoSeatFixture {
@@ -166,7 +166,7 @@ fn race_lifecycle_writers(
 }
 
 #[test]
-fn f6_store_concurrency_child() {
+fn coordinator_child() {
     let Ok(mode) = env::var(MODE) else {
         return;
     };
@@ -175,7 +175,7 @@ fn f6_store_concurrency_child() {
         "open-while-coordinator-live" => match Store::open_with_lock_wait(database, Duration::ZERO)
         {
             Err(StoreError::CoordinatorAlreadyRunning) => {
-                println!("F6_SECOND_COORDINATOR_REJECTED");
+                println!("STORE_COORDINATOR_SECOND_COORDINATOR_REJECTED");
             }
             Err(error) => panic!("expected coordinator exclusion, got {error:?}"),
             Ok(_store) => panic!("second process acquired an active coordinator"),
@@ -185,7 +185,7 @@ fn f6_store_concurrency_child() {
             let seat: SeatId = deserialize_env(SEAT);
             let store = Store::open(database).expect("child opens after parent releases Store");
             let fence = store
-                .acquire_owner(seat, "f6-sequential-child", expiry())
+                .acquire_owner(seat, "coordinator-sequential-child", expiry())
                 .expect("child acquires a fresh owner fence")
                 .fence;
             let before = store.startup_snapshot(project, 100).unwrap();
@@ -208,7 +208,7 @@ fn f6_store_concurrency_child() {
             let after = store.startup_snapshot(project, 100).unwrap();
             assert_eq!(after.seats[0].revision, 2);
             assert_eq!(after.seats[0].state, SeatLifecycleState::Awake);
-            println!("F6_SEQUENTIAL_CHILD_CAS_OK");
+            println!("STORE_COORDINATOR_SEQUENTIAL_CHILD_CAS_OK");
         }
         other => panic!("unknown child mode: {other}"),
     }
@@ -357,7 +357,7 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
 #[test]
 fn independent_store_open_is_rejected_in_process_and_from_second_process() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("f6-concurrency.sqlite3");
+    let database = directory.path().join("coordinator-concurrency.sqlite3");
     let coordinator = Store::open(&database).unwrap();
     assert!(matches!(
         Store::open_with_lock_wait(&database, Duration::ZERO),
@@ -374,18 +374,21 @@ fn independent_store_open_is_rejected_in_process_and_from_second_process() {
         "second process should observe exclusive coordinator behavior; stderr={}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("F6_SECOND_COORDINATOR_REJECTED"));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("STORE_COORDINATOR_SECOND_COORDINATOR_REJECTED")
+    );
     coordinator.verify_durability().unwrap();
 }
 
 #[test]
 fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("f6-concurrency.sqlite3");
+    let database = directory.path().join("coordinator-concurrency.sqlite3");
     let store = Store::open(&database).unwrap();
     let (project, seat, _task) = seed_project_with_seat(&store);
     let initial_fence = store
-        .acquire_owner(seat, "f6-parent", expiry())
+        .acquire_owner(seat, "coordinator-parent", expiry())
         .unwrap()
         .fence;
     store
@@ -400,7 +403,9 @@ fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
             initial_fence,
         )
         .unwrap();
-    store.release_owner(initial_fence, "f6-parent").unwrap();
+    store
+        .release_owner(initial_fence, "coordinator-parent")
+        .unwrap();
     let first_cursor = store.snapshot(project).unwrap().cursor;
     drop(store);
 
@@ -416,7 +421,10 @@ fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
         "second process should reject stale CAS and commit the refreshed revision; stderr={}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("F6_SEQUENTIAL_CHILD_CAS_OK"));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("STORE_COORDINATOR_SEQUENTIAL_CHILD_CAS_OK")
+    );
 
     let reopened = Store::open(&database).unwrap();
     let snapshot = reopened.startup_snapshot(project, 100).unwrap();

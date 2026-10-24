@@ -72,7 +72,7 @@ fn setup() -> (
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
-        .create_project(CommandId::new(), project, "Decision acceptance")
+        .create_project(CommandId::new(), project, "Decision project")
         .unwrap();
     store
         .create_seat(CommandId::new(), project, requester, "Requester", "worker")

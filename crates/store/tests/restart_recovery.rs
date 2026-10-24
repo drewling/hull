@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn setup(store: &Store) -> (ProjectId, RunId, OwnerFence, AttemptRouteSnapshot) {
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "F5c interrupted test")
+        .create_project(CommandId::new(), project, "Restart recovery project")
         .unwrap();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -26,7 +26,7 @@ fn setup(store: &Store) -> (ProjectId, RunId, OwnerFence, AttemptRouteSnapshot) 
     let fence = store
         .acquire_owner(
             seat,
-            "f5c-test",
+            "restart-recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
         )
         .unwrap()
