@@ -65,3 +65,12 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 - Never print or commit keys or tokens.
 - One heavy Cargo build at a time on this machine (`scripts/cargo-gate` handles it).
 - Attach PR screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
+
+## Leave it tidier
+
+This should be a top-tier repo. Whenever you touch code, leave it better than you found it, in the same PR. No separate cleanup PRs needed.
+
+- Big files (`runtime/src/lib.rs`, `store/src/lib.rs`, `app/src/shell.rs`) should shrink. If you work in one, move the related code you touch into its own well-named module. Be bold about it.
+- Production code shouldn't panic on its own state. Prefer returning an error or degrading gracefully to `unwrap()` or `expect()`, and fix any you pass.
+- Prefer `libc::kill` to shelling out to `/bin/kill`.
+- Keep test-only helpers and SQL in test modules, not production files.
