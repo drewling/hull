@@ -37,7 +37,7 @@ impl RuntimeProjectData {
                 .project_roster(project, super::PROJECT_SEAT_LIMIT)
                 .await
                 .map_err(ProjectLoadError::from)?;
-            let root = roster.project.root.ok_or(ProjectLoadError::Runtime)?;
+            let root = terminal_root(roster.project.root)?;
             let configuration = runtime
                 .register_terminal_configuration(
                     project,
@@ -141,6 +141,13 @@ impl RuntimeProjectData {
     }
 }
 
+fn terminal_root(root: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, ProjectLoadError> {
+    match root {
+        Some(root) => Ok(root),
+        None => std::env::current_dir().map_err(|_| ProjectLoadError::Runtime),
+    }
+}
+
 fn cursor_for_session(
     info: &TerminalSessionInfo,
     cursor: Option<TerminalCursor>,
@@ -157,7 +164,13 @@ fn cursor_for_session(
 mod tests {
     use hull_runtime::{TerminalCursor, TerminalSessionInfo};
 
-    use super::cursor_for_session;
+    use super::{cursor_for_session, terminal_root};
+
+    #[test]
+    fn legacy_project_without_root_uses_current_directory_for_terminal() {
+        let root = terminal_root(None).expect("legacy project can launch a terminal");
+        assert!(root.is_dir());
+    }
 
     #[test]
     fn terminal_refresh_continues_from_the_last_sequence_for_the_same_session() {

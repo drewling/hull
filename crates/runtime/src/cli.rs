@@ -318,12 +318,14 @@ pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliEr
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
         Err(crate::RuntimeError::Store(hull_store::StoreError::ProjectNotFound)) => {
+            let root = env::current_dir()
+                .map_err(|error| CliError(format!("read current directory: {error}")))?;
             runtime
                 .submit(RuntimeCommand::CreateProject {
                     command_id: CommandId::new(),
                     project,
                     name: "My workspace".to_owned(),
-                    root: None,
+                    root: Some(root),
                 })
                 .await?;
         }
@@ -1364,6 +1366,19 @@ pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliErro
 mod tests {
     use super::*;
     use crate::ShutdownMode;
+
+    #[tokio::test]
+    async fn cli_workspace_uses_the_launch_directory_as_its_project_root() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let launch_directory = env::current_dir().unwrap();
+        let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
+        let roster = runtime.project_roster(project, 1).await.unwrap();
+        assert_eq!(
+            roster.project.root.as_deref(),
+            Some(launch_directory.as_path())
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 
     #[test]
     fn parser_accepts_json_in_any_position_and_parses_send_configuration() {
