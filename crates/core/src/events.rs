@@ -1,9 +1,10 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, ControlHolderId, DecisionAnswer,
     DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation,
-    HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectId,
-    ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope,
-    SeatId, TaskId, Timestamp, ToolCallId, UserModelChange, UserModelId,
+    HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ModelProposalReplayKey,
+    ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision,
+    RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId, UserModelChange, UserModelId,
+    UserModelProposal,
 };
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -178,6 +179,9 @@ pub struct DecisionBlockerPin {
 pub struct DecisionSnapshot {
     pub request: DecisionRequest,
     pub blocker_pin: Option<DecisionBlockerPin>,
+    /// Current model-generated suggestion, if explicitly requested for this decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_proposal: Option<UserModelProposal>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -369,6 +373,20 @@ pub enum DomainEvent {
     DecisionAnswered {
         snapshot: Box<DecisionSnapshot>,
         answer: DecisionAnswer,
+    },
+    DecisionModelProposalRecorded {
+        snapshot: Box<DecisionSnapshot>,
+        proposal: UserModelProposal,
+        superseded: Box<Option<UserModelProposal>>,
+        replay_key: ModelProposalReplayKey,
+    },
+    DecisionModelProposalRejected {
+        snapshot: Box<DecisionSnapshot>,
+        proposal: UserModelProposal,
+    },
+    DecisionModelProposalExpired {
+        snapshot: Box<DecisionSnapshot>,
+        proposal: UserModelProposal,
     },
     DecisionCancelled {
         snapshot: DecisionSnapshot,

@@ -519,6 +519,7 @@ pub(crate) mod tests {
                 proposal: None,
             },
             blocker_pin: None,
+            model_proposal: None,
         };
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
