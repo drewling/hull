@@ -1182,6 +1182,7 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
                         ContentHash::sha256(b"active takeover route"),
                     ),
                     messages: Vec::new(),
+                    effort: None,
                     max_output_tokens: Some(8),
                 })
                 .await
