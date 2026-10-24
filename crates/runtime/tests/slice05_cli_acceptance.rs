@@ -9,8 +9,8 @@ use std::{
 
 use futures_util::stream;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
-    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    Actor, ArtifactRef, AttemptId, BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock,
+    ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, DeliveryPolicy, Message, MessageId,
     MissionId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SliceId,
@@ -22,7 +22,7 @@ use hull_providers::{
     ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
+    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WorkExecutionInputV1,
     cli::{self, CliCommand, parse_args},
 };
 use hull_store::{
@@ -311,8 +311,7 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
         .await
         .unwrap();
 
-    // The CLI answers a user-visible escalation in one command. The current CLI adapter
-    // passes no continuation wake, so the seat-continuation proof remains blocked.
+    // The CLI answers a user-visible blocker in one command, committing the continuation wake.
     let decision_id = DecisionId::new();
     let option_id = DecisionOptionId::new();
     let requester_task = TaskId::new();
@@ -333,6 +332,36 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
         })
         .await
         .unwrap();
+    let wake_message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Continue the blocked task after the user answers.".into(),
+        }],
+    );
+    let wake_input_bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![wake_message],
+    })
+    .unwrap();
+    let mut wake_input = artifact(project, "work/continuation-input.json", &wake_input_bytes);
+    wake_input.media_type = Some("application/json".into());
+    persist_artifact(
+        &directory.path().join("artifacts"),
+        &wake_input,
+        &wake_input_bytes,
+    );
+    runtime
+        .submit(RuntimeCommand::SetWorkExecutionInput {
+            command_id: CommandId::new(),
+            project,
+            task: requester_task,
+            actor: Actor::User,
+            expected_revision: 0,
+            input: wake_input,
+        })
+        .await
+        .unwrap();
     let decision_owner_name = "slice05-decision-acceptance".to_owned();
     let decision_owner = runtime
         .acquire_owner(
@@ -342,8 +371,19 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
         )
         .await
         .unwrap();
+    runtime
+        .submit(RuntimeCommand::SetObligationBlocked {
+            command_id: CommandId::new(),
+            task: requester_task,
+            item: requester_obligation,
+            expected_queue_version: 1,
+            fence: decision_owner.fence,
+            reason: Some("Waiting for the user's answer".into()),
+        })
+        .await
+        .unwrap();
     let created_at = Timestamp::from_utc(chrono::Utc::now());
-    let request = DecisionRequest {
+    let mut request = DecisionRequest {
         id: decision_id,
         revision: DecisionRevision::FIRST,
         scope: Scope::new(project, None, None).unwrap(),
@@ -374,17 +414,27 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
             items: Vec::new(),
             summary: String::new(),
         },
-        question_kind: DecisionQuestionKind::Choose,
-        question: "Which option should the seat use?".into(),
+        question_kind: DecisionQuestionKind::ResolveBlock,
+        question: "How should the seat continue?".into(),
         response_options: vec![DecisionOption {
             id: option_id,
-            response: DecisionResponseKind::Choose,
-            label: "Use the safe option".into(),
+            response: DecisionResponseKind::ResolveBlock,
+            label: "Continue with the reviewed answer".into(),
             constraints: Vec::new(),
             action: None,
         }],
         evidence: Vec::new(),
         proposal: None,
+    };
+    request.blocked = BlockedWorkContext {
+        count: 1,
+        items: vec![BlockedWorkItem {
+            task: Some(requester_task),
+            obligation: Some(requester_obligation),
+            scope: request.scope.clone(),
+            summary: "Resolve the blocked task".into(),
+        }],
+        summary: "One blocked obligation".into(),
     };
     runtime
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
@@ -450,13 +500,54 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
     .unwrap();
     assert_eq!(empty_inbox["decisions"].as_array().unwrap().len(), 0);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let wakes = runtime
+        .pending_wakes_due(project, Timestamp::now(), 8)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].task, requester_task);
+    assert_eq!(wakes[0].target, seat);
 
     // BLOCKED: the current CLI grammar has no mission/work or routine commands. The Runtime
     // paths above are used for mission-slice work, and routine waking cannot be exercised yet.
     assert!(parse_args(&["routine".into(), "list".into()]).is_err());
     assert!(parse_args(&["mission".into(), "list".into()]).is_err());
-    // No continuation wake was scheduled by the CLI answer, as shown by the unchanged call count.
-    // BLOCKED: inbox answer uses continuation_wake: None, so a one-tap answer cannot prove that
-    // the requester automatically resumes and continues its work.
+
+    fs::write(
+        directory.path().join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": ROUTE_ID,
+            "routes": [{
+                "id": ROUTE_ID,
+                "provider_id": PROVIDER_ID,
+                "provider": "openai",
+                "endpoint": "https://api.openai.com/v1",
+                "model": "slice05-acceptance-model"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let run_runtime = runtime.clone();
+    let run_data_dir = directory.path().to_path_buf();
+    let run = tokio::spawn(async move {
+        cli::run_foreground(&run_runtime, project, &run_data_dir, None).await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let pending = runtime
+                .pending_wakes_due(project, Timestamp::now(), 8)
+                .await
+                .unwrap();
+            if calls.load(Ordering::SeqCst) == 3 && pending.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("hull run should dispatch the committed continuation wake");
+    run.abort();
+    let _ = run.await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
