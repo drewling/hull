@@ -15,7 +15,7 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 1. Take the next step from the slice `PROGRESS.md`.
 2. Branch from main, in your own `.worktrees/<seat>` worktree. One worktree per seat, named for the seat. Never create other worktrees (no per-slice, per-task, scratch or /tmp ones). Switch branches inside your worktree instead.
 3. Build it. While iterating use `cargo check -p <crate>` or one targeted test. Once per PR, just before opening it, run `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` through `scripts/cargo-gate`. Run `cargo fmt` without the gate. No build or test on a branch with no change since its last green run.
-4. Open one PR per working slice of code, tests and docs together (no docs-only PRs unless a design blocks someone). Aim for a PR a person can see working: a whole screen, command or capability, not one tweak. Fold small fixes and follow-ups into the PR they belong to, or into the next real PR, rather than shipping them alone. The only time to ship small is an urgent break on main. PR title: plain English that says what the user can now do, no conventional-commit prefixes, ticket jargon or internal names ("Projects now show their seats in the sidebar", not "feat(app): add Runtime-backed project sidebar"). Description: written for Tayo, not for another engineer. CI is fmt only. Every PR shows what it built: a screenshot if it is visible, otherwise a clear list of what was added and the command or test that demonstrates it (see the PR template). One reviewer OK, then merge to main. Update that slice's `PROGRESS.md` in the same PR.
+4. Open one PR per working slice of code, tests and docs together (no docs-only PRs unless a design blocks someone). Aim for a PR a person can see working: a whole screen, command or capability, not one tweak. Fold small fixes and follow-ups into the PR they belong to, or into the next real PR, rather than shipping them alone. The only time to ship small is an urgent break on main. PR title: keep the type prefix, then say in plain English what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`, `test(runtime): Real Luna wake survives a restart`). No ticket jargon or internal names after the colon. Description: written for Tayo, not for another engineer. Any PR that changes the app UI must attach its screenshots to the PR (light and dark where relevant), not just say they were captured; a UI PR with no image is not ready to merge. CI is fmt only. Every PR shows what it built: a screenshot if it is visible, otherwise a clear list of what was added and the command or test that demonstrates it (see the PR template). One reviewer OK, then merge to main. Update that slice's `PROGRESS.md` in the same PR.
 5. Delete the branch. Take the next step.
 
 Builds from every worktree share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Do not override it or run `cargo clean`. Binaries are at `/Users/light/.hull-target/{debug,release}/`.
@@ -29,6 +29,13 @@ No other gates, status PRs, proof files or grade records. Never force-push or re
 ## UI work
 
 Start from the user's job in ia.md, then the proven pattern it names (Linear, Zed, Codex, Conductor, Cursor, Mobbin). gpui-component and gpui-kit are our UI library. Screenshots for a PR come from `scripts/ui-capture` and stay out of git. The designer grades the running release build against Zed and Zeron.
+
+UI quality, kept light (no extra gates, tests or lints):
+- Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing scale, radii) instead of raw numbers or colors. If one is missing, add it there.
+- Before building a row, list, sidebar or form, start from Zeron or gpui-component (both allow adapting code) and say in the PR what you started from. Hand-roll only with a reason.
+- Every interactive row and button has hover, selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
+- For a new screen, the designer first posts one annotated reference crop to build to.
+- The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
 
 ## Research before building
 
