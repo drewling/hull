@@ -855,14 +855,14 @@ impl super::Store {
     pub fn get_or_create_user_model(
         &self,
         model: UserModelId,
-        scope: ModelScope,
+        scope: &ModelScope,
     ) -> Result<UserModelSnapshot, super::StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            ensure_model(&transaction, model, &scope)?;
+            ensure_model(&transaction, model, scope)?;
             let event_cursor = super::current_cursor(&transaction)?;
-            let snapshot = load_snapshot(&transaction, model, &scope, event_cursor)?;
+            let snapshot = load_snapshot(&transaction, model, scope, event_cursor)?;
             transaction.commit()?;
             Ok(snapshot)
         })

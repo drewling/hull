@@ -28,7 +28,7 @@ pub use rewrite::{RewriteUserModelInput, RewriteUserModelOutcome};
 impl crate::Runtime {
     /// Gets or creates the stable default user model for an owner-global or project scope.
     ///
-    /// The model identity is a UUIDv5 derived from a fixed Hull namespace and the scope, so app
+    /// The model identity is a `UUIDv5` derived from a fixed Hull namespace and the scope, so app
     /// callers never create or persist their own model ID. The Store initializes an empty model
     /// aggregate on first access without a schema migration.
     ///
@@ -39,7 +39,7 @@ impl crate::Runtime {
         scope: ModelScope,
     ) -> Result<UserModelSnapshot, crate::RuntimeError> {
         let model = default_user_model_id(&scope);
-        self.store_call(move |store| store.get_or_create_user_model(model, scope))
+        self.store_call(move |store| store.get_or_create_user_model(model, &scope))
             .await
     }
 
