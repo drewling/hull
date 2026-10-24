@@ -795,6 +795,65 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
 }
 
 #[test]
+fn replacement_is_rejected_when_learning_was_disabled_after_generation_admission() {
+    let fixture = fixture();
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let evidence = episode(&fixture, &source, "disabled-learning-evidence");
+    record(
+        &fixture,
+        expected_state,
+        source,
+        evidence.clone(),
+        CommandId::new(),
+    );
+    let before_disable = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    let generation = completed_generation(&fixture);
+    fixture
+        .store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: before_disable.state_revision,
+            controls: LearningControls::new(false, true),
+        })
+        .unwrap();
+    let after_disable = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    let late_candidate = revision(
+        &fixture,
+        evidence.id(),
+        after_disable.evidence_cursor.get(),
+        generation,
+        1,
+        None,
+        after_disable.state_revision,
+    );
+    assert!(matches!(
+        fixture.store.replace_user_model(ReplaceUserModelInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            fence: None,
+            revision: late_candidate,
+        }),
+        Err(StoreError::RevisionConflict)
+    ));
+    let unchanged = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    assert_eq!(unchanged, after_disable);
+    assert!(unchanged.active_revision.is_none());
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn replacement_after_dependent_source_removal_continues_lineage_after_reopen() {
     let (_directory, database, model, scope, first_id, replacement_id) = {
@@ -1196,6 +1255,7 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
          DROP TABLE user_model_episodes;
          DROP TABLE user_model_sources;
          DROP TABLE user_model_aggregates;
+         DROP TABLE work_execution_inputs;
          DROP INDEX projects_by_archive_order;
          ALTER TABLE projects DROP COLUMN archived_at;
          ALTER TABLE projects DROP COLUMN sort_order;
