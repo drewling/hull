@@ -65,6 +65,30 @@ fn state_from(attempt: &AnthropicOAuthSignInAttempt) -> String {
         .unwrap()
 }
 
+#[tokio::test]
+async fn session_expiry_reports_saved_tokens_without_refreshing() {
+    let store = Arc::new(MemoryStore::default());
+    let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
+    let reference = CredentialRef::from("anthropic-status-test");
+    let expiry = unix_now().saturating_add(600);
+    store
+        .save(
+            &reference,
+            &StoredTokens {
+                access_token: "synthetic-access".to_owned(),
+                refresh_token: "synthetic-refresh".to_owned(),
+                expires_at: expiry,
+                scopes: vec!["user:inference".to_owned()],
+            },
+        )
+        .unwrap();
+
+    assert_eq!(
+        sessions.session_expires_at(&reference).await.unwrap(),
+        Some(expiry)
+    );
+}
+
 async fn complete_with_callback(
     sessions: AnthropicOAuthSessionManager,
     attempt: AnthropicOAuthSignInAttempt,
