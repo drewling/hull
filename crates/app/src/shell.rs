@@ -4117,9 +4117,9 @@ mod tests {
     }
 
     #[test]
-    fn uniform_roster_entries_share_the_same_height() {
-        assert!((GROUP_LABEL_HEIGHT - SEAT_ROW_HEIGHT).abs() < f32::EPSILON);
-        assert!((SEAT_ROW_HEIGHT - 32.0).abs() < f32::EPSILON);
+    fn project_header_and_roster_rows_use_their_token_heights() {
+        assert!((GROUP_LABEL_HEIGHT - 32.0).abs() < f32::EPSILON);
+        assert!((SEAT_ROW_HEIGHT - 36.0).abs() < f32::EPSILON);
     }
 
     #[test]
