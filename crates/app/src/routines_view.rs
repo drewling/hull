@@ -572,7 +572,7 @@ impl RoutinesView {
         cx.notify();
     }
 
-    fn render_rows(&self, theme: &Theme, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_rows(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut rows = div()
             .flex()
             .flex_col()
@@ -583,7 +583,7 @@ impl RoutinesView {
             .overflow_hidden();
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
-            rows = rows.child(self.render_row(routine, index + 1 < row_count, narrow, theme, cx));
+            rows = rows.child(self.render_row(routine, index + 1 < row_count, theme, cx));
         }
         rows
     }
@@ -592,7 +592,6 @@ impl RoutinesView {
         &self,
         routine: &RoutineDefinition,
         has_bottom_border: bool,
-        narrow: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -600,7 +599,7 @@ impl RoutinesView {
         let seat = self
             .seat_names
             .get(&routine.target)
-            .map_or("Seat name unavailable", String::as_str);
+            .map_or("Seat removed", String::as_str);
         let next = next_run_label(routine, self.state.previews.get(&routine.id));
         h_flex()
             .w_full()
@@ -608,7 +607,6 @@ impl RoutinesView {
             .items_center()
             .justify_between()
             .gap(px(16.))
-            .when(narrow, |row| row.flex_col().items_start())
             .px(px(16.))
             .py(px(12.))
             .id(format!("routine-row-{}", routine.id))
@@ -619,15 +617,15 @@ impl RoutinesView {
                 row.border_b_1().border_color(theme.border)
             })
             .child(
-                div()
+                h_flex()
                     .min_w_0()
                     .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
+                    .items_center()
+                    .gap(px(12.))
                     .child(
                         div()
                             .min_w_0()
+                            .flex_1()
                             .truncate()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .when(!routine.enabled, |title| title.text_color(theme.text_muted))
@@ -635,7 +633,7 @@ impl RoutinesView {
                     )
                     .child(
                         div()
-                            .min_w_0()
+                            .flex_shrink_0()
                             .truncate()
                             .text_size(px(12.))
                             .text_color(theme.text_muted)
@@ -644,9 +642,8 @@ impl RoutinesView {
             )
             .child(
                 h_flex()
-                    .w_full()
+                    .flex_shrink_0()
                     .items_center()
-                    .justify_between()
                     .gap(px(8.))
                     .child(
                         h_flex()
@@ -663,16 +660,18 @@ impl RoutinesView {
                                     .text_color(theme.text_muted)
                                     .child(if routine.enabled { "Active" } else { "Paused" }),
                             )
-                            .child(
-                                div()
-                                    .px(px(8.))
-                                    .py(px(4.))
-                                    .rounded(px(CONTROL_RADIUS))
-                                    .bg(theme.surface)
-                                    .text_size(px(12.))
-                                    .text_color(theme.text_muted)
-                                    .child(next),
-                            ),
+                            .when(routine.enabled, |state| {
+                                state.child(
+                                    div()
+                                        .px(px(8.))
+                                        .py(px(4.))
+                                        .rounded(px(CONTROL_RADIUS))
+                                        .bg(theme.surface)
+                                        .text_size(px(12.))
+                                        .text_color(theme.text_muted)
+                                        .child(next),
+                                )
+                            }),
                     )
                     .child(Self::render_routine_actions(routine, cx)),
             )
@@ -738,7 +737,7 @@ impl RoutinesView {
     fn render_content(
         &self,
         theme: &Theme,
-        narrow: bool,
+        _narrow: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let mut content = div().flex().flex_col().w_full().gap(px(16.));
@@ -769,7 +768,7 @@ impl RoutinesView {
         } else if self.state.rows.is_empty() {
             content = content.child(empty_routines_state(theme));
         } else {
-            content = content.child(self.render_rows(theme, narrow, cx));
+            content = content.child(self.render_rows(theme, cx));
             if self.state.error {
                 content = content.child(
                     h_flex()
@@ -1073,11 +1072,13 @@ impl Render for RoutinesView {
         let narrow = window.bounds().size.width < px(1000.);
         let header = h_flex()
             .w_full()
-            .items_center()
+            .items_start()
             .justify_between()
             .gap(px(16.))
+            .when(narrow, |header| header.flex_col().items_start())
             .child(
                 div()
+                    .w_full()
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -1086,7 +1087,7 @@ impl Render for RoutinesView {
                         h_flex()
                             .min_w_0()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(6.))
                             .child(
                                 Button::new("routines-back")
                                     .label(self.data.project_name())
@@ -1099,15 +1100,17 @@ impl Render for RoutinesView {
                                         let _ = weak_shell.update(cx, AppShell::show_project_home);
                                     })),
                             )
-                            .child(div().text_color(theme.text_muted).child("›"))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(px(PAGE_TITLE_SIZE))
-                                    .line_height(px(PAGE_TITLE_LINE))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Routines"),
-                            ),
+                            .child(div().text_color(theme.text_muted).child("›")),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(PAGE_TITLE_SIZE))
+                            .line_height(px(PAGE_TITLE_LINE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Routines"),
                     )
                     .child(
                         div()
