@@ -358,6 +358,7 @@ fn detail_tab_shortcut(
 }
 
 impl AppShell {
+    #[allow(clippy::too_many_lines)]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         let capture_mode = launch.fixture.is_some();
         let snapshot = launch
@@ -4520,7 +4521,7 @@ mod tests {
 
     #[test]
     fn project_header_and_roster_rows_use_their_token_heights() {
-        assert!((GROUP_LABEL_HEIGHT - 32.0).abs() < f32::EPSILON);
+        assert!((crate::sidebar::GROUP_HEIGHT - 32.0).abs() < f32::EPSILON);
         assert!((SEAT_ROW_HEIGHT - 36.0).abs() < f32::EPSILON);
     }
 
