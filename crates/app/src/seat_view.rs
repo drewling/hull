@@ -60,8 +60,10 @@ pub(crate) struct SeatView {
     transcript: Entity<crate::transcript::TranscriptView>,
     terminal: crate::terminal::TerminalPanel,
     terminal_task: Option<Task<()>>,
+    terminal_start_task: Option<Task<()>>,
     terminal_request_target: Option<SeatViewTarget>,
     terminal_cursor: Option<hull_runtime::TerminalCursor>,
+    terminal_starting: bool,
     theme: Theme,
 }
 
@@ -98,8 +100,10 @@ impl SeatView {
             transcript,
             terminal: crate::terminal::TerminalPanel::default(),
             terminal_task: None,
+            terminal_start_task: None,
             terminal_request_target: None,
             terminal_cursor: None,
+            terminal_starting: false,
             theme: *theme,
         }
     }
@@ -126,8 +130,10 @@ impl SeatView {
             self.control_task = None;
             self.terminal = crate::terminal::TerminalPanel::default();
             self.terminal_task = None;
+            self.terminal_start_task = None;
             self.terminal_request_target = None;
             self.terminal_cursor = None;
+            self.terminal_starting = false;
         }
         self.data = data;
         self.seat = seat;
@@ -344,6 +350,42 @@ impl SeatView {
         (self.terminal_cursor, keep_polling)
     }
 
+    fn start_terminal(&mut self, cx: &mut Context<Self>) {
+        if self.control_lease.is_none() || self.terminal_starting {
+            return;
+        }
+        let ViewAvailability::Available(generation) = self.seat.generation else {
+            return;
+        };
+        let ViewAvailability::Available(control_revision) = self.seat.delivery.control_revision
+        else {
+            return;
+        };
+        let data = self.data.clone();
+        let target = self.target;
+        self.terminal_starting = true;
+        self.terminal_start_task = Some(cx.spawn(async move |this, cx| {
+            let result = data
+                .start_terminal(target, generation, control_revision)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target {
+                    return;
+                }
+                this.terminal_starting = false;
+                this.terminal_start_task = None;
+                if result.is_ok() {
+                    if this.tab == SeatViewTab::Terminal {
+                        this.load_terminal(cx);
+                    }
+                } else {
+                    this.terminal.availability = crate::terminal::TerminalAvailability::Failed;
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn control_request_input(&self) -> Option<crate::shell::runtime_data::SeatControlRequest> {
         let generation = match &self.seat.generation {
             ViewAvailability::Available(generation) => *generation,
@@ -407,22 +449,8 @@ impl SeatView {
         }
     }
 
-    fn status_label(&self) -> &'static str {
-        match self.seat.attention {
-            SeatAttention::NeedsAttention { reason } => match reason {
-                hull_core::AttentionReason::Waiting => "Waiting",
-                hull_core::AttentionReason::Failed => "Failed",
-                hull_core::AttentionReason::Stale => "Stale",
-                hull_core::AttentionReason::Blocked => "Blocked",
-            },
-            SeatAttention::Unknown => "Status unknown",
-            SeatAttention::None => match &self.seat.lifecycle {
-                ViewAvailability::Available(SeatLifecycleState::Awake) => "Running",
-                ViewAvailability::Available(SeatLifecycleState::IdlePending) => "Idle pending",
-                ViewAvailability::Available(SeatLifecycleState::Dormant) => "Dormant",
-                _ => "Status unknown",
-            },
-        }
+    fn status_label(&self) -> Option<&'static str> {
+        status_label(&self.seat)
     }
 
     fn model_label(&self) -> Option<&str> {
@@ -463,6 +491,29 @@ impl SeatView {
     }
 }
 
+fn status_label(seat: &RuntimeSeatView) -> Option<&'static str> {
+    match seat.attention {
+        SeatAttention::NeedsAttention { reason } => match reason {
+            hull_core::AttentionReason::Waiting => Some("Waiting"),
+            hull_core::AttentionReason::Failed => Some("Failed"),
+            hull_core::AttentionReason::Stale => Some("Stale"),
+            hull_core::AttentionReason::Blocked => Some("Blocked"),
+        },
+        SeatAttention::Unknown => None,
+        SeatAttention::None => match seat.current_run {
+            ViewAvailability::Available(Some(_)) => Some("Running"),
+            _ => match &seat.lifecycle {
+                ViewAvailability::Available(SeatLifecycleState::Awake) => Some("Running"),
+                ViewAvailability::Available(SeatLifecycleState::IdlePending) => {
+                    Some("Idle pending")
+                }
+                ViewAvailability::Available(SeatLifecycleState::Dormant) => Some("Dormant"),
+                _ => None,
+            },
+        },
+    }
+}
+
 fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
     match &seat.route_label {
         ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
@@ -499,6 +550,13 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 
 impl Render for SeatView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut properties = vec![
+            self.seat.display_name.clone(),
+            self.data.project_name().to_owned(),
+        ];
+        if let Some(status) = self.status_label() {
+            properties.push(status.to_owned());
+        }
         let mut header = div()
             .w_full()
             .px(px(18.))
@@ -511,12 +569,7 @@ impl Render for SeatView {
                 div()
                     .text_size(px(12.))
                     .text_color(self.theme.text_muted)
-                    .child(format!(
-                        "{} · {} · {}",
-                        self.seat.display_name,
-                        self.data.project_name(),
-                        self.status_label()
-                    )),
+                    .child(properties.join(" · ")),
             );
         if let Some(model) = self.model_label() {
             header = header.child(
@@ -542,7 +595,14 @@ impl Render for SeatView {
             .child(header)
             .child(self.render_tabs(cx))
             .child(if self.tab == SeatViewTab::Terminal {
-                crate::terminal::render(&self.terminal, &self.theme).into_any_element()
+                crate::terminal::render(
+                    &self.terminal,
+                    &self.theme,
+                    self.control_lease.is_some(),
+                    self.terminal_starting,
+                    cx.listener(|this, _, _, cx| this.start_terminal(cx)),
+                )
+                .into_any_element()
             } else {
                 self.transcript.clone().into_any_element()
             })
@@ -591,6 +651,16 @@ mod tests {
     fn selected_tab_is_explicit_and_defaults_to_transcript() {
         assert_eq!(SeatViewTab::default(), SeatViewTab::Transcript);
         assert_ne!(SeatViewTab::Transcript, SeatViewTab::Terminal);
+    }
+
+    #[test]
+    fn header_status_matches_active_run_and_omits_unknown_state() {
+        let mut seat = seat_view_with_route(ViewAvailability::Unknown);
+        seat.lifecycle = ViewAvailability::Unknown;
+        assert_eq!(status_label(&seat), None);
+
+        seat.current_run = ViewAvailability::Available(Some(hull_core::RunId::new()));
+        assert_eq!(status_label(&seat), Some("Running"));
     }
 
     #[test]

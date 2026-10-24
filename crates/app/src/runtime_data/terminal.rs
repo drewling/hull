@@ -1,9 +1,13 @@
 //! Runtime-backed terminal session and output reads.
 //!
-//! This adapter observes existing sessions only. It never launches a process or
-//! owns a PTY, and it returns data tagged with the selection epoch that requested it.
+//! This adapter reads existing sessions and starts a host-owned shell only on explicit user
+//! action. It never owns a PTY, and reads are tagged with the selection epoch that requested them.
 
-use hull_runtime::{TerminalCursor, TerminalOutputPage, TerminalSessionInfo};
+use hull_core::{Actor, CommandId, Generation};
+use hull_runtime::{
+    RuntimeCommand, StartTerminalInput, TerminalCursor, TerminalOutputPage, TerminalSessionInfo,
+    TerminalSize,
+};
 
 use super::{ProjectLoadError, RuntimeProjectData};
 use crate::seat_view::SeatViewTarget;
@@ -15,6 +19,55 @@ pub(crate) struct TerminalViewLoadOutcome {
 }
 
 impl RuntimeProjectData {
+    /// Starts a host-owned login shell only after the view explicitly requests it.
+    pub(crate) async fn start_terminal(
+        &self,
+        target: SeatViewTarget,
+        generation: Option<Generation>,
+        control_revision: u64,
+    ) -> Result<(), ProjectLoadError> {
+        if target.project != self.project {
+            return Err(ProjectLoadError::Runtime);
+        }
+        let runtime = self.runtime.clone();
+        let project = target.project;
+        let seat = target.seat;
+        let task = self.executor.spawn(async move {
+            let roster = runtime
+                .project_roster(project, super::PROJECT_SEAT_LIMIT)
+                .await
+                .map_err(ProjectLoadError::from)?;
+            let root = roster.project.root.ok_or(ProjectLoadError::Runtime)?;
+            let configuration = runtime
+                .register_terminal_configuration(
+                    project,
+                    root,
+                    std::path::PathBuf::from("/bin/sh"),
+                    Vec::new(),
+                )
+                .await
+                .map_err(ProjectLoadError::from)?;
+            runtime
+                .submit(RuntimeCommand::StartTerminal(StartTerminalInput {
+                    command_id: CommandId::new(),
+                    project,
+                    seat,
+                    expected_generation: generation,
+                    expected_control_revision: control_revision,
+                    actor: Actor::User,
+                    configuration,
+                    size: TerminalSize {
+                        rows: 24,
+                        columns: 80,
+                    },
+                }))
+                .await
+                .map_err(ProjectLoadError::from)?;
+            Ok(())
+        });
+        task.await.map_err(|_| ProjectLoadError::ExecutorStopped)?
+    }
+
     /// Reads the current session and one bounded output page without starting or changing it.
     pub(crate) async fn load_terminal_view(
         &self,
