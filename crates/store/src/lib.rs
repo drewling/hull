@@ -45,9 +45,9 @@ use seat_view::{
     current_control_revision, timestamp_text, validate_expected_generation, validate_project_seat,
 };
 pub use user_model::{
-    EvidenceEpisodePage, EvidencePageCursor, ModelSourcePage, ModelSourcePageCursor,
-    RecordEvidenceInput, RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput,
-    UserModelSnapshot,
+    AdoptImportedEvidenceInput, EvidenceEpisodePage, EvidencePageCursor, ImportedEvidenceSource,
+    ModelSourcePage, ModelSourcePageCursor, RecordEvidenceInput, RemoveModelSourceInput,
+    ReplaceUserModelInput, SetLearningControlsInput, UserModelSnapshot,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
