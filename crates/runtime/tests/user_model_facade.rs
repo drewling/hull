@@ -1,5 +1,5 @@
 use hull_core::{CommandId, LearningControls, ModelScope, ModelStateRevision, UserModelId};
-use hull_runtime::{Runtime, RuntimeError};
+use hull_runtime::{ImportCandidateState, Runtime, RuntimeError};
 use hull_store::{Store, StoreError};
 
 #[tokio::test]
@@ -71,4 +71,40 @@ async fn user_model_facade_reads_persisted_state_and_cas_updates_controls() {
         stale,
         Err(RuntimeError::Store(StoreError::RevisionConflict))
     ));
+}
+
+#[tokio::test]
+async fn runtime_import_preview_is_local_and_leaves_candidates_pending() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("preferences.md");
+    std::fs::write(
+        &source,
+        "Prefer reversible changes.\n\nAsk before deleting data.",
+    )
+    .unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("user-model.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    let preview = runtime
+        .preview_user_model_import(vec![source])
+        .await
+        .unwrap();
+
+    assert_eq!(preview.candidate_count(), 2);
+    assert!(
+        preview
+            .sources()
+            .iter()
+            .flat_map(|source| source.candidates())
+            .all(|candidate| candidate.state() == ImportCandidateState::Pending)
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("preferences.md")).unwrap(),
+        "Prefer reversible changes.\n\nAsk before deleting data."
+    );
 }

@@ -32,9 +32,10 @@ pub use terminal::{
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
 pub use user_model::{
-    BehaviorPair, ConversationMessage, ImportCandidate, ImportCandidateState, ImportParseError,
-    ImportPreview, ImportSourcePreview, MessageRole, extract_behavior_pairs, is_decision_proposal,
-    parse_import_bytes, preview_selected_files, read_selected_file,
+    BehaviorIngestionProgress, BehaviorPair, ConversationMessage, ImportCandidate,
+    ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview, MessageRole,
+    extract_behavior_pairs, is_decision_proposal, parse_import_bytes, preview_selected_files,
+    read_selected_file,
 };
 mod tools;
 pub use hull_store::{
@@ -365,6 +366,10 @@ pub enum RuntimeError {
     TerminalRejected,
     #[error("task execution input artifact is invalid or unsupported")]
     InvalidWorkExecutionInput,
+    #[error("user-model import selection is invalid: {0}")]
+    UserModelImport(#[source] crate::ImportParseError),
+    #[error("user-model input or scope is invalid")]
+    InvalidUserModelInput,
 }
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
