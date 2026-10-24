@@ -28,7 +28,7 @@ use crate::{
     theme::{BODY_SIZE, CONTROL_RADIUS, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, Theme},
 };
 
-const ROUTINES_MAX_WIDTH: f32 = 640.;
+const ROUTINES_MAX_WIDTH: f32 = 1120.;
 
 pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
