@@ -29,6 +29,7 @@ pub enum PaletteCommandId {
     StopWork,
     NextSeatNeedingYou,
     SwitchProject,
+    OpenProjectSwitcher,
     OpenProject,
     ClearSearch,
     OpenInbox,
@@ -119,6 +120,15 @@ fn control_actions(
     disconnected: bool,
 ) -> Vec<PaletteResult> {
     vec![
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher),
+            "Projects",
+            "Switch project…".to_owned(),
+            "Open the Hull project and account menu".to_owned(),
+            &["project switcher", "account", "menu"],
+            Some("cmd-shift-o".to_owned()),
+            Availability::Available,
+        ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::TakeControl),
             "Actions",
@@ -476,6 +486,7 @@ fn visible_results(
             PaletteCommandId::NextSeatNeedingYou,
             PaletteCommandId::ToggleSidebar,
             PaletteCommandId::SwitchProject,
+            PaletteCommandId::OpenProjectSwitcher,
         ];
         let defaults = priority
             .iter()
@@ -966,7 +977,12 @@ mod tests {
 
         assert!(results.iter().all(|item| {
             item.shortcut.is_none()
-                || item.id == PaletteResultId::Command(PaletteCommandId::ToggleSidebar)
+                || matches!(
+                    &item.id,
+                    PaletteResultId::Command(
+                        PaletteCommandId::ToggleSidebar | PaletteCommandId::OpenProjectSwitcher
+                    )
+                )
         }));
     }
 

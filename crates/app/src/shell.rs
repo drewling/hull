@@ -1,17 +1,17 @@
 use gpui::{
-    Anchor, AnyElement, Context, Entity, FocusHandle, FontWeight, HighlightStyle,
-    InteractiveElement, Keystroke, MouseButton, Render, ScrollHandle, StyledText, Subscription,
-    Task, Window, WindowAppearance, div, prelude::*, px, svg, uniform_list,
+    Anchor, AnyElement, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, InteractiveElement, Keystroke, MouseButton, Render, ScrollHandle, StyledText,
+    Subscription, Task, Window, WindowAppearance, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable, h_flex, list::ListItem, menu::DropdownMenu as _,
-    menu::PopupMenuItem, tooltip::Tooltip,
+    Disableable, Icon, IconName, Sizable, h_flex, list::ListItem, menu::PopupMenu,
+    menu::PopupMenuItem, popover::Popover, tooltip::Tooltip,
 };
-use std::sync::Arc;
 use std::time::Duration;
+use std::{rc::Rc, sync::Arc};
 
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSWorkspace};
@@ -996,6 +996,10 @@ impl AppShell {
                 PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
                     self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
                 }
+                PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
+                    self.close_palette(window, cx);
+                    self.ui.switcher_open = true;
+                }
                 PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
                     self.close_palette(window, cx);
                 }
@@ -1088,6 +1092,18 @@ impl AppShell {
                 self.palette.open();
                 self.focus_handle.focus(window, cx);
             }
+            cx.notify();
+            return;
+        }
+        if event.keystroke.modifiers.platform
+            && event.keystroke.modifiers.shift
+            && key.eq_ignore_ascii_case("o")
+            && !event.is_held
+            && !self.palette.is_open()
+            && self.new_work.is_none()
+        {
+            self.ui.switcher_open = !self.ui.switcher_open;
+            window.prevent_default();
             cx.notify();
             return;
         }
@@ -1715,7 +1731,7 @@ impl AppShell {
                         self.ui.appearance_override,
                         self.ui.increase_contrast,
                         theme,
-                        cx.entity().downgrade(),
+                        &cx.entity().downgrade(),
                     ),
                     &self.provider_usage,
                 ));
@@ -1755,7 +1771,7 @@ impl AppShell {
                     self.ui.appearance_override,
                     self.ui.increase_contrast,
                     theme,
-                    cx.entity().downgrade(),
+                    &cx.entity().downgrade(),
                 ),
             ));
         }
@@ -1794,7 +1810,7 @@ impl AppShell {
                     self.ui.appearance_override,
                     self.ui.increase_contrast,
                     theme,
-                    cx.entity().downgrade(),
+                    &cx.entity().downgrade(),
                 ),
                 &self.provider_usage,
             ));
@@ -3048,7 +3064,7 @@ fn sidebar(
         .border_color(theme.border);
 
     if narrow {
-        return narrow_sidebar(snapshot, theme, selection, shell);
+        return narrow_sidebar(snapshot, theme, selection, shell, switcher);
     }
 
     sidebar = sidebar.child(switcher);
@@ -3126,20 +3142,21 @@ fn provider_usage_footer(
     theme: &Theme,
 ) -> impl IntoElement {
     let providers = crate::provider_usage::from_snapshots(snapshots);
-    div()
-        .w_full()
-        .h(px(36.0))
-        .mt_auto()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(2.0))
-        .px(px(8.0))
-        .border_t_1()
-        .border_color(theme.border)
-        .children(providers.iter().map(|provider| {
-            crate::provider_usage::provider_chip(provider, theme).into_any_element()
-        }))
+    div().when(!providers.is_empty(), |this| {
+        this.w_full()
+            .h(px(36.0))
+            .mt_auto()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .px(px(8.0))
+            .border_t_1()
+            .border_color(theme.border)
+            .children(providers.iter().map(|provider| {
+                crate::provider_usage::provider_chip(provider, theme).into_any_element()
+            }))
+    })
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -3250,6 +3267,7 @@ fn project_list_rows(
                     .ghost()
                     .h(px(28.))
                     .flex_1()
+                    .min_w_0()
                     .px(px(crate::sidebar::ROW_PAD_X - crate::sidebar::ROW_INSET_X))
                     .rounded(px(CONTROL_RADIUS))
                     .text_size(px(BODY_SIZE))
@@ -3262,13 +3280,9 @@ fn project_list_rows(
                             .min_w_0()
                             .gap(px(crate::sidebar::STATUS_GAP))
                             .child(
-                                Icon::new(if selected {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                })
-                                .size(px(12.))
-                                .text_color(theme.text_faint),
+                                Icon::new(IconName::Folder)
+                                    .size(px(16.))
+                                    .text_color(theme.text_faint),
                             )
                             .child(
                                 div()
@@ -3291,6 +3305,7 @@ fn project_list_rows(
         let row = row.child(
             Button::new(format!("project-menu-{index}"))
                 .icon(IconName::Ellipsis)
+                .flex_none()
                 .accessibility_label("Project actions")
                 .tooltip("Project actions")
                 .small()
@@ -3683,6 +3698,7 @@ fn narrow_sidebar(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
+    switcher: AnyElement,
 ) -> gpui::Div {
     let SidebarSelection {
         rail_index,
@@ -3692,7 +3708,6 @@ fn narrow_sidebar(
         ..
     } = *selection;
     let theme = *theme;
-    let project_name = snapshot.project_name.as_deref().unwrap_or("No project");
     let statuses = snapshot
         .seats
         .iter()
@@ -3707,7 +3722,7 @@ fn narrow_sidebar(
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
-        .child(rail_project_initial(project_name, &theme))
+        .child(switcher)
         .child(rail_inbox_button(&theme, inbox_active))
         .child(
             uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
@@ -3787,31 +3802,6 @@ fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
         )
 }
 
-fn rail_project_initial(project_name: &str, theme: &Theme) -> impl IntoElement {
-    let theme = *theme;
-    let project_name = project_name.to_owned();
-    let initial = project_name
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_ascii_uppercase();
-    div()
-        .id("rail-project-switcher")
-        .h(px(SEAT_ROW_HEIGHT))
-        .w(px(SIDEBAR_RAIL_WIDTH))
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .text_size(px(BODY_SIZE))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(initial.to_string())
-        .tooltip(move |_window, cx| {
-            let project_name = project_name.clone();
-            cx.new(move |_| TooltipText(project_name, theme)).into()
-        })
-}
-
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
 fn project_switcher_header(
@@ -3825,8 +3815,15 @@ fn project_switcher_header(
     appearance_override: Option<WindowAppearance>,
     increase_contrast: bool,
     theme: &Theme,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
 ) -> AnyElement {
+    let compact = sidebar_width <= SIDEBAR_RAIL_WIDTH;
+    let trigger_width = if compact { 32.0 } else { sidebar_width - 16.0 };
+    let menu_width = if compact {
+        SIDEBAR_WIDTH - 16.0
+    } else {
+        sidebar_width - 16.0
+    };
     let project_names = projects
         .iter()
         .filter(|project| project.archived_at.is_none())
@@ -3835,18 +3832,21 @@ fn project_switcher_header(
     let menu_shell = shell.clone();
     let button = Button::new("hull-project-switcher")
         .ghost()
-        .w(px(sidebar_width - 16.))
+        .w(px(trigger_width))
         .h(px(32.))
         .mx(px(8.))
         .mt(px(8.))
         .mb(px(4.))
         .px(px(8.))
+        .when(compact, |this| this.px(px(0.)))
         .rounded(px(8.))
         .justify_start()
         .when(focused, |this| this.border_1().border_color(theme.focus))
         .when(menu_open, |this| this.bg(theme.selected))
         .focus(|style| style.border_1().border_color(theme.focus))
-        .accessibility_label(format!("Project switcher, {project_name}"))
+        .accessibility_label(format!(
+            "Project switcher, {project_name}. Press Command-Shift-O to open."
+        ))
         .child(
             h_flex()
                 .w_full()
@@ -3870,26 +3870,33 @@ fn project_switcher_header(
                                 .text_color(theme.text_muted),
                         ),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(project_name.to_owned()),
-                )
-                .child(
-                    Icon::new(IconName::ChevronsUpDown)
-                        .size(px(12.))
-                        .text_color(theme.text_faint),
-                ),
-        )
-        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
+                .when(!compact, |this| {
+                    this.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(project_name.to_owned()),
+                    )
+                })
+                .when(!compact, |this| {
+                    this.child(
+                        Icon::new(IconName::ChevronsUpDown)
+                            .size(px(12.))
+                            .text_color(theme.text_faint),
+                    )
+                }),
+        );
+    let menu_builder = Rc::new(
+        move |menu: gpui_component::menu::PopupMenu,
+              window: &mut Window,
+              cx: &mut Context<gpui_component::menu::PopupMenu>| {
             let mut menu = menu
-                .min_w(px(sidebar_width - 16.))
-                .max_w(px(sidebar_width - 16.))
+                .min_w(px(menu_width))
+                .max_w(px(menu_width))
                 .item(PopupMenuItem::new("Local").disabled(true))
                 .separator()
                 .label("Projects");
@@ -3985,16 +3992,40 @@ fn project_switcher_header(
             menu.item(PopupMenuItem::new("About Hull").action(Box::new(crate::ShowAbout)))
                 .separator()
                 .item(PopupMenuItem::new("Quit Hull").action(Box::new(crate::Quit)))
+        },
+    );
+
+    let popover_shell = shell.clone();
+    Popover::new("hull-project-switcher-popover")
+        .appearance(false)
+        .overlay_closable(false)
+        .trigger(button)
+        .anchor(Anchor::BottomLeft)
+        .open(menu_open)
+        .content(move |_, window, cx| {
+            let builder = menu_builder.clone();
+            let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+                builder(menu, window, cx)
+            });
+            menu.focus_handle(cx).focus(window, cx);
+            let popover = cx.entity().downgrade();
+            window
+                .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+                    if let Some(popover) = popover.upgrade() {
+                        popover.update(cx, |state, cx| state.dismiss(window, cx));
+                    }
+                })
+                .detach();
+            menu
         })
         .on_open_change(move |open, _, cx| {
             let open = *open;
-            let _ = shell.update(cx, |shell, cx| {
+            let _ = popover_shell.update(cx, |shell, cx| {
                 shell.ui.switcher_open = open;
                 cx.notify();
             });
-        });
-
-    button.into_any_element()
+        })
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_lines)]
@@ -4396,19 +4427,6 @@ fn disabled_detail_action(label: &'static str, theme: &Theme) -> impl IntoElemen
         .text_color(theme.text_faint)
         .flex_shrink_0()
         .child(label)
-}
-
-struct TooltipText(String, Theme);
-
-impl Render for TooltipText {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .p(px(8.))
-            .rounded(px(6.))
-            .bg(self.1.raised)
-            .text_color(self.1.text)
-            .child(self.0.clone())
-    }
 }
 
 fn empty_state(title: &'static str, body: &'static str, theme: &Theme) -> gpui::Div {

@@ -6,7 +6,7 @@ import Foundation
 let pid = pid_t(CommandLine.arguments[1])!
 let codes: [String: CGKeyCode] = [
   "k": 40, "down": 125, "up": 126, "enter": 36, "esc": 53, "bs": 51, "pgdn": 121, "pgup": 116, "a": 0, "\\": 42, "tab": 48,
-  "1": 18, "2": 19, "3": 20, "n": 45, "t": 17, "j": 38, "i": 34, "g": 5,
+  "1": 18, "2": 19, "3": 20, "n": 45, "t": 17, "o": 31, "p": 35, "j": 38, "i": 34, "g": 5,
 ]
 func post(_ code: CGKeyCode, _ flags: CGEventFlags = [], text: String? = nil) {
   for down in [true, false] {
