@@ -9,6 +9,7 @@ mod launch;
 mod notices;
 mod palette;
 mod project_home;
+pub mod provider_usage;
 mod seat_view;
 mod shell;
 mod sidebar;

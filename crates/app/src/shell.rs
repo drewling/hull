@@ -1,5 +1,5 @@
 use gpui::{
-    Anchor, AnyElement, Context, Entity, FocusHandle, FontFeatures, FontWeight, HighlightStyle,
+    Anchor, AnyElement, Context, Entity, FocusHandle, FontWeight, HighlightStyle,
     InteractiveElement, Keystroke, MouseButton, Render, ScrollHandle, StyledText, Subscription,
     Task, Window, WindowAppearance, div, prelude::*, px, svg, uniform_list,
 };
@@ -27,10 +27,10 @@ use crate::{
         TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, label_match_ranges,
     },
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, GROUP_LABEL_HEIGHT, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE,
-        PAGE_TITLE_SIZE, PROJECT_HOME_CARD_RADIUS, PROJECT_HOME_DECISION_ROW_HEIGHT,
-        PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT,
-        SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
+        PROJECT_HOME_CARD_RADIUS, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
+        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH,
+        SIDEBAR_WIDTH, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
         TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
     },
@@ -73,6 +73,8 @@ pub struct AppShell {
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
+    provider_usage: Vec<hull_runtime::ProviderUsageSnapshot>,
+    provider_usage_task: Option<Task<()>>,
     project_items: Vec<hull_runtime::ProjectListItem>,
     project_list_next_offset: Option<usize>,
     project_list_loading: bool,
@@ -409,6 +411,8 @@ impl AppShell {
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
+            provider_usage: Vec::new(),
+            provider_usage_task: None,
             project_items: Vec::new(),
             project_list_next_offset: None,
             project_list_loading: false,
@@ -488,8 +492,28 @@ impl AppShell {
                     shell.runtime_host = Some(host);
                     shell.request_project_list(cx);
                     shell.request_project_home_load(cx);
+                    shell.request_provider_usage_snapshot(cx);
                 } else {
                     shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn request_provider_usage_snapshot(&mut self, cx: &mut Context<Self>) {
+        if self.provider_usage_task.is_some() {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        self.provider_usage_task = Some(cx.spawn(async move |this, cx| {
+            let snapshot = data.provider_usage_snapshot().await;
+            let _ = this.update(cx, |shell, cx| {
+                shell.provider_usage_task = None;
+                if let Ok(snapshot) = snapshot {
+                    shell.provider_usage = snapshot;
                     cx.notify();
                 }
             });
@@ -1692,6 +1716,7 @@ impl AppShell {
                         theme,
                         cx.entity().downgrade(),
                     ),
+                    &self.provider_usage,
                 ));
             }
         } else if layout.sidebar_visible {
@@ -1717,6 +1742,7 @@ impl AppShell {
                     inbox_active: self.destination == AppDestination::Inbox,
                 },
                 cx.entity().downgrade(),
+                &self.provider_usage,
                 project_switcher_header(
                     self.snapshot.project_name.as_deref().unwrap_or("Hull"),
                     &self.project_items,
@@ -1769,6 +1795,7 @@ impl AppShell {
                     theme,
                     cx.entity().downgrade(),
                 ),
+                &self.provider_usage,
             ));
         }
         body
@@ -2533,6 +2560,7 @@ fn sidebar_overlay(
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
+    provider_usage: &[hull_runtime::ProviderUsageSnapshot],
 ) -> impl IntoElement {
     div()
         .absolute()
@@ -2557,6 +2585,7 @@ fn sidebar_overlay(
             theme,
             selection,
             shell,
+            provider_usage,
             switcher,
         ))
 }
@@ -3004,6 +3033,7 @@ fn sidebar(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
+    provider_usage: &[hull_runtime::ProviderUsageSnapshot],
     switcher: AnyElement,
 ) -> impl IntoElement {
     let mut sidebar = div()
@@ -3087,7 +3117,28 @@ fn sidebar(
                 selection,
             ));
     }
-    sidebar
+    sidebar.child(provider_usage_footer(provider_usage, theme))
+}
+
+fn provider_usage_footer(
+    snapshots: &[hull_runtime::ProviderUsageSnapshot],
+    theme: &Theme,
+) -> impl IntoElement {
+    let providers = crate::provider_usage::from_snapshots(snapshots);
+    div()
+        .w_full()
+        .h(px(36.0))
+        .mt_auto()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .px(px(8.0))
+        .border_t_1()
+        .border_color(theme.border)
+        .children(providers.iter().map(|provider| {
+            crate::provider_usage::provider_chip(provider, theme).into_any_element()
+        }))
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -3111,15 +3162,16 @@ fn project_list_rows(
         h_flex()
             .group("projects-header")
             .w_full()
-            .h(px(GROUP_LABEL_HEIGHT))
+            .h(px(24.))
+            .mt(px(8.))
             .px(px(crate::sidebar::GROUP_PAD_X))
             .flex()
             .items_center()
             .justify_between()
-            .text_size(px(LABEL_SIZE))
+            .text_size(px(11.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_faint)
-            .child("Projects")
+            .child("PROJECTS")
             .when(!loading, |this| {
                 let weak = shell.clone();
                 this.child(
@@ -3187,7 +3239,7 @@ fn project_list_rows(
             .id(("project-row-container", index))
             .group(format!("project-row-group-{index}"))
             .w(px(sidebar_width - 2.0 * crate::sidebar::ROW_INSET_X))
-            .h(px(SEAT_ROW_HEIGHT))
+            .h(px(28.))
             .mx(px(crate::sidebar::ROW_INSET_X))
             .rounded(px(CONTROL_RADIUS))
             .when(selected, |this| this.bg(theme.selected.opacity(0.8)))
@@ -3195,7 +3247,7 @@ fn project_list_rows(
             .child(
                 Button::new(("project-row", index))
                     .ghost()
-                    .h(px(SEAT_ROW_HEIGHT))
+                    .h(px(28.))
                     .flex_1()
                     .px(px(crate::sidebar::ROW_PAD_X - crate::sidebar::ROW_INSET_X))
                     .rounded(px(CONTROL_RADIUS))
@@ -3427,7 +3479,6 @@ fn sidebar_seat_roster(
             seat: seat.clone(),
         })
         .collect::<Vec<_>>();
-    let length = entries.len();
     let theme = *theme;
     let selection = SidebarSelection {
         rail_index: selection.rail_index,
@@ -3437,55 +3488,52 @@ fn sidebar_seat_roster(
         inbox_active: selection.inbox_active,
     };
     let weak_shell = shell.clone();
-    uniform_list("seat-roster", length, move |range, _window, _cx| {
-        range
-            .map(|index| match &entries[index] {
-                SidebarEntry::Seat {
-                    fixture_index,
-                    seat,
-                } => {
-                    let seat_index = *fixture_index;
-                    let weak_shell = weak_shell.clone();
-                    let focus_handle = selection
-                        .overlay_focus
-                        .as_ref()
-                        .filter(|(focused_index, _)| *focused_index == seat_index)
-                        .map(|(_, handle)| handle);
-                    seat_row(
-                        seat_index,
-                        seat.clone(),
-                        sidebar_width - 20.0,
-                        &theme,
-                        RowState {
-                            selected: !selection.inbox_active
-                                && selection.selected_index == Some(seat_index),
-                            keyboard_focused: keyboard_row_is_focused(
-                                selection.keyboard_navigation_active,
-                                selection.rail_index,
-                                seat_index,
-                            ),
-                        },
-                        focus_handle,
-                        move |_, _, cx| {
-                            let _ = weak_shell.update(cx, |shell, cx| {
-                                shell.selected_index = Some(seat_index);
-                                shell.rail_index = seat_index;
-                                shell.destination = AppDestination::Seats;
-                                cx.notify();
-                            });
-                        },
-                    )
-                    .into_any_element()
-                }
-            })
-            .collect::<Vec<_>>()
-    })
-    .w_full()
-    .h(px(
-        SEAT_ROW_HEIGHT * f32::from(u16::try_from(length).unwrap_or(u16::MAX))
-    ))
-    .px(px(crate::sidebar::LIST_INSET_X))
-    .pl(px(20.))
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .children(entries.iter().map(move |entry| match entry {
+            SidebarEntry::Seat {
+                fixture_index,
+                seat,
+            } => {
+                let seat_index = *fixture_index;
+                let weak_shell = weak_shell.clone();
+                let focus_handle = selection
+                    .overlay_focus
+                    .as_ref()
+                    .filter(|(focused_index, _)| *focused_index == seat_index)
+                    .map(|(_, handle)| handle);
+                seat_row(
+                    seat_index,
+                    seat.clone(),
+                    sidebar_width - 20.0,
+                    &theme,
+                    RowState {
+                        selected: !selection.inbox_active
+                            && selection.selected_index == Some(seat_index),
+                        keyboard_focused: keyboard_row_is_focused(
+                            selection.keyboard_navigation_active,
+                            selection.rail_index,
+                            seat_index,
+                        ),
+                    },
+                    focus_handle,
+                    move |_, _, cx| {
+                        let _ = weak_shell.update(cx, |shell, cx| {
+                            shell.selected_index = Some(seat_index);
+                            shell.rail_index = seat_index;
+                            shell.destination = AppDestination::Seats;
+                            cx.notify();
+                        });
+                    },
+                )
+                .into_any_element()
+            }
+        }))
+        .px(px(crate::sidebar::LIST_INSET_X))
+        .pl(px(20.))
 }
 
 fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
@@ -3601,7 +3649,7 @@ fn inbox_row(
         crate::decisions::InboxCountState::Failed => div().into_any_element(),
     };
     ListItem::new("sidebar-inbox")
-        .h(px(SEAT_ROW_HEIGHT))
+        .h(px(28.))
         .w_full()
         .mx(px(crate::sidebar::ROW_INSET_X))
         .px(px(crate::sidebar::ROW_PAD_X))
@@ -3787,12 +3835,12 @@ fn project_switcher_header(
     let button = Button::new("hull-project-switcher")
         .ghost()
         .w(px(sidebar_width - 16.))
-        .h(px(28.))
+        .h(px(32.))
         .mx(px(8.))
         .mt(px(8.))
         .mb(px(4.))
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(px(8.))
         .justify_start()
         .when(focused, |this| this.border_1().border_color(theme.focus))
         .when(menu_open, |this| this.bg(theme.selected))
@@ -3803,22 +3851,31 @@ fn project_switcher_header(
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(8.))
                 .child(
-                    svg()
-                        .data(include_bytes!(
-                            "../../../assets/icon/Hull.icon/Assets/icon.svg"
-                        ))
-                        .size(px(16.))
-                        .text_color(theme.text_muted),
+                    div()
+                        .size(px(20.))
+                        .rounded(px(5.))
+                        .bg(theme.raised)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .data(include_bytes!(
+                                    "../../../assets/icon/Hull.icon/Assets/icon.svg"
+                                ))
+                                .size(px(18.))
+                                .text_color(theme.text_muted),
+                        ),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(project_name.to_owned()),
                 )
@@ -3832,6 +3889,8 @@ fn project_switcher_header(
             let mut menu = menu
                 .min_w(px(sidebar_width - 16.))
                 .max_w(px(sidebar_width - 16.))
+                .item(PopupMenuItem::new("Local").disabled(true))
+                .separator()
                 .label("Projects");
             for (project, name) in project_names.iter().cloned() {
                 let weak = menu_shell.clone();
@@ -3941,7 +4000,7 @@ fn project_switcher_header(
 fn seat_row(
     index: usize,
     seat: AppSeat,
-    sidebar_width: f32,
+    _sidebar_width: f32,
     theme: &Theme,
     state: RowState,
     focus_handle: Option<&FocusHandle>,
@@ -3961,99 +4020,87 @@ fn seat_row(
         held,
         pod: _,
     } = seat;
+    let task = current_task.filter(|task| !task.trim().is_empty());
+    let has_task = task.is_some();
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
-    let status_word = roster_status_label(status);
-    let age_label = match status {
-        AppSeatStatus::Waiting if !age.is_empty() => format!("Waiting on you {age}"),
-        AppSeatStatus::Failed if !age.is_empty() => format!("Failed {age} ago"),
-        AppSeatStatus::Stale => "Offline".to_owned(),
-        AppSeatStatus::Human => "You have control".to_owned(),
-        _ => String::new(),
-    };
-    let age_column = if age_label.is_empty() {
-        0.0
+    let age = if status == AppSeatStatus::Running {
+        age
     } else {
-        crate::sidebar::AGE_COLUMN
+        String::new()
     };
-    let display_title = current_task.unwrap_or(name);
-    let held = held.filter(|count| *count > 0);
-    let muted = theme.text_muted;
-    let faint = theme.text_faint;
-    // ListItem wraps children in a full-width flex without min-w-0, so a
-    // flexible name cannot shrink and long names push the suffix out of the
-    // row. Give the name the measured budget instead.
-    let name_width = crate::sidebar::name_budget(sidebar_width)
-        - crate::sidebar::suffix_width(status_word, held)
-        - age_column;
-
-    // gpui-component ListItem owns hover, the selected highlight and the
-    // accessible name. Learned from gpui-component `src/list/list_item.rs` and
-    // Zed `crates/ui/src/components/list/list_item.rs` (read only).
+    let name = name.clone();
     let mut row = ListItem::new(("seat-row", index))
-        .h(px(SEAT_ROW_HEIGHT))
+        .h(px(if has_task { 44.0 } else { 28.0 }))
         .w_full()
         .mx(px(crate::sidebar::ROW_INSET_X))
-        .px(px(crate::sidebar::ROW_PAD_X))
+        .px(px(8.0))
         .py_0()
-        .gap_x(px(8.))
-        .rounded(px(CONTROL_RADIUS))
-        .text_size(px(BODY_SIZE))
+        .rounded(px(6.0))
+        .text_size(px(13.0))
         .selected(selected)
         .focus(|style| style.border_1().border_color(theme.focus))
         .accessibility_label(tooltip_text.clone())
         .child(
-            h_flex()
+            div()
                 .w_full()
                 .min_w_0()
-                .gap(px(crate::sidebar::STATUS_GAP))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(if has_task { 2.0 } else { 0.0 }))
                 .child(
-                    div()
-                        .w(px(crate::sidebar::STATUS_SLOT))
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_center()
-                        .child(status_dot(status, theme)),
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .w(px(16.0))
+                                .flex_none()
+                                .flex()
+                                .justify_center()
+                                .child(status_dot(status, theme)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .child(name),
+                        )
+                        .when(!age.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_faint)
+                                    .child(age),
+                            )
+                        }),
                 )
-                .child(
-                    div()
-                        .w(px(name_width))
-                        .flex_shrink_0()
-                        .truncate()
-                        .child(display_title),
-                ),
-        )
-        .suffix(move |_, _| {
-            h_flex()
-                .flex_shrink_0()
-                .gap(px(8.))
-                .text_size(px(META_SIZE))
-                .when_some(status_word, |this, word| {
-                    this.child(div().text_color(muted).child(word))
-                })
-                .when_some(held, |this, held| {
+                .when_some(task, |this, task| {
                     this.child(
                         div()
-                            .text_color(muted)
-                            .child(format!("{held} messages waiting")),
+                            .pl(px(24.0))
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(task),
                     )
-                })
-                .child(
-                    div()
-                        .w(px(age_column))
-                        .flex_shrink_0()
-                        .text_right()
-                        .text_color(faint)
-                        .font_features(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
-                        .child(age_label.clone()),
-                )
-        })
+                }),
+        )
         .on_click(on_click)
         .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx));
     if keyboard_focused {
-        row = row
-            .border_1()
-            .border_color(theme.focus)
-            .rounded(px(CONTROL_RADIUS));
+        row = row.border_1().border_color(theme.focus).rounded(px(6.0));
     }
     if let Some(focus_handle) = focus_handle {
         row = row.track_focus(focus_handle);
@@ -4087,16 +4134,6 @@ fn seat_name_has_id_suffix(name: &str) -> bool {
     !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
 }
 
-fn roster_status_label(status: AppSeatStatus) -> Option<&'static str> {
-    match status {
-        AppSeatStatus::Waiting
-        | AppSeatStatus::Failed
-        | AppSeatStatus::Stale
-        | AppSeatStatus::Human => Some(status.label()),
-        AppSeatStatus::Running | AppSeatStatus::Idle | AppSeatStatus::Unknown => None,
-    }
-}
-
 fn seat_accessibility_label(
     name: &str,
     primary_status: &str,
@@ -4127,6 +4164,7 @@ fn project_switcher_only(
     snapshot: &AppSnapshot,
     theme: &Theme,
     switcher: AnyElement,
+    provider_usage: &[hull_runtime::ProviderUsageSnapshot],
 ) -> impl IntoElement {
     div()
         .w(px(width))
@@ -4154,6 +4192,7 @@ fn project_switcher_only(
                 .items_center()
                 .child(project.clone())
         }))
+        .child(provider_usage_footer(provider_usage, theme))
 }
 
 fn loading_sidebar(theme: &Theme) -> impl IntoElement {
@@ -4436,18 +4475,18 @@ mod tests {
         consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
         disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
         increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
-        project_home_activity_label, roster_status_label, seat_accessibility_label,
-        seat_name_has_id_suffix, selected_seat_unavailability, set_keyboard_navigation_active,
-        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+        project_home_activity_label, seat_accessibility_label, seat_name_has_id_suffix,
+        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
+        status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
         titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
     use crate::palette::{PaletteResultId, PaletteState, app_palette_results};
     use crate::theme::{
-        GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
-        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
+        SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
+        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+        TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
     };
 
     #[test]
@@ -4553,16 +4592,6 @@ mod tests {
             seat_accessibility_label("worker", "Idle", None, "Never active"),
             "worker, Idle, Never active"
         );
-    }
-
-    #[test]
-    fn roster_status_words_are_limited_to_attention_states() {
-        assert_eq!(roster_status_label(AppSeatStatus::Running), None);
-        assert_eq!(roster_status_label(AppSeatStatus::Idle), None);
-        assert_eq!(roster_status_label(AppSeatStatus::Waiting), Some("Waiting"));
-        assert_eq!(roster_status_label(AppSeatStatus::Failed), Some("Failed"));
-        assert_eq!(roster_status_label(AppSeatStatus::Stale), Some("Stale"));
-        assert_eq!(roster_status_label(AppSeatStatus::Human), Some("You"));
     }
 
     #[test]
