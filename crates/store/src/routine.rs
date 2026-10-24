@@ -5,8 +5,8 @@ use super::{
     validate_seat_membership,
 };
 use hull_core::{
-    OccurrenceDisposition, OccurrenceKey, OccurrenceTiming, RoutineDefinition, RoutineId,
-    RoutineRevision,
+    NominalScheduledOccurrenceKey, OccurrenceDisposition, OccurrenceKey, OccurrenceTiming,
+    RoutineDefinition, RoutineId, RoutineRevision,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,13 @@ pub struct RoutineListPage {
     pub next_offset: Option<usize>,
 }
 
+/// Stable cursor page of live routine definitions for scheduler evaluation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RoutineSchedulerPage {
+    pub routines: Vec<RoutineListItem>,
+    pub next_after: Option<RoutineId>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunRoutineNowInput {
     pub command_id: super::CommandId,
@@ -72,6 +79,25 @@ pub struct RunRoutineNowInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunRoutineNowOutcome {
+    pub command_id: super::CommandId,
+    pub receipt: CommitReceipt,
+    pub occurrence: hull_core::Occurrence,
+    pub newly_created: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AdmitScheduledOccurrenceInput {
+    pub command_id: super::CommandId,
+    pub routine: RoutineId,
+    pub expected_revision: RoutineRevision,
+    pub expected_due: hull_core::NextDue,
+    pub following_due: Option<hull_core::NextDue>,
+    pub scheduled_at: Timestamp,
+    pub occurrence: hull_core::Occurrence,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AdmitScheduledOccurrenceOutcome {
     pub command_id: super::CommandId,
     pub receipt: CommitReceipt,
     pub occurrence: hull_core::Occurrence,
@@ -500,6 +526,65 @@ impl Store {
         })
     }
 
+    /// Reads a bounded project-local scheduler page ordered by immutable routine identity.
+    ///
+    /// Unlike the presentation list, this cursor is unaffected when a due routine's updated time
+    /// changes during admission.
+    ///
+    /// # Errors
+    /// Returns an error if bounds are invalid or the project/database read fails.
+    pub fn scheduler_routines(
+        &self,
+        project: ProjectId,
+        after: Option<RoutineId>,
+        limit: usize,
+    ) -> Result<RoutineSchedulerPage, StoreError> {
+        if limit == 0 || limit > MAX_ROUTINE_LIST_LIMIT {
+            return Err(StoreError::LimitExceeded);
+        }
+        let query_limit = i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_exists(&transaction, project)?;
+            let mut statement = transaction.prepare(
+                "SELECT routine_id,definition_json FROM routines
+                 WHERE project_id=?1 AND deleted_at IS NULL
+                   AND (?2 IS NULL OR routine_id>?2)
+                 ORDER BY routine_id LIMIT ?3",
+            )?;
+            let mut rows = statement.query(params![
+                project.to_string(),
+                after.map(|id| id.to_string()),
+                query_limit,
+            ])?;
+            let mut routines = Vec::with_capacity(limit);
+            let mut has_more = false;
+            while let Some(row) = rows.next()? {
+                if routines.len() == limit {
+                    has_more = true;
+                    break;
+                }
+                let definition: RoutineDefinition =
+                    serde_json::from_str(&row.get::<_, String>(1)?)?;
+                routines.push(RoutineListItem {
+                    definition,
+                    deleted_at: None,
+                });
+            }
+            drop(rows);
+            drop(statement);
+            transaction.commit()?;
+            let next_after = has_more
+                .then(|| routines.last().map(|item| item.definition.id))
+                .flatten();
+            Ok(RoutineSchedulerPage {
+                routines,
+                next_after,
+            })
+        })
+    }
+
     /// Creates a `RunNow` occurrence, task, obligation, wake, and pinned execution input atomically.
     ///
     /// Runtime must verify the authored payload artifact before calling this method. Exact
@@ -707,6 +792,316 @@ impl Store {
         })
     }
 
+    /// Atomically admits one resolved scheduled occurrence and advances its pinned due projection.
+    ///
+    /// Runtime resolves civil time and verifies the authored payload before calling this method.
+    /// The command payload, nominal key, and occurrence identifiers must be frozen across retries.
+    ///
+    /// # Errors
+    /// Returns an error if the due/revision CAS is stale, the occurrence is not a resolved scheduled
+    /// run, an active occurrence already exists, or any linked write fails. All writes roll back.
+    #[allow(clippy::needless_pass_by_value)]
+    #[allow(clippy::too_many_lines)]
+    pub fn admit_scheduled_occurrence(
+        &self,
+        input: AdmitScheduledOccurrenceInput,
+    ) -> Result<AdmitScheduledOccurrenceOutcome, StoreError> {
+        let hash = scheduled_occurrence_payload_hash(&input)?;
+        validate_scheduled_occurrence_input(&input)?;
+
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
+                let occurrence_json: String = transaction.query_row(
+                    "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
+                    [input.command_id.to_string()],
+                    |row| row.get(0),
+                )?;
+                let occurrence = serde_json::from_str(&occurrence_json)?;
+                transaction.commit()?;
+                return Ok(AdmitScheduledOccurrenceOutcome {
+                    command_id: input.command_id,
+                    receipt,
+                    occurrence,
+                    newly_created: false,
+                });
+            }
+
+            let project = routine_project(&transaction, input.routine)?;
+            let key_json = serde_json::to_string(&input.occurrence.key)?;
+            let existing: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT command_id,occurrence_json FROM routine_occurrences
+                     WHERE project_id=?1 AND occurrence_key_json=?2",
+                    params![project.to_string(), key_json],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((existing_command, occurrence_json)) = existing {
+                let occurrence: hull_core::Occurrence = serde_json::from_str(&occurrence_json)?;
+                if occurrence.routine != input.routine
+                    || occurrence.routine_revision != input.expected_revision
+                    || occurrence.key != input.occurrence.key
+                {
+                    return Err(StoreError::RoutineRunIdentifierConflict);
+                }
+                let command_id = parse_id(&existing_command)?;
+                let receipt_json: String = transaction.query_row(
+                    "SELECT receipt_json FROM receipts WHERE command_id=?1",
+                    [existing_command],
+                    |row| row.get(0),
+                )?;
+                let receipt: CommitReceipt = serde_json::from_str(&receipt_json)?;
+                transaction.commit()?;
+                return Ok(AdmitScheduledOccurrenceOutcome {
+                    command_id,
+                    receipt,
+                    occurrence,
+                    newly_created: false,
+                });
+            }
+
+            let record = load_routine(&transaction, project, input.routine)?;
+            if record.deleted_at.is_some() {
+                return Err(StoreError::RoutineNotFound);
+            }
+            let definition = &record.definition;
+            if definition.revision != input.expected_revision
+                || !definition.enabled
+                || definition.next_due.as_ref() != Some(&input.expected_due)
+            {
+                return Err(StoreError::RevisionConflict);
+            }
+            validate_scheduled_occurrence_definition(&input, definition)?;
+            validate_scope_parents(&transaction, &definition.scope)?;
+            validate_seat_membership(&transaction, project, definition.target)?;
+
+            let active: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+                 WHERE project_id=?1 AND routine_id=?2
+                   AND disposition IN ('pending','enqueued','delivered','running'))",
+                params![project.to_string(), input.routine.to_string()],
+                |row| row.get(0),
+            )?;
+            let human_control = match super::ensure_no_project_human_control(
+                &transaction,
+                project,
+                input.scheduled_at,
+            ) {
+                Ok(()) => false,
+                Err(StoreError::HumanControlActive) => true,
+                Err(error) => return Err(error),
+            };
+            let mut occurrence = input.occurrence.clone();
+            if (active || human_control)
+                && occurrence.disposition == OccurrenceDisposition::Pending
+            {
+                occurrence.disposition = OccurrenceDisposition::Held {
+                    reason: if human_control {
+                        hull_core::HoldReason::HumanControl
+                    } else {
+                        hull_core::HoldReason::ActiveOccurrence
+                    },
+                };
+                occurrence.task = None;
+                occurrence.obligation = None;
+                occurrence.wake = None;
+            }
+            let creates_work = occurrence.disposition == OccurrenceDisposition::Pending;
+            let task = occurrence.task;
+            let obligation = occurrence.obligation;
+            let wake = occurrence.wake;
+            if creates_work {
+                let (Some(task), Some(obligation), Some(wake)) = (task, obligation, wake) else {
+                    return Err(StoreError::InvalidRoutine);
+                };
+                let identifiers_exist: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
+                         OR EXISTS(SELECT 1 FROM queue_items WHERE id=?2)
+                         OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?3)
+                         OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?4)",
+                    params![task.to_string(), obligation.to_string(), wake.to_string(), occurrence.id.to_string()],
+                    |row| row.get(0),
+                )?;
+                if identifiers_exist {
+                    return Err(StoreError::RoutineRunIdentifierConflict);
+                }
+            } else if occurrence.task.is_some()
+                || occurrence.obligation.is_some()
+                || occurrence.wake.is_some()
+            {
+                return Err(StoreError::InvalidRoutine);
+            }
+
+            let mut advanced = definition.clone();
+            advanced.next_due = input.following_due.clone();
+            validate_routine_definition(&advanced)?;
+            let updated = transaction.execute(
+                "UPDATE routines SET definition_json=?4,updated_at=?5
+                 WHERE project_id=?1 AND routine_id=?2 AND revision=?3 AND deleted_at IS NULL",
+                params![
+                    project.to_string(),
+                    input.routine.to_string(),
+                    i64::try_from(input.expected_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    serde_json::to_string(&advanced)?,
+                    timestamp_text(input.scheduled_at),
+                ],
+            )?;
+            if updated != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+
+            let scope = &definition.scope;
+            transaction.execute(
+                "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![project.to_string(), occurrence.id.to_string(), input.routine.to_string(),
+                    i64::try_from(input.expected_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    key_json, occurrence_disposition_label(&occurrence.disposition),
+                    input.command_id.to_string(), serde_json::to_string(&occurrence)?,
+                    timestamp_text(input.scheduled_at)],
+            )?;
+
+            let (first, last) = if creates_work {
+                let task = task.ok_or(StoreError::InvalidRoutine)?;
+                let obligation = obligation.ok_or(StoreError::InvalidRoutine)?;
+                let wake = wake.ok_or(StoreError::InvalidRoutine)?;
+                let payload = definition.work.payload.clone();
+                let title = routine_task_title(&definition.work.outcome);
+                transaction.execute(
+                    "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
+                    params![task.to_string(), project.to_string(), title],
+                )?;
+                transaction.execute(
+                    "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
+                    params![obligation.to_string(), task.to_string(), definition.target.to_string()],
+                )?;
+                transaction.execute(
+                    "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
+                    params![task.to_string(), project.to_string(), scope.mission().map(|id| id.to_string()),
+                        scope.slice().map(|id| id.to_string()), definition.work.outcome,
+                        definition.work.done_condition, serde_json::to_string(&Some(definition.work.source_revision.clone()))?],
+                )?;
+                transaction.execute(
+                    "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json) VALUES(?1,?2,1,?3)",
+                    params![task.to_string(), project.to_string(), serde_json::to_string(&payload)?],
+                )?;
+                transaction.execute(
+                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
+                    params![wake.to_string(), project.to_string(), task.to_string(), definition.target.to_string()],
+                )?;
+                let first = append_event(&transaction, scope, AggregateId::Task(task), 1,
+                    input.command_id, Actor::System, DomainEvent::TaskCreated { task, title })?;
+                append_event(&transaction, scope, AggregateId::QueueItem(obligation), 1,
+                    input.command_id, Actor::System, DomainEvent::QueueItemCreated {
+                        task, item: obligation, owner: definition.target, predecessor: None,
+                    })?;
+                append_event(&transaction, scope, AggregateId::Task(task), 2,
+                    input.command_id, Actor::System, DomainEvent::WorkIntentRecorded {
+                        task, outcome: definition.work.outcome.clone(),
+                        done_condition: definition.work.done_condition.clone(),
+                        source_revision: Some(definition.work.source_revision.clone()),
+                    })?;
+                append_event(&transaction, scope, AggregateId::Task(task), 3,
+                    input.command_id, Actor::System, DomainEvent::WorkExecutionInputPinned {
+                        task, revision: 1, artifact: payload,
+                    })?;
+                let last = append_event(&transaction, scope, AggregateId::Task(task), 4,
+                    input.command_id, Actor::System, DomainEvent::WakeRequested { wake, task })?;
+                (Some(first), Some(last))
+            } else {
+                (None, None)
+            };
+            let receipt = CommitReceipt {
+                command_id: input.command_id,
+                first_cursor: first,
+                last_cursor: last,
+                task,
+                queue_item: obligation,
+            };
+            save_receipt(&transaction, &hash, &receipt)?;
+            transaction.commit()?;
+            Ok(AdmitScheduledOccurrenceOutcome {
+                command_id: input.command_id,
+                receipt,
+                occurrence,
+                newly_created: true,
+            })
+        })
+    }
+
+    /// Resolves an exact retry or competing scheduler's already-committed nominal occurrence.
+    ///
+    /// Runtime calls this before touching authored artifact files or checking the now-advanced
+    /// routine projection.
+    ///
+    /// # Errors
+    /// Returns an error if a command ID was reused with different input or a durable record is
+    /// malformed.
+    pub fn scheduled_occurrence_replay(
+        &self,
+        input: &AdmitScheduledOccurrenceInput,
+    ) -> Result<Option<AdmitScheduledOccurrenceOutcome>, StoreError> {
+        let hash = scheduled_occurrence_payload_hash(input)?;
+        validate_scheduled_occurrence_input(input)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
+                let occurrence_json: String = transaction.query_row(
+                    "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
+                    [input.command_id.to_string()],
+                    |row| row.get(0),
+                )?;
+                let occurrence = serde_json::from_str(&occurrence_json)?;
+                transaction.commit()?;
+                return Ok(Some(AdmitScheduledOccurrenceOutcome {
+                    command_id: input.command_id,
+                    receipt,
+                    occurrence,
+                    newly_created: false,
+                }));
+            }
+
+            let project = routine_project(&transaction, input.routine)?;
+            let key_json = serde_json::to_string(&input.occurrence.key)?;
+            let existing: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT command_id,occurrence_json FROM routine_occurrences
+                     WHERE project_id=?1 AND occurrence_key_json=?2",
+                    params![project.to_string(), key_json],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((existing_command, occurrence_json)) = existing else {
+                transaction.commit()?;
+                return Ok(None);
+            };
+            let occurrence: hull_core::Occurrence = serde_json::from_str(&occurrence_json)?;
+            if occurrence.routine != input.routine
+                || occurrence.routine_revision != input.expected_revision
+                || occurrence.key != input.occurrence.key
+            {
+                return Err(StoreError::RoutineRunIdentifierConflict);
+            }
+            let command_id = parse_id(&existing_command)?;
+            let receipt_json: String = transaction.query_row(
+                "SELECT receipt_json FROM receipts WHERE command_id=?1",
+                [existing_command],
+                |row| row.get(0),
+            )?;
+            let receipt = serde_json::from_str(&receipt_json)?;
+            transaction.commit()?;
+            Ok(Some(AdmitScheduledOccurrenceOutcome {
+                command_id,
+                receipt,
+                occurrence,
+                newly_created: false,
+            }))
+        })
+    }
+
     /// Checks whether a `RunNow` command already committed, returning its exact durable result.
     ///
     /// Runtime uses this before filesystem verification so an exact retry remains replayable even
@@ -748,6 +1143,22 @@ impl Store {
     }
 }
 
+fn scheduled_occurrence_payload_hash(
+    input: &AdmitScheduledOccurrenceInput,
+) -> Result<hull_core::ContentHash, StoreError> {
+    payload_hash(
+        "admit_scheduled_occurrence_v1",
+        &(
+            input.routine,
+            input.expected_revision,
+            &input.expected_due,
+            &input.following_due,
+            input.scheduled_at,
+            &input.occurrence,
+        ),
+    )
+}
+
 fn run_now_payload_hash(input: &RunRoutineNowInput) -> Result<hull_core::ContentHash, StoreError> {
     payload_hash(
         "run_routine_now_v1",
@@ -784,6 +1195,245 @@ fn validate_run_now_occurrence(input: &RunRoutineNowInput) -> Result<(), StoreEr
     occurrence
         .validate()
         .map_err(|_| StoreError::InvalidRoutine)
+}
+
+fn validate_scheduled_occurrence_input(
+    input: &AdmitScheduledOccurrenceInput,
+) -> Result<(), StoreError> {
+    let occurrence = &input.occurrence;
+    let key = match &occurrence.key {
+        OccurrenceKey::Scheduled(key) => key,
+        OccurrenceKey::RunNow { .. } => return Err(StoreError::InvalidRoutine),
+    };
+    if occurrence.routine != input.routine
+        || occurrence.routine_revision != input.expected_revision
+        || key != &input.expected_due.nominal
+        || occurrence.run.is_some()
+    {
+        return Err(StoreError::InvalidRoutine);
+    }
+    match (&occurrence.timing, &occurrence.disposition) {
+        (
+            OccurrenceTiming::Scheduled {
+                resolution: hull_core::OccurrenceResolution::Resolved { scheduled_for, .. },
+            },
+            OccurrenceDisposition::Pending,
+        ) if *scheduled_for <= input.scheduled_at
+            && input.expected_due.resolved_at == Some(*scheduled_for)
+            && occurrence.task.is_some()
+            && occurrence.obligation.is_some()
+            && occurrence.wake.is_some() => {}
+        (
+            OccurrenceTiming::Scheduled {
+                resolution: hull_core::OccurrenceResolution::Resolved { scheduled_for, .. },
+            },
+            OccurrenceDisposition::Held {
+                reason: hull_core::HoldReason::ActiveOccurrence,
+            },
+        ) if *scheduled_for <= input.scheduled_at
+            && input.expected_due.resolved_at == Some(*scheduled_for)
+            && occurrence.task.is_none()
+            && occurrence.obligation.is_none()
+            && occurrence.wake.is_none() => {}
+        (
+            OccurrenceTiming::Scheduled {
+                resolution: hull_core::OccurrenceResolution::SkippedGap { .. },
+            },
+            OccurrenceDisposition::Skipped {
+                reason: hull_core::SkipReason::DstGap,
+            },
+        ) if matches!(
+            &input.expected_due.nominal,
+            NominalScheduledOccurrenceKey::Recurring { .. }
+        ) && input.expected_due.resolved_at.is_none()
+            && occurrence.task.is_none()
+            && occurrence.obligation.is_none()
+            && occurrence.wake.is_none() => {}
+        (
+            OccurrenceTiming::Scheduled {
+                resolution: hull_core::OccurrenceResolution::Error { .. },
+            },
+            OccurrenceDisposition::Held {
+                reason: hull_core::HoldReason::ResolutionError,
+            },
+        ) if input.expected_due.resolved_at.is_none()
+            && occurrence.task.is_none()
+            && occurrence.obligation.is_none()
+            && occurrence.wake.is_none() => {}
+        _ => return Err(StoreError::InvalidRoutine),
+    }
+    match (&input.expected_due.nominal, &input.following_due) {
+        (NominalScheduledOccurrenceKey::OneOff { .. }, None) => {}
+        (NominalScheduledOccurrenceKey::Recurring { local, .. }, Some(next)) => {
+            let next_key = match &next.nominal {
+                NominalScheduledOccurrenceKey::Recurring { local, .. } => local,
+                NominalScheduledOccurrenceKey::OneOff { .. } => {
+                    return Err(StoreError::InvalidRoutine);
+                }
+            };
+            if next_key <= local {
+                return Err(StoreError::InvalidRoutine);
+            }
+        }
+        _ => return Err(StoreError::InvalidRoutine),
+    }
+    occurrence
+        .validate()
+        .map_err(|_| StoreError::InvalidRoutine)
+}
+
+fn validate_scheduled_occurrence_definition(
+    input: &AdmitScheduledOccurrenceInput,
+    definition: &RoutineDefinition,
+) -> Result<(), StoreError> {
+    let key = &input.expected_due.nominal;
+    let identity_is_valid = match (&definition.recurrence, key) {
+        (
+            hull_core::Recurrence::OneOff { at },
+            NominalScheduledOccurrenceKey::OneOff {
+                routine,
+                revision,
+                at: key_at,
+            },
+        ) => *at == *key_at && *routine == definition.id && *revision == definition.revision,
+        (
+            hull_core::Recurrence::Daily { at_local, zone },
+            NominalScheduledOccurrenceKey::Recurring {
+                routine,
+                revision,
+                local,
+                zone_name,
+                tzdata_revision,
+            },
+        ) => {
+            *routine == definition.id
+                && *revision == definition.revision
+                && local.time() == *at_local
+                && zone.name() == zone_name
+                && zone.tzdata_revision() == tzdata_revision
+        }
+        (
+            hull_core::Recurrence::Weekly {
+                weekdays,
+                at_local,
+                zone,
+            },
+            NominalScheduledOccurrenceKey::Recurring {
+                routine,
+                revision,
+                local,
+                zone_name,
+                tzdata_revision,
+            },
+        ) => {
+            *routine == definition.id
+                && *revision == definition.revision
+                && local.time() == *at_local
+                && weekdays.contains(&local.date().weekday())
+                && zone.name() == zone_name
+                && zone.tzdata_revision() == tzdata_revision
+        }
+        _ => false,
+    };
+    if !identity_is_valid {
+        return Err(StoreError::InvalidRoutine);
+    }
+
+    match (&definition.recurrence, &input.following_due) {
+        (hull_core::Recurrence::OneOff { .. }, None) => Ok(()),
+        (hull_core::Recurrence::Daily { at_local, zone }, Some(next)) => {
+            let NominalScheduledOccurrenceKey::Recurring {
+                routine,
+                revision,
+                local: next_local,
+                zone_name,
+                tzdata_revision,
+            } = &next.nominal
+            else {
+                return Err(StoreError::InvalidRoutine);
+            };
+            let current_local = match key {
+                NominalScheduledOccurrenceKey::Recurring { local, .. } => local,
+                NominalScheduledOccurrenceKey::OneOff { .. } => {
+                    return Err(StoreError::InvalidRoutine);
+                }
+            };
+            if *routine != definition.id
+                || *revision != definition.revision
+                || next_local <= current_local
+                || next_local.time() != *at_local
+                || zone.name() != zone_name
+                || zone.tzdata_revision() != tzdata_revision
+            {
+                return Err(StoreError::InvalidRoutine);
+            }
+            Ok(())
+        }
+        (
+            hull_core::Recurrence::Weekly {
+                weekdays,
+                at_local,
+                zone,
+            },
+            Some(next),
+        ) => {
+            let NominalScheduledOccurrenceKey::Recurring {
+                routine,
+                revision,
+                local: next_local,
+                zone_name,
+                tzdata_revision,
+            } = &next.nominal
+            else {
+                return Err(StoreError::InvalidRoutine);
+            };
+            let current_local = match key {
+                NominalScheduledOccurrenceKey::Recurring { local, .. } => local,
+                NominalScheduledOccurrenceKey::OneOff { .. } => {
+                    return Err(StoreError::InvalidRoutine);
+                }
+            };
+            if *routine != definition.id
+                || *revision != definition.revision
+                || next_local <= current_local
+                || next_local.time() != *at_local
+                || !weekdays.contains(&next_local.date().weekday())
+                || zone.name() != zone_name
+                || zone.tzdata_revision() != tzdata_revision
+            {
+                return Err(StoreError::InvalidRoutine);
+            }
+            Ok(())
+        }
+        _ => Err(StoreError::InvalidRoutine),
+    }
+}
+
+fn occurrence_disposition_label(disposition: &OccurrenceDisposition) -> &'static str {
+    match disposition {
+        OccurrenceDisposition::Pending => "pending",
+        OccurrenceDisposition::Held { .. } => "held",
+        OccurrenceDisposition::Skipped { .. } => "skipped",
+        OccurrenceDisposition::Coalesced { .. } => "coalesced",
+        OccurrenceDisposition::Enqueued => "enqueued",
+        OccurrenceDisposition::Delivered => "delivered",
+        OccurrenceDisposition::Running => "running",
+        OccurrenceDisposition::Completed => "completed",
+        OccurrenceDisposition::Failed { .. } => "failed",
+    }
+}
+
+fn routine_task_title(outcome: &str) -> String {
+    const MAX_TITLE_CHARS: usize = 256;
+    let first_line = outcome.lines().next().unwrap_or(outcome).trim();
+    let mut title = first_line.chars().take(MAX_TITLE_CHARS).collect::<String>();
+    if title.is_empty() {
+        return "Scheduled routine".to_owned();
+    }
+    if first_line.chars().count() > MAX_TITLE_CHARS || outcome.lines().count() > 1 {
+        title.push('…');
+    }
+    title
 }
 
 fn validate_routine_definition(definition: &RoutineDefinition) -> Result<(), StoreError> {
@@ -1153,6 +1803,178 @@ mod tests {
         let deleted = reopened.routine(project, routine).unwrap().unwrap();
         assert!(deleted.deleted_at.is_some());
         assert_eq!(deleted.definition.revision, revision.revision);
+    }
+
+    #[test]
+    fn scheduled_nominal_key_creates_one_atomic_run_and_replays_after_due_advances() {
+        let fixture = fixture();
+        let due = fixture
+            .store
+            .routine_with_project(fixture.input.routine)
+            .unwrap()
+            .unwrap()
+            .1
+            .definition
+            .next_due
+            .unwrap();
+        let scheduled_at = Timestamp::now();
+        let command_id = CommandId::new();
+        let occurrence = Occurrence {
+            id: OccurrenceId::new(),
+            key: OccurrenceKey::Scheduled(due.nominal.clone()),
+            routine: fixture.input.routine,
+            routine_revision: RoutineRevision::FIRST,
+            timing: OccurrenceTiming::Scheduled {
+                resolution: hull_core::OccurrenceResolution::Resolved {
+                    scheduled_for: due.resolved_at.unwrap(),
+                    offset_seconds: 0,
+                },
+            },
+            disposition: OccurrenceDisposition::Pending,
+            task: Some(TaskId::new()),
+            obligation: Some(QueueItemId::new()),
+            wake: Some(WakeId::new()),
+            run: None,
+            created_at: scheduled_at,
+            delivered_at: None,
+            started_at: None,
+            finished_at: None,
+            result: None,
+        };
+        let input = AdmitScheduledOccurrenceInput {
+            command_id,
+            routine: fixture.input.routine,
+            expected_revision: RoutineRevision::FIRST,
+            expected_due: due,
+            following_due: None,
+            scheduled_at,
+            occurrence,
+        };
+
+        let committed = fixture
+            .store
+            .admit_scheduled_occurrence(input.clone())
+            .unwrap();
+        assert!(committed.newly_created);
+        assert_eq!(committed.receipt.task, input.occurrence.task);
+        assert_eq!(
+            fixture
+                .store
+                .routine_with_project(input.routine)
+                .unwrap()
+                .unwrap()
+                .1
+                .definition
+                .next_due,
+            None
+        );
+
+        let exact_retry = fixture
+            .store
+            .admit_scheduled_occurrence(input.clone())
+            .unwrap();
+        assert!(!exact_retry.newly_created);
+        assert_eq!(exact_retry.occurrence, committed.occurrence);
+        assert_eq!(exact_retry.receipt, committed.receipt);
+
+        let mut competing = input.clone();
+        competing.command_id = CommandId::new();
+        competing.occurrence.id = OccurrenceId::new();
+        competing.occurrence.task = Some(TaskId::new());
+        competing.occurrence.obligation = Some(QueueItemId::new());
+        competing.occurrence.wake = Some(WakeId::new());
+        let replay = fixture.store.admit_scheduled_occurrence(competing).unwrap();
+        assert!(!replay.newly_created);
+        assert_eq!(replay.command_id, command_id);
+        assert_eq!(replay.occurrence, committed.occurrence);
+        assert_eq!(
+            persisted_count(
+                &fixture.store,
+                "routine_occurrences",
+                "routine_id",
+                &input.routine.to_string(),
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
+        let fixture = fixture();
+        let active = fixture
+            .store
+            .run_routine_now(fixture.input.clone())
+            .unwrap();
+        let due = fixture
+            .store
+            .routine_with_project(fixture.input.routine)
+            .unwrap()
+            .unwrap()
+            .1
+            .definition
+            .next_due
+            .unwrap();
+        let scheduled_at = Timestamp::now();
+        let input = AdmitScheduledOccurrenceInput {
+            command_id: CommandId::new(),
+            routine: fixture.input.routine,
+            expected_revision: RoutineRevision::FIRST,
+            expected_due: due.clone(),
+            following_due: None,
+            scheduled_at,
+            occurrence: Occurrence {
+                id: OccurrenceId::new(),
+                key: OccurrenceKey::Scheduled(due.nominal),
+                routine: fixture.input.routine,
+                routine_revision: RoutineRevision::FIRST,
+                timing: OccurrenceTiming::Scheduled {
+                    resolution: hull_core::OccurrenceResolution::Resolved {
+                        scheduled_for: due.resolved_at.unwrap(),
+                        offset_seconds: 0,
+                    },
+                },
+                disposition: OccurrenceDisposition::Pending,
+                task: Some(TaskId::new()),
+                obligation: Some(QueueItemId::new()),
+                wake: Some(WakeId::new()),
+                run: None,
+                created_at: scheduled_at,
+                delivered_at: None,
+                started_at: None,
+                finished_at: None,
+                result: None,
+            },
+        };
+
+        let held = fixture.store.admit_scheduled_occurrence(input).unwrap();
+        assert_eq!(
+            held.occurrence.disposition,
+            OccurrenceDisposition::Held {
+                reason: hull_core::HoldReason::ActiveOccurrence,
+            }
+        );
+        assert!(held.occurrence.task.is_none());
+        assert!(held.occurrence.obligation.is_none());
+        assert!(held.occurrence.wake.is_none());
+        assert_eq!(held.receipt.task, None);
+        assert_eq!(
+            persisted_count(
+                &fixture.store,
+                "tasks",
+                "id",
+                &active.occurrence.task.unwrap().to_string(),
+            ),
+            1
+        );
+        assert_eq!(
+            persisted_count(
+                &fixture.store,
+                "routine_occurrences",
+                "routine_id",
+                &fixture.input.routine.to_string(),
+            ),
+            2
+        );
     }
 
     #[test]

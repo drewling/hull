@@ -33,7 +33,8 @@ pub use decision::{
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord,
 };
 pub use routine::{
-    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
+    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
+    DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
     RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
 };
 pub use seat_view::{

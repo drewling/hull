@@ -1579,6 +1579,7 @@ pub async fn run_foreground(
             i64::try_from(idle_after_seconds.unwrap_or_default()).unwrap_or(i64::MAX),
         ),
     };
+    let mut scheduler_cursor: Option<RoutineId> = None;
     let run_result = 'run: loop {
         tokio::select! {
             signal = tokio::signal::ctrl_c() => {
@@ -1589,6 +1590,24 @@ pub async fn run_foreground(
             }
             () = tokio::time::sleep(Duration::from_secs(5)) => {
                 let now = Timestamp::now();
+                let scheduler_page = match runtime
+                    .scheduler_routines(project, scheduler_cursor, 50)
+                    .await
+                {
+                    Ok(page) => page,
+                    Err(error) => break Err(error.into()),
+                };
+                scheduler_cursor = scheduler_page.next_after;
+                for item in scheduler_page.routines {
+                    if item.deleted_at.is_none() && item.definition.enabled {
+                        if let Err(error) = runtime
+                            .fire_routine_if_due(project, item.definition.id, now)
+                            .await
+                        {
+                            eprintln!("routine {} was not admitted: {error}", item.definition.id);
+                        }
+                    }
+                }
                 let snapshot = match runtime.startup_snapshot(project, STARTUP_LIMIT).await {
                     Ok(snapshot) => snapshot,
                     Err(error) => break Err(error.into()),

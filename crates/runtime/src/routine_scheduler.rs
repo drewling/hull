@@ -37,16 +37,14 @@ pub(crate) fn resolve_nominal(key: &NominalScheduledOccurrenceKey) -> Occurrence
                     zone_name: zone_name.clone(),
                     tzdata_revision: tzdata_revision.clone(),
                 },
-                AmbiguousOffset::Fold { .. } => {
-                    ambiguous.earlier().map(resolved).unwrap_or_else(|_| {
-                        resolution_error(OccurrenceResolutionError::TimestampOutOfRange)
-                    })
-                }
-                AmbiguousOffset::Unambiguous { .. } => {
-                    ambiguous.unambiguous().map(resolved).unwrap_or_else(|_| {
-                        resolution_error(OccurrenceResolutionError::TimestampOutOfRange)
-                    })
-                }
+                AmbiguousOffset::Fold { .. } => ambiguous.earlier().map_or_else(
+                    |_| resolution_error(OccurrenceResolutionError::TimestampOutOfRange),
+                    |value| resolved(&value),
+                ),
+                AmbiguousOffset::Unambiguous { .. } => ambiguous.unambiguous().map_or_else(
+                    |_| resolution_error(OccurrenceResolutionError::TimestampOutOfRange),
+                    |value| resolved(&value),
+                ),
             }
         }
     }
@@ -83,6 +81,74 @@ pub(crate) fn next_due(definition: &RoutineDefinition, scheduled_at: Timestamp) 
     })
 }
 
+/// Returns whether a persisted nominal key is due at the captured instant.
+#[must_use]
+pub(crate) fn is_due(
+    key: &NominalScheduledOccurrenceKey,
+    resolution: &OccurrenceResolution,
+    now: Timestamp,
+) -> bool {
+    let resolution_is_due = match resolution {
+        OccurrenceResolution::Resolved { scheduled_for, .. } => *scheduled_for <= now,
+        OccurrenceResolution::SkippedGap {
+            local,
+            zone_name,
+            tzdata_revision,
+        } => {
+            if tzdata_revision != IANA_TZDATA_REVISION {
+                return false;
+            }
+            let database = TimeZoneDatabase::bundled();
+            let Ok(zone) = database.get(zone_name) else {
+                return false;
+            };
+            if zone.is_unknown() {
+                return false;
+            }
+            timestamp_to_jiff(now)
+                .is_some_and(|instant| instant.to_zoned(zone).datetime() >= *local)
+        }
+        OccurrenceResolution::Error { .. } => false,
+    };
+    let key_is_due = match key {
+        NominalScheduledOccurrenceKey::OneOff { at, .. } => *at <= now,
+        NominalScheduledOccurrenceKey::Recurring { .. } => true,
+    };
+    resolution_is_due && key_is_due
+}
+
+/// Computes the next stored projection without expanding recurrence in the application layer.
+#[must_use]
+pub(crate) fn following_due(
+    definition: &RoutineDefinition,
+    resolution: &OccurrenceResolution,
+    now: Timestamp,
+) -> Option<NextDue> {
+    let after = match resolution {
+        OccurrenceResolution::Resolved { scheduled_for, .. } => scheduled_for
+            .as_utc()
+            .checked_add_signed(chrono::Duration::nanoseconds(1))
+            .map(Timestamp::from_utc)?,
+        OccurrenceResolution::SkippedGap { .. } => now
+            .as_utc()
+            .checked_add_signed(chrono::Duration::nanoseconds(1))
+            .map(Timestamp::from_utc)?,
+        OccurrenceResolution::Error { .. } => return None,
+    };
+    match &definition.recurrence {
+        Recurrence::OneOff { .. } => None,
+        Recurrence::Daily { .. } | Recurrence::Weekly { .. } => next_due(definition, after),
+    }
+}
+
+fn timestamp_to_jiff(value: Timestamp) -> Option<jiff::Timestamp> {
+    jiff::Timestamp::new(
+        value.as_utc().timestamp(),
+        value.as_utc().timestamp_subsec_nanos().cast_signed(),
+    )
+    .ok()
+}
+
 fn find_recurring_nominal(
     definition: &RoutineDefinition,
     scheduled_at: Timestamp,
@@ -97,7 +163,7 @@ fn find_recurring_nominal(
     }
     let instant = jiff::Timestamp::new(
         scheduled_at.as_utc().timestamp(),
-        scheduled_at.as_utc().timestamp_subsec_nanos() as i32,
+        scheduled_at.as_utc().timestamp_subsec_nanos().cast_signed(),
     )
     .ok()?;
     let local_now = instant.to_zoned(timezone.clone()).datetime();
@@ -117,21 +183,21 @@ fn find_recurring_nominal(
             zone_name: zone.name().to_owned(),
             tzdata_revision: zone.tzdata_revision().to_owned(),
         };
-        if let OccurrenceResolution::Resolved { scheduled_for, .. } = resolve_nominal(&candidate) {
-            if scheduled_for < scheduled_at {
-                continue;
-            }
+        if let OccurrenceResolution::Resolved { scheduled_for, .. } = resolve_nominal(&candidate)
+            && scheduled_for < scheduled_at
+        {
+            continue;
         }
         return Some(candidate);
     }
     None
 }
 
-fn resolved(value: jiff::Zoned) -> OccurrenceResolution {
+fn resolved(value: &jiff::Zoned) -> OccurrenceResolution {
     let jiff_timestamp = value.timestamp();
     let Some(utc) = chrono::DateTime::from_timestamp(
         jiff_timestamp.as_second(),
-        jiff_timestamp.subsec_nanosecond() as u32,
+        jiff_timestamp.subsec_nanosecond().cast_unsigned(),
     ) else {
         return resolution_error(OccurrenceResolutionError::TimestampOutOfRange);
     };
@@ -195,6 +261,29 @@ mod tests {
     }
 
     #[test]
+    fn dst_gap_becomes_due_only_after_the_nominal_local_time() {
+        let key = recurring_key(jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0));
+        let resolution = resolve_nominal(&key);
+        let before_gap = Timestamp::from_utc(
+            chrono::DateTime::parse_from_rfc3339("2024-03-10T06:59:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+        );
+        let after_gap = Timestamp::from_utc(
+            chrono::DateTime::parse_from_rfc3339("2024-03-10T07:31:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+        );
+
+        assert!(matches!(
+            resolution,
+            OccurrenceResolution::SkippedGap { .. }
+        ));
+        assert!(!is_due(&key, &resolution, before_gap));
+        assert!(is_due(&key, &resolution, after_gap));
+    }
+
+    #[test]
     fn weekly_projection_finds_the_next_selected_civil_day() {
         let zone = ValidatedZone::parse("UTC").unwrap();
         let scheduled_at = Timestamp::from_utc(
@@ -235,5 +324,12 @@ mod tests {
             matches!(due.nominal, NominalScheduledOccurrenceKey::Recurring { local, .. }
             if local.date() == jiff::civil::date(2026, 10, 25))
         );
+        let resolution = resolve_nominal(&due.nominal);
+        let following = following_due(&definition, &resolution, scheduled_at).unwrap();
+        assert!(matches!(
+            following.nominal,
+            NominalScheduledOccurrenceKey::Recurring { local, .. }
+                if local.date() == jiff::civil::date(2026, 11, 1)
+        ));
     }
 }
