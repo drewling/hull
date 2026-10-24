@@ -136,8 +136,14 @@ fn task_title(ask: &str) -> String {
     title
 }
 
-fn is_submit_shortcut(platform_modifier: bool, key: &str) -> bool {
-    platform_modifier && key.eq_ignore_ascii_case("enter")
+fn is_submit_press_enter(event: &InputEvent) -> bool {
+    matches!(
+        event,
+        InputEvent::PressEnter {
+            secondary: true,
+            ..
+        }
+    )
 }
 
 fn is_sample_voice_shortcut(platform_modifier: bool, shift: bool, key: &str) -> bool {
@@ -298,7 +304,9 @@ impl NewWorkComposer {
     ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work…"));
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
+            if is_submit_press_enter(event) {
+                this.begin_submit(cx);
+            } else if matches!(event, InputEvent::Change) {
                 if let Some(project) = this.status.selected_project {
                     let draft = this.drafts.entry(project).or_insert_with(|| WorkDraft {
                         project: Some(project),
@@ -630,9 +638,6 @@ impl NewWorkComposer {
         ) {
             self.toggle_sample_voice_draft(window.window_handle(), window, cx);
             window.prevent_default();
-        } else if is_submit_shortcut(event.keystroke.modifiers.platform, key) {
-            self.begin_submit(cx);
-            window.prevent_default();
         }
     }
 
@@ -836,11 +841,50 @@ mod tests {
         assert_eq!(input.scope.mission(), None);
     }
 
-    #[test]
-    fn cmd_enter_is_the_submit_shortcut() {
-        assert!(is_submit_shortcut(true, "enter"));
-        assert!(!is_submit_shortcut(false, "enter"));
-        assert!(!is_submit_shortcut(true, "escape"));
+    #[gpui::test]
+    fn cmd_enter_submits_while_plain_enter_inserts_a_newline(test_cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, IntoElement, div};
+        use gpui_component::input::Textarea;
+
+        struct EnterHarness {
+            editor: Entity<TextareaState>,
+            submits: usize,
+            _subscription: Subscription,
+        }
+
+        impl Render for EnterHarness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(Textarea::new(&self.editor))
+            }
+        }
+
+        test_cx.update(gpui_kit::init);
+        let mut editor_state = None;
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let editor = cx.new(|cx| TextareaState::new(window, cx).default_value("draft"));
+            editor.update(cx, |state, cx| {
+                state.set_selected_range(5..5, cx);
+                state.focus(window, cx);
+            });
+            let subscription = cx.subscribe(&editor, |this: &mut EnterHarness, _, event, _| {
+                if is_submit_press_enter(event) {
+                    this.submits += 1;
+                }
+            });
+            let view = EnterHarness {
+                editor: editor.clone(),
+                submits: 0,
+                _subscription: subscription,
+            };
+            editor_state = Some(editor);
+            view
+        });
+        let editor = editor_state.expect("test view creates the textarea");
+
+        window.simulate_keystrokes("enter");
+        window.read(|cx| assert_eq!(editor.read(cx).value(), "draft\n"));
+        window.simulate_keystrokes("secondary-enter");
+        window.read(|cx| assert_eq!(harness.read(cx).submits, 1));
     }
 
     #[test]
