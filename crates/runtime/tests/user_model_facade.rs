@@ -183,8 +183,18 @@ async fn runtime_import_preview_is_local_and_leaves_candidates_pending() {
     );
 }
 
-#[tokio::test]
-async fn adopting_selected_imported_decisions_is_attributed_and_replay_safe() {
+struct ImportFixture {
+    _directory: tempfile::TempDir,
+    runtime: Runtime,
+    model: UserModelId,
+    scope: ModelScope,
+    source_path: std::path::PathBuf,
+    expected_state: ModelStateRevision,
+    preview: hull_runtime::ImportPreview,
+    selection: hull_runtime::ImportAdoptionSelection,
+}
+
+async fn prepare_import_fixture() -> ImportFixture {
     let directory = tempfile::tempdir().unwrap();
     let source_path = directory.path().join("decisions.jsonl");
     std::fs::write(
@@ -227,28 +237,40 @@ async fn adopting_selected_imported_decisions_is_attributed_and_replay_safe() {
         .await
         .unwrap();
     let permission = SourcePermissions::new(true, false, Vec::new()).unwrap();
-    let selection = hull_runtime::ImportAdoptionSelection::new(
-        0,
-        vec!["keep-choice".to_owned()],
-        permission.clone(),
-    );
-    let command = CommandId::new();
+    let selection =
+        hull_runtime::ImportAdoptionSelection::new(0, vec!["keep-choice".to_owned()], permission);
+    ImportFixture {
+        _directory: directory,
+        runtime,
+        model,
+        scope,
+        source_path,
+        expected_state: enabled.state_revision,
+        preview,
+        selection,
+    }
+}
 
-    let receipt = runtime
+#[tokio::test]
+async fn adopted_imports_keep_attribution_and_deduplicate_reimported_evidence() {
+    let fixture = prepare_import_fixture().await;
+    let receipt = fixture
+        .runtime
         .adopt_user_model_import(
-            command,
-            model,
-            scope.clone(),
-            enabled.state_revision,
-            vec![source_path.clone()],
-            preview.clone(),
-            vec![selection.clone()],
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.expected_state,
+            vec![fixture.source_path.clone()],
+            fixture.preview.clone(),
+            vec![fixture.selection.clone()],
         )
         .await
         .unwrap();
     assert!(receipt.first_cursor.is_some());
-    let adopted = runtime
-        .user_model_evidence_page(model, scope.clone(), None, 10, 16 * 1024)
+    let adopted = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
         .await
         .unwrap();
     assert_eq!(adopted.episodes.len(), 1);
@@ -259,32 +281,83 @@ async fn adopting_selected_imported_decisions_is_attributed_and_replay_safe() {
     assert_eq!(adopted.episodes[0].actor(), Actor::System);
     assert_eq!(adopted.episodes[0].selection_or_correction(), "keep");
 
-    let exact_replay = runtime
+    let current = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    let fresh_preview = fixture
+        .runtime
+        .preview_user_model_import(vec![fixture.source_path.clone()])
+        .await
+        .unwrap();
+    let duplicate = fixture
+        .runtime
+        .adopt_user_model_import(
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            current.state_revision,
+            vec![fixture.source_path],
+            fresh_preview,
+            vec![fixture.selection],
+        )
+        .await
+        .unwrap();
+    assert!(duplicate.first_cursor.is_none());
+    let after_reimport = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope, None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(after_reimport.episodes.len(), 1);
+}
+
+#[tokio::test]
+async fn import_command_replay_is_idempotent_and_pins_its_selection() {
+    let fixture = prepare_import_fixture().await;
+    let command = CommandId::new();
+    let receipt = fixture
+        .runtime
         .adopt_user_model_import(
             command,
-            model,
-            scope.clone(),
-            enabled.state_revision,
-            vec![source_path.clone()],
-            preview.clone(),
-            vec![selection.clone()],
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.expected_state,
+            vec![fixture.source_path.clone()],
+            fixture.preview.clone(),
+            vec![fixture.selection.clone()],
+        )
+        .await
+        .unwrap();
+    let exact_replay = fixture
+        .runtime
+        .adopt_user_model_import(
+            command,
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.expected_state,
+            vec![fixture.source_path.clone()],
+            fixture.preview.clone(),
+            vec![fixture.selection.clone()],
         )
         .await
         .unwrap();
     assert_eq!(exact_replay, receipt);
 
-    let changed_replay = runtime
+    let changed_replay = fixture
+        .runtime
         .adopt_user_model_import(
             command,
-            model,
-            scope.clone(),
-            enabled.state_revision,
-            vec![source_path.clone()],
-            preview,
+            fixture.model,
+            fixture.scope,
+            fixture.expected_state,
+            vec![fixture.source_path],
+            fixture.preview,
             vec![hull_runtime::ImportAdoptionSelection::new(
                 0,
                 vec!["ask-first".to_owned()],
-                permission.clone(),
+                SourcePermissions::new(true, false, Vec::new()).unwrap(),
             )],
         )
         .await;
@@ -292,33 +365,6 @@ async fn adopting_selected_imported_decisions_is_attributed_and_replay_safe() {
         changed_replay,
         Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
     ));
-
-    let current = runtime
-        .user_model_snapshot(model, scope.clone())
-        .await
-        .unwrap();
-    let new_preview = runtime
-        .preview_user_model_import(vec![source_path.clone()])
-        .await
-        .unwrap();
-    let duplicate_import = runtime
-        .adopt_user_model_import(
-            CommandId::new(),
-            model,
-            scope.clone(),
-            current.state_revision,
-            vec![source_path],
-            new_preview,
-            vec![selection],
-        )
-        .await
-        .unwrap();
-    assert!(duplicate_import.first_cursor.is_none());
-    let after_reimport = runtime
-        .user_model_evidence_page(model, scope, None, 10, 16 * 1024)
-        .await
-        .unwrap();
-    assert_eq!(after_reimport.episodes.len(), 1);
 }
 
 #[tokio::test]
@@ -385,13 +431,14 @@ async fn changed_and_plain_text_sources_are_rejected_before_adoption() {
         .await
         .unwrap();
     assert_eq!(snapshot.evidence_cursor.get(), 0);
-    assert!(
+    assert_eq!(
         runtime
             .user_model_sources_page(model, scope, None, 10)
             .await
             .unwrap()
             .sources
-            .is_empty()
+            .len(),
+        0
     );
 }
 
