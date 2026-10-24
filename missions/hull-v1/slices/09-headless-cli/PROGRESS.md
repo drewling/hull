@@ -19,7 +19,9 @@
 
 ## Acceptance gaps
 
-None currently known.
+- Cross-slice Slice 04 release proof:
+  - Proven: real Luna low OAuth run through `hull -p`; auth-type route-selection test passed.
+  - Not proven: app streaming, takeover, typing guard, handback, and held replay. The release app cannot load the CLI-created project because its workspace root is null.
 
 ## Next
 

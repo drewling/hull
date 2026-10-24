@@ -13,6 +13,9 @@ State 2026-10-23: in progress. Design: [docs/architecture/voice.md](../../../../
 - Fixed-corpus latency and accuracy measurements and a recorded demo have not been produced.
 - Microphone capture, checksum-verified model installation and offline use, and push-to-talk/dictation across every input including Inbox remain unproven.
 - The Parakeet build archive is not hash-pinned.
+- Cross-slice Slice 04 release proof:
+  - Proven: real Luna low OAuth run through `hull -p`; auth-type route-selection test passed.
+  - Not proven: app streaming, takeover, typing guard, handback, and held replay. The release app cannot load the CLI-created project because its workspace root is null.
 
 ## Next, in order
 
