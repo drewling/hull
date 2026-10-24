@@ -43,7 +43,7 @@ use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
 use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun,
 };
 
 fn initial_destination(launch: &AppLaunch) -> AppDestination {
@@ -88,6 +88,7 @@ pub struct AppShell {
     _rename_subscription: Subscription,
     project_notice: Option<String>,
     runtime_seats: Vec<hull_core::SeatView>,
+    pending_run_stream: Option<StartedRun>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
     seat_view_dto: Option<hull_core::SeatView>,
@@ -423,6 +424,7 @@ impl AppShell {
             _rename_subscription: rename_subscription,
             project_notice: None,
             runtime_seats: Vec::new(),
+            pending_run_stream: None,
             seat_view: None,
             seat_view_target: None,
             seat_view_dto: None,
@@ -822,9 +824,14 @@ impl AppShell {
                 self.wait_for_read_capacity(outcome.selection, cx);
             } else {
                 let selected_seat = self
-                    .selected_index
-                    .and_then(|index| self.snapshot.seats.get(index))
-                    .map(|seat| seat.id.clone());
+                    .pending_run_stream
+                    .as_ref()
+                    .map(|run| run.owner.to_string())
+                    .or_else(|| {
+                        self.selected_index
+                            .and_then(|index| self.snapshot.seats.get(index))
+                            .map(|seat| seat.id.clone())
+                    });
                 self.snapshot =
                     if let Ok(snapshot) = outcome.result {
                         self.runtime_seats.clone_from(&snapshot.seats);
@@ -1548,8 +1555,32 @@ impl AppShell {
         self.new_work_subscription = Some(cx.observe(&composer, |shell, composer, cx| {
             let started = composer.update(cx, |composer, _| composer.take_started_work());
             if let Some(started) = started {
-                let notice = format!("Started in {}", started.project_name);
+                let project = started.run.project;
+                let owner = started.run.owner;
+                let mut finished = started.run.finished.clone();
+                let notice = format!("Run started in {}", started.project_name);
                 shell.new_work_notice = Some(notice.clone());
+                if let Some(host) = shell.runtime_host.as_ref() {
+                    shell.runtime_data = Some(
+                        host.data()
+                            .for_project(project, started.project_name.clone()),
+                    );
+                }
+                shell.destination = AppDestination::Seats;
+                shell.pending_run_stream = Some(started.run);
+                shell.selected_index = shell
+                    .snapshot
+                    .seats
+                    .iter()
+                    .position(|seat| seat.id == owner.to_string());
+                shell.request_project_load(cx);
+                cx.spawn(async move |this, cx| {
+                    if !*finished.borrow() {
+                        let _ = finished.changed().await;
+                    }
+                    let _ = this.update(cx, AppShell::request_project_load);
+                })
+                .detach();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(4)).await;
                     let _ = this.update(cx, |shell, cx| {
@@ -1804,6 +1835,16 @@ impl AppShell {
                         SeatViewEntity::new(data, target, runtime_seat.clone(), theme, window, cx)
                     }));
                 }
+                if self
+                    .pending_run_stream
+                    .as_ref()
+                    .is_some_and(|run| run.project == target.project && run.owner == target.seat)
+                {
+                    let started = self.pending_run_stream.take().expect("matching run exists");
+                    if let Some(view) = &self.seat_view {
+                        view.update(cx, |view, cx| view.attach_started_run(started, cx));
+                    }
+                }
                 self.seat_view_theme_key = Some(theme_key);
                 self.seat_view_dto = Some(runtime_seat);
                 div()
@@ -1976,11 +2017,21 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
     h_flex()
         .gap(px(spacing::XXXS))
         .items_center()
-        .child(status_dot(AppSeatStatus::Running, theme))
-        .child(format!("{working} working"))
+        .child(
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(status_dot(AppSeatStatus::Running, theme))
+                .child(format!("{working} working")),
+        )
         .child("·")
-        .child(status_dot(AppSeatStatus::Idle, theme))
-        .child(format!("{idle} idle"))
+        .child(
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(status_dot(AppSeatStatus::Idle, theme))
+                .child(format!("{idle} idle")),
+        )
 }
 
 fn project_home_activity_label(activity: hull_core::LastActivity) -> String {

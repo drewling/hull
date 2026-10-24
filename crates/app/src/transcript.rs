@@ -10,11 +10,12 @@ use hull_core::{
     ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TranscriptCursor,
     ViewAvailability,
 };
-use hull_runtime::{TranscriptContentPage, TranscriptMessageBlock};
+use hull_runtime::{CommandReceipt, RuntimeError, TranscriptContentPage, TranscriptMessageBlock};
+use tokio::sync::broadcast;
 
 use crate::{
     seat_view::SeatViewTarget,
-    shell::runtime_data::{ProjectLoadError, RuntimeProjectData},
+    shell::runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
     theme::Theme,
 };
 
@@ -34,6 +35,9 @@ pub(crate) struct TranscriptView {
     loading: bool,
     error: Option<&'static str>,
     first_page_loaded: bool,
+    provisional_text: String,
+    provisional_sequence: u64,
+    stream_task: Option<Task<()>>,
 }
 
 impl TranscriptView {
@@ -63,6 +67,9 @@ impl TranscriptView {
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
             first_page_loaded: false,
+            provisional_text: String::new(),
+            provisional_sequence: 0,
+            stream_task: None,
         };
         view.list.set_follow_mode(FollowMode::Tail);
         view.load_next_page(cx);
@@ -106,7 +113,84 @@ impl TranscriptView {
         self.error =
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
         self.first_page_loaded = false;
+        self.provisional_text.clear();
+        self.provisional_sequence = 0;
+        self.stream_task = None;
         self.load_next_page(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn attach_started_run(&mut self, started: StartedRun, cx: &mut Context<Self>) {
+        if started.project != self.target.project || started.owner != self.target.seat {
+            return;
+        }
+        self.request_generation = self.request_generation.wrapping_add(1);
+        self.load_task = None;
+        self.run = Some(started.run);
+        self.history_lookup_allowed = false;
+        self.blocks.clear();
+        self.next_cursor = None;
+        self.list.reset(0);
+        self.loading = false;
+        self.error = None;
+        self.first_page_loaded = false;
+        self.provisional_text.clear();
+        self.provisional_sequence = 0;
+        self.load_next_page(cx);
+
+        let target = self.target;
+        let run = started.run;
+        let attempt = started.attempt;
+        let mut provisional = started.provisional;
+        let mut completion = started.completion;
+        self.stream_task = Some(cx.spawn(async move |this, cx| loop {
+            tokio::select! {
+                event = provisional.recv() => match event {
+                    Ok(event) if event.run == run && event.attempt == attempt => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.target != target || this.run != Some(run) || event.sequence <= this.provisional_sequence {
+                                return;
+                            }
+                            this.provisional_sequence = event.sequence;
+                            this.provisional_text.push_str(&event.text);
+                            cx.notify();
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.target != target || this.run != Some(run) {
+                                return;
+                            }
+                            this.provisional_text.clear();
+                            this.blocks.clear();
+                            this.next_cursor = None;
+                            this.first_page_loaded = false;
+                            this.loading = false;
+                            this.list.reset(0);
+                            this.load_next_page(cx);
+                        });
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+                result = &mut completion => {
+                    let _result: Result<Result<CommandReceipt, RuntimeError>, _> = result;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.target != target || this.run != Some(run) {
+                            return;
+                        }
+                        this.provisional_text.clear();
+                        this.blocks.clear();
+                        this.next_cursor = None;
+                        this.first_page_loaded = false;
+                        this.loading = false;
+                        this.list.reset(0);
+                        this.load_next_page(cx);
+                    });
+                    break;
+                }
+            }
+        }));
         cx.notify();
     }
 
@@ -327,14 +411,14 @@ impl TranscriptView {
                     "No transcript is available because this seat has no current run."
                 }));
         }
-        if self.blocks.is_empty() && self.loading {
+        if self.blocks.is_empty() && self.loading && self.provisional_text.is_empty() {
             return div()
                 .flex_1()
                 .p_4()
                 .text_color(theme.text_muted)
                 .child("Loading transcript entries…");
         }
-        if self.blocks.is_empty() {
+        if self.blocks.is_empty() && self.provisional_text.is_empty() {
             let mut empty = div()
                 .flex_1()
                 .flex()
@@ -357,8 +441,9 @@ impl TranscriptView {
         }
 
         let blocks = self.blocks.clone();
+        let provisional_text = self.provisional_text.clone();
         let row_theme = *theme;
-        div()
+        let mut content = div()
             .flex_1()
             .min_h_0()
             .w_full()
@@ -375,7 +460,17 @@ impl TranscriptView {
                     .w_full()
                     .h_full(),
                 ),
-            )
+            );
+        if !provisional_text.is_empty() {
+            content = content.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(render_provisional(&provisional_text, &row_theme)),
+            );
+        }
+        content
     }
 }
 
@@ -453,6 +548,32 @@ fn render_block(block: &TranscriptMessageBlock, theme: &Theme) -> gpui::Div {
                 .text_size(px(13.))
                 .text_color(theme.text)
                 .child(body),
+        )
+}
+
+fn render_provisional(text: &str, theme: &Theme) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child("Assistant · responding"),
+        )
+        .child(
+            div()
+                .w_full()
+                .text_size(px(13.))
+                .text_color(theme.text)
+                .child(text.to_owned()),
         )
 }
 
