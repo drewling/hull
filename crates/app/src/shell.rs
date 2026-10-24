@@ -2704,6 +2704,7 @@ fn inbox_row(
             .px(px(6.0))
             .py(px(1.0))
             .rounded(px(8.0))
+            .bg(theme.hover)
             .text_size(px(META_SIZE))
             .text_color(muted)
             .child(count.to_string())
