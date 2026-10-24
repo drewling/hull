@@ -550,7 +550,12 @@ impl<'de> Deserialize<'de> for EvidenceEpisode {
             occurred_at: value.occurred_at,
             recorded_at: value.recorded_at,
         };
-        Self::new(input).map_err(serde::de::Error::custom)
+        if input.trust == EvidenceTrust::ImportedAttributed {
+            Self::new_imported_attributed(input)
+        } else {
+            Self::new(input)
+        }
+        .map_err(serde::de::Error::custom)
     }
 }
 

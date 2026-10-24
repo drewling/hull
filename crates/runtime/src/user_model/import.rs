@@ -6,9 +6,9 @@ use std::{
     path::Path,
 };
 
+use hull_core::ContentHash;
 use serde::Deserialize;
 use thiserror::Error;
-use hull_core::ContentHash;
 
 pub(super) const MAX_IMPORT_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_IMPORT_ITEMS: usize = 1_000;
@@ -89,6 +89,7 @@ impl fmt::Debug for ImportCandidate {
 pub struct ImportPreview {
     sources: Vec<ImportSourcePreview>,
     candidate_count: usize,
+    previewed_at: hull_core::Timestamp,
 }
 
 impl ImportPreview {
@@ -96,6 +97,12 @@ impl ImportPreview {
     #[must_use]
     pub const fn candidate_count(&self) -> usize {
         self.candidate_count
+    }
+
+    /// Returns the stable timestamp used for source and episode records from this preview.
+    #[must_use]
+    pub const fn previewed_at(&self) -> hull_core::Timestamp {
+        self.previewed_at
     }
 
     /// Returns per-selection results in the order the files were supplied.
@@ -114,6 +121,30 @@ pub struct ImportSourcePreview {
     content_hash: Option<ContentHash>,
     parser_version: Option<&'static str>,
     decision_schema: Option<u32>,
+}
+
+/// Explicit owner selection and permissions for one source in a prior preview.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportAdoptionSelection {
+    pub(super) selection_index: usize,
+    pub(super) candidate_ids: Vec<String>,
+    pub(super) permissions: hull_core::SourcePermissions,
+}
+
+impl ImportAdoptionSelection {
+    /// Creates an adoption choice for selected candidate IDs from one preview source.
+    #[must_use]
+    pub const fn new(
+        selection_index: usize,
+        candidate_ids: Vec<String>,
+        permissions: hull_core::SourcePermissions,
+    ) -> Self {
+        Self {
+            selection_index,
+            candidate_ids,
+            permissions,
+        }
+    }
 }
 
 impl ImportSourcePreview {
@@ -201,6 +232,12 @@ pub enum ImportParseError {
     /// The number of selected files exceeds the accepted batch bound.
     #[error("import selection exceeds the file count limit")]
     TooManyFiles,
+    /// The selected file changed after its preview was created.
+    #[error("import source changed after preview")]
+    ChangedSincePreview,
+    /// The selection contains a candidate that cannot be adopted as a decision.
+    #[error("selected import candidate is not an adoptable decision")]
+    NotAdoptable,
 }
 
 #[derive(Deserialize)]
@@ -334,8 +371,10 @@ pub fn preview_selected_files(
         let read = read_selected_file(path);
         let content_hash = read.as_ref().ok().map(|bytes| ContentHash::sha256(bytes));
         let parsed = read.and_then(|bytes| parse_import_bytes(file_name, &bytes));
-        let decision_schema = (path.extension().and_then(|extension| extension.to_str())
-            == Some("jsonl"))
+        let decision_schema = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("jsonl"))
             .then_some(1);
         let (candidates, error) = match parsed {
             Ok(candidates)
@@ -360,6 +399,7 @@ pub fn preview_selected_files(
     Ok(ImportPreview {
         sources,
         candidate_count,
+        previewed_at: hull_core::Timestamp::now(),
     })
 }
 

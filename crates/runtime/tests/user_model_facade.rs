@@ -3,9 +3,10 @@ use hull_core::{
     Actor, AttemptId, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, LearningControls, ModelScope, ModelSource,
-    ModelSourceId, ModelStateRevision, ProjectId, ProjectRelativePath, QueueItemId, RunId, Scope,
-    SeatId, SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId,
+    DecisionState, DecisionUrgency, DecisionValue, EvidenceEpisode, EvidenceEpisodeId,
+    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
+    ModelStateRevision, ProjectId, ProjectRelativePath, QueueItemId, RunId, Scope, SeatId,
+    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId,
     UserModelRevisionId,
 };
 use hull_providers::{
@@ -18,7 +19,8 @@ use hull_runtime::{
     RuntimeError,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
+    AdoptImportedEvidenceInput, AdvanceDecisionRouteInput, AnswerDecisionInput,
+    CreateDecisionInput, CreateWorkInput, ImportedEvidenceSource, SetLearningControlsInput, Store,
     StoreError,
 };
 use std::sync::{
@@ -179,6 +181,329 @@ async fn runtime_import_preview_is_local_and_leaves_candidates_pending() {
         std::fs::read_to_string(directory.path().join("preferences.md")).unwrap(),
         "Prefer reversible changes.\n\nAsk before deleting data."
     );
+}
+
+#[tokio::test]
+async fn adopting_selected_imported_decisions_is_attributed_and_replay_safe() {
+    let directory = tempfile::tempdir().unwrap();
+    let source_path = directory.path().join("decisions.jsonl");
+    std::fs::write(
+        &source_path,
+        concat!(
+            "{\"schema_version\":1,\"decision_id\":\"keep-choice\",\"situation\":\"A change is risky\",\"options\":[\"keep\",\"replace\"],\"selection_or_correction\":\"keep\"}\n",
+            "{\"schema_version\":1,\"decision_id\":\"ask-first\",\"situation\":\"A deletion is proposed\",\"options\":[\"delete\",\"ask\"],\"selection_or_correction\":\"ask\"}\n"
+        ),
+    )
+    .unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("user-model.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let model = UserModelId::new();
+    let scope = ModelScope::OwnerGlobal;
+    let initial = runtime
+        .user_model_snapshot(model, scope.clone())
+        .await
+        .unwrap();
+    runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            model,
+            scope.clone(),
+            initial.state_revision,
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
+    let enabled = runtime
+        .user_model_snapshot(model, scope.clone())
+        .await
+        .unwrap();
+    let preview = runtime
+        .preview_user_model_import(vec![source_path.clone()])
+        .await
+        .unwrap();
+    let permission = SourcePermissions::new(true, false, Vec::new()).unwrap();
+    let selection = hull_runtime::ImportAdoptionSelection::new(
+        0,
+        vec!["keep-choice".to_owned()],
+        permission.clone(),
+    );
+    let command = CommandId::new();
+
+    let receipt = runtime
+        .adopt_user_model_import(
+            command,
+            model,
+            scope.clone(),
+            enabled.state_revision,
+            vec![source_path.clone()],
+            preview.clone(),
+            vec![selection.clone()],
+        )
+        .await
+        .unwrap();
+    assert!(receipt.first_cursor.is_some());
+    let adopted = runtime
+        .user_model_evidence_page(model, scope.clone(), None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(adopted.episodes.len(), 1);
+    assert_eq!(
+        adopted.episodes[0].trust(),
+        hull_core::EvidenceTrust::ImportedAttributed
+    );
+    assert_eq!(adopted.episodes[0].actor(), Actor::System);
+    assert_eq!(adopted.episodes[0].selection_or_correction(), "keep");
+
+    let exact_replay = runtime
+        .adopt_user_model_import(
+            command,
+            model,
+            scope.clone(),
+            enabled.state_revision,
+            vec![source_path.clone()],
+            preview.clone(),
+            vec![selection.clone()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(exact_replay, receipt);
+
+    let changed_replay = runtime
+        .adopt_user_model_import(
+            command,
+            model,
+            scope.clone(),
+            enabled.state_revision,
+            vec![source_path.clone()],
+            preview,
+            vec![hull_runtime::ImportAdoptionSelection::new(
+                0,
+                vec!["ask-first".to_owned()],
+                permission.clone(),
+            )],
+        )
+        .await;
+    assert!(matches!(
+        changed_replay,
+        Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
+    ));
+
+    let current = runtime
+        .user_model_snapshot(model, scope.clone())
+        .await
+        .unwrap();
+    let new_preview = runtime
+        .preview_user_model_import(vec![source_path.clone()])
+        .await
+        .unwrap();
+    let duplicate_import = runtime
+        .adopt_user_model_import(
+            CommandId::new(),
+            model,
+            scope.clone(),
+            current.state_revision,
+            vec![source_path],
+            new_preview,
+            vec![selection],
+        )
+        .await
+        .unwrap();
+    assert!(duplicate_import.first_cursor.is_none());
+    let after_reimport = runtime
+        .user_model_evidence_page(model, scope, None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(after_reimport.episodes.len(), 1);
+}
+
+#[tokio::test]
+async fn changed_and_plain_text_sources_are_rejected_before_adoption() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("user-model.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let model = UserModelId::new();
+    let scope = ModelScope::OwnerGlobal;
+    let permissions = SourcePermissions::new(true, false, Vec::new()).unwrap();
+    let text_path = directory.path().join("notes.md");
+    fs::write(&text_path, "Prefer reversible changes.").unwrap();
+    let text_preview = runtime
+        .preview_user_model_import(vec![text_path.clone()])
+        .await
+        .unwrap();
+    let text_error = adopt_preview(
+        &runtime,
+        model,
+        scope.clone(),
+        text_path,
+        text_preview,
+        "candidate-1",
+        permissions.clone(),
+    )
+    .await;
+    assert!(matches!(
+        text_error,
+        Err(RuntimeError::UserModelImport(
+            hull_runtime::ImportParseError::NotAdoptable
+        ))
+    ));
+
+    let jsonl_path = directory.path().join("decisions.jsonl");
+    fs::write(&jsonl_path, decision_jsonl("keep")).unwrap();
+    let preview = runtime
+        .preview_user_model_import(vec![jsonl_path.clone()])
+        .await
+        .unwrap();
+    fs::write(&jsonl_path, decision_jsonl("replace")).unwrap();
+    let changed_error = adopt_preview(
+        &runtime,
+        model,
+        scope.clone(),
+        jsonl_path,
+        preview,
+        "d1",
+        permissions,
+    )
+    .await;
+    assert!(matches!(
+        changed_error,
+        Err(RuntimeError::UserModelImport(
+            hull_runtime::ImportParseError::ChangedSincePreview
+        ))
+    ));
+    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await.unwrap();
+    assert_eq!(snapshot.evidence_cursor.get(), 0);
+    assert!(runtime.user_model_sources_page(model, scope, None, 10).await.unwrap().sources.is_empty());
+}
+
+async fn adopt_preview(
+    runtime: &Runtime,
+    model: UserModelId,
+    scope: ModelScope,
+    path: std::path::PathBuf,
+    preview: hull_runtime::ImportPreview,
+    candidate_id: &str,
+    permissions: SourcePermissions,
+) -> Result<hull_store::CommitReceipt, RuntimeError> {
+    runtime
+        .adopt_user_model_import(
+            CommandId::new(),
+            model,
+            scope,
+            ModelStateRevision::new(0),
+            vec![path],
+            preview,
+            vec![hull_runtime::ImportAdoptionSelection::new(
+                0,
+                vec![candidate_id.to_owned()],
+                permissions,
+            )],
+        )
+        .await
+}
+
+fn decision_jsonl(selection: &str) -> String {
+    format!(
+        "{{\"schema_version\":1,\"decision_id\":\"d1\",\"situation\":\"Keep or replace?\",\"selection_or_correction\":\"{selection}\"}}\n"
+    )
+}
+
+#[test]
+fn imported_evidence_batch_rolls_back_all_new_rows_after_a_late_identity_conflict() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("user-model.sqlite3")).unwrap();
+    let model = UserModelId::new();
+    let scope = ModelScope::OwnerGlobal;
+    store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model,
+            scope: scope.clone(),
+            expected_state: ModelStateRevision::new(0),
+            controls: LearningControls::new(true, false),
+        })
+        .unwrap();
+    let original = imported_batch(&scope, "seed", EvidenceEpisodeId::new());
+    let colliding_episode = original.episodes[0].id();
+    store
+        .adopt_imported_evidence(AdoptImportedEvidenceInput {
+            command_id: CommandId::new(),
+            model,
+            scope: scope.clone(),
+            expected_state: ModelStateRevision::new(1),
+            sources: vec![original],
+        })
+        .unwrap();
+
+    let result = store.adopt_imported_evidence(AdoptImportedEvidenceInput {
+        command_id: CommandId::new(),
+        model,
+        scope: scope.clone(),
+        expected_state: ModelStateRevision::new(2),
+        sources: vec![
+            imported_batch(&scope, "first-new", EvidenceEpisodeId::new()),
+            imported_batch(&scope, "second-new", colliding_episode),
+        ],
+    });
+    assert!(matches!(result, Err(StoreError::CommandPayloadConflict)));
+    let after = store.user_model_snapshot(model, scope.clone()).unwrap();
+    assert_eq!(after.evidence_cursor.get(), 1);
+    let sources = store.model_sources_page(model, scope, None, 10).unwrap();
+    assert_eq!(sources.sources.len(), 1);
+}
+
+fn imported_batch(
+    scope: &ModelScope,
+    label: &str,
+    episode_id: EvidenceEpisodeId,
+) -> ImportedEvidenceSource {
+    let source_id = ModelSourceId::new();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new(format!("imports/{label}")).unwrap(),
+        hull_core::ContentHash::sha256(label.as_bytes()),
+    );
+    let source = ModelSource::new(
+        source_id,
+        scope.clone(),
+        source_revision.clone(),
+        "decision-jsonl-v1".to_owned(),
+        SourcePermissions::new(true, false, Vec::new()).unwrap(),
+        SourceStatus::Active,
+        Timestamp::now(),
+    )
+    .unwrap();
+    let episode = EvidenceEpisode::new_imported_attributed(EvidenceEpisodeInput {
+        id: episode_id,
+        source: source_id,
+        source_revision,
+        origin_event: None,
+        dedup_key: format!("{label}-decision"),
+        scope: scope.clone(),
+        actor: Actor::System,
+        trust: EvidenceTrust::ImportedAttributed,
+        situation: "Choose a safe course".to_owned(),
+        options: vec!["continue".to_owned(), "stop".to_owned()],
+        selection_or_correction: "stop".to_owned(),
+        rationale: None,
+        supersedes: None,
+        occurred_at: None,
+        recorded_at: Timestamp::now(),
+    })
+    .unwrap();
+    ImportedEvidenceSource {
+        source,
+        episodes: vec![episode],
+    }
 }
 
 #[tokio::test]
