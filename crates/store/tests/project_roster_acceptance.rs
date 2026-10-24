@@ -266,3 +266,66 @@ fn old_seat_created_event_without_role_remains_decodable() {
             if event_seat == seat && name == "Legacy seat" && role.is_empty()
     ));
 }
+
+#[test]
+fn project_list_persists_roots_mutations_and_active_first_order() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let root_a = directory.path().join("workspace-a");
+    let root_b = directory.path().join("workspace-b");
+    std::fs::create_dir(&root_a).unwrap();
+    std::fs::create_dir(&root_b).unwrap();
+    let first = ProjectId::new();
+    let second = ProjectId::new();
+    let third = ProjectId::new();
+    let store = Store::open(&database).unwrap();
+    store
+        .create_project_with_root(CommandId::new(), first, "First", &root_a)
+        .unwrap();
+    store
+        .create_project_with_root(CommandId::new(), second, "Second", &root_b)
+        .unwrap();
+    store
+        .create_project(CommandId::new(), third, "Legacy")
+        .unwrap();
+
+    let create = CommandId::new();
+    let receipt = store.rename_project(create, first, "  Renamed  ").unwrap();
+    assert_eq!(
+        store.rename_project(create, first, "Renamed").unwrap(),
+        receipt
+    );
+    assert!(matches!(
+        store.rename_project(create, first, "Other"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    store
+        .reorder_project(CommandId::new(), third, Some(first))
+        .unwrap();
+    store
+        .set_project_archived(CommandId::new(), second, true)
+        .unwrap();
+
+    let page = store.list_projects(0, 2).unwrap();
+    assert_eq!(page.projects.len(), 2);
+    assert_eq!(page.projects[0].id, third);
+    assert_eq!(page.projects[1].id, first);
+    assert_eq!(page.projects[1].name, "Renamed");
+    assert_eq!(page.projects[1].root.as_deref(), Some(root_a.as_path()));
+    assert_eq!(page.next_offset, Some(2));
+    let tail = store.list_projects(2, 2).unwrap();
+    assert_eq!(tail.projects.len(), 1);
+    assert_eq!(tail.projects[0].id, second);
+    assert!(tail.projects[0].archived_at.is_some());
+    assert_eq!(tail.next_offset, None);
+    drop(store);
+
+    let reopened = Store::open(&database).unwrap();
+    let persisted = reopened.list_projects(0, 10).unwrap();
+    assert_eq!(
+        persisted.projects[1].root.as_deref(),
+        Some(root_a.as_path())
+    );
+    assert_eq!(persisted.projects[0].id, third);
+    assert_eq!(persisted.projects[0].root, None);
+}

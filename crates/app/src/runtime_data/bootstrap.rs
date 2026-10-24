@@ -11,7 +11,9 @@ pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use terminal::TerminalReadAvailability;
 
 use hull_core::{CommandId, ProjectId, SeatViewSnapshot};
-use hull_runtime::{Runtime, RuntimeCommand, RuntimeError, ShutdownMode};
+use hull_runtime::{
+    CommandReceipt, ProjectListPage, Runtime, RuntimeCommand, RuntimeError, ShutdownMode,
+};
 use hull_store::{Store, StoreError};
 use std::{
     fs,
@@ -82,6 +84,36 @@ pub struct ProjectLoadOutcome {
     pub selection: ProjectSelection,
     pub result: Result<SeatViewSnapshot, ProjectLoadError>,
 }
+
+#[allow(
+    dead_code,
+    reason = "Consumed by the projects-first sidebar integration"
+)]
+pub struct ProjectListLoadOutcome {
+    pub offset: usize,
+    pub result: Result<ProjectListPage, ProjectLoadError>,
+}
+
+#[allow(
+    dead_code,
+    reason = "Consumed by the projects-first sidebar integration"
+)]
+#[derive(Debug)]
+pub enum ProjectCommandError {
+    ExecutorStopped,
+    Runtime(RuntimeError),
+}
+
+impl std::fmt::Display for ProjectCommandError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ExecutorStopped => formatter.write_str("project command executor stopped"),
+            Self::Runtime(error) => write!(formatter, "project command failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ProjectCommandError {}
 
 struct Reads {
     accepting: bool,
@@ -196,6 +228,22 @@ impl RuntimeProjectData {
         &self.project_name
     }
 
+    /// Returns a project-scoped view sharing the same Runtime and read/shutdown tracker.
+    #[must_use]
+    #[allow(
+        dead_code,
+        reason = "Consumed by the projects-first sidebar integration"
+    )]
+    pub fn for_project(&self, project: ProjectId, project_name: impl Into<String>) -> Self {
+        Self {
+            runtime: self.runtime.clone(),
+            executor: self.executor.clone(),
+            tracker: self.tracker.clone(),
+            project,
+            project_name: project_name.into(),
+        }
+    }
+
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
@@ -225,6 +273,65 @@ impl RuntimeProjectData {
             .map_err(map_join_error)
             .and_then(|result| result.map_err(ProjectLoadError::from));
         ProjectLoadOutcome { selection, result }
+    }
+
+    #[allow(
+        dead_code,
+        reason = "Consumed by the projects-first sidebar integration"
+    )]
+    pub async fn load_projects(&self, offset: usize, limit: usize) -> ProjectListLoadOutcome {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => {
+                return ProjectListLoadOutcome {
+                    offset,
+                    result: Err(ProjectLoadError::Busy),
+                };
+            }
+            ReadAdmission::Closed => {
+                return ProjectListLoadOutcome {
+                    offset,
+                    result: Err(ProjectLoadError::ExecutorStopped),
+                };
+            }
+        };
+        let runtime = self.runtime.clone();
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            runtime.list_projects(offset, limit).await
+        });
+        let result = task
+            .await
+            .map_err(map_join_error)
+            .and_then(|result| result.map_err(ProjectLoadError::from));
+        ProjectListLoadOutcome { offset, result }
+    }
+
+    #[allow(
+        dead_code,
+        reason = "Consumed by the projects-first sidebar integration"
+    )]
+    pub async fn submit_project_command(
+        &self,
+        command: RuntimeCommand,
+    ) -> Result<CommandReceipt, ProjectCommandError> {
+        if !matches!(
+            command,
+            RuntimeCommand::CreateProject { .. }
+                | RuntimeCommand::RenameProject { .. }
+                | RuntimeCommand::ArchiveProject { .. }
+                | RuntimeCommand::ReorderProject { .. }
+        ) {
+            return Err(ProjectCommandError::Runtime(
+                RuntimeError::InvalidProjectCommand,
+            ));
+        }
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.submit(command).await })
+            .await
+            .map_err(|_| ProjectCommandError::ExecutorStopped)?
+            .map_err(ProjectCommandError::Runtime)
     }
 
     pub async fn wait_for_read_capacity(&self) -> bool {
@@ -375,6 +482,7 @@ fn initialize_runtime(
                         command_id: CommandId::new(),
                         project,
                         name: "My workspace".to_owned(),
+                        root: None,
                     })
                     .await
                     .map(|_| "My workspace".to_owned()),
@@ -422,10 +530,11 @@ fn load_or_create_project_id(root: &Path) -> Result<ProjectId, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_ACTIVE_READS, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-        ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
+        MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
+        ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
     };
     use hull_core::{CommandId, ProjectId};
+    use hull_runtime::RuntimeCommand;
     use std::{
         fs,
         future::Future,
@@ -476,6 +585,51 @@ mod tests {
         };
         assert_eq!(failed.selection, selection);
         assert!(failed.result.is_err());
+    }
+
+    #[test]
+    fn project_adapter_lists_creates_and_rebinds_without_another_host() {
+        let root = std::env::temp_dir().join(format!("hull-project-list-{}", Uuid::now_v7()));
+        let workspace = root.join("workspace");
+        fs::create_dir_all(&workspace).expect("workspace folder exists");
+        let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+        let data = host.data();
+        let listed = block_on_without_tokio(data.load_projects(0, 10));
+        assert_eq!(listed.offset, 0);
+        let initial = listed.result.unwrap().projects;
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].root, None);
+
+        let project = ProjectId::new();
+        let command = RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Selected workspace".into(),
+            root: Some(workspace.clone()),
+        };
+        block_on_without_tokio(data.submit_project_command(command))
+            .expect("project creation succeeds");
+        let listed: ProjectListLoadOutcome = block_on_without_tokio(data.load_projects(0, 10));
+        let projects = listed.result.unwrap().projects;
+        let selected_item = projects.iter().find(|item| item.id == project).unwrap();
+        assert_eq!(projects.len(), 2);
+        assert_eq!(selected_item.root.as_deref(), Some(workspace.as_path()));
+
+        let selected = data.for_project(project, selected_item.name.clone());
+        assert_eq!(selected.project(), project);
+        assert_eq!(selected.project_name(), "Selected workspace");
+        let selection = ProjectSelection::new(project, CommandId::new());
+        assert!(
+            block_on_without_tokio(selected.load_project(selection))
+                .result
+                .is_ok()
+        );
+
+        drop(selected);
+        drop(data);
+        host.shutdown_and_join();
+        drop(host);
+        fs::remove_dir_all(root).expect("database is closed before cleanup");
     }
 
     #[test]
