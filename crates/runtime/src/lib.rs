@@ -9345,4 +9345,118 @@ mod tests {
             None
         );
     }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Exercises the Runtime timer, durable scheduled admission, and wake projection together."
+    )]
+    async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
+        use hull_core::{
+            MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId,
+            RoutineRevision,
+        };
+        use std::{future::Future, pin::Pin, time::Duration};
+
+        struct FixedClock(Timestamp);
+
+        impl SchedulerClock for FixedClock {
+            fn now(&self) -> Timestamp {
+                self.0
+            }
+
+            fn sleep_until<'a>(
+                &'a self,
+                _: Timestamp,
+            ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(root.path());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "scheduler-integration".into(),
+                root: Some(std::env::temp_dir()),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "scheduled-worker".into(),
+                role: "worker".into(),
+            })
+            .await
+            .unwrap();
+        let authored = runtime
+            .author_routine_input(project, "Reply with hi.".into())
+            .await
+            .unwrap();
+
+        let now = Timestamp::now();
+        let due = Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1));
+        let routine = RoutineId::new();
+        runtime
+            .create_routine(CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: now,
+                definition: RoutineDefinition {
+                    id: routine,
+                    revision: RoutineRevision::FIRST,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    target: seat,
+                    work: PinnedRoutineWork {
+                        outcome: "Reply with hi".into(),
+                        done_condition: "A short reply is recorded".into(),
+                        payload: authored.payload,
+                        source_revision: authored.source_revision,
+                    },
+                    recurrence: Recurrence::OneOff { at: due },
+                    enabled: true,
+                    missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                    paused_ranges: Vec::new(),
+                    next_due: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let clock = Arc::new(FixedClock(now));
+        runtime
+            .start_routine_scheduler_with_clock(clock.clone())
+            .unwrap();
+        let admitted = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if runtime
+                    .routine(project, routine)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .definition
+                    .next_due
+                    .is_none()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .is_ok();
+        let wakes = runtime.pending_wakes_due(project, now, 10).await.unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert!(
+            admitted,
+            "scheduler durably admitted the one-off occurrence"
+        );
+        assert_eq!(wakes.len(), 1);
+    }
 }
