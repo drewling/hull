@@ -13,6 +13,20 @@ const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
 const LINE_HEIGHT: f32 = 20.0;
 const APPROX_CHARS_PER_LINE: usize = 72;
+const CHIP_LABEL_MAX_CHARS: usize = 28;
+
+fn truncate_chip_label(label: &str) -> String {
+    let mut chars = label.chars();
+    let visible = chars
+        .by_ref()
+        .take(CHIP_LABEL_MAX_CHARS)
+        .collect::<String>();
+    if chars.next().is_some() {
+        format!("{visible}…")
+    } else {
+        visible
+    }
+}
 
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
@@ -130,15 +144,17 @@ impl ComposerPill {
         theme: &Theme,
     ) -> impl IntoElement {
         if let Some(handler) = handler {
+            let visible_label = truncate_chip_label(&label);
             Button::new(id.clone())
                 .accessibility_id(id)
                 .accessibility_label(format!("Choose {label}"))
                 .icon(icon)
-                .label(label)
+                .label(visible_label)
                 .small()
                 .ghost()
                 .rounded(px(6.))
                 .h(px(24.))
+                .max_w(px(240.))
                 .px(px(6.))
                 .gap(px(5.))
                 .text_size(px(12.))
@@ -428,5 +444,14 @@ mod tests {
         let state = presentation("Ship the feature", false, false, None);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Send work unavailable");
+    }
+
+    #[test]
+    fn long_chip_names_truncate_without_losing_short_names() {
+        assert_eq!(truncate_chip_label("Hull"), "Hull");
+        assert_eq!(
+            truncate_chip_label("Customer onboarding platform migration for the northern region"),
+            "Customer onboarding platform…"
+        );
     }
 }
