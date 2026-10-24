@@ -1687,6 +1687,10 @@ impl Store {
     ///
     /// Runtime verifies the artifact bytes and schema before calling this transaction. The pin
     /// itself is immutable for this revision and is replaced only by an expected-revision update.
+    ///
+    /// # Errors
+    /// Returns an error if the actor is not the user, the task/project or work intent is missing,
+    /// the expected revision is stale, the command ID conflicts, or persistence fails.
     pub fn set_work_execution_input(
         &self,
         command_id: CommandId,
@@ -2638,6 +2642,10 @@ impl Store {
 
     /// Admits generation under an existing wake claim and consumes the wake atomically with the
     /// run admission. The claim fence is validated and reused, never replaced by a new generation.
+    ///
+    /// # Errors
+    /// Returns an error if the wake, claim, fence, task input pin, project, or automatic admission
+    /// state is stale or ineligible, or if the command conflicts or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_wake_generate(
         &self,

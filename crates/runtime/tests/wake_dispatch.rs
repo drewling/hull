@@ -61,6 +61,7 @@ struct Harness {
     input: Message,
 }
 
+#[allow(clippy::too_many_lines)]
 async fn harness(with_input: bool) -> Harness {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

@@ -1058,23 +1058,7 @@ impl Runtime {
                 project,
                 name,
                 root,
-            } => {
-                let root = root
-                    .map(|path| {
-                        let canonical =
-                            fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                        if !canonical.is_dir() || canonical.to_str().is_none() {
-                            return Err(RuntimeError::InvalidProjectRoot);
-                        }
-                        Ok(canonical)
-                    })
-                    .transpose()?;
-                self.store_call(move |store| match root {
-                    Some(root) => store.create_project_with_root(command_id, project, &name, &root),
-                    None => store.create_project(command_id, project, &name),
-                })
-                .await
-            }
+            } => self.create_project(command_id, project, name, root).await,
             RuntimeCommand::RenameProject {
                 command_id,
                 project,
@@ -1134,29 +1118,14 @@ impl Runtime {
                 expected_revision,
                 input,
             } => {
-                if actor != Actor::User {
-                    return Err(RuntimeError::Store(
-                        StoreError::WorkExecutionInputNotAuthorized,
-                    ));
-                }
-                let artifact_root = self.inner.artifact_root.clone();
-                let artifact = input.clone();
-                let verified = self
-                    .blocking_call(move || {
-                        workflows::read_work_execution_input(&artifact_root, project, &artifact)
-                    })
-                    .await?;
-                let _ = verified;
-                self.store_call(move |store| {
-                    store.set_work_execution_input(
-                        command_id,
-                        project,
-                        task,
-                        actor,
-                        expected_revision,
-                        input,
-                    )
-                })
+                self.set_work_execution_input(
+                    command_id,
+                    project,
+                    task,
+                    actor,
+                    expected_revision,
+                    input,
+                )
                 .await
             }
             RuntimeCommand::CreateDecision(input) => {
@@ -1177,6 +1146,63 @@ impl Runtime {
             }
             _ => unreachable!("submit_store_command only receives direct Store commands"),
         }
+    }
+
+    async fn set_work_execution_input(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        actor: Actor,
+        expected_revision: u64,
+        input: ArtifactRef,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        if actor != Actor::User {
+            return Err(RuntimeError::Store(
+                StoreError::WorkExecutionInputNotAuthorized,
+            ));
+        }
+        let artifact_root = self.inner.artifact_root.clone();
+        let artifact = input.clone();
+        self.blocking_call(move || {
+            workflows::read_work_execution_input(&artifact_root, project, &artifact)
+        })
+        .await?;
+        self.store_call(move |store| {
+            store.set_work_execution_input(
+                command_id,
+                project,
+                task,
+                actor,
+                expected_revision,
+                input,
+            )
+        })
+        .await
+    }
+
+    async fn create_project(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        name: String,
+        root: Option<PathBuf>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let root = root
+            .map(|path| {
+                let canonical =
+                    fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                if !canonical.is_dir() || canonical.to_str().is_none() {
+                    return Err(RuntimeError::InvalidProjectRoot);
+                }
+                Ok(canonical)
+            })
+            .transpose()?;
+        self.store_call(move |store| match root {
+            Some(root) => store.create_project_with_root(command_id, project, &name, &root),
+            None => store.create_project(command_id, project, &name),
+        })
+        .await
     }
 
     /// Reads a bounded, coherent project roster through the blocking Store boundary.
@@ -1704,7 +1730,11 @@ impl Runtime {
     }
 
     /// Verifies a task's authored execution input before claiming its wake, then dispatches it
-    /// through the normal Generate machinery under the WakeClaim's existing owner fence.
+    /// through the normal Generate machinery under the `WakeClaim`'s existing owner fence.
+    ///
+    /// # Errors
+    /// Returns an error if a Store or Runtime operation fails after preflight, including when the
+    /// wake claim becomes stale or the run cannot be admitted.
     pub async fn dispatch_wake(
         &self,
         input: WakeDispatchInput,
@@ -1718,37 +1748,7 @@ impl Runtime {
             });
         }
 
-        let Some(route) = self.inner.routes.get(&input.route).cloned() else {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::RouteUnavailable,
-            });
-        };
-        let Some(provider) = self.inner.providers.get(&route.provider).cloned() else {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::RouteUnavailable,
-            });
-        };
-        let adapter_capabilities = provider.adapter.capabilities(&route);
-        let has_tools = self
-            .inner
-            .tools
-            .keys()
-            .any(|(project, _)| project.is_none() || *project == Some(input.project));
-        if !route
-            .allowed_disclosures
-            .contains(DisclosureCategory::Project)
-            || !route
-                .available_capabilities
-                .supports(&route.required_capabilities)
-            || !route.available_capabilities.contains(Capability::Streaming)
-            || (route.required_capabilities.contains(Capability::ToolCalls) && !has_tools)
-            || (has_tools && !route.available_capabilities.contains(Capability::ToolCalls))
-            || !adapter_capabilities.supports(&route.required_capabilities)
-            || !adapter_capabilities.contains(Capability::Streaming)
-            || (has_tools && !adapter_capabilities.contains(Capability::ToolCalls))
-        {
+        if !self.wake_route_ready(input.project, &input.route) {
             return Ok(WakeDispatchOutcome::Unavailable {
                 wake: wake_id,
                 reason: WakeUnavailableReason::RouteUnavailable,
@@ -1837,6 +1837,36 @@ impl Runtime {
             wake: wake_id,
             receipt,
         })
+    }
+
+    fn wake_route_ready(&self, project: ProjectId, route_id: &RouteId) -> bool {
+        let Some(route) = self.inner.routes.get(route_id) else {
+            return false;
+        };
+        let Some(provider) = self.inner.providers.get(&route.provider) else {
+            return false;
+        };
+        let has_tools = self
+            .inner
+            .tools
+            .keys()
+            .any(|(tool_project, _)| tool_project.is_none() || *tool_project == Some(project));
+        let adapter_capabilities = provider.adapter.capabilities(route);
+        let tools_required = route.required_capabilities.contains(Capability::ToolCalls);
+        let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
+        let adapter_supports_tools = adapter_capabilities.contains(Capability::ToolCalls);
+        route
+            .allowed_disclosures
+            .contains(DisclosureCategory::Project)
+            && route
+                .available_capabilities
+                .supports(&route.required_capabilities)
+            && route.available_capabilities.contains(Capability::Streaming)
+            && (!tools_required || has_tools)
+            && (!has_tools || route_supports_tools)
+            && adapter_capabilities.supports(&route.required_capabilities)
+            && adapter_capabilities.contains(Capability::Streaming)
+            && (!has_tools || adapter_supports_tools)
     }
 
     /// Claims a due wake and acquires its target seat generation atomically in Store.
