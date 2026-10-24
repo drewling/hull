@@ -1,6 +1,6 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -15,14 +15,16 @@ use gpui_component::{
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionConstraint, DecisionId,
     DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
-    WakeId,
+    SeatId, WakeId,
 };
 use hull_store::{AnswerDecisionInput, DecisionInboxFilter};
 
 use crate::{
     decisions::{InboxState, InboxStatus},
     notices::Notices,
-    shell::runtime_data::{AnswerSubmissionError, ProjectLoadError, RuntimeProjectData},
+    shell::runtime_data::{
+        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
+    },
     theme::Theme,
 };
 
@@ -136,18 +138,35 @@ impl DecisionsView {
                 }
             };
             let result = data.load_inbox(request, ids.clone(), filter, cursor).await;
-            if !append {
-                let count = data.load_inbox_count(ids.clone()).await;
-                let _ = this.update(cx, |this, _| {
+            let seat_names = match result.result.as_ref() {
+                Ok(page) => {
+                    load_project_seat_names(
+                        &data,
+                        page.decisions
+                            .iter()
+                            .map(|decision| decision.request.scope.project()),
+                    )
+                    .await
+                }
+                Err(_) => HashMap::new(),
+            };
+            let count = if append {
+                None
+            } else {
+                Some(data.load_inbox_count(ids.clone()).await)
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(count) = count {
                     this.state.set_project_names(project_names);
                     this.state.set_authorized_projects(ids);
                     this.state.inbox_count = count.result.map_or(
                         crate::decisions::InboxCountState::Failed,
                         crate::decisions::InboxCountState::Ready,
                     );
-                });
-            }
-            let _ = this.update(cx, |this, cx| {
+                    this.state.seat_names = seat_names;
+                } else {
+                    this.state.seat_names.extend(seat_names);
+                }
                 let disconnected = matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
                 let accepted = this.state.finish_load(
                     result.request,
@@ -455,6 +474,50 @@ async fn load_workspace_projects(
     ))
 }
 
+async fn load_project_seat_names(
+    data: &RuntimeProjectData,
+    projects: impl IntoIterator<Item = ProjectId>,
+) -> HashMap<(ProjectId, SeatId), String> {
+    let projects = projects.into_iter().collect::<HashSet<_>>();
+    let mut names = HashMap::new();
+    for project in projects {
+        let selection = ProjectSelection::new(project, CommandId::new());
+        if let Ok(snapshot) = data.load_project(selection).await.result {
+            names.extend(
+                snapshot
+                    .seats
+                    .into_iter()
+                    .map(|seat| ((project, seat.seat), seat.display_name)),
+            );
+        }
+    }
+    names
+}
+
+fn seat_name(
+    project: ProjectId,
+    seat: SeatId,
+    names: &HashMap<(ProjectId, SeatId), String>,
+) -> &str {
+    names
+        .get(&(project, seat))
+        .map_or("Unknown seat", String::as_str)
+}
+
+fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
+    match payload {
+        DecisionResponsePayload::Choose { value } => {
+            let value = value_label(value);
+            if value.is_empty() {
+                option_label.to_owned()
+            } else {
+                format!("{option_label} {value}")
+            }
+        }
+        _ => option_label.to_owned(),
+    }
+}
+
 impl DecisionsView {
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut tabs = div()
@@ -548,6 +611,17 @@ impl DecisionsView {
             .iter()
             .find(|row| row.request.id == id)
             .map(|row| &row.request)?;
+        let requester = seat_name(
+            request.scope.project(),
+            request.origin.requester,
+            &self.state.seat_names,
+        );
+        let summary = request.blocked.summary.trim();
+        let subtitle = if summary.is_empty() {
+            requester.to_owned()
+        } else {
+            format!("{requester} · {summary}")
+        };
         Some(
             div()
                 .id(("decision", index))
@@ -575,10 +649,7 @@ impl DecisionsView {
                         .text_size(px(11.))
                         .text_color(theme.text_muted)
                         .truncate()
-                        .child(format!(
-                            "{} · {}",
-                            request.origin.requester, request.blocked.summary
-                        )),
+                        .child(subtitle),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select(id, window, cx);
@@ -683,7 +754,11 @@ impl DecisionsView {
                         .text_color(theme.text_muted)
                         .child(format!(
                             "Asked by {} · project {}",
-                            request.origin.requester,
+                            seat_name(
+                                request.scope.project(),
+                                request.origin.requester,
+                                &self.state.seat_names,
+                            ),
                             self.state
                                 .project_names
                                 .get(&request.scope.project())
@@ -697,7 +772,10 @@ impl DecisionsView {
                             .iter()
                             .map(|hop| match hop.holder {
                                 Actor::User => "you".to_owned(),
-                                Actor::Seat(id) => id.to_string(),
+                                Actor::Seat(id) => {
+                                    seat_name(request.scope.project(), id, &self.state.seat_names)
+                                        .to_owned()
+                                }
                                 Actor::System => "system".to_owned(),
                             })
                             .collect::<Vec<_>>()
@@ -718,18 +796,6 @@ impl DecisionsView {
                         .text_size(px(13.))
                         .child(request.blocked.summary.clone()),
                 );
-            if self.state.filter == DecisionInboxFilter::WaitingOnYou
-                && request.state == hull_core::DecisionState::Open
-            {
-                detail = detail.child(
-                    Button::new("snooze-decision")
-                        .label("Snooze (H)")
-                        .small()
-                        .ghost()
-                        .disabled(self.state.answer_in_flight)
-                        .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
-                );
-            }
             for item in &request.blocked.items {
                 detail = detail.child(div().text_size(px(12.)).child(item.summary.clone()));
             }
@@ -770,14 +836,26 @@ impl DecisionsView {
     ) -> gpui::Stateful<gpui::Div> {
         if self.state.can_answer() {
             detail = detail
-                .child(
+                .child(div().text_size(px(12.)).child("Your answer"))
+                .child(Textarea::new(&self.editor).h(px(76.)));
+            let mut actions = div().flex().items_center().gap_2();
+            if request.proposal.is_some() {
+                actions = actions.child(
                     Button::new("accept-decision")
                         .label("Accept")
                         .small()
                         .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
-                )
-                .child(div().text_size(px(12.)).child("Your answer"))
-                .child(Textarea::new(&self.editor).h(px(76.)));
+                );
+            }
+            actions = actions.child(
+                Button::new("snooze-decision")
+                    .label("Snooze (H)")
+                    .small()
+                    .ghost()
+                    .disabled(self.state.answer_in_flight)
+                    .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
+            );
+            detail = detail.child(actions);
             for (index, option) in request.response_options.iter().enumerate() {
                 if let Some(action) = &option.action {
                     detail = detail.child(div().p_3().bg(theme.surface).text_size(px(12.)).child(
@@ -793,17 +871,17 @@ impl DecisionsView {
                 let payloads = option_payloads(option, &self.state.draft);
                 for (value_index, payload) in payloads.into_iter().enumerate() {
                     let option_id = option.id;
-                    let label = if let DecisionResponsePayload::Choose { value } = &payload {
-                        format!("{}: {}", option.label, value_label(value))
-                    } else {
-                        option.label.clone()
-                    };
+                    let label = option_button_label(&option.label, &payload);
                     detail = detail.child(
                         Button::new(gpui::SharedString::from(format!(
                             "answer-{index}-{value_index}"
                         )))
-                        .label(label)
+                        .accessibility_label(label.clone())
+                        .child(div().w_full().text_left().child(label))
                         .small()
+                        .w_full()
+                        .justify_start()
+                        .text_left()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.choose(option_id, payload.clone(), false, cx);
                         })),
@@ -1141,5 +1219,28 @@ mod tests {
             option_payloads(&option, "tomorrow"),
             vec![DecisionResponsePayload::Defer { until: None }]
         );
+    }
+
+    #[test]
+    fn requester_and_route_seats_use_names_instead_of_identifiers() {
+        let project = ProjectId::new();
+        let reviewer = SeatId::new();
+        let names = HashMap::from([((project, reviewer), "Reviewer".to_owned())]);
+
+        assert_eq!(seat_name(project, reviewer, &names), "Reviewer");
+        assert_eq!(seat_name(project, SeatId::new(), &names), "Unknown seat");
+    }
+
+    #[test]
+    fn choose_option_labels_do_not_leave_a_trailing_colon_or_separator() {
+        let empty = DecisionResponsePayload::Choose {
+            value: DecisionValue::Text(String::new()),
+        };
+        let value = DecisionResponsePayload::Choose {
+            value: DecisionValue::Text("Merge".into()),
+        };
+
+        assert_eq!(option_button_label("Approve", &empty), "Approve");
+        assert_eq!(option_button_label("Action", &value), "Action Merge");
     }
 }

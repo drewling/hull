@@ -16,7 +16,8 @@ mod user_model;
 mod workflows;
 pub use host_config::{
     HostProviderConfigError, HostProviderRoutes, OAuthRouteProfile, ProviderRequestDefaults,
-    configured_oauth_profiles, host_provider_routes_path, load_host_provider_routes,
+    configured_oauth_profiles, host_provider_routes_path, initialize_host_provider_routes,
+    load_host_provider_routes,
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
@@ -377,6 +378,7 @@ pub struct WakeDispatchInput {
     pub expires_at: Timestamp,
     pub route: RouteId,
     pub route_source: SourceRevision,
+    pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
 }
 
@@ -1841,7 +1843,7 @@ impl Runtime {
                 input.route_source,
                 messages,
                 input.max_output_tokens,
-                None,
+                input.effort,
                 false,
                 None,
                 None,

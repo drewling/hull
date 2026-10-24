@@ -736,7 +736,16 @@ pub async fn run_foreground(
                                 expires_at,
                                 route: route.clone(),
                                 route_source: route_source.clone(),
-                                max_output_tokens: None,
+                                effort: host_routes
+                                    .request_defaults
+                                    .iter()
+                                    .find(|(configured_route, _)| configured_route == route)
+                                    .and_then(|(_, defaults)| defaults.effort),
+                                max_output_tokens: host_routes
+                                    .request_defaults
+                                    .iter()
+                                    .find(|(configured_route, _)| configured_route == route)
+                                    .and_then(|(_, defaults)| defaults.max_output_tokens),
                             })
                             .await
                         {
