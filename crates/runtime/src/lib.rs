@@ -9420,12 +9420,47 @@ mod tests {
             })
             .await
             .unwrap();
+        let now = Timestamp::now();
+        let holder = "routine-scheduler-test-target".to_owned();
+        let owner = runtime
+            .acquire_owner(
+                seat,
+                holder.clone(),
+                Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(20)),
+            )
+            .await
+            .unwrap();
+        let dormant = runtime
+            .reconcile_seat_idle(
+                CommandId::new(),
+                project,
+                seat,
+                owner.fence,
+                SourceRevision::new(
+                    ProjectRelativePath::new("seat.toml").unwrap(),
+                    ContentHash::sha256(b"routine target idle policy"),
+                ),
+                now,
+                Some(Timestamp::from_utc(
+                    now.as_utc() - chrono::Duration::minutes(1),
+                )),
+                crate::lifecycle::IdlePolicy {
+                    enabled: true,
+                    idle_after: chrono::Duration::seconds(10),
+                },
+                100,
+            )
+            .await
+            .unwrap();
+        assert_eq!(dormant, crate::lifecycle::IdleDecision::Dormant);
+        runtime.release_owner(owner.fence, holder).await.unwrap();
+        let now = Timestamp::now();
+
         let authored = runtime
             .author_routine_input(project, "Reply with hi.".into())
             .await
             .unwrap();
 
-        let now = Timestamp::now();
         let due = Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1));
         let routine = RoutineId::new();
         runtime
@@ -9477,11 +9512,58 @@ mod tests {
         .await
         .is_ok();
         let wakes = runtime.pending_wakes_due(project, now, 10).await.unwrap();
+        assert_eq!(wakes.len(), 1);
+        let wake = wakes[0].clone();
+        let dispatch = runtime
+            .dispatch_wake(WakeDispatchInput {
+                project,
+                wake: wake.clone(),
+                claim_command_id: CommandId::new(),
+                generate_command_id: CommandId::new(),
+                holder: "routine-scheduler-test".into(),
+                now,
+                expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
+                route: RouteId::from("scripted-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("routes/test.toml").unwrap(),
+                    ContentHash::sha256(b"scheduled routine test route"),
+                ),
+                effort: None,
+                max_output_tokens: Some(16),
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(dispatch, WakeDispatchOutcome::Dispatched { wake: id, .. } if id == wake.id)
+        );
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap();
+        assert!(
+            events.events.iter().any(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::RunTransitioned {
+                    state: RunState::Running,
+                    ..
+                }
+            )),
+            "scheduled wake must start a run for its task"
+        );
+        assert!(
+            events.events.iter().any(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::RunTransitioned {
+                    state: RunState::Completed,
+                    ..
+                }
+            )),
+            "the scripted provider should complete the admitted scheduled run"
+        );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         assert!(
             admitted,
             "scheduler durably admitted the one-off occurrence"
         );
-        assert_eq!(wakes.len(), 1);
     }
 }

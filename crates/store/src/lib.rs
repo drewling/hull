@@ -55,7 +55,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 21;
+pub const CURRENT_SCHEMA_VERSION: i64 = 22;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -725,6 +725,7 @@ fn start_attempt_in_transaction(
         if changed != 1 {
             return Err(StoreError::InvalidTransition);
         }
+        routine::occurrence_started(transaction, project, context.task, run, Timestamp::now())?;
         first_cursor = Some(append_event(
             transaction,
             &context.scope,
@@ -2977,6 +2978,7 @@ impl Store {
                     i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
                 ],
             )?;
+            routine::occurrence_started(&transaction, scope.project(), task, run, Timestamp::now())?;
             if let Some(wake) = wake {
                 let changed = transaction.execute(
                     "UPDATE wake_intents SET state='delivered', attempts=attempts+1
@@ -4468,8 +4470,17 @@ impl Store {
     /// Returns an error if the wake is not pending or the database is unavailable.
     pub fn mark_wake_delivered(&self, wake: WakeId) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let changed = connection.execute("UPDATE wake_intents SET state='delivered', attempts=attempts+1 WHERE id=?1 AND state='pending' AND stop_reason IS NULL", [wake.to_string()])?;
-            if changed == 0 { return Err(StoreError::MalformedRecord); }
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let project: String = transaction.query_row(
+                "SELECT project_id FROM wake_intents WHERE id=?1 AND state='pending' AND stop_reason IS NULL",
+                [wake.to_string()],
+                |row| row.get(0),
+            )?;
+            let project = parse_id::<ProjectId>(&project)?;
+            let changed = transaction.execute("UPDATE wake_intents SET state='delivered', attempts=attempts+1 WHERE id=?1 AND state='pending' AND stop_reason IS NULL", [wake.to_string()])?;
+            if changed != 1 { return Err(StoreError::MalformedRecord); }
+            routine::occurrence_delivered(&transaction, project, wake, Timestamp::now())?;
+            transaction.commit()?;
             Ok(())
         })
     }
@@ -4527,6 +4538,13 @@ impl Store {
                     context.owner.seat.to_string(),
                     i64::try_from(context.owner.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
                 ],
+            )?;
+            routine::occurrence_started(
+                &transaction,
+                context.scope.project(),
+                context.task,
+                context.run,
+                Timestamp::now(),
             )?;
             append_event(
                 &transaction,
@@ -4800,6 +4818,13 @@ impl Store {
             transaction.execute(
                 "UPDATE runs SET state=?2 WHERE id=?1 AND state='running'",
                 params![run.to_string(), run_state_text(state)],
+            )?;
+            routine::occurrence_run_transition(
+                &transaction,
+                context.scope.project(),
+                run,
+                state,
+                Timestamp::now(),
             )?;
             let cursor = append_event(
                 &transaction,

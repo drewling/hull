@@ -2053,8 +2053,8 @@ mod tests {
                     media_type: Some("application/json".into()),
                 },
                 source_revision: SourceRevision::new(
-                    ProjectRelativePath::new("source.md").unwrap(),
-                    ContentHash::sha256(b"source"),
+                    payload_path.clone(),
+                    ContentHash::sha256(payload),
                 ),
             },
             recurrence: Recurrence::OneOff {

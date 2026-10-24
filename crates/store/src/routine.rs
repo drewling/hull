@@ -5,13 +5,166 @@ use super::{
     validate_seat_membership,
 };
 use hull_core::{
-    NominalScheduledOccurrenceKey, OccurrenceDisposition, OccurrenceKey, OccurrenceTiming,
-    RoutineDefinition, RoutineId, RoutineRevision,
+    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceFailureReason,
+    OccurrenceKey, OccurrenceTiming, RoutineDefinition, RoutineId, RoutineRevision, RunId,
+    RunState, TaskId, WakeId,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 const MAX_ROUTINE_LIST_LIMIT: usize = 200;
+
+pub(super) fn occurrence_delivered(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    wake: WakeId,
+    at: Timestamp,
+) -> Result<(), StoreError> {
+    let row: Option<(String, String, String)> = transaction
+        .query_row(
+            "SELECT occurrence_id,occurrence_json,disposition FROM routine_occurrences
+             WHERE project_id=?1 AND json_extract(occurrence_json,'$.wake')=?2",
+            params![project.to_string(), wake.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, json, prior_label)) = row else {
+        return Ok(());
+    };
+    let mut occurrence: Occurrence = serde_json::from_str(&json)?;
+    if occurrence.wake != Some(wake) {
+        return Err(StoreError::MalformedRecord);
+    }
+    match &occurrence.disposition {
+        OccurrenceDisposition::Pending
+        | OccurrenceDisposition::Delivered
+        | OccurrenceDisposition::Held {
+            reason: hull_core::HoldReason::HumanControl,
+        } => {}
+        _ => return Err(StoreError::InvalidTransition),
+    }
+    occurrence.delivered_at.get_or_insert(at);
+    occurrence.disposition = OccurrenceDisposition::Delivered;
+    persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)
+}
+
+pub(super) fn occurrence_started(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    task: TaskId,
+    run: RunId,
+    at: Timestamp,
+) -> Result<(), StoreError> {
+    let row: Option<(String, String, String)> = transaction
+        .query_row(
+            "SELECT occurrence_id,occurrence_json,disposition FROM routine_occurrences
+             WHERE project_id=?1 AND json_extract(occurrence_json,'$.task')=?2",
+            params![project.to_string(), task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, json, prior_label)) = row else {
+        return Ok(());
+    };
+    let mut occurrence: Occurrence = serde_json::from_str(&json)?;
+    if occurrence.task != Some(task) {
+        return Err(StoreError::MalformedRecord);
+    }
+    match &occurrence.disposition {
+        OccurrenceDisposition::Pending
+        | OccurrenceDisposition::Enqueued
+        | OccurrenceDisposition::Delivered
+        | OccurrenceDisposition::Interrupted
+        | OccurrenceDisposition::Held {
+            reason: hull_core::HoldReason::HumanControl,
+        } => {}
+        _ => return Err(StoreError::InvalidTransition),
+    }
+    if occurrence.run.is_some_and(|previous| previous != run) {
+        return Err(StoreError::InvalidTransition);
+    }
+    occurrence.run = Some(run);
+    occurrence.delivered_at.get_or_insert(at);
+    occurrence.started_at.get_or_insert(at);
+    occurrence.disposition = OccurrenceDisposition::Running;
+    persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)
+}
+
+pub(super) fn occurrence_run_transition(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    run: RunId,
+    state: RunState,
+    at: Timestamp,
+) -> Result<(), StoreError> {
+    let row: Option<(String, String, String)> = transaction
+        .query_row(
+            "SELECT occurrence_id,occurrence_json,disposition FROM routine_occurrences
+             WHERE project_id=?1 AND json_extract(occurrence_json,'$.run')=?2",
+            params![project.to_string(), run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, json, prior_label)) = row else {
+        return Ok(());
+    };
+    let mut occurrence: Occurrence = serde_json::from_str(&json)?;
+    if occurrence.run != Some(run) {
+        return Err(StoreError::MalformedRecord);
+    }
+    match state {
+        RunState::Running => return Err(StoreError::InvalidTransition),
+        RunState::Interrupted => occurrence.disposition = OccurrenceDisposition::Interrupted,
+        RunState::Completed => {
+            occurrence.finished_at = Some(at);
+            occurrence.disposition = OccurrenceDisposition::Completed;
+        }
+        RunState::Cancelled => {
+            occurrence.finished_at = Some(at);
+            occurrence.disposition = OccurrenceDisposition::Cancelled;
+        }
+        RunState::Failed => {
+            occurrence.finished_at = Some(at);
+            occurrence.disposition = OccurrenceDisposition::Failed {
+                reason: OccurrenceFailureReason::ExecutionFailed,
+            };
+        }
+        RunState::Uncertain => {
+            occurrence.finished_at = Some(at);
+            occurrence.disposition = OccurrenceDisposition::Failed {
+                reason: OccurrenceFailureReason::EffectUncertain,
+            };
+        }
+    }
+    persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)
+}
+
+fn persist_occurrence_transition(
+    transaction: &Transaction<'_>,
+    occurrence_id: &str,
+    expected_label: &str,
+    occurrence: &Occurrence,
+) -> Result<(), StoreError> {
+    occurrence
+        .validate()
+        .map_err(|_| StoreError::MalformedRecord)?;
+    let next_label = occurrence_disposition_label(&occurrence.disposition);
+    let changed = transaction.execute(
+        "UPDATE routine_occurrences SET disposition=?2,occurrence_json=?3
+         WHERE occurrence_id=?1 AND disposition=?4",
+        params![
+            occurrence_id,
+            next_label,
+            serde_json::to_string(occurrence)?,
+            expected_label,
+        ],
+    )?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidTransition)
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateRoutineInput {
@@ -879,7 +1032,9 @@ impl Store {
             let active: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM routine_occurrences
                  WHERE project_id=?1 AND routine_id=?2
-                   AND disposition IN ('pending','enqueued','delivered','running'))",
+                   AND (disposition IN ('pending','enqueued','delivered','running','interrupted')
+                        OR (disposition='failed'
+                            AND json_extract(occurrence_json,'$.disposition.state.reason')='effect_uncertain'))) ",
                 params![project.to_string(), input.routine.to_string()],
                 |row| row.get(0),
             )?;
@@ -1437,7 +1592,9 @@ fn occurrence_disposition_label(disposition: &OccurrenceDisposition) -> &'static
         OccurrenceDisposition::Enqueued => "enqueued",
         OccurrenceDisposition::Delivered => "delivered",
         OccurrenceDisposition::Running => "running",
+        OccurrenceDisposition::Interrupted => "interrupted",
         OccurrenceDisposition::Completed => "completed",
+        OccurrenceDisposition::Cancelled => "cancelled",
         OccurrenceDisposition::Failed { .. } => "failed",
     }
 }
@@ -1546,16 +1703,14 @@ fn timestamp_text(timestamp: Timestamp) -> String {
 }
 
 pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 21 {
-        return Ok(());
-    }
-    if version != 20 {
+    let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > 22 {
         return Err(StoreError::MalformedRecord);
     }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "CREATE TABLE routines(
+    if version == 20 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE routines(
              project_id TEXT NOT NULL REFERENCES projects(id),
              routine_id TEXT NOT NULL UNIQUE,
              revision INTEGER NOT NULL CHECK(revision > 0),
@@ -1590,9 +1745,48 @@ pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), Store
              FOREIGN KEY(project_id,routine_id) REFERENCES routines(project_id,routine_id)
          );
          CREATE INDEX routine_occurrences_by_routine_created ON routine_occurrences(project_id,routine_id,created_at,occurrence_id);
-         PRAGMA user_version=21;",
-    )?;
-    transaction.commit()?;
+             PRAGMA user_version=21;",
+        )?;
+        transaction.commit()?;
+        version = 21;
+    }
+    if version == 21 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE routine_occurrences_v22(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 occurrence_id TEXT NOT NULL UNIQUE,
+                 routine_id TEXT NOT NULL,
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 occurrence_key_json TEXT NOT NULL,
+                 disposition TEXT NOT NULL CHECK(disposition IN ('pending','held','skipped','coalesced','enqueued','delivered','running','interrupted','completed','cancelled','failed')),
+                 command_id TEXT NOT NULL UNIQUE,
+                 occurrence_json TEXT NOT NULL,
+                 created_at TEXT NOT NULL,
+                 PRIMARY KEY(project_id,occurrence_id),
+                 UNIQUE(project_id,occurrence_key_json),
+                 FOREIGN KEY(project_id,routine_id) REFERENCES routines(project_id,routine_id)
+             );
+             INSERT INTO routine_occurrences_v22
+                 SELECT project_id,occurrence_id,routine_id,revision,occurrence_key_json,
+                        disposition,command_id,occurrence_json,created_at
+                 FROM routine_occurrences;
+             DROP TABLE routine_occurrences;
+             ALTER TABLE routine_occurrences_v22 RENAME TO routine_occurrences;
+             CREATE INDEX routine_occurrences_by_routine_created
+                 ON routine_occurrences(project_id,routine_id,created_at,occurrence_id);
+             CREATE INDEX routine_occurrences_by_task
+                 ON routine_occurrences(project_id,json_extract(occurrence_json,'$.task'));
+             CREATE INDEX routine_occurrences_by_wake
+                 ON routine_occurrences(project_id,json_extract(occurrence_json,'$.wake'));
+             CREATE INDEX routine_occurrences_by_run
+                 ON routine_occurrences(project_id,json_extract(occurrence_json,'$.run'));
+             PRAGMA user_version=22;",
+        )?;
+        transaction.commit()?;
+    } else if version != 22 {
+        return Err(StoreError::MalformedRecord);
+    }
     Ok(())
 }
 
@@ -1601,9 +1795,9 @@ mod tests {
     use super::*;
     use hull_core::{
         ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue,
-        NominalScheduledOccurrenceKey, Occurrence, OccurrenceId, ProjectId, ProjectRelativePath,
-        QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, SourceRevision,
-        TaskId, WakeId,
+        NominalScheduledOccurrenceKey, Occurrence, OccurrenceId, OwnerFence, ProjectId,
+        ProjectRelativePath, QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope,
+        SeatId, SourceRevision, TaskId, WakeId,
     };
     use std::path::PathBuf;
 
@@ -1710,6 +1904,155 @@ mod tests {
             payload,
             input,
         }
+    }
+
+    fn start_routine_run(
+        fixture: &Fixture,
+        holder: &str,
+    ) -> (RunRoutineNowOutcome, RunId, OwnerFence) {
+        let outcome = fixture
+            .store
+            .run_routine_now(fixture.input.clone())
+            .unwrap();
+        let routine = fixture
+            .store
+            .routine_with_project(fixture.input.routine)
+            .unwrap()
+            .unwrap()
+            .1;
+        fixture
+            .store
+            .mark_wake_delivered(outcome.occurrence.wake.unwrap())
+            .unwrap();
+        let expires_at =
+            Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
+        let owner = fixture
+            .store
+            .acquire_owner(routine.definition.target, holder, expires_at)
+            .unwrap();
+        let run = RunId::new();
+        fixture
+            .store
+            .begin_run(
+                CommandId::new(),
+                hull_core::RunContext::new(
+                    run,
+                    outcome.receipt.task.unwrap(),
+                    routine.definition.scope,
+                    owner.fence,
+                    Vec::new(),
+                ),
+            )
+            .unwrap();
+        (outcome, run, owner.fence)
+    }
+
+    fn scheduled_input(
+        fixture: &Fixture,
+        due: NextDue,
+        scheduled_at: Timestamp,
+    ) -> AdmitScheduledOccurrenceInput {
+        AdmitScheduledOccurrenceInput {
+            command_id: CommandId::new(),
+            routine: fixture.input.routine,
+            expected_revision: RoutineRevision::FIRST,
+            expected_due: due.clone(),
+            following_due: None,
+            scheduled_at,
+            occurrence: Occurrence {
+                id: OccurrenceId::new(),
+                key: OccurrenceKey::Scheduled(due.nominal),
+                routine: fixture.input.routine,
+                routine_revision: RoutineRevision::FIRST,
+                timing: OccurrenceTiming::Scheduled {
+                    resolution: hull_core::OccurrenceResolution::Resolved {
+                        scheduled_for: due.resolved_at.unwrap(),
+                        offset_seconds: 0,
+                    },
+                },
+                disposition: OccurrenceDisposition::Pending,
+                task: Some(TaskId::new()),
+                obligation: Some(QueueItemId::new()),
+                wake: Some(WakeId::new()),
+                run: None,
+                created_at: scheduled_at,
+                delivered_at: None,
+                started_at: None,
+                finished_at: None,
+                result: None,
+            },
+        }
+    }
+
+    #[test]
+    fn schema_upgrade_preserves_occurrence_history_and_accepts_run_lifecycle_states() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE projects(id TEXT PRIMARY KEY);
+                 CREATE TABLE routines(
+                     project_id TEXT NOT NULL,
+                     routine_id TEXT NOT NULL,
+                     PRIMARY KEY(project_id,routine_id)
+                 );
+                 CREATE TABLE routine_occurrences(
+                     project_id TEXT NOT NULL,
+                     occurrence_id TEXT NOT NULL UNIQUE,
+                     routine_id TEXT NOT NULL,
+                     revision INTEGER NOT NULL CHECK(revision > 0),
+                     occurrence_key_json TEXT NOT NULL,
+                     disposition TEXT NOT NULL CHECK(disposition IN ('pending','held','skipped','coalesced','enqueued','delivered','running','completed','failed')),
+                     command_id TEXT NOT NULL UNIQUE,
+                     occurrence_json TEXT NOT NULL,
+                     created_at TEXT NOT NULL,
+                     PRIMARY KEY(project_id,occurrence_id),
+                     UNIQUE(project_id,occurrence_key_json),
+                     FOREIGN KEY(project_id,routine_id) REFERENCES routines(project_id,routine_id)
+                 );
+                 CREATE INDEX routine_occurrences_by_routine_created
+                     ON routine_occurrences(project_id,routine_id,created_at,occurrence_id);
+                 INSERT INTO projects VALUES('project');
+                 INSERT INTO routines VALUES('project','routine');
+                 INSERT INTO routine_occurrences VALUES(
+                     'project','old-occurrence','routine',1,'old-key','completed',
+                     'old-command','{}','2026-10-24T00:00:00Z'
+                 );
+                 PRAGMA user_version=21;",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let version = connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap();
+        assert_eq!(version, 22);
+        let retained: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM routine_occurrences WHERE occurrence_id='old-occurrence' AND disposition='completed'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retained, 1);
+        connection
+            .execute(
+                "INSERT INTO routine_occurrences VALUES(
+                    'project','interrupted-occurrence','routine',1,'interrupted-key','interrupted',
+                    'interrupted-command','{}','2026-10-24T00:00:00Z'
+                )",
+                [],
+            )
+            .unwrap();
+        let indexed_links: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index'
+                 AND name IN ('routine_occurrences_by_task','routine_occurrences_by_wake','routine_occurrences_by_run')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexed_links, 3);
     }
 
     fn persisted_count(store: &Store, table: &str, column: &str, value: &str) -> i64 {
@@ -1994,6 +2337,140 @@ mod tests {
             ),
             2
         );
+    }
+
+    #[test]
+    fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() {
+        let fixture = fixture();
+        let (run_now, run, fence) = start_routine_run(&fixture, "routine-lifecycle-test");
+        let routine = fixture
+            .store
+            .routine_with_project(fixture.input.routine)
+            .unwrap()
+            .unwrap()
+            .1;
+        let task = run_now.receipt.task.unwrap();
+        fixture
+            .store
+            .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+            .unwrap();
+        let scheduled = scheduled_input(
+            &fixture,
+            routine.definition.next_due.unwrap(),
+            Timestamp::now(),
+        );
+
+        drop(fixture.store);
+        let reopened = Store::open(&fixture.database).unwrap();
+        let replay = reopened.run_routine_now(fixture.input.clone()).unwrap();
+        assert!(!replay.newly_created);
+        assert_eq!(replay.occurrence.run, Some(run));
+        assert_eq!(
+            replay.occurrence.disposition,
+            OccurrenceDisposition::Interrupted
+        );
+        assert!(replay.occurrence.delivered_at.is_some());
+        assert!(replay.occurrence.started_at.is_some());
+        assert!(replay.occurrence.finished_at.is_none());
+
+        let held = reopened.admit_scheduled_occurrence(scheduled).unwrap();
+        assert_eq!(
+            held.occurrence.disposition,
+            OccurrenceDisposition::Held {
+                reason: hull_core::HoldReason::ActiveOccurrence,
+            }
+        );
+        assert!(held.occurrence.task.is_none());
+        assert!(held.occurrence.wake.is_none());
+        assert_eq!(
+            persisted_count(&reopened, "tasks", "id", &task.to_string()),
+            1
+        );
+        assert_eq!(
+            persisted_count(
+                &reopened,
+                "routine_occurrences",
+                "routine_id",
+                &fixture.input.routine.to_string(),
+            ),
+            2
+        );
+    }
+
+    #[test]
+    fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
+        let fixture = fixture();
+        let (run_now, run, fence) = start_routine_run(&fixture, "uncertain-routine-test");
+        fixture
+            .store
+            .transition_run(CommandId::new(), run, RunState::Uncertain, fence)
+            .unwrap();
+
+        let replay = fixture
+            .store
+            .run_routine_now(fixture.input.clone())
+            .unwrap();
+        assert!(!replay.newly_created);
+        assert_eq!(replay.occurrence.run, Some(run));
+        assert_eq!(
+            replay.occurrence.disposition,
+            OccurrenceDisposition::Failed {
+                reason: OccurrenceFailureReason::EffectUncertain,
+            }
+        );
+        assert!(replay.occurrence.finished_at.is_some());
+
+        let due = fixture
+            .store
+            .routine_with_project(fixture.input.routine)
+            .unwrap()
+            .unwrap()
+            .1
+            .definition
+            .next_due
+            .unwrap();
+        let held = fixture
+            .store
+            .admit_scheduled_occurrence(scheduled_input(&fixture, due, Timestamp::now()))
+            .unwrap();
+        assert_eq!(
+            held.occurrence.disposition,
+            OccurrenceDisposition::Held {
+                reason: hull_core::HoldReason::ActiveOccurrence,
+            }
+        );
+        assert_eq!(
+            persisted_count(
+                &fixture.store,
+                "routine_occurrences",
+                "routine_id",
+                &fixture.input.routine.to_string(),
+            ),
+            2
+        );
+        assert_eq!(run_now.occurrence.run, None);
+    }
+
+    #[test]
+    fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
+        for (run_state, expected) in [
+            (RunState::Completed, OccurrenceDisposition::Completed),
+            (RunState::Cancelled, OccurrenceDisposition::Cancelled),
+        ] {
+            let fixture = fixture();
+            let (_, run, fence) = start_routine_run(&fixture, "terminal-routine-test");
+            fixture
+                .store
+                .transition_run(CommandId::new(), run, run_state, fence)
+                .unwrap();
+            let replay = fixture
+                .store
+                .run_routine_now(fixture.input.clone())
+                .unwrap();
+            assert_eq!(replay.occurrence.run, Some(run));
+            assert_eq!(replay.occurrence.disposition, expected);
+            assert!(replay.occurrence.finished_at.is_some());
+        }
     }
 
     #[test]
