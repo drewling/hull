@@ -39,6 +39,7 @@ pub(crate) struct RoutinesView {
     mutation_error: Option<&'static str>,
     editor_open: bool,
     editing: Option<RoutineDefinition>,
+    confirm_delete: Option<RoutineDefinition>,
     editor_error: Option<&'static str>,
     outcome_input: Entity<InputState>,
     instruction_input: Entity<TextareaState>,
@@ -124,6 +125,7 @@ impl RoutinesView {
             mutation_error: None,
             editor_open: false,
             editing: None,
+            confirm_delete: None,
             editor_error: None,
             outcome_input,
             instruction_input,
@@ -152,6 +154,7 @@ impl RoutinesView {
             self.state = RoutinesViewState::default();
             self.pending_command = None;
             self.pending_author = None;
+            self.confirm_delete = None;
             self.mutation_busy = false;
             self.mutation_error = None;
             self.reload(cx);
@@ -254,6 +257,13 @@ impl RoutinesView {
             deleted_at: Timestamp::now(),
         };
         self.submit_command(PendingCommand::Delete(input), cx);
+    }
+
+    fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(routine) = self.confirm_delete.take() else {
+            return;
+        };
+        self.delete(&routine, cx);
     }
 
     fn open_editor(
@@ -522,7 +532,7 @@ impl RoutinesView {
             .w_full()
             .border_1()
             .border_color(theme.border)
-            .rounded(px(12.))
+            .rounded(px(8.))
             .overflow_hidden();
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
@@ -552,6 +562,9 @@ impl RoutinesView {
             .gap(px(16.))
             .px(px(16.))
             .py(px(12.))
+            .focusable()
+            .focus(|style| style.border_1().border_color(theme.focus))
+            .hover(|style| style.bg(theme.hover))
             .when(has_bottom_border, |row| {
                 row.border_b_1().border_color(theme.border)
             })
@@ -612,8 +625,10 @@ impl RoutinesView {
         let edit_handler = Rc::new(cx.listener(move |this, _, window, cx| {
             this.open_editor(Some(&routine_for_edit), window, cx);
         }));
-        let delete_handler =
-            Rc::new(cx.listener(move |this, _, _, cx| this.delete(&routine_for_delete, cx)));
+        let delete_handler = Rc::new(cx.listener(move |this, _, _, cx| {
+            this.confirm_delete = Some(routine_for_delete.clone());
+            cx.notify();
+        }));
         let enabled = routine.enabled;
         h_flex()
             .items_center()
@@ -633,7 +648,11 @@ impl RoutinesView {
                     .ghost()
                     .accessibility_label("Routine actions")
                     .dropdown_menu(move |menu, _, _| {
-                        menu.item(
+                        menu.item(PopupMenuItem::new("Edit").on_click({
+                            let handler = Rc::clone(&edit_handler);
+                            move |event, window, app| handler(event, window, app)
+                        }))
+                        .item(
                             PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click(
                                 {
                                     let handler = Rc::clone(&pause_handler);
@@ -641,10 +660,6 @@ impl RoutinesView {
                                 },
                             ),
                         )
-                        .item(PopupMenuItem::new("Edit").on_click({
-                            let handler = Rc::clone(&edit_handler);
-                            move |event, window, app| handler(event, window, app)
-                        }))
                         .item(PopupMenuItem::new("Delete").on_click({
                             let handler = Rc::clone(&delete_handler);
                             move |event, window, app| handler(event, window, app)
@@ -681,10 +696,19 @@ impl RoutinesView {
             );
         } else if self.state.rows.is_empty() {
             content = content.child(
-                div()
-                    .py(px(12.))
-                    .text_color(theme.text_muted)
-                    .child("No routines yet"),
+                h_flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().text_color(theme.text_muted).child("No routines yet"))
+                    .child(
+                        Button::new("routines-empty-new")
+                            .label("New routine")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_editor(None, window, cx);
+                            })),
+                    ),
             );
         } else {
             content = content.child(self.render_rows(theme, cx));
@@ -804,6 +828,78 @@ impl RoutinesView {
                         )
                     })
                     .child(self.render_editor_actions(cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_delete_confirmation(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(routine) = self.confirm_delete.as_ref() else {
+            return div().into_any_element();
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x0000_0033))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(420.))
+                    .mx(px(24.))
+                    .p(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_color(theme.text)
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Delete routine?"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme.text_muted)
+                            .child(format!(
+                                "\"{}\" will be removed from this project.",
+                                routine.work.outcome
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(
+                                Button::new("routine-delete-cancel")
+                                    .label("Cancel")
+                                    .small()
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_delete = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("routine-delete-confirm")
+                                    .label("Delete")
+                                    .small()
+                                    .danger()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_delete(cx);
+                                    })),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -962,6 +1058,7 @@ impl Render for RoutinesView {
 
         let content = self.render_content(&theme, cx);
         let editor = self.render_editor(&theme, cx);
+        let delete_confirmation = self.render_delete_confirmation(&theme, cx);
 
         div()
             .id("routines-view")
@@ -992,6 +1089,7 @@ impl Render for RoutinesView {
                 ),
             )
             .child(editor)
+            .child(delete_confirmation)
     }
 }
 
