@@ -323,6 +323,8 @@ pub enum RuntimeError {
     DisclosureNotApproved,
     #[error("provider proposed a tool call, but no matching tool is registered")]
     ToolsNotSupported,
+    #[error("provider proposed a tool call during text-only generation")]
+    TextOnlyToolCall,
     #[error("provider stream ended without a Completed event")]
     IncompleteStream,
     #[error("the previously admitted run failed")]
@@ -704,6 +706,12 @@ enum ProcessWait {
     TimedOut,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ToolDispatchMode {
+    Enabled,
+    Disabled,
+}
+
 struct StartedToolCall {
     provider_call_id: hull_core::ProviderCallId,
     name: String,
@@ -1034,6 +1042,7 @@ impl Runtime {
                     messages,
                     max_output_tokens,
                     effort,
+                    ToolDispatchMode::Enabled,
                 )
                 .await
             }
@@ -1329,6 +1338,7 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
+        tool_dispatch: ToolDispatchMode,
     ) -> Result<CommandReceipt, RuntimeError> {
         let snapshot_project = scope.project();
         let snapshot = self
@@ -1345,6 +1355,9 @@ impl Runtime {
             .iter()
             .any(|record| record.run == run && record.attempt == attempt);
         if let Some(record) = interrupted.filter(|_| !attempt_already_exists) {
+            if tool_dispatch == ToolDispatchMode::Disabled {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
             let context = &record.context;
             let prior_route = snapshot
                 .attempts
@@ -1390,6 +1403,7 @@ impl Runtime {
             None,
             None,
             None,
+            tool_dispatch,
         )
         .await
     }
@@ -1461,6 +1475,7 @@ impl Runtime {
             Some(routes),
             None,
             None,
+            ToolDispatchMode::Enabled,
         )
         .await
     }
@@ -1510,6 +1525,7 @@ impl Runtime {
                     None,
                     None,
                     None,
+                    ToolDispatchMode::Enabled,
                 )
                 .await;
         }
@@ -1541,6 +1557,7 @@ impl Runtime {
             None,
             None,
             None,
+            ToolDispatchMode::Enabled,
         )
         .await
     }
@@ -1855,6 +1872,7 @@ impl Runtime {
                 None,
                 None,
                 Some(wake_admission),
+                ToolDispatchMode::Enabled,
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {
@@ -2389,6 +2407,7 @@ impl Runtime {
         route_plan: Option<Vec<(AttemptId, RouteId)>>,
         held_submission: Option<hull_store::HeldGenerateAdmission>,
         wake_admission: Option<hull_store::WakeGenerateAdmission>,
+        tool_dispatch: ToolDispatchMode,
     ) -> Result<CommandReceipt, RuntimeError> {
         let route_plan_hash = route_plan.as_ref().map(|routes| {
             routes
@@ -2396,7 +2415,24 @@ impl Runtime {
                 .map(|(attempt, route)| (attempt.to_string(), route.as_str().to_owned()))
                 .collect::<Vec<_>>()
         });
-        let payload_bytes = if let Some(wake) = wake_admission.as_ref() {
+        let payload_bytes = if tool_dispatch == ToolDispatchMode::Disabled {
+            if wake_admission.is_some() || held_submission.is_some() || route_plan.is_some() {
+                return Err(RuntimeError::InvalidRouteSet);
+            }
+            serde_json::to_vec(&(
+                "generate_text_only_v1",
+                run,
+                attempt,
+                task,
+                &scope,
+                owner,
+                route_id.as_str(),
+                &route_source,
+                &messages,
+                max_output_tokens,
+                effort.map(ProviderEffort::as_str),
+            ))
+        } else if let Some(wake) = wake_admission.as_ref() {
             serde_json::to_vec(&(
                 "dispatch_wake_v1",
                 wake,
@@ -2562,11 +2598,12 @@ impl Runtime {
             .get(&route_id)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        let has_tools = self
-            .inner
-            .tools
-            .keys()
-            .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
+        let has_tools = tool_dispatch == ToolDispatchMode::Enabled
+            && self
+                .inner
+                .tools
+                .keys()
+                .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
         if !route
             .available_capabilities
             .supports(&route.required_capabilities)
@@ -2892,6 +2929,7 @@ impl Runtime {
                 .inner
                 .tools
                 .iter()
+                .filter(|_| tool_dispatch == ToolDispatchMode::Enabled)
                 .filter(|((tool_project, _), _)| {
                     tool_project.is_none() || *tool_project == Some(project)
                 })
@@ -2945,6 +2983,11 @@ impl Runtime {
                     tokens = merge_usage(tokens, turn.tokens);
                     if turn.tool_calls.is_empty() {
                         final_text = turn.text;
+                        break;
+                    }
+                    if tool_dispatch == ToolDispatchMode::Disabled {
+                        final_text = turn.text;
+                        provider_error = Some(RuntimeError::TextOnlyToolCall);
                         break;
                     }
                     if tool_round >= MAX_TOOL_ROUNDS {

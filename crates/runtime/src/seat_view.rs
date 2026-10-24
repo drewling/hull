@@ -604,6 +604,7 @@ impl Runtime {
             None,
             Some(held),
             None,
+            crate::ToolDispatchMode::Enabled,
         )
         .await
     }

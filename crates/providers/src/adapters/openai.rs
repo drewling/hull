@@ -114,6 +114,10 @@ impl OpenAiAdapter {
             format!("{}/v1/responses", self.base_url)
         }
     }
+
+    fn input_tokens_url(&self) -> String {
+        format!("{}/input_tokens", self.responses_url())
+    }
 }
 
 impl Provider for OpenAiAdapter {
@@ -121,6 +125,91 @@ impl Provider for OpenAiAdapter {
         [Capability::Streaming, Capability::ToolCalls]
             .into_iter()
             .collect()
+    }
+
+    fn count_input_tokens(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        let client = self.client.clone();
+        let url = self.input_tokens_url();
+        let provider_id = self.provider_id.clone();
+        let base_url = self.base_url.clone();
+        let credentials = self.credentials.clone();
+
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            if request.route().provider != provider_id
+                || request.route().endpoint().trim_end_matches('/') != base_url
+                || base_url != "https://api.openai.com/v1"
+                || request.route().model != "gpt-6-luna"
+                || !request.tools().is_empty()
+            {
+                return Err(ProviderError::UnsupportedCapability);
+            }
+            let credential_ref = request
+                .route()
+                .credential
+                .as_ref()
+                .ok_or(ProviderError::Authentication)?;
+            let (secret, siwc) = match credentials {
+                OpenAiCredentials::ApiKey(source) => (
+                    source
+                        .resolve(credential_ref)
+                        .map_err(|_| ProviderError::Authentication)?,
+                    false,
+                ),
+                OpenAiCredentials::Siwc(sessions) => (
+                    sessions
+                        .valid_access_token(credential_ref)
+                        .await
+                        .map_err(|_| ProviderError::Authentication)?,
+                    true,
+                ),
+            };
+            let mut body = request_body(&request, siwc)?;
+            body.as_object_mut()
+                .ok_or(ProviderError::InvalidRequest)?
+                .remove("stream");
+            body.as_object_mut()
+                .ok_or(ProviderError::InvalidRequest)?
+                .remove("max_output_tokens");
+            let send = client
+                .post(url)
+                .bearer_auth(secret.expose())
+                .header("content-type", "application/json")
+                .json(&body)
+                .send();
+            pin_mut!(send);
+            let cancellation_wait = cancellation.clone();
+            let cancelled = cancellation_wait.cancelled();
+            pin_mut!(cancelled);
+            let response = match select(cancelled, send).await {
+                Either::Left(_) => return Err(ProviderError::Cancelled),
+                Either::Right((response, _)) => {
+                    response.map_err(|error| map_transport_error(&error))?
+                }
+            };
+            let response = checked_response(response).await?;
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|error| map_transport_error(&error))?;
+            if bytes.len() > 4096 {
+                return Err(ProviderError::Protocol);
+            }
+            let value: Value =
+                serde_json::from_slice(&bytes).map_err(|_| ProviderError::Protocol)?;
+            let count = value
+                .get("input_tokens")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(ProviderError::Protocol)?;
+            Ok(count)
+        })
     }
 
     fn stream(
