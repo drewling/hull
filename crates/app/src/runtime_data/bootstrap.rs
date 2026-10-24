@@ -16,7 +16,8 @@ pub(crate) use seat_control::SeatControlRequest;
 
 use hull_core::{CommandId, ProjectId, SeatViewSnapshot};
 use hull_runtime::{
-    CommandReceipt, ProjectListPage, Runtime, RuntimeCommand, RuntimeError, ShutdownMode,
+    CommandReceipt, ProjectListPage, ProviderUsageSnapshot, Runtime, RuntimeCommand, RuntimeError,
+    ShutdownMode, load_host_provider_routes,
 };
 use hull_store::{Store, StoreError};
 use std::{
@@ -313,6 +314,29 @@ impl RuntimeProjectData {
 
     #[allow(
         dead_code,
+        reason = "Consumed by the connected-provider sidebar surface"
+    )]
+    pub async fn provider_usage_snapshot(
+        &self,
+    ) -> Result<Vec<ProviderUsageSnapshot>, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.provider_usage_snapshot().await
+            })
+            .await
+            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    #[allow(
+        dead_code,
         reason = "Consumed by the projects-first sidebar integration"
     )]
     pub async fn submit_project_command(
@@ -499,8 +523,15 @@ fn initialize_runtime(
     let project = load_or_create_project_id(root)?;
     let store = Store::open(root.join("hull.sqlite"))
         .map_err(|_| "Hull database could not be opened".to_owned())?;
-    let runtime = Runtime::new(store, root.join("artifacts"), Vec::new(), Vec::new())
-        .map_err(|_| "Hull Runtime could not start".to_owned())?;
+    let host_routes = load_host_provider_routes(root)
+        .map_err(|_| "Provider route configuration could not be loaded".to_owned())?;
+    let runtime = Runtime::new(
+        store,
+        root.join("artifacts"),
+        host_routes.routes,
+        host_routes.providers,
+    )
+    .map_err(|_| "Hull Runtime could not start".to_owned())?;
     let project_name = tokio
         .block_on(async {
             match runtime.project_roster(project, 1).await {
@@ -819,5 +850,20 @@ mod tests {
         host.shutdown_and_join();
         drop(host);
         fs::remove_dir_all(root).expect("database is closed before cleanup");
+    }
+
+    #[test]
+    fn app_runtime_does_not_start_with_invalid_provider_routes() {
+        let root = std::env::temp_dir().join(format!("hull-invalid-routes-{}", Uuid::now_v7()));
+        fs::create_dir_all(&root).expect("app data directory exists");
+        fs::write(root.join("provider-routes.json"), b"not valid route config")
+            .expect("invalid provider routes are written");
+
+        let Err(error) = RuntimeHost::start_at(root.clone()) else {
+            panic!("invalid routes must prevent Runtime startup");
+        };
+        assert_eq!(error, "Provider route configuration could not be loaded");
+
+        fs::remove_dir_all(root).expect("failed Runtime startup released the database");
     }
 }
