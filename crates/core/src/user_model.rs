@@ -1136,12 +1136,18 @@ pub struct ModelProposalAnswer {
     pub evidence: Vec<EvidenceEpisodeId>,
 }
 
-/// Persisted invalidation state for one proposal identity.
+/// Durable review state for one proposal identity.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum ModelProposalInvalidation {
-    /// The proposal is still the current candidate for its request revision.
-    Current,
-    /// A relevant decision or model pin changed.
+pub enum ModelProposalStatus {
+    /// Available for explicit human review, subject to current pin validation.
+    Proposed,
+    /// A human accepted the exact proposed option and payload.
+    Accepted { at: Timestamp },
+    /// A human explicitly rejected the proposal.
+    Rejected { at: Timestamp },
+    /// Its captured review deadline passed.
+    Expired { at: Timestamp },
+    /// A relevant decision or model pin changed. Read-time invalidation is not persisted.
     Invalidated { reason: String, at: Timestamp },
     /// A newer explicit proposal superseded this one.
     Superseded {
@@ -1191,10 +1197,44 @@ pub struct UserModelProposal {
     pub route_source: SourceRevision,
     /// Generation completion time.
     pub created_at: Timestamp,
+    /// Captured review deadline, included in the durable command payload hash.
+    pub expires_at: Timestamp,
+    /// Current review lifecycle state.
+    #[serde(default = "proposal_status_proposed")]
+    pub status: ModelProposalStatus,
     /// Confidence disclosure, always Unevaluated until an accepted evaluation exists.
     pub confidence: ModelProposalConfidence,
     /// Answer suggestion or explicit abstention.
     pub content: ModelProposalContent,
+}
+
+/// Immutable generation inputs known before contacting a provider.
+///
+/// Store persists this key with the proposal event so Runtime can return a committed result before
+/// dispatching a duplicate provider request. Changed command inputs remain a payload conflict.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ModelProposalReplayKey {
+    pub proposal_id: UserModelProposalId,
+    pub proposal_command: CommandId,
+    pub generation_command: CommandId,
+    pub decision: DecisionId,
+    pub project: ProjectId,
+    pub request_revision: DecisionRevision,
+    pub expected_proposal: Option<ModelProposalPin>,
+    pub model: UserModelId,
+    pub scope: ModelScope,
+    pub model_state: ModelStateRevision,
+    pub model_revision: UserModelRevisionId,
+    pub evidence_cursor: EvidenceCursor,
+    pub source_set_revision: u64,
+    pub sources: Vec<ModelSourceId>,
+    pub evidence: Vec<EvidenceEpisodeId>,
+    pub generation_run: RunId,
+    pub generation_attempt: AttemptId,
+    pub route: String,
+    pub route_source: SourceRevision,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 /// Inputs validated when Runtime creates a durable proposal record.
@@ -1224,6 +1264,7 @@ pub struct ModelProposalInput {
     pub route: String,
     pub route_source: SourceRevision,
     pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     pub confidence: ModelProposalConfidence,
     pub content: ModelProposalContent,
 }
@@ -1280,6 +1321,8 @@ impl UserModelProposal {
             route: input.route,
             route_source: input.route_source,
             created_at: input.created_at,
+            expires_at: input.expires_at,
+            status: ModelProposalStatus::Proposed,
             confidence: input.confidence,
             content: input.content,
         };
@@ -1295,6 +1338,10 @@ impl UserModelProposal {
             revision: self.revision,
         }
     }
+}
+
+fn proposal_status_proposed() -> ModelProposalStatus {
+    ModelProposalStatus::Proposed
 }
 
 impl LearningControls {

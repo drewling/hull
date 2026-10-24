@@ -29,8 +29,10 @@ mod user_model;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
-    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord,
+    DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
+    DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
+    DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition,
+    RecordDecisionModelProposalInput, TransitionDecisionModelProposalInput,
 };
 pub use routine::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,

@@ -210,6 +210,16 @@ enum ProviderKind {
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
+    load_host_provider_routes_with_siwc_manager(data_dir, OpenAiSiwcSessionManager::new)
+}
+
+fn load_host_provider_routes_with_siwc_manager(
+    data_dir: &Path,
+    new_siwc_manager: impl Fn() -> Result<
+        OpenAiSiwcSessionManager,
+        hull_providers::adapters::OpenAiSiwcError,
+    >,
+) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let path = data_dir.join(CONFIG_FILE);
     let contents = match fs::read(&path) {
         Ok(contents) => contents,
@@ -276,10 +286,8 @@ pub fn load_host_provider_routes(
                         auth::route_credential_reference(data_dir, AuthProvider::OpenAi, &entry.id)
                             .map_err(|_| HostProviderConfigError::Invalid)?
                             .ok_or(HostProviderConfigError::Invalid)?;
-                    let sessions = Arc::new(
-                        OpenAiSiwcSessionManager::new()
-                            .map_err(|_| HostProviderConfigError::Invalid)?,
-                    );
+                    let sessions =
+                        Arc::new(new_siwc_manager().map_err(|_| HostProviderConfigError::Invalid)?);
                     (
                         credential,
                         Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions)),
@@ -622,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_oauth_route_is_discoverable_but_fails_closed_without_hull_profile() {
+    fn missing_oauth_profile_fails_closed_without_initializing_keychain() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             host_provider_routes_path(directory.path()),
@@ -633,8 +641,11 @@ mod tests {
         let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].route_id, "main");
+        assert!(!directory.path().join("provider-auth.json").exists());
         assert!(matches!(
-            load_host_provider_routes(directory.path()),
+            super::load_host_provider_routes_with_siwc_manager(directory.path(), || {
+                panic!("route loading must not initialize the real SIWC Keychain store")
+            }),
             Err(HostProviderConfigError::Invalid)
         ));
     }

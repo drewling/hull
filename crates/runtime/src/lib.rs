@@ -39,9 +39,10 @@ pub use terminal::{
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
 pub use user_model::{
-    BehaviorIngestionProgress, BehaviorPair, ConversationMessage, ImportAdoptionSelection,
-    ImportCandidate, ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview,
-    MessageRole, RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs,
+    BehaviorIngestionProgress, BehaviorPair, ConversationMessage, GenerateDecisionProposalInput,
+    ImportAdoptionSelection, ImportCandidate, ImportCandidateState, ImportParseError,
+    ImportPreview, ImportSourcePreview, MessageRole, RewriteUserModelInput,
+    RewriteUserModelOutcome, TransitionDecisionProposalInput, extract_behavior_pairs,
     is_decision_proposal, parse_import_bytes, preview_selected_files, read_selected_file,
 };
 mod tools;
@@ -50,13 +51,13 @@ pub use hull_store::{
     CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreateRoutineInput,
     CreateSliceInput, CreateWorkInput, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
-    DecisionNotification, DecisionNotificationEligibility, DecisionNotificationKind,
-    DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput,
-    EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
-    RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineListItem, RoutineListPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput, UserModelSnapshot, WakeIntent,
-    WorkSnapshot,
+    DecisionModelProposalReceipt, DecisionNotification, DecisionNotificationEligibility,
+    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
+    EditRoutineInput, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor,
+    HeldDeliveryInput, HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem,
+    ProjectListPage, ProposalTerminalTransition, RemoveModelSourceInput, RetireHeldDeliveryInput,
+    RoutineListItem, RoutineListPage, RunRoutineNowInput, RunRoutineNowOutcome,
+    SetRoutinePausedInput, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
