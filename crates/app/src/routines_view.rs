@@ -447,15 +447,16 @@ impl RoutinesView {
             return;
         }
         let recurrence = match (self.weekly, self.editing.as_ref()) {
-            (Some(weekly), _) => match make_recurrence(weekly, hour, minute) {
-                Ok(recurrence) => recurrence,
-                Err(()) => {
+            (Some(weekly), _) => {
+                if let Ok(recurrence) = make_recurrence(weekly, hour, minute) {
+                    recurrence
+                } else {
                     self.editor_error =
                         Some("The local time zone is unavailable. Try again later.");
                     cx.notify();
                     return;
                 }
-            },
+            }
             (None, Some(original))
                 if let Some(recurrence) = unchanged_one_off(&original.recurrence, hour, minute) =>
             {

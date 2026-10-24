@@ -189,6 +189,20 @@ struct ComposerPresentation {
     send_disabled_reason: Option<String>,
 }
 
+fn visible_error_after_attempt(
+    attempted: bool,
+    status_error: Option<String>,
+    validation: Option<&str>,
+    fallback: Option<String>,
+) -> Option<String> {
+    if !attempted {
+        return None;
+    }
+    status_error
+        .or_else(|| validation.map(str::to_owned))
+        .or(fallback)
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum SampleVoiceState {
     #[default]
@@ -272,34 +286,21 @@ impl NewWorkComposer {
             .unwrap_or_else(|| "Model unavailable".to_owned());
         let send_disabled_reason = if !self.status.seats_loaded {
             Some("Available seats are still loading.".to_owned())
-        } else if available_seats.is_empty() {
-            Some("No available seat. Add an idle seat to start work.".to_owned())
-        } else if draft.seat.is_some() && selected_owner.is_none() {
-            Some("That seat is unavailable. Choose Auto or another seat.".to_owned())
-        } else if draft.ask.trim().is_empty() {
-            Some("Write a task to start.".to_owned())
         } else {
             default_route.disabled_reason
         };
-        let error = self
-            .submit_attempted
-            .then(|| {
-                self.status
-                    .error
-                    .clone()
-                    .or_else(|| visible_validation.map(str::to_owned))
-                    .or_else(|| {
-                        (self.status.seats_loaded && available_seats.is_empty()).then(|| {
-                            "No available seat. Choose a seat or try again later.".to_owned()
-                        })
-                    })
-                    .or_else(|| {
-                        (draft.seat.is_some() && selected_owner.is_none()).then(|| {
-                            "That seat is unavailable. Choose Auto or another seat.".to_owned()
-                        })
-                    })
-            })
-            .flatten();
+        let fallback = (self.status.seats_loaded && available_seats.is_empty())
+            .then(|| "No available seat. Choose a seat or try again later.".to_owned())
+            .or_else(|| {
+                (draft.seat.is_some() && selected_owner.is_none())
+                    .then(|| "That seat is unavailable. Choose Auto or another seat.".to_owned())
+            });
+        let error = visible_error_after_attempt(
+            self.submit_attempted,
+            self.status.error.clone(),
+            visible_validation,
+            fallback,
+        );
 
         ComposerPresentation {
             project_name,
@@ -900,6 +901,19 @@ mod tests {
         );
         draft.ask = "Ship the feature".into();
         assert_eq!(draft.validation_reason(true, true), None);
+    }
+
+    #[test]
+    fn seat_unavailable_message_waits_until_start_is_attempted() {
+        let unavailable = Some("No available seat. Choose a seat or try again later.".to_owned());
+        assert_eq!(
+            visible_error_after_attempt(false, None, None, unavailable.clone()),
+            None
+        );
+        assert_eq!(
+            visible_error_after_attempt(true, None, None, unavailable.clone()),
+            unavailable
+        );
     }
 
     #[test]

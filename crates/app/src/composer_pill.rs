@@ -60,7 +60,6 @@ struct ComposerPillPresentation {
     lines: usize,
     send_disabled: bool,
     send_accessibility_label: String,
-    send_hint: Option<String>,
 }
 
 fn presentation(
@@ -88,19 +87,10 @@ fn presentation(
     } else {
         "Send work".to_owned()
     };
-    let send_hint = if sending {
-        None
-    } else {
-        disabled_reason
-            .map(str::to_owned)
-            .or_else(|| ask_is_empty.then(|| "Write a task to start.".to_owned()))
-    };
-
     ComposerPillPresentation {
         lines,
         send_disabled,
         send_accessibility_label,
-        send_hint,
     }
 }
 
@@ -183,6 +173,21 @@ impl ComposerPill {
         }
     }
 
+    fn schedule_button(id: String, handler: Option<Listener>) -> impl IntoElement {
+        Button::new(id.clone())
+            .accessibility_id(id)
+            .accessibility_label("Schedule this work")
+            .icon(IconName::Calendar)
+            .size(px(COMPOSER_ACTION_SIZE))
+            .ghost()
+            .rounded_full()
+            .tooltip("Create a routine from this work")
+            .disabled(handler.is_none())
+            .when_some(handler, |button, handler| {
+                button.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+    }
+
     fn toolbar(&self, theme: &Theme, presentation: &ComposerPillPresentation) -> gpui::AnyElement {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let model_handler = self
@@ -227,20 +232,10 @@ impl ComposerPill {
                 theme,
             ))
             .child(div().flex_1())
-            .child(
-                Button::new(id("schedule"))
-                    .accessibility_id(id("schedule"))
-                    .accessibility_label("Schedule this work")
-                    .icon(IconName::Calendar)
-                    .size(px(COMPOSER_ACTION_SIZE))
-                    .ghost()
-                    .rounded_full()
-                    .tooltip("Create a routine from this work")
-                    .disabled(self.handlers.schedule.is_none())
-                    .when_some(self.handlers.schedule.clone(), |button, handler| {
-                        button.on_click(move |event, window, cx| handler(event, window, cx))
-                    }),
-            )
+            .child(Self::schedule_button(
+                id("schedule"),
+                self.handlers.schedule.clone(),
+            ))
             .when(self.voice_enabled, |this| {
                 let (icon, label, tooltip) = if self.voice_draft {
                     (
@@ -345,15 +340,6 @@ impl RenderOnce for ComposerPill {
 
         pill = pill.child(toolbar);
 
-        if let Some(hint) = presentation.send_hint {
-            pill = pill.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.text_muted)
-                    .child(hint),
-            );
-        }
-
         if let Some(error) = self.props.error {
             pill = pill.child(
                 div()
@@ -408,7 +394,6 @@ mod tests {
             empty.send_accessibility_label,
             "Send work unavailable: Write a task to start"
         );
-        assert_eq!(empty.send_hint.as_deref(), Some("Write a task to start."));
 
         let filled = presentation("Ship the feature", false, true, None);
         assert!(!filled.send_disabled);
@@ -416,19 +401,19 @@ mod tests {
     }
 
     #[test]
-    fn no_available_seat_disables_send_and_explains_recovery() {
+    fn seats_loading_disables_send_without_an_inline_warning() {
         let state = presentation(
             "Ship the feature",
             false,
             true,
-            Some("No available seat. Add an idle seat to start work."),
+            Some("Available seats are still loading."),
         );
         assert!(state.send_disabled);
-        assert_eq!(
-            state.send_hint.as_deref(),
-            Some("No available seat. Add an idle seat to start work.")
+        assert!(
+            state
+                .send_accessibility_label
+                .contains("Available seats are still loading")
         );
-        assert!(state.send_accessibility_label.contains("No available seat"));
     }
 
     #[test]
@@ -436,7 +421,6 @@ mod tests {
         let state = presentation("Ship the feature", true, true, None);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Sending work");
-        assert!(state.send_hint.is_none());
     }
 
     #[test]
