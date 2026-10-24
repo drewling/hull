@@ -90,7 +90,12 @@ async fn execute_auth(
     data_dir: &std::path::Path,
     command: AuthCommand,
 ) -> Result<serde_json::Value, String> {
-    use hull_runtime::configured_oauth_profiles;
+    use hull_runtime::{configured_oauth_profiles, initialize_host_provider_routes};
+
+    if matches!(&command, AuthCommand::Login { .. }) {
+        initialize_host_provider_routes(data_dir)
+            .map_err(|_| "could not initialize provider route configuration".to_owned())?;
+    }
 
     let profiles = configured_oauth_profiles(data_dir)
         .map_err(|_| "provider route configuration is invalid".to_owned())?;
