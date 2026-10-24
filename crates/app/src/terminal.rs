@@ -4,7 +4,10 @@
 //! owns a PTY. Output is bounded by the Runtime page and control characters are
 //! displayed visibly rather than interpreted as terminal escape commands.
 
-use gpui::{IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, px,
+};
 
 use crate::theme::Theme;
 
@@ -27,6 +30,16 @@ pub(crate) struct TerminalPanel {
     pub cleanup_uncertain: bool,
 }
 
+fn start_button_label(can_start: bool, starting: bool) -> &'static str {
+    if starting {
+        "Starting terminal..."
+    } else if can_start {
+        "Start terminal"
+    } else {
+        "Take control to start"
+    }
+}
+
 impl Default for TerminalPanel {
     fn default() -> Self {
         Self {
@@ -37,13 +50,16 @@ impl Default for TerminalPanel {
     }
 }
 
-pub(crate) fn render(panel: &TerminalPanel, theme: &Theme) -> impl IntoElement {
+pub(crate) fn render(
+    panel: &TerminalPanel,
+    theme: &Theme,
+    can_start: bool,
+    starting: bool,
+    on_start: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
     let (title, detail) = match panel.availability {
         TerminalAvailability::Loading => ("Loading terminal", "Checking for an existing session."),
-        TerminalAvailability::NoSession => (
-            "No terminal session",
-            "Starting a terminal requires an explicit Runtime action.",
-        ),
+        TerminalAvailability::NoSession => ("No terminal yet", "Open a terminal in this project."),
         TerminalAvailability::Live => ("Terminal is running", "No output is available yet."),
         TerminalAvailability::Ended => {
             ("Terminal session ended", "The final output is shown above.")
@@ -74,6 +90,29 @@ pub(crate) fn render(panel: &TerminalPanel, theme: &Theme) -> impl IntoElement {
                     .text_color(theme.text_muted)
                     .child(detail),
             );
+        if panel.availability == TerminalAvailability::NoSession {
+            let label = start_button_label(can_start, starting);
+            let mut button = div()
+                .id("start-terminal")
+                .h(px(30.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(12.))
+                .text_color(if can_start && !starting {
+                    theme.text
+                } else {
+                    theme.text_muted
+                })
+                .child(label);
+            if can_start && !starting {
+                button = button.focusable().on_click(on_start);
+            }
+            content = content.child(button);
+        }
     } else {
         content = content
             .gap(px(8.))
@@ -151,7 +190,14 @@ pub(crate) fn append_output(output: &mut String, addition: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{append_output, visible_output};
+    use super::{append_output, start_button_label, visible_output};
+
+    #[test]
+    fn terminal_start_copy_reflects_control_and_pending_state() {
+        assert_eq!(start_button_label(false, false), "Take control to start");
+        assert_eq!(start_button_label(true, false), "Start terminal");
+        assert_eq!(start_button_label(true, true), "Starting terminal...");
+    }
 
     #[test]
     fn terminal_escape_controls_are_visible_not_executed() {
