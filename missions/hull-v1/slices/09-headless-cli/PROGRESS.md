@@ -25,3 +25,4 @@ None currently known.
 ## Next
 
 1. Take the next assigned slice.
+2. Make `hull -p` and `hull run` fail fast, not hang. Seen 2026-10-24: a scripted `hull -p hi` stayed alive for 6h43m because it was blocked on an unseen macOS Keychain password prompt. A headless command must give up after a bounded wait and print a plain error (for example "Keychain is locked or needs approval, unlock it and retry"), exit non-zero, and never wait forever. Do this when slice 09 is next touched, not as an interruption.

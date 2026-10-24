@@ -38,6 +38,12 @@ UI quality, kept light (no extra gates, tests or lints):
 - Every interactive row and button has hover, selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
 - For a new screen, the designer first posts one annotated reference crop to build to.
 - The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
+- Polish bar for every UI PR. Before opening it, look at your own screenshots as the harshest critic would, and fix what you find. The designer grades against the same bar.
+  - **Would it look at home next to the best reference app?** Put the screenshot beside the closest reference. Any gap you can name (spacing, weight, alignment, colour, density) is a defect to fix, not a note to leave.
+  - **Try to break it.** Show the screen with real, awkward data: very long and very short text, many items and none, loading, failure, small and large windows, light and dark. If it only looks right with tidy sample data, it is not done.
+  - **Every element earns its place and is obviously what it is.** Nothing crooked, cramped, clipped or half-styled. Things that look the same behave the same. Things that do something look clickable. Nothing is there just because it was easy to add.
+  - **The user is never lost.** They can tell where they are, what state things are in, and what to do next, including on empty and error screens.
+  - **Show the evidence.** Screenshots in the PR must be current and cover those awkward cases, not just the happy path.
 
 ## Research before building
 
@@ -58,3 +64,4 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 - No em dashes in docs or UI copy. Plain wording.
 - Never print or commit keys or tokens.
 - One heavy Cargo build at a time on this machine (`scripts/cargo-gate` handles it).
+- Attach PR screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
