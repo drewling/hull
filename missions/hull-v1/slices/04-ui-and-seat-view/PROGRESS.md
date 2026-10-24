@@ -17,9 +17,8 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - Sidebar project list loads bounded pages and supports selecting, creating from a native folder picker, renaming, archiving/restoring, and reordering projects. The Inbox row shows an unanswered count only after the full active-project list and count are loaded, with loading and failure kept distinct from zero. The default project label comes from the actual data directory.
 - Capture runs (`--capture-fixture`) honor `HULL_APPEARANCE` and `HULL_INCREASE_CONTRAST` in release builds, across the shell, Inbox, transcript and About, so grades cover dark mode on the release binary.
 - Slice 04 sidebar acceptance fixes: Inbox omits the seat header, seat rows show task titles or seat names and are nested under projects, project creation lives in the Projects header, and loading skeletons no longer coexist with the empty state. Verified with seeded Runtime captures in light and dark and 117 passing app tests.
-- Proven: real low-OAuth run through `hull -p`; auth-type route-selection test passed.
-
-- Slice 04 sidebar/project-home polish: project-home spacing uses shared theme tokens, and project decision, seat, and sidebar rows use accessible buttons with selected/hover/focus behavior and native keyboard activation. Seat status is derived from the existing runtime snapshot projection. Verified with the documented Runtime-backed light/dark capture flow using a copied synthetic `cap407a` database; the original scratch data was not changed. App clippy and tests passed at integration time.
+- Slice 04 sidebar/project-home polish: project-home spacing uses shared theme tokens, and project decision, seat, and sidebar rows use accessible buttons with selected/hover/focus behavior and native keyboard activation. Seat status is derived from the existing runtime snapshot projection. Verified with the documented Runtime-backed light/dark capture flow using a copied synthetic `cap407a` database; the original scratch data was not changed. App clippy and tests pass (120 tests).
+- Slice 04 whole-app project-home follow-up: compact project identity, live working/idle totals, role-adjacent seat rows, idle/new activity text, decision actions, and secondary New work affordance. Captured from commit `05ba284d9116e9a73794d40ac2adafb66c5e2163` using `/Users/light/.hull-target/debug/hull-app`; seeded wide light/dark and compact light/dark captures show `1 working · 3 idle`. App clippy and all 123 tests pass.
 
 ## Acceptance gaps
 
@@ -28,6 +27,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - [x] Project Home seat-chip status dots match the sidebar status colors. Verified in seeded light and dark captures and reviewer confirmation.
 - [ ] Project menu light/dark evidence. The current capture flow did not activate the overflow control, so an open-menu capture remains unverified and must not be represented by the closed-menu images.
 - [ ] Release keyboard path: Cmd+Enter submission and Tab navigation are implemented, but still need behavioral verification. Release automation could not activate Start because the seeded fixture had no available seat.
+- Proven: real low-OAuth run through `hull -p`; auth-type route-selection test passed.
 
 ## Next, in order
 

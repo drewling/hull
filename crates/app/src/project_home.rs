@@ -7,7 +7,7 @@ use hull_core::{
 };
 use hull_store::ProjectRecord;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
 };
 
@@ -115,6 +115,7 @@ pub(crate) struct ProjectHomeModel {
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
     pub cost: ProjectCostSummary,
+    pub snoozed: HashSet<hull_core::DecisionId>,
 }
 
 impl ProjectHomeModel {
@@ -127,6 +128,7 @@ impl ProjectHomeModel {
             seats: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
             cost: ProjectCostSummary::unknown(),
+            snoozed: HashSet::new(),
         }
     }
 
