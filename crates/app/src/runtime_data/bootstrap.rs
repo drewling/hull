@@ -1,5 +1,11 @@
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "new_work.rs"]
+#[allow(
+    dead_code,
+    reason = "The AppShell composer mount is being integrated separately by ui-impl"
+)]
+pub(crate) mod new_work;
 #[path = "seat_control.rs"]
 mod seat_control;
 #[path = "terminal.rs"]
@@ -321,6 +327,30 @@ impl RuntimeProjectData {
                 | RuntimeCommand::RenameProject { .. }
                 | RuntimeCommand::ArchiveProject { .. }
                 | RuntimeCommand::ReorderProject { .. }
+        ) {
+            return Err(ProjectCommandError::Runtime(
+                RuntimeError::InvalidProjectCommand,
+            ));
+        }
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.submit(command).await })
+            .await
+            .map_err(|_| ProjectCommandError::ExecutorStopped)?
+            .map_err(ProjectCommandError::Runtime)
+    }
+
+    #[allow(
+        dead_code,
+        reason = "Consumed by the New Work composer when its AppShell mount lands"
+    )]
+    pub async fn submit_work_command(
+        &self,
+        command: RuntimeCommand,
+    ) -> Result<CommandReceipt, ProjectCommandError> {
+        if !matches!(
+            &command,
+            RuntimeCommand::CreateWork { input } if input.scope.project() == self.project
         ) {
             return Err(ProjectCommandError::Runtime(
                 RuntimeError::InvalidProjectCommand,
