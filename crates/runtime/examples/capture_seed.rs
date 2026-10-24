@@ -41,7 +41,8 @@ use tokio_util::sync::CancellationToken;
 
 const CAPTURE_ROUTE: &str = "capture-proposal-route";
 const REWRITE_OUTPUT: &str = r#"{"beliefs":[{"dimension":"Priorities","condition":"when choosing between clear options","belief":"prefers the reversible option","supporting":[0],"counterexamples":[],"uncertainty":"Supported"}],"insufficient_dimensions":["Tradeoffs","Risk","Taste","Communication"]}"#;
-const PROPOSAL_OUTPUT: &str = r#"{"selected_option":0,"payload":{"kind":"choose","value":{"value":{"kind":"text","value":"keep"}}},"basis":"The cited choice supports keeping the current choice in this instance, while preserving room to revise it as new evidence arrives.","evidence":[0]}"#;
+const PROPOSAL_OUTPUT: &str = r#"{"selected_option":0,"payload":{"kind":"choose","value":{"value":{"kind":"text","value":"keep"}}},"basis":"The cited choice supports keeping the current choice in this instance, while preserving room to revise it as new evidence arrives.","evidence":[0,1,2]}"#;
+const LONG_PROPOSAL_OUTPUT: &str = r#"{"selected_option":0,"payload":{"kind":"choose","value":{"value":{"kind":"text","value":"keep the established direction while making the rollout reversible"}}},"basis":"The cited choice supports keeping the established direction for this release, but the decision should remain reversible. Preserve the existing interface while the missing cost data is collected, document the assumption in the project summary, and set a clear review point before expanding the rollout. This avoids delaying the current work while ensuring new evidence can change the decision without requiring a broad rewrite.","evidence":[0,1,2]}"#;
 const ABSTAIN_OUTPUT: &str =
     r#"{"abstain":true,"reason":"The available examples do not settle this choice yet."}"#;
 
@@ -69,6 +70,8 @@ impl Provider for CaptureProvider {
             let index = self.0.fetch_add(1, Ordering::SeqCst);
             if index == 3 {
                 ABSTAIN_OUTPUT
+            } else if index == 6 {
+                LONG_PROPOSAL_OUTPUT
             } else {
                 PROPOSAL_OUTPUT
             }
@@ -115,7 +118,7 @@ const TRANSCRIPT: &[(Role, &str)] = &[
 const QUESTIONS: &[(&str, &str, &[&str])] = &[
     (
         "Reviewer",
-        "Merge the project home PR with the cost line hidden, or wait for cost data?",
+        "Should we merge now or wait for cost data?",
         &["Merge with cost hidden", "Wait for cost data"],
     ),
     (
@@ -125,12 +128,12 @@ const QUESTIONS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "Reviewer",
-        "Should the invalidated suggestion remain visible?",
+        "Where should project notes live?",
         &["Keep it visible", "Hide it"],
     ),
     (
         "Designer",
-        "Should the expired suggestion remain visible?",
+        "When should we publish the summary?",
         &["Keep it visible", "Hide it"],
     ),
     (
@@ -140,18 +143,36 @@ const QUESTIONS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "Designer",
-        "Should the proposed copy be accepted?",
+        "How should we frame the release?",
         &["Use the suggested copy", "Keep the existing copy"],
     ),
     (
         "Reviewer",
-        "Should this suggestion be rejected?",
+        "Which rollout should we use?",
         &["Reject this suggestion", "Keep it available"],
     ),
     (
         "Designer",
-        "What should happen to a question without a suggestion?",
+        "How should we handle this open decision?",
         &["Answer it manually", "Wait for more evidence"],
+    ),
+    (
+        "Reviewer",
+        "How should we balance a reversible rollout with missing cost data?",
+        &[
+            "Keep the established direction while making the rollout reversible",
+            "Pause the rollout until every open question is resolved",
+        ],
+    ),
+    (
+        "Reviewer",
+        "Which support channel should launch first?",
+        &["Email", "Chat"],
+    ),
+    (
+        "Designer",
+        "When should we review the new navigation?",
+        &["After launch", "Before launch"],
     ),
 ];
 
@@ -376,8 +397,8 @@ async fn seed_proposals(
     route_source: SourceRevision,
     questions: &[(DecisionRequest, SeatId)],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if questions.len() < 8 {
-        return Err("proposal fixture needs eight seeded questions".into());
+    if questions.len() < 11 {
+        return Err("proposal fixture needs eleven seeded questions".into());
     }
     let setup = prepare_proposal_fixture(runtime, project, questions).await?;
     let proposals =
@@ -391,7 +412,7 @@ struct ProposalFixtureSetup {
     source: ModelSource,
     seat: SeatId,
     task: TaskId,
-    episode: hull_core::EvidenceEpisodeId,
+    episodes: Vec<hull_core::EvidenceEpisodeId>,
     context: DecisionReadContext,
 }
 
@@ -406,7 +427,9 @@ async fn prepare_proposal_fixture(
     let model = model_snapshot.model;
     let scope = ModelScope::Project(project);
 
-    seed_answered_example(runtime, &questions[1].0).await?;
+    for index in [1, 9, 10] {
+        seed_answered_example(runtime, &questions[index].0).await?;
+    }
 
     let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     runtime
@@ -431,17 +454,15 @@ async fn prepare_proposal_fixture(
         SourceStatus::Active,
         Timestamp::now(),
     )?;
-    runtime
-        .ingest_user_behavior(
-            CommandId::new(),
-            model,
-            scope.clone(),
-            source.clone(),
-            model_snapshot.event_cursor,
-            snapshot.state_revision,
-            100,
-        )
-        .await?;
+    ingest_fixture_answers(
+        runtime,
+        model,
+        scope.clone(),
+        source.clone(),
+        model_snapshot.event_cursor,
+        snapshot.state_revision,
+    )
+    .await?;
     let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     let seat = questions[0].1;
     let task = TaskId::new();
@@ -477,10 +498,15 @@ async fn prepare_proposal_fixture(
     let evidence = runtime
         .user_model_evidence_page(model, scope.clone(), None, 10, 16 * 1024)
         .await?;
-    let episode = evidence
+    let episodes = evidence
         .episodes
-        .first()
-        .ok_or("capture fixture evidence missing")?;
+        .iter()
+        .take(3)
+        .map(hull_core::EvidenceEpisode::id)
+        .collect::<Vec<_>>();
+    if episodes.len() != 3 {
+        return Err("capture fixture needs three evidence examples".into());
+    }
     let context = DecisionReadContext::for_local_user(vec![project])?;
     Ok(ProposalFixtureSetup {
         model,
@@ -488,9 +514,37 @@ async fn prepare_proposal_fixture(
         source,
         seat,
         task,
-        episode: episode.id(),
+        episodes,
         context,
     })
+}
+
+async fn ingest_fixture_answers(
+    runtime: &Runtime,
+    model: hull_core::UserModelId,
+    scope: ModelScope,
+    source: ModelSource,
+    mut after: hull_core::EventCursor,
+    mut expected_state: hull_core::ModelStateRevision,
+) -> Result<(), Box<dyn std::error::Error>> {
+    loop {
+        let progress = runtime
+            .ingest_user_behavior(
+                CommandId::new(),
+                model,
+                scope.clone(),
+                source.clone(),
+                after,
+                expected_state,
+                100,
+            )
+            .await?;
+        if progress.recorded == 0 {
+            return Ok(());
+        }
+        after = progress.next_cursor;
+        expected_state = progress.state_revision;
+    }
 }
 
 async fn seed_answered_example(
@@ -507,7 +561,7 @@ async fn seed_answered_example(
                 origin: AnswerOrigin::Manual,
                 selected_option: example.response_options[0].id,
                 payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("keep".into()),
+                    value: DecisionValue::Text(example.response_options[0].label.clone()),
                 },
                 proposal: None,
                 model_proposal: None,
@@ -533,11 +587,11 @@ async fn create_fixture_proposals(
         source,
         seat,
         task,
-        episode,
+        episodes,
         context,
     } = setup;
-    let task_ids = [task, task, task, task, task, task];
-    let proposal_questions = [0_usize, 2, 3, 4, 5, 6];
+    let task_ids = [task, task, task, task, task, task, task];
+    let proposal_questions = [0_usize, 2, 3, 4, 5, 6, 8];
     let mut proposals = Vec::new();
     for (index, (question_index, task)) in proposal_questions.into_iter().zip(task_ids).enumerate()
     {
@@ -566,7 +620,7 @@ async fn create_fixture_proposals(
             evidence_cursor: current.evidence_cursor,
             source_set_revision: current.source_set_revision,
             sources: vec![source.id()],
-            evidence: vec![*episode],
+            evidence: episodes.clone(),
             generation_run: RunId::new(),
             generation_attempt: hull_core::AttemptId::new(),
             route: CAPTURE_ROUTE.into(),

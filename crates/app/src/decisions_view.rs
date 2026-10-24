@@ -277,6 +277,11 @@ impl DecisionsView {
             return;
         }
         match event.keystroke.key.to_ascii_lowercase().as_str() {
+            "escape" if self.detail_open => {
+                self.detail_open = false;
+                cx.notify();
+                window.prevent_default();
+            }
             "j" | "down" => {
                 if let Some(id) = self.state.move_selection(1) {
                     self.select(id, window, cx);
@@ -376,8 +381,24 @@ impl DecisionsView {
                                     hull_core::DomainEvent::DecisionRouteAdvanced { .. } => {
                                         "Question routed"
                                     }
-                                    hull_core::DomainEvent::DecisionAnswered { .. } => {
-                                        "Answer recorded"
+                                    hull_core::DomainEvent::DecisionAnswered {
+                                        snapshot,
+                                        answer,
+                                    } => {
+                                        let option = snapshot
+                                            .request
+                                            .response_options
+                                            .iter()
+                                            .find(|option| option.id == answer.selected_option)
+                                            .map_or("Answer", |option| option.label.as_str());
+                                        return Some(format!(
+                                            "Answered · {option} · {}",
+                                            event
+                                                .occurred_at
+                                                .as_utc()
+                                                .with_timezone(&chrono::Local)
+                                                .format("%b %e, %-I:%M %p %Z")
+                                        ));
                                     }
                                     hull_core::DomainEvent::DecisionCancelled { .. } => {
                                         "Question cancelled"
@@ -386,7 +407,11 @@ impl DecisionsView {
                                 };
                                 Some(format!(
                                     "{label} · {}",
-                                    event.occurred_at.as_utc().format("%b %e, %H:%M UTC")
+                                    event
+                                        .occurred_at
+                                        .as_utc()
+                                        .with_timezone(&chrono::Local)
+                                        .format("%b %e, %-I:%M %p %Z")
                                 ))
                             })
                             .collect();
@@ -755,16 +780,35 @@ impl DecisionsView {
             (1, "Elsewhere", DecisionInboxFilter::InProgressElsewhere),
             (2, "Answered", DecisionInboxFilter::Answered),
         ] {
+            let selected = self.state.filter == filter;
             tabs = tabs.child(
-                Button::new(("inbox-tab", index))
-                    .label(label)
-                    .small()
-                    .ghost()
-                    .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.filter = filter;
-                        this.confirmation = None;
-                        this.reload(false, cx);
+                div()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(
+                        Button::new(("inbox-tab", index))
+                            .label(label)
+                            .small()
+                            .ghost()
+                            .bg(if selected { theme.selected } else { theme.bg })
+                            .text_color(if selected {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            })
+                            .disabled(self.state.answer_in_flight)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.state.filter = filter;
+                                this.confirmation = None;
+                                this.reload(false, cx);
+                            })),
+                    )
+                    .child(div().h(px(2.)).w_full().bg(if selected {
+                        theme.accent
+                    } else {
+                        theme.bg
                     })),
             );
         }
@@ -1243,9 +1287,10 @@ impl Render for DecisionsView {
                 .flex_col()
                 .child(
                     Button::new("inbox-back")
-                        .label("Back to questions")
+                        .label("‹ Questions")
                         .small()
                         .ghost()
+                        .justify_start()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.detail_open = false;
                             cx.notify();

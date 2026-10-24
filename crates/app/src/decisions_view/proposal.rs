@@ -33,7 +33,7 @@ pub(super) fn render_model_proposal(
         .find(|option| option.id == answer.option)
         .map_or_else(
             || "Option no longer available".to_owned(),
-            |option| option_button_label(&option.label, &answer.payload),
+            |option| option.label.clone(),
         );
     let evidence_key = (snapshot.request.id, proposal.id);
     let card = render_proposal_card(
@@ -55,7 +55,7 @@ pub(super) fn render_model_proposal(
         )
         .child(card);
     if current {
-        detail = detail.child(proposal_actions(this, cx));
+        detail = detail.child(proposal_actions(this, theme, cx));
     }
     detail
 }
@@ -71,12 +71,16 @@ fn proposal_note(text: String, theme: &Theme, size: f32) -> gpui::Div {
 fn terminal_message(status: &ModelProposalStatus) -> Option<String> {
     match status {
         ModelProposalStatus::Accepted { at } => Some(format!(
-            "Suggestion accepted · {}",
-            at.as_utc().format("%b %e")
+            "You accepted Hull’s suggestion · {}",
+            at.as_utc()
+                .with_timezone(&chrono::Local)
+                .format("%-I:%M %p")
         )),
         ModelProposalStatus::Rejected { at } => Some(format!(
-            "Suggestion rejected · {}",
-            at.as_utc().format("%b %e")
+            "You rejected Hull’s suggestion · {}",
+            at.as_utc()
+                .with_timezone(&chrono::Local)
+                .format("%-I:%M %p")
         )),
         _ => None,
     }
@@ -98,7 +102,11 @@ fn stale_note(status: &ModelProposalStatus, current: bool) -> Option<String> {
     }
 }
 
-fn proposal_actions(this: &DecisionsView, cx: &mut Context<DecisionsView>) -> gpui::Div {
+fn proposal_actions(
+    this: &DecisionsView,
+    theme: &Theme,
+    cx: &mut Context<DecisionsView>,
+) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -112,6 +120,9 @@ fn proposal_actions(this: &DecisionsView, cx: &mut Context<DecisionsView>) -> gp
                 })
                 .small()
                 .primary()
+                .h(px(28.))
+                .bg(theme.accent)
+                .text_color(theme.on_accent)
                 .disabled(this.state.answer_in_flight || this.proposal_transition_in_flight)
                 .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
         )
@@ -120,6 +131,11 @@ fn proposal_actions(this: &DecisionsView, cx: &mut Context<DecisionsView>) -> gp
                 .label("Reject X")
                 .small()
                 .ghost()
+                .h(px(28.))
+                .border_1()
+                .border_color(theme.border_strong)
+                .bg(theme.surface)
+                .text_color(theme.text)
                 .disabled(this.state.answer_in_flight || this.proposal_transition_in_flight)
                 .on_click(cx.listener(|this, _, _, cx| this.reject_model_proposal(cx))),
         )
@@ -138,6 +154,7 @@ fn render_proposal_card(
         .mt_2()
         .w_full()
         .min_w_0()
+        .relative()
         .rounded_lg()
         .border_1()
         .border_color(theme.border)
@@ -147,7 +164,15 @@ fn render_proposal_card(
         .flex_col()
         .gap_2();
     if current {
-        card = card.border_l_2().border_color(theme.accent);
+        card = card.child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(2.))
+                .bg(theme.accent),
+        );
     }
     card = card.child(proposal_heading(current, theme));
     if let Some(note) = stale_note {
@@ -181,6 +206,9 @@ fn render_proposal_card(
             .text_color(theme.text_muted)
             .child(answer.basis.clone()),
     );
+    if evidence.is_some() || evidence_error || !answer.evidence.is_empty() {
+        card = card.child(div().mt_1().h(px(1.)).w_full().bg(theme.border));
+    }
     render_evidence(card, answer, evidence, evidence_error, theme)
 }
 
@@ -207,6 +235,9 @@ fn proposal_heading(current: bool, theme: &Theme) -> gpui::Div {
                 .border_1()
                 .border_dashed()
                 .border_color(theme.border_strong)
+                .text_size(px(11.))
+                .px(px(6.))
+                .py(px(1.))
                 .tooltip(
                     "Confidence has not been checked against past answers. No score is available.",
                 ),
@@ -252,13 +283,15 @@ fn render_evidence(
                             .flex_1()
                             .truncate()
                             .text_size(px(11.))
-                            .child(format!("{label} · {}", episode.selection_or_correction())),
+                            .child(format!("{label} · {}", evidence_choice_label(episode))),
                     )
                     .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(theme.text_faint)
-                            .child(when.as_utc().format("%b %e").to_string()),
+                        div().text_size(px(10.)).text_color(theme.text_faint).child(
+                            when.as_utc()
+                                .with_timezone(&chrono::Local)
+                                .format("%b %e")
+                                .to_string(),
+                        ),
                     ),
             );
         }
@@ -284,4 +317,16 @@ fn render_evidence(
         );
     }
     card
+}
+
+fn evidence_choice_label(episode: &EvidenceEpisode) -> &str {
+    if episode.trust() == EvidenceTrust::ObservedUserChoice {
+        episode
+            .options()
+            .iter()
+            .find(|option| option.eq_ignore_ascii_case(episode.selection_or_correction()))
+            .map_or(episode.selection_or_correction(), String::as_str)
+    } else {
+        episode.selection_or_correction()
+    }
 }
