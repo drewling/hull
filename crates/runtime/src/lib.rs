@@ -35,10 +35,10 @@ pub use terminal::{
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
 pub use user_model::{
-    BehaviorIngestionProgress, BehaviorPair, ConversationMessage, ImportCandidate,
-    ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview, MessageRole,
-    RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs, is_decision_proposal,
-    parse_import_bytes, preview_selected_files, read_selected_file,
+    BehaviorIngestionProgress, BehaviorPair, ConversationMessage, ImportAdoptionSelection,
+    ImportCandidate, ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview,
+    MessageRole, RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs,
+    is_decision_proposal, parse_import_bytes, preview_selected_files, read_selected_file,
 };
 mod tools;
 pub use hull_store::{
