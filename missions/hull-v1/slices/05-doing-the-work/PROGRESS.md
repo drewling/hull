@@ -14,7 +14,7 @@ State 2026-10-24: in progress.
 ## Acceptance gaps
 
 - Recurrence expansion, real next-run calculation and scheduled firing that wakes a dormant seat remain unimplemented and are not acceptance-proven.
-- The acceptance test creates mission and slice work through Runtime because the CLI has no mission, slice, or work creation commands yet.
+- Mission and routine CLI management now exists. The acceptance fixture still creates mission-slice work through Runtime because ad-hoc work creation is not exposed in the CLI; scheduled routine waking and live provider execution remain unproven.
 - Real-provider verification for provider controls passed through the Hull CLI on 2026-10-24 for both configured OAuth routes. The test is opt-in with `HULL_RUN_REAL_PROVIDER_ACCEPTANCE=1` and `HULL_REAL_PROVIDER_AUTH_DIR` pointing to a Hull data directory containing `provider-routes.json` and `provider-auth.json`; test records and transcripts use a disposable directory.
 
 ## Next, in order
