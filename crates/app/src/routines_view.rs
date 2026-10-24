@@ -75,7 +75,7 @@ pub(crate) struct RoutinesView {
     _instruction_subscription: Subscription,
     _time_subscription: Subscription,
     selected_target: Option<SeatId>,
-    weekly: bool,
+    weekly: Option<bool>,
     capture_fixture: Option<RoutinesCaptureFixture>,
 }
 
@@ -165,7 +165,7 @@ impl RoutinesView {
             _instruction_subscription: instruction_subscription,
             _time_subscription: time_subscription,
             selected_target: None,
-            weekly: false,
+            weekly: None,
             capture_fixture,
         };
         if capture_fixture.is_some() {
@@ -355,10 +355,11 @@ impl RoutinesView {
     ) {
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
-        self.weekly = matches!(
-            routine.as_ref().map(|item| &item.recurrence),
-            Some(Recurrence::Weekly { .. })
-        );
+        self.weekly = routine.as_ref().and_then(|item| match &item.recurrence {
+            Recurrence::Weekly { .. } => Some(true),
+            Recurrence::Daily { .. } => Some(false),
+            Recurrence::OneOff { .. } => None,
+        });
         let target = routine
             .as_ref()
             .map(|item| item.target)
@@ -367,10 +368,9 @@ impl RoutinesView {
         let title = routine
             .as_ref()
             .map_or_else(String::new, |item| item.work.outcome.clone());
-        let time = routine.as_ref().map_or_else(
-            || "09:00".to_owned(),
-            |item| recurrence_time(&item.recurrence),
-        );
+        let time = routine
+            .as_ref()
+            .map_or_else(String::new, |item| recurrence_time(&item.recurrence));
         self.outcome_input
             .update(cx, |input, cx| input.set_value(title, window, cx));
         self.time_input
@@ -383,6 +383,22 @@ impl RoutinesView {
         } else {
             None
         };
+        cx.notify();
+    }
+
+    pub(crate) fn open_new_routine(
+        &mut self,
+        target: SeatId,
+        instruction: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_editor(None, window, cx);
+        self.selected_target = Some(target);
+        self.weekly = None;
+        self.instruction_input
+            .update(cx, |input, cx| input.set_value(instruction, window, cx));
+        self.editor_error = None;
         cx.notify();
     }
 
@@ -408,7 +424,7 @@ impl RoutinesView {
     }
 
     fn toggle_weekly(&mut self, cx: &mut Context<Self>) {
-        self.weekly = !self.weekly;
+        self.weekly = Some(!self.weekly.unwrap_or(true));
         cx.notify();
     }
 
@@ -430,10 +446,37 @@ impl RoutinesView {
             cx.notify();
             return;
         }
-        let Ok(recurrence) = make_recurrence(self.weekly, hour, minute) else {
-            self.editor_error = Some("The local time zone is unavailable. Try again later.");
-            cx.notify();
-            return;
+        let recurrence = match (self.weekly, self.editing.as_ref()) {
+            (Some(weekly), _) => match make_recurrence(weekly, hour, minute) {
+                Ok(recurrence) => recurrence,
+                Err(()) => {
+                    self.editor_error =
+                        Some("The local time zone is unavailable. Try again later.");
+                    cx.notify();
+                    return;
+                }
+            },
+            (None, Some(original))
+                if let Some(recurrence) = unchanged_one_off(&original.recurrence, hour, minute) =>
+            {
+                recurrence
+            }
+            (
+                None,
+                Some(RoutineDefinition {
+                    recurrence: Recurrence::OneOff { .. },
+                    ..
+                }),
+            ) => {
+                self.editor_error = Some("Choose Daily or Weekdays to change this one-off time.");
+                cx.notify();
+                return;
+            }
+            (None, _) => {
+                self.editor_error = Some("Choose a recurrence before saving this routine.");
+                cx.notify();
+                return;
+            }
         };
         if let Some(original) = self.editing.clone() {
             self.save_edit(&original, target, title.trim(), recurrence, cx);
@@ -452,7 +495,7 @@ impl RoutinesView {
                 title: title.trim().to_owned(),
                 hour,
                 minute,
-                weekly: self.weekly,
+                weekly: self.weekly.unwrap_or(false),
             };
             self.pending_author = Some(author.clone());
             self.author_new_routine(author, cx);
@@ -1064,7 +1107,12 @@ impl RoutinesView {
                     )
                     .child(
                         Button::new("routine-frequency")
-                            .label(if self.weekly { "Weekdays" } else { "Daily" })
+                            .label(match (self.weekly, self.editing.as_ref()) {
+                                (Some(true), _) => "Weekdays",
+                                (Some(false), _) => "Daily",
+                                (None, Some(RoutineDefinition { recurrence: Recurrence::OneOff { .. }, .. })) => "One-time",
+                                (None, _) => "Choose frequency",
+                            })
                             .small()
                             .outline()
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_weekly(cx))),
@@ -1076,6 +1124,21 @@ impl RoutinesView {
                             .text_color(theme.text_muted)
                             .child("local time"),
                     ),
+            )
+            .when(
+                self.weekly.is_none()
+                    && matches!(
+                        self.editing.as_ref().map(|item| &item.recurrence),
+                        Some(Recurrence::OneOff { .. })
+                    ),
+                |panel| {
+                    panel.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_muted)
+                            .child("This one-off keeps its scheduled time. Choose Daily or Weekdays to change it."),
+                    )
+                },
             )
             .child(
                 h_flex()
@@ -1298,6 +1361,12 @@ fn recurrence_time(recurrence: &Recurrence) -> String {
     format!("{:02}:{:02}", time.hour(), time.minute())
 }
 
+fn unchanged_one_off(recurrence: &Recurrence, hour: i8, minute: i8) -> Option<Recurrence> {
+    (matches!(recurrence, Recurrence::OneOff { .. })
+        && recurrence_time(recurrence) == format!("{hour:02}:{minute:02}"))
+    .then(|| recurrence.clone())
+}
+
 fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
     let system_zone = jiff::tz::TimeZone::system();
     let local_zone = system_zone.iana_name().unwrap_or("Etc/UTC");
@@ -1425,7 +1494,11 @@ fn clock_label(hour: i8, minute: i8) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{append_zone_label, clock_label, parse_clock, short_zone_label, weekday_label};
+    use super::{
+        append_zone_label, clock_label, parse_clock, short_zone_label, unchanged_one_off,
+        weekday_label,
+    };
+    use hull_core::{Recurrence, Timestamp};
 
     #[test]
     fn clock_input_accepts_only_hours_and_minutes_in_range() {
@@ -1434,6 +1507,32 @@ mod tests {
         assert_eq!(parse_clock("24:00"), None);
         assert_eq!(parse_clock("12:60"), None);
         assert_eq!(parse_clock("noon"), None);
+    }
+
+    #[test]
+    fn editing_a_one_off_keeps_its_timestamp_until_its_time_changes() {
+        let one_off = Recurrence::OneOff {
+            at: Timestamp::now(),
+        };
+        let time = super::recurrence_time(&one_off);
+        let (hour, minute) = parse_clock(&time).expect("formatted one-off time is valid");
+
+        assert_eq!(
+            unchanged_one_off(&one_off, hour, minute),
+            Some(one_off.clone())
+        );
+        assert_eq!(unchanged_one_off(&one_off, hour, (minute + 1) % 60), None);
+        assert_eq!(
+            unchanged_one_off(
+                &Recurrence::Daily {
+                    at_local: jiff::civil::time(9, 0, 0, 0),
+                    zone: hull_core::ValidatedZone::parse("Etc/UTC").unwrap(),
+                },
+                9,
+                0
+            ),
+            None
+        );
     }
 
     #[test]

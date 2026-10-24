@@ -7,7 +7,7 @@ use gpui_component::{
     input::{Textarea, TextareaState},
 };
 
-use crate::theme::Theme;
+use crate::theme::{COMPOSER_ACTION_SIZE, Theme};
 
 const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
@@ -38,6 +38,7 @@ pub(crate) struct ComposerPillHandlers {
     pub project: Option<Listener>,
     pub seat: Option<Listener>,
     pub model: Option<Listener>,
+    pub schedule: Option<Listener>,
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
     pub voice_action: Option<Listener>,
@@ -226,6 +227,20 @@ impl ComposerPill {
                 theme,
             ))
             .child(div().flex_1())
+            .child(
+                Button::new(id("schedule"))
+                    .accessibility_id(id("schedule"))
+                    .accessibility_label("Schedule this work")
+                    .icon(IconName::Calendar)
+                    .size(px(COMPOSER_ACTION_SIZE))
+                    .ghost()
+                    .rounded_full()
+                    .tooltip("Create a routine from this work")
+                    .disabled(self.handlers.schedule.is_none())
+                    .when_some(self.handlers.schedule.clone(), |button, handler| {
+                        button.on_click(move |event, window, cx| handler(event, window, cx))
+                    }),
+            )
             .when(self.voice_enabled, |this| {
                 let (icon, label, tooltip) = if self.voice_draft {
                     (
@@ -245,7 +260,7 @@ impl ComposerPill {
                         .accessibility_id(id("voice-preview"))
                         .accessibility_label(label)
                         .icon(icon)
-                        .size(px(28.))
+                        .size(px(COMPOSER_ACTION_SIZE))
                         .ghost()
                         .rounded_full()
                         .tooltip(tooltip)
@@ -264,7 +279,7 @@ impl ComposerPill {
                     } else {
                         IconName::ArrowUp
                     })
-                    .size(px(28.))
+                    .size(px(COMPOSER_ACTION_SIZE))
                     .rounded_full()
                     .bg(send_fill)
                     .text_color(send_text)

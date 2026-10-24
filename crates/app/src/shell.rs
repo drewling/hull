@@ -40,7 +40,9 @@ pub(crate) mod runtime_data;
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
-use runtime_data::new_work::NewWorkComposer;
+use runtime_data::new_work::{
+    NewWorkComposer, ScheduleTargetError, available_seat_ids, resolve_schedule_target,
+};
 use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
     ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun,
@@ -1536,7 +1538,8 @@ impl AppShell {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
-        let composer = cx.new(|cx| NewWorkComposer::new(data, window, cx));
+        let shell = cx.entity().downgrade();
+        let composer = cx.new(|cx| NewWorkComposer::new(data, shell, window, cx));
         self.new_work_subscription = Some(cx.observe(&composer, |shell, composer, cx| {
             let started = composer.update(cx, |composer, _| composer.take_started_work());
             if let Some(started) = started {
@@ -1618,6 +1621,59 @@ impl AppShell {
         self.selected_index = None;
         self.seat_view_target = None;
         cx.notify();
+    }
+
+    pub(crate) fn open_new_routine_for_project(
+        &mut self,
+        project: ProjectId,
+        target: Option<hull_core::SeatId>,
+        instruction: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(data) = self.runtime_data.as_ref() else {
+            self.new_work_notice = Some("Connect to Runtime before scheduling work".to_owned());
+            cx.notify();
+            return false;
+        };
+        if data.project() != project {
+            self.new_work_notice =
+                Some("Open this project's workspace before creating its routine".to_owned());
+            cx.notify();
+            return false;
+        }
+
+        let eligible = available_seat_ids(project, &self.runtime_seats);
+        let target = match resolve_schedule_target(target, &eligible) {
+            Ok(target) => target,
+            Err(ScheduleTargetError::Unavailable) => {
+                self.new_work_notice = Some(
+                    "That seat is no longer available. Choose an idle seat and try again"
+                        .to_owned(),
+                );
+                cx.notify();
+                return false;
+            }
+            Err(ScheduleTargetError::NoAvailableSeat) => {
+                self.new_work_notice =
+                    Some("No available seat. Add an idle seat before scheduling work".to_owned());
+                cx.notify();
+                return false;
+            }
+        };
+
+        self.open_routines(window, cx);
+        if let Some(view) = &self.routines_view {
+            view.update(cx, |view, cx| {
+                view.open_new_routine(target, instruction, window, cx);
+            });
+            true
+        } else {
+            self.new_work_notice =
+                Some("Couldn't open routines. Try again from the project".to_owned());
+            cx.notify();
+            false
+        }
     }
 
     pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
