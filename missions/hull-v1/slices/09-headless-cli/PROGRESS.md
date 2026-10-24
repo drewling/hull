@@ -8,17 +8,11 @@
 - `send` respects paused delivery and active human-control leases by persisting a held delivery. Automatic sends use `CreateTask` plus `Generate` with generated IDs and configured route/source inputs.
 - `run` performs startup reconciliation, polls runtime wake and lifecycle state, supports optional idle shutdown, and drains cleanly on Ctrl-C.
 - Fake-provider acceptance coverage verifies held delivery, automatic send, project listing, transcript content after Runtime reopen, and no provider redispatch after reopen.
-- Added a Runtime host provider-route loader for `provider-routes.json`, with default route selection, OpenAI/Anthropic adapters, validated endpoints, and provider-specific credential lookup outside the config file. CLI host wiring is in progress.
+- Added a Runtime host provider-route loader for `provider-routes.json`, with default route selection, OpenAI/Anthropic adapters, validated endpoints, and provider-specific credential lookup outside the config file. CLI startup and sends load this host configuration, so route/source selection no longer depends on `HULL_ROUTE_*`.
+- `run` dispatches due wakes with `Runtime::dispatch_wake`, using distinct generated claim and Generate command IDs, the configured default route/source, and a per-process holder. The Runtime validates authored task-input pins and preserves unavailable wakes for retry.
 - Added explicit, user-authorized task execution-input pins backed by versioned, hash-verified JSON message artifacts. Wake dispatch validates input and route capabilities before claiming, then reuses the claimed owner fence for normal Generate admission and persists the wake/run atomically.
-- Fake-provider wake acceptance verifies missing input stays unclaimed and authored input reaches the provider, producing a persisted assistant transcript under one run owned by the target seat.
-
-## Known API follow-ups
-
-1. Runtime host route configuration is available; the CLI must load it to remove `HULL_ROUTE_ID` and `HULL_ROUTE_SOURCE` selection.
-2. Runtime now exposes claim-backed wake dispatch with task-input pin verification; wire `hull run` to dispatch due work through it.
-3. The fast acceptance test reopens the Runtime in-process. Add the kill -9/resume end-to-end test against a real provider, keeping the fake-provider test as the fast one.
+- Fake-provider acceptance coverage verifies missing input stays unclaimed and authored input reaches the provider, producing a persisted assistant transcript under one run owned by the target seat.
 
 ## Next
 
-1. Finish CLI host route loading and wire `hull run` to Runtime wake dispatch so route/source selection no longer depends on `HULL_ROUTE_*`.
-3. Add the real-provider kill -9/resume end-to-end acceptance test.
+1. Add the real-provider kill -9/resume end-to-end acceptance test, keeping the fake-provider tests as the fast path.

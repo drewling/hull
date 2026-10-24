@@ -116,8 +116,8 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
         ["seat", seat, "send", text] => CliCommand::SeatSend {
             seat: (*seat).to_owned(),
             text: (*text).to_owned(),
-            route: env::var("HULL_ROUTE_ID").ok(),
-            source: env::var_os("HULL_ROUTE_SOURCE").map(PathBuf::from),
+            route: None,
+            source: None,
         },
         [
             "seat",
@@ -183,7 +183,14 @@ pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliEr
     let project = load_or_create_project_id(data_dir)?;
     let store = Store::open(data_dir.join("hull.sqlite"))
         .map_err(|error| CliError(format!("open Hull store: {error}")))?;
-    let runtime = Runtime::new(store, data_dir.join("artifacts"), Vec::new(), Vec::new())?;
+    let host_routes = crate::load_host_provider_routes(data_dir)
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let runtime = Runtime::new(
+        store,
+        data_dir.join("artifacts"),
+        host_routes.routes,
+        host_routes.providers,
+    )?;
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
         Err(crate::RuntimeError::Store(hull_store::StoreError::ProjectNotFound)) => {
@@ -455,27 +462,44 @@ async fn send(
             json!({ "seat": seat_id, "held": true, "delivery": delivery, "reason": reason }),
         );
     }
+    let route_config = crate::load_host_provider_routes(
+        artifact_root
+            .parent()
+            .ok_or_else(|| CliError("artifact directory has no data directory".into()))?,
+    )
+    .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     let route_id = route_id
         .map(str::to_owned)
-        .or_else(|| env::var("HULL_ROUTE_ID").ok())
-        .ok_or_else(|| CliError("send needs --route ID or HULL_ROUTE_ID".into()))?;
-    let source_path = source_path
-        .map(Path::to_path_buf)
-        .or_else(|| env::var_os("HULL_ROUTE_SOURCE").map(PathBuf::from))
-        .ok_or_else(|| CliError("send needs --source FILE or HULL_ROUTE_SOURCE".into()))?;
-    let source = fs::read(&source_path).map_err(|error| {
-        CliError(format!(
-            "read route source {}: {error}",
-            source_path.display()
-        ))
-    })?;
-    let source_relative = source_path
-        .to_str()
-        .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new(source_relative).map_err(|error| CliError(error.to_string()))?,
-        ContentHash::sha256(&source),
-    );
+        .or_else(|| {
+            route_config
+                .default_route
+                .map(|route| route.as_str().to_owned())
+        })
+        .ok_or_else(|| {
+            CliError("send needs a default route in provider-routes.json or --route ID".into())
+        })?;
+    let source_revision = if let Some(source_path) = source_path {
+        let source = fs::read(source_path).map_err(|error| {
+            CliError(format!(
+                "read route source {}: {error}",
+                source_path.display()
+            ))
+        })?;
+        let source_relative = source_path
+            .to_str()
+            .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
+        SourceRevision::new(
+            ProjectRelativePath::new(source_relative)
+                .map_err(|error| CliError(error.to_string()))?,
+            ContentHash::sha256(&source),
+        )
+    } else {
+        route_config.route_source.ok_or_else(|| {
+            CliError(
+                "send needs a default route source in provider-routes.json or --source FILE".into(),
+            )
+        })?
+    };
     let route = hull_providers::RouteId::from(route_id.as_str());
     let task = TaskId::new();
     let run = RunId::new();
@@ -603,8 +627,11 @@ fn json_error(error: serde_json::Error) -> CliError {
 pub async fn run_foreground(
     runtime: &Runtime,
     project: ProjectId,
+    data_dir: &Path,
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
+    let host_routes = crate::load_host_provider_routes(data_dir)
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     let holder = format!("hull-cli-{}", std::process::id());
     let source_revision = SourceRevision::new(
@@ -618,7 +645,7 @@ pub async fn run_foreground(
             i64::try_from(idle_after_seconds.unwrap_or_default()).unwrap_or(i64::MAX),
         ),
     };
-    let run_result = loop {
+    let run_result = 'run: loop {
         tokio::select! {
             signal = tokio::signal::ctrl_c() => {
                 if let Err(error) = signal {
@@ -632,9 +659,36 @@ pub async fn run_foreground(
                     Ok(snapshot) => snapshot,
                     Err(error) => break Err(error.into()),
                 };
-                // Keep due wakes visible and unclaimed until a provider/route dispatcher exists.
-                if let Err(error) = runtime.pending_wakes_due(project, now, ROSTER_LIMIT).await {
-                    break Err(error.into());
+                let due_wakes = match runtime.pending_wakes_due(project, now, ROSTER_LIMIT).await {
+                    Ok(wakes) => wakes,
+                    Err(error) => break Err(error.into()),
+                };
+                if let (Some(route), Some(route_source)) = (
+                    host_routes.default_route.as_ref(),
+                    host_routes.route_source.as_ref(),
+                ) {
+                    for wake in due_wakes {
+                        let expires_at = Timestamp::from_utc(
+                            now.as_utc() + chrono::Duration::seconds(crate::OWNER_LEASE_SECONDS),
+                        );
+                        if let Err(error) = runtime
+                            .dispatch_wake(crate::WakeDispatchInput {
+                                project,
+                                wake,
+                                claim_command_id: CommandId::new(),
+                                generate_command_id: CommandId::new(),
+                                holder: holder.clone(),
+                                now,
+                                expires_at,
+                                route: route.clone(),
+                                route_source: route_source.clone(),
+                                max_output_tokens: None,
+                            })
+                            .await
+                        {
+                            break 'run Err(error.into());
+                        }
+                    }
                 }
                 if idle_policy.enabled {
                     for seat in snapshot.seats {
@@ -679,6 +733,7 @@ pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ShutdownMode;
 
     #[test]
     fn parser_accepts_json_in_any_position_and_parses_send_configuration() {
@@ -704,6 +759,48 @@ mod tests {
                 source: Some(PathBuf::from("routes.toml")),
             }
         );
+    }
+
+    #[test]
+    fn parser_leaves_send_route_selection_to_host_configuration() {
+        let request = parse_args(&[
+            "seat".into(),
+            "seat-id".into(),
+            "send".into(),
+            "hello".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            request.command,
+            CliCommand::SeatSend {
+                seat: "seat-id".into(),
+                text: "hello".into(),
+                route: None,
+                source: None,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn open_runtime_loads_host_provider_routes_without_credentials() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            crate::host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
+        )
+        .unwrap();
+
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let status = execute(
+            &runtime,
+            project,
+            &directory.path().join("artifacts"),
+            &CliCommand::Status,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status["project"], project.to_string());
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[test]
