@@ -15,6 +15,17 @@ const MAX_LINES: usize = 10;
 const LINE_HEIGHT: f32 = 20.0;
 const APPROX_CHARS_PER_LINE: usize = 72;
 
+fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(12.))
+        .text_color(theme.text_muted)
+        .child(Spinner::new().small().color(theme.text_muted.into()))
+        .child(progress)
+}
+
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
@@ -229,16 +240,7 @@ impl ComposerPill {
             ))
             .child(div().flex_1())
             .when_some(self.props.progress.clone(), |this, progress| {
-                this.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_size(px(12.))
-                        .text_color(theme.text_muted)
-                        .child(Spinner::new().small().color(theme.text_muted.into()))
-                        .child(progress),
-                )
+                this.child(progress_indicator(progress, theme))
             })
             .when(self.voice_enabled, |this| {
                 let (icon, label, tooltip) = if self.voice_draft {
