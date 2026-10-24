@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.17.4"]
 
 # Slice 09: Headless CLI
 
-Runs in the chain right after slice 04 (mission order 45), before 05.
+Runs in numeric order, after slice 08 (mission order 90).
 
 ## Intent
 

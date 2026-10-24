@@ -16,12 +16,6 @@ composition:
     - ref: slices/04-ui-and-seat-view/slice.yaml
       order: 40
       active: true
-    - ref: slices/09-headless-cli/slice.yaml
-      order: 45
-      active: true
-    - ref: slices/10-seat-harness-tools/slice.yaml
-      order: 47
-      active: true
     - ref: slices/05-doing-the-work/slice.yaml
       order: 50
       active: true
@@ -33,6 +27,12 @@ composition:
       active: true
     - ref: slices/08-voice/slice.yaml
       order: 80
+      active: true
+    - ref: slices/09-headless-cli/slice.yaml
+      order: 90
+      active: true
+    - ref: slices/10-seat-harness-tools/slice.yaml
+      order: 100
       active: true
 
 proofPolicy:
