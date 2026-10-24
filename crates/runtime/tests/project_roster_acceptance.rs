@@ -3,6 +3,10 @@ use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 
+fn canonical_root(path: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    path.map(std::fs::canonicalize).transpose().unwrap()
+}
+
 #[tokio::test]
 async fn public_runtime_creates_and_reads_project_roster_across_reopen_and_replay() {
     let directory = TempDir::new().unwrap();
@@ -160,7 +164,10 @@ async fn public_runtime_project_list_mutations_persist_and_validate_roots() {
     let page = runtime.list_projects(0, 1).await.unwrap();
     assert_eq!(page.projects.len(), 1);
     assert_eq!(page.projects[0].id, second);
-    assert_eq!(page.projects[0].root, Some(root_b.clone()));
+    assert_eq!(
+        canonical_root(page.projects[0].root.as_deref()),
+        canonical_root(Some(&root_b))
+    );
     assert_eq!(page.next_offset, Some(1));
     let archived = runtime.list_projects(1, 1).await.unwrap();
     assert_eq!(archived.projects[0].id, first);
@@ -179,7 +186,10 @@ async fn public_runtime_project_list_mutations_persist_and_validate_roots() {
     let persisted = reopened.list_projects(0, 10).await.unwrap();
     assert_eq!(persisted.projects.len(), 2);
     assert_eq!(persisted.projects[0].id, second);
-    assert_eq!(persisted.projects[0].root, Some(root_b));
+    assert_eq!(
+        canonical_root(persisted.projects[0].root.as_deref()),
+        canonical_root(Some(&root_b))
+    );
     assert_eq!(persisted.projects[1].id, first);
     assert_eq!(persisted.projects[1].name, "Renamed");
     assert!(persisted.projects[1].archived_at.is_some());
