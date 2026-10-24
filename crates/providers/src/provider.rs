@@ -5,6 +5,40 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{CapabilityAvailability, FailureKind, Route};
 
+/// Provider-neutral generation effort levels understood by the configured adapters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderEffort {
+    Low,
+    Medium,
+    High,
+}
+
+impl ProviderEffort {
+    /// Returns the lowercase provider wire value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+impl std::str::FromStr for ProviderEffort {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "low" => Ok(Self::Low),
+            "medium" => Ok(Self::Medium),
+            "high" => Ok(Self::High),
+            _ => Err(()),
+        }
+    }
+}
+
 /// Boxed future used to keep [`Provider`] object-safe without an async-trait dependency.
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -22,6 +56,7 @@ pub struct ProviderRequest {
     messages: Vec<Message>,
     tools: Vec<ToolSchema>,
     max_output_tokens: Option<u32>,
+    effort: Option<ProviderEffort>,
 }
 
 impl ProviderRequest {
@@ -41,7 +76,15 @@ impl ProviderRequest {
             messages,
             tools,
             max_output_tokens,
+            effort: None,
         }
+    }
+
+    /// Sets an optional provider-supported reasoning effort.
+    #[must_use]
+    pub const fn with_effort(mut self, effort: Option<ProviderEffort>) -> Self {
+        self.effort = effort;
+        self
     }
 
     #[must_use]
@@ -72,6 +115,11 @@ impl ProviderRequest {
     #[must_use]
     pub const fn max_output_tokens(&self) -> Option<u32> {
         self.max_output_tokens
+    }
+
+    #[must_use]
+    pub const fn effort(&self) -> Option<ProviderEffort> {
+        self.effort
     }
 }
 

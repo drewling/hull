@@ -7,6 +7,7 @@ use hull_core::{
     MessageId, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
     Timestamp, ViewAvailability, WakeId,
 };
+use hull_providers::ProviderEffort;
 use hull_store::{AnswerDecisionInput, HeldDeliveryInput, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -65,6 +66,8 @@ pub enum CliCommand {
         text: String,
         route: Option<String>,
         source: Option<PathBuf>,
+        effort: Option<ProviderEffort>,
+        max_output_tokens: Option<u32>,
     },
     SeatStop {
         seat: String,
@@ -113,32 +116,63 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
         ["seat", seat, "stop"] => CliCommand::SeatStop {
             seat: (*seat).to_owned(),
         },
-        ["seat", seat, "send", text] => CliCommand::SeatSend {
-            seat: (*seat).to_owned(),
-            text: (*text).to_owned(),
-            route: None,
-            source: None,
-        },
-        [
-            "seat",
-            seat,
-            "send",
-            "--route",
-            route,
-            "--source",
-            source,
-            text,
-        ] => CliCommand::SeatSend {
-            seat: (*seat).to_owned(),
-            text: (*text).to_owned(),
-            route: Some((*route).to_owned()),
-            source: Some(PathBuf::from(source)),
-        },
+        ["seat", seat, "send", rest @ ..] => parse_seat_send(seat, rest)?,
         _ => return Err(CliError(usage().to_owned())),
     };
     Ok(CliRequest {
         json: json_output,
         command,
+    })
+}
+
+fn parse_seat_send(seat: &str, args: &[&str]) -> Result<CliCommand, CliError> {
+    let (mut route, mut source, mut effort, mut max_output_tokens) = (None, None, None, None);
+    let mut text = None;
+    let mut index = 0;
+    while index < args.len() {
+        let option = args[index];
+        if !option.starts_with("--") {
+            if text.replace(option).is_some() {
+                return Err(CliError(usage().to_owned()));
+            }
+            index += 1;
+            continue;
+        }
+        let value = args
+            .get(index + 1)
+            .ok_or_else(|| CliError(usage().to_owned()))?;
+        match option {
+            "--route" if route.is_none() => route = Some((*value).to_owned()),
+            "--source" if source.is_none() => source = Some(PathBuf::from(value)),
+            "--effort" if effort.is_none() => {
+                effort =
+                    Some(value.parse().map_err(|()| {
+                        CliError("effort must be one of low, medium, or high".into())
+                    })?);
+            }
+            "--max-output-tokens" if max_output_tokens.is_none() => {
+                let parsed = value
+                    .parse::<u32>()
+                    .map_err(|_| CliError("max-output-tokens must be a positive integer".into()))?;
+                if parsed == 0 {
+                    return Err(CliError(
+                        "max-output-tokens must be a positive integer".into(),
+                    ));
+                }
+                max_output_tokens = Some(parsed);
+            }
+            _ => return Err(CliError(usage().to_owned())),
+        }
+        index += 2;
+    }
+    let text = text.ok_or_else(|| CliError(usage().to_owned()))?;
+    Ok(CliCommand::SeatSend {
+        seat: seat.to_owned(),
+        text: text.to_owned(),
+        route,
+        source,
+        effort,
+        max_output_tokens,
     })
 }
 
@@ -150,7 +184,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID --source FILE] TEXT | seat ID stop | projects | inbox [answer DECISION OPTION [RESPONSE]]"
+    "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | inbox [answer DECISION OPTION [RESPONSE]]"
 }
 
 /// Resolves the same per-user data directory used by the app host.
@@ -249,6 +283,8 @@ pub async fn execute(
             text,
             route,
             source,
+            effort,
+            max_output_tokens,
         } => {
             send(
                 runtime,
@@ -258,6 +294,8 @@ pub async fn execute(
                 text,
                 route.as_deref(),
                 source.as_deref(),
+                *effort,
+                *max_output_tokens,
             )
             .await
         }
@@ -373,7 +411,7 @@ async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Va
     Ok(json!({ "seat": seat_id, "run": run, "stopped": true }))
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn send(
     runtime: &Runtime,
     project: ProjectId,
@@ -382,6 +420,8 @@ async fn send(
     text: &str,
     route_id: Option<&str>,
     source_path: Option<&Path>,
+    effort_override: Option<ProviderEffort>,
+    max_output_tokens_override: Option<u32>,
 ) -> Result<Value, CliError> {
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
@@ -478,6 +518,15 @@ async fn send(
         .ok_or_else(|| {
             CliError("send needs a default route in provider-routes.json or --route ID".into())
         })?;
+    let route = hull_providers::RouteId::from(route_id.as_str());
+    let defaults = route_config
+        .request_defaults
+        .iter()
+        .find(|(configured_route, _)| configured_route == &route)
+        .map(|(_, defaults)| *defaults)
+        .unwrap_or_default();
+    let effort = effort_override.or(defaults.effort);
+    let max_output_tokens = max_output_tokens_override.or(defaults.max_output_tokens);
     let source_revision = if let Some(source_path) = source_path {
         let source = fs::read(source_path).map_err(|error| {
             CliError(format!(
@@ -500,7 +549,6 @@ async fn send(
             )
         })?
     };
-    let route = hull_providers::RouteId::from(route_id.as_str());
     let task = TaskId::new();
     let run = RunId::new();
     runtime
@@ -530,7 +578,8 @@ async fn send(
             route,
             route_source: source_revision,
             messages: vec![message],
-            max_output_tokens: None,
+            max_output_tokens,
+            effort,
         })
         .await?;
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
@@ -750,6 +799,10 @@ mod tests {
             "provider-route".into(),
             "--source".into(),
             "routes.toml".into(),
+            "--effort".into(),
+            "low".into(),
+            "--max-output-tokens".into(),
+            "64".into(),
             "hello".into(),
             "--json".into(),
         ])
@@ -762,6 +815,8 @@ mod tests {
                 text: "hello".into(),
                 route: Some("provider-route".into()),
                 source: Some(PathBuf::from("routes.toml")),
+                effort: Some(ProviderEffort::Low),
+                max_output_tokens: Some(64),
             }
         );
     }
@@ -782,8 +837,21 @@ mod tests {
                 text: "hello".into(),
                 route: None,
                 source: None,
+                effort: None,
+                max_output_tokens: None,
             }
         );
+    }
+
+    #[test]
+    fn parser_rejects_zero_output_cap_and_unknown_effort() {
+        for args in [
+            vec!["seat", "seat-id", "send", "--max-output-tokens", "0", "hi"],
+            vec!["seat", "seat-id", "send", "--effort", "extreme", "hi"],
+        ] {
+            let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            assert!(parse_args(&args).is_err());
+        }
     }
 
     #[tokio::test]

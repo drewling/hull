@@ -813,6 +813,7 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             route: route_id,
             route_source,
             messages,
+            effort: None,
             max_output_tokens: Some(2048),
         }
     };

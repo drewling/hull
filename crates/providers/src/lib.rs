@@ -14,7 +14,8 @@ pub use fallback::{
 };
 pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest, ProviderStream,
+    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest,
+    ProviderStream,
 };
 pub use sse::{SseDecoder, SseError};
 
