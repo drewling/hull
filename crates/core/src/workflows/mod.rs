@@ -58,6 +58,7 @@ positive_revision!(RoutineRevision);
 pub mod decision;
 pub mod occurrence;
 pub mod routine;
+pub mod work_execution;
 
 pub use decision::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
@@ -74,6 +75,7 @@ pub use routine::{
     IANA_TZDATA_REVISION, MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence,
     RoutineDefinition, RoutineError, ValidatedZone,
 };
+pub use work_execution::{WorkExecutionInputPin, WorkExecutionInputV1};
 
 #[cfg(test)]
 mod tests {
