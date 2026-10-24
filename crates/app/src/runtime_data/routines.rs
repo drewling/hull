@@ -380,12 +380,20 @@ pub(crate) struct RoutinesViewState {
 impl RoutinesViewState {
     #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
     pub fn begin(&mut self, selection: ProjectSelection, request: CommandId) {
+        self.begin_page(selection, request, 0);
+    }
+
+    #[expect(dead_code, reason = "Consumed by the Routines screen view model")]
+    pub fn begin_page(&mut self, selection: ProjectSelection, request: CommandId, offset: usize) {
+        let reset = self.selection != Some(selection) || offset == 0;
         self.selection = Some(selection);
         self.request = Some(request);
-        self.rows.clear();
-        self.next_offset = None;
-        self.previews.clear();
-        self.preview_requests.clear();
+        if reset {
+            self.rows.clear();
+            self.next_offset = None;
+            self.previews.clear();
+            self.preview_requests.clear();
+        }
         self.loading = true;
         self.error = false;
     }
@@ -472,5 +480,78 @@ mod tests {
         assert!(!state.apply(outcome));
         assert!(state.loading);
         assert!(!state.error);
+    }
+
+    #[test]
+    fn loading_a_later_page_preserves_rows_and_uses_the_store_offset() {
+        let mut state = RoutinesViewState::default();
+        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let first = routine_item(RoutineId::new(), "First");
+        state.begin(selection, CommandId::new());
+        assert!(state.apply(RoutinePageLoadOutcome {
+            selection,
+            request: state.request.unwrap(),
+            offset: 0,
+            result: Ok(RoutineListPage {
+                routines: vec![first],
+                next_offset: Some(1),
+            }),
+        }));
+
+        let second = routine_item(RoutineId::new(), "Second");
+        let request = CommandId::new();
+        state.begin_page(selection, request, 1);
+        assert_eq!(state.rows.len(), 1);
+        assert!(state.apply(RoutinePageLoadOutcome {
+            selection,
+            request,
+            offset: 1,
+            result: Ok(RoutineListPage {
+                routines: vec![second],
+                next_offset: None,
+            }),
+        }));
+
+        assert_eq!(state.rows.len(), 2);
+        assert_eq!(state.rows[0].work.outcome, "First");
+        assert_eq!(state.rows[1].work.outcome, "Second");
+        assert_eq!(state.next_offset, None);
+    }
+
+    fn routine_item(id: RoutineId, outcome: &str) -> RoutineListItem {
+        use hull_core::{
+            ArtifactRef, ContentHash, MissedRunPolicy, PinnedRoutineWork, ProjectRelativePath,
+            Recurrence, RoutineRevision, Scope, SeatId, SourceRevision, Timestamp,
+        };
+        let path = ProjectRelativePath::new("project/routine.json").unwrap();
+        RoutineListItem {
+            definition: RoutineDefinition {
+                id,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::new(ProjectId::new(), None, None).unwrap(),
+                target: SeatId::new(),
+                work: PinnedRoutineWork {
+                    outcome: outcome.to_owned(),
+                    done_condition: "verified".to_owned(),
+                    payload: ArtifactRef {
+                        path: path.clone(),
+                        content_hash: ContentHash::sha256(outcome.as_bytes()),
+                        media_type: Some("application/json".to_owned()),
+                    },
+                    source_revision: SourceRevision::new(
+                        path,
+                        ContentHash::sha256(outcome.as_bytes()),
+                    ),
+                },
+                recurrence: Recurrence::OneOff {
+                    at: Timestamp::now(),
+                },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+            deleted_at: None,
+        }
     }
 }

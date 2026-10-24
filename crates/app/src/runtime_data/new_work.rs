@@ -754,5 +754,4 @@ mod tests {
         assert!(input.title.ends_with('…'));
         assert_eq!(input.scope.mission(), None);
     }
-
 }

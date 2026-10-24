@@ -80,6 +80,7 @@ impl Runtime {
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),
+            input.definition.work.source_revision.clone(),
         )
         .await?;
         self.store_call(move |store| store.create_routine(input))
@@ -101,6 +102,7 @@ impl Runtime {
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),
+            input.definition.work.source_revision.clone(),
         )
         .await?;
         self.store_call(move |store| store.edit_routine(input))
@@ -213,8 +215,12 @@ impl Runtime {
                 .store_call(move |store| store.run_routine_now(input))
                 .await;
         }
-        self.verify_routine_payload(project, item.definition.work.payload)
-            .await?;
+        self.verify_routine_payload(
+            project,
+            item.definition.work.payload,
+            item.definition.work.source_revision,
+        )
+        .await?;
         self.store_call(move |store| store.run_routine_now(input))
             .await
     }
@@ -223,18 +229,28 @@ impl Runtime {
         &self,
         project: ProjectId,
         payload: hull_core::ArtifactRef,
+        source_revision: SourceRevision,
     ) -> Result<(), RuntimeError> {
-        if payload
-            .path
-            .as_str()
-            .split_once('/')
-            .is_none_or(|(namespace, _)| namespace != project.to_string())
-        {
+        let project_namespace = project.to_string();
+        let belongs_to_project = |path: &ProjectRelativePath| {
+            path.as_str()
+                .split_once('/')
+                .is_some_and(|(namespace, _)| namespace == project_namespace)
+        };
+        if !belongs_to_project(&payload.path) || !belongs_to_project(&source_revision.path) {
             return Err(RuntimeError::ArtifactWrite);
         }
+        let source = hull_core::ArtifactRef {
+            path: source_revision.path,
+            content_hash: source_revision.content_hash,
+            media_type: None,
+        };
         let root: PathBuf = self.inner.artifact_root.clone();
-        self.blocking_call(move || crate::workflows::verify_artifact_file(&root, &payload))
-            .await
+        self.blocking_call(move || {
+            crate::workflows::verify_artifact_file(&root, &payload)?;
+            crate::workflows::verify_artifact_file(&root, &source)
+        })
+        .await
     }
 }
 
