@@ -443,6 +443,7 @@ pub enum TranscriberKind {
     LocalParakeet,
     AppleSpeechAnalyzer,
     CloudRealtime,
+    SamplePreview,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
