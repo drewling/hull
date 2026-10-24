@@ -347,31 +347,6 @@ impl RoutinesView {
         cx.notify();
     }
 
-    #[allow(
-        dead_code,
-        reason = "Called by the New Work Schedule handoff when its control is integrated"
-    )]
-    pub(crate) fn open_new_routine(
-        &mut self,
-        target: Option<SeatId>,
-        instruction: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_editor(None, window, cx);
-        if let Some(target) = target {
-            if self.seat_names.contains_key(&target) {
-                self.selected_target = Some(target);
-                self.editor_error = None;
-            } else {
-                self.editor_error = Some("The selected seat is not available in this project.");
-            }
-        }
-        self.instruction_input
-            .update(cx, |input, cx| input.set_value(instruction, window, cx));
-        cx.notify();
-    }
-
     fn close_editor(&mut self, cx: &mut Context<Self>) {
         self.editor_open = false;
         self.editing = None;
@@ -1106,6 +1081,7 @@ impl Render for RoutinesView {
                                     .label(self.data.project_name())
                                     .small()
                                     .ghost()
+                                    .ml(px(-8.))
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         let _ = weak_shell.update(cx, AppShell::show_project_home);
                                     })),
