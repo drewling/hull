@@ -30,6 +30,13 @@ No other gates, status PRs, proof files or grade records. Never force-push or re
 
 Start from the user's job in ia.md, then the proven pattern it names (Linear, Zed, Codex, Conductor, Cursor, Mobbin). gpui-component and gpui-kit are our UI library. Screenshots for a PR come from `scripts/ui-capture` and stay out of git. The designer grades the running release build against Zed and Zeron.
 
+UI quality, kept light (no extra gates, tests or lints):
+- Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing scale, radii) instead of raw numbers or colors. If one is missing, add it there.
+- Before building a row, list, sidebar or form, start from Zeron or gpui-component (both allow adapting code) and say in the PR what you started from. Hand-roll only with a reason.
+- Every interactive row and button has hover, selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
+- For a new screen, the designer first posts one annotated reference crop to build to.
+- The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
+
 ## Research before building
 
 Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. Before building any piece, read how they build it, and check the web for the latest current standards and APIs. Then write our own code to that standard. Learn only, never copy. Name the files and sources you learned from in the PR body.
