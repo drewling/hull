@@ -790,9 +790,11 @@ async fn execute_routine(
                 ));
             }
             let routine = definition.id;
+            let scheduled_at = Timestamp::now();
             runtime
                 .create_routine(CreateRoutineInput {
                     command_id: CommandId::new(),
+                    scheduled_at,
                     definition,
                 })
                 .await?;

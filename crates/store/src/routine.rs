@@ -16,6 +16,8 @@ const MAX_ROUTINE_LIST_LIMIT: usize = 200;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateRoutineInput {
     pub command_id: super::CommandId,
+    /// Frozen scheduler evaluation time so exact retries derive the same projection.
+    pub scheduled_at: Timestamp,
     pub definition: RoutineDefinition,
 }
 
@@ -24,6 +26,8 @@ pub struct EditRoutineInput {
     pub command_id: super::CommandId,
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
+    /// Frozen scheduler evaluation time so exact retries derive the same projection.
+    pub scheduled_at: Timestamp,
     pub definition: RoutineDefinition,
 }
 
@@ -83,7 +87,7 @@ impl Store {
     pub fn create_routine(&self, input: CreateRoutineInput) -> Result<CommitReceipt, StoreError> {
         validate_routine_definition(&input.definition)?;
         let project = input.definition.scope.project();
-        let hash = payload_hash("create_routine", &input.definition)?;
+        let hash = payload_hash("create_routine", &(input.scheduled_at, &input.definition))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
@@ -159,7 +163,12 @@ impl Store {
         validate_routine_definition(&input.definition)?;
         let hash = payload_hash(
             "edit_routine",
-            &(input.routine, input.expected_revision, &input.definition),
+            &(
+                input.routine,
+                input.expected_revision,
+                input.scheduled_at,
+                &input.definition,
+            ),
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -988,6 +997,7 @@ mod tests {
         store
             .create_routine(CreateRoutineInput {
                 command_id: CommandId::new(),
+                scheduled_at: Timestamp::now(),
                 definition: definition.clone(),
             })
             .unwrap();
@@ -1105,6 +1115,7 @@ mod tests {
                 command_id: CommandId::new(),
                 routine,
                 expected_revision: RoutineRevision::FIRST,
+                scheduled_at: Timestamp::now(),
                 definition: revision.clone(),
             })
             .unwrap();
@@ -1122,6 +1133,7 @@ mod tests {
                 command_id: CommandId::new(),
                 routine,
                 expected_revision: RoutineRevision::FIRST,
+                scheduled_at: Timestamp::now(),
                 definition: revision.clone(),
             }),
             Err(StoreError::RevisionConflict)

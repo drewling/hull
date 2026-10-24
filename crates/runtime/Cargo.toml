@@ -15,6 +15,7 @@ hull-providers = { path = "../providers" }
 hull-mcp = { path = "../mcp" }
 chrono.workspace = true
 futures-util.workspace = true
+jiff.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

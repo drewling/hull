@@ -3300,6 +3300,7 @@ dependencies = [
  "hull-mcp",
  "hull-providers",
  "hull-store",
+ "jiff",
  "libc",
  "portable-pty",
  "serde",

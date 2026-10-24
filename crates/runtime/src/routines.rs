@@ -31,9 +31,11 @@ impl Runtime {
     /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the command.
     pub async fn create_routine(
         &self,
-        input: CreateRoutineInput,
+        mut input: CreateRoutineInput,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        input.definition.next_due =
+            crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),
@@ -50,9 +52,11 @@ impl Runtime {
     /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the revision.
     pub async fn edit_routine(
         &self,
-        input: EditRoutineInput,
+        mut input: EditRoutineInput,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        input.definition.next_due =
+            crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         self.verify_routine_payload(
             input.definition.scope.project(),
             input.definition.work.payload.clone(),

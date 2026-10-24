@@ -10,6 +10,7 @@ pub mod cli;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
+mod routine_scheduler;
 mod routines;
 mod seat_view;
 pub mod terminal;
