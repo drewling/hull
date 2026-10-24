@@ -950,6 +950,10 @@ impl AppShell {
                     self.close_palette(window, cx);
                     self.destination = AppDestination::Inbox;
                 }
+                PaletteResultId::Command(PaletteCommandId::OpenRoutines) => {
+                    self.close_palette(window, cx);
+                    self.open_routines(window, cx);
+                }
                 PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
                     if !self.snapshot.seats.is_empty() {
                         let count = self.snapshot.seats.len();
@@ -1980,12 +1984,14 @@ fn project_home_header(
                 )
                 .child(
                     h_flex()
+                        .tab_group()
                         .items_center()
                         .gap(px(spacing::XS))
                         .child(
                             Button::new("project-home-routines")
                                 .label("Routines")
                                 .ghost()
+                                .tab_stop(true)
                                 .h(px(28.))
                                 .rounded(px(CONTROL_RADIUS))
                                 .on_click({
