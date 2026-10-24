@@ -65,6 +65,33 @@ class DevelopmentSigning(unittest.TestCase):
         self.assertEqual(result.returncode, 23)
         self.assertIn("signing failed", result.stderr)
 
+    def test_cache_discovery_never_signs_existing_outputs(self):
+        (self.root / "hull-deadbeef").write_text("previous executable")
+        self.command("rustc", 'printf "%s\\n" "$@"; exit "${PROBE_STATUS:-0}"')
+        for compiler in [None, str(self.root / "rustc")]:
+            env = dict(self.env)
+            env.pop("CARGO", None)
+            env.pop("RUSTC", None)
+            if compiler:
+                env["RUSTC"] = compiler
+            for query in [["-vV"], ["--version"], ["--print=sysroot"],
+                          ["--print", "target-libdir"]]:
+                with self.subTest(compiler=compiler, query=query):
+                    result = subprocess.run(
+                        [str(SCRIPTS / "dev-rustc"), *query],
+                        env=env, capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), query)
+                    self.assertFalse(self.log.exists())
+            env["PROBE_STATUS"] = "23"
+            result = subprocess.run(
+                [str(SCRIPTS / "dev-rustc"), "-vV"],
+                env=env, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 23)
+        self.assertEqual((self.root / "hull-deadbeef").read_text(), "previous executable")
+
     def test_failed_compilation_never_signs_an_existing_output(self):
         target = self.root / "hull"
         target.write_text("previous executable")
