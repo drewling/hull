@@ -21,4 +21,5 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 ## Next, in order
 
 1. Complete projects-first sidebar navigation: show per-project Needs you, Active work and Seats sections, plus drag and keyboard reordering. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built.
-2. Resolve remaining Slice 04 acceptance follow-ups with their owners, then regrade. Seat view and sidebar pass; Inbox and transcript follow-ups remain with core-impl and core-impl-2.
+2. UI polish pass on the sidebar and project home, done by the next free UI-capable seat so ui-impl is not slowed: replace hardcoded sizes and colors with `theme.rs` tokens, make rows and spacing consistent with the Linear and Zeron references (36 px rows, one dot style, quiet status text, no truncated titles where there is room), and add hover, selected, pressed and focus states with short transitions. One substantial PR with before and after screenshots. Tayo finds the UI not yet at the level of the reference apps.
+3. Resolve remaining Slice 04 acceptance follow-ups with their owners, then regrade. Seat view and sidebar pass; Inbox and transcript follow-ups remain with core-impl and core-impl-2.
