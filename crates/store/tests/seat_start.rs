@@ -85,3 +85,124 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
         1
     );
 }
+
+#[test]
+fn explicit_selection_never_provisions_another_seat() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "Explicit selection")
+        .unwrap();
+
+    let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
+        command_id: CommandId::new(),
+        project,
+        candidate: SeatId::new(),
+        explicitly_selected: Some(SeatId::new()),
+        expected_cursor: store.seat_view_snapshot(project, 500).unwrap().cursor,
+    });
+
+    assert!(matches!(
+        result,
+        Err(hull_store::StoreError::LifecycleBlocked)
+    ));
+    assert!(
+        store
+            .seat_view_snapshot(project, 500)
+            .unwrap()
+            .seats
+            .is_empty()
+    );
+}
+
+#[test]
+fn auto_start_provisions_separate_seats_for_separate_projects() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let first_project = ProjectId::new();
+    let second_project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), first_project, "First")
+        .unwrap();
+    store
+        .create_project(CommandId::new(), second_project, "Second")
+        .unwrap();
+    let first_candidate = SeatId::new();
+    let second_candidate = SeatId::new();
+
+    let first = store
+        .ensure_native_seat_for_start(EnsureNativeSeatInput {
+            command_id: CommandId::new(),
+            project: first_project,
+            candidate: first_candidate,
+            explicitly_selected: None,
+            expected_cursor: store.seat_view_snapshot(first_project, 500).unwrap().cursor,
+        })
+        .unwrap();
+    let second = store
+        .ensure_native_seat_for_start(EnsureNativeSeatInput {
+            command_id: CommandId::new(),
+            project: second_project,
+            candidate: second_candidate,
+            explicitly_selected: None,
+            expected_cursor: store
+                .seat_view_snapshot(second_project, 500)
+                .unwrap()
+                .cursor,
+        })
+        .unwrap();
+
+    assert_eq!(first.seat, first_candidate);
+    assert_eq!(second.seat, second_candidate);
+    assert_ne!(first.seat, second.seat);
+    assert_eq!(
+        store
+            .seat_view_snapshot(first_project, 500)
+            .unwrap()
+            .seats
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .seat_view_snapshot(second_project, 500)
+            .unwrap()
+            .seats
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn archived_project_start_does_not_provision_a_seat() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "Archived")
+        .unwrap();
+    store
+        .set_project_archived(CommandId::new(), project, true)
+        .unwrap();
+
+    let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
+        command_id: CommandId::new(),
+        project,
+        candidate: SeatId::new(),
+        explicitly_selected: None,
+        expected_cursor: store.seat_view_snapshot(project, 500).unwrap().cursor,
+    });
+
+    assert!(matches!(
+        result,
+        Err(hull_store::StoreError::ProjectArchived)
+    ));
+    assert!(
+        store
+            .seat_view_snapshot(project, 500)
+            .unwrap()
+            .seats
+            .is_empty()
+    );
+}

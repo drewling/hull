@@ -621,6 +621,7 @@ impl Store {
                     created: receipt.created,
                 });
             }
+            ensure_project_active(&transaction, input.project)?;
 
             let snapshot = seat_view_snapshot_in_transaction(
                 &transaction,
@@ -1726,6 +1727,24 @@ fn project_has_active_human_control(
             |row| row.get(0),
         )
         .map_err(StoreError::from)
+}
+
+fn ensure_project_active(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<(), StoreError> {
+    let archived_at: Option<Option<String>> = transaction
+        .query_row(
+            "SELECT archived_at FROM projects WHERE id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match archived_at {
+        None => Err(StoreError::ProjectNotFound),
+        Some(Some(_)) => Err(StoreError::ProjectArchived),
+        Some(None) => Ok(()),
+    }
 }
 
 fn create_native_assistant(
