@@ -25,6 +25,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use std::{env, fs};
 use tokio_util::sync::CancellationToken;
 
 const REWRITE_ROUTE: &str = "rewrite-route";
@@ -261,6 +262,90 @@ async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evi
 async fn bounded_rewrite_uses_approved_evidence_and_text_only_generation() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = ingestion_fixture(&directory).await;
+    let (project, task, expected_state) = prepare_rewrite(&fixture).await;
+    let outcome = fixture
+        .runtime
+        .rewrite_user_model(rewrite_input(&fixture, project, task, expected_state))
+        .await
+        .unwrap();
+
+    let active = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, ModelScope::Project(project))
+        .await
+        .unwrap();
+    assert_eq!(active.active_revision.unwrap().id(), outcome.revision.id());
+    assert_eq!(outcome.revision.beliefs().len(), 1);
+    assert_eq!(fixture.streams.load(Ordering::SeqCst), 1);
+    assert!(fixture.saw_text_only_low_effort.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn optional_live_luna_rewrite_uses_bounded_synthetic_evidence() {
+    if env::var("HULL_RUN_REAL_PROVIDER_ACCEPTANCE")
+        .ok()
+        .as_deref()
+        != Some("1")
+    {
+        eprintln!("skipped live user-model rewrite; enable HULL_RUN_REAL_PROVIDER_ACCEPTANCE=1");
+        return;
+    }
+    let auth_dir = env::var_os("HULL_REAL_PROVIDER_AUTH_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(|home| std::path::PathBuf::from(home).join("Library/Application Support/Hull"))
+        })
+        .expect("HOME must identify the signed-in Hull data directory");
+    let directory = tempfile::tempdir().unwrap();
+    for name in ["provider-routes.json", "provider-auth.json"] {
+        fs::copy(auth_dir.join(name), directory.path().join(name))
+            .unwrap_or_else(|_| panic!("could not copy configured {name} metadata"));
+    }
+    let configured = hull_runtime::load_host_provider_routes(directory.path()).unwrap();
+    let route = RouteId::from("luna");
+    assert!(
+        configured
+            .routes
+            .iter()
+            .any(|configured| configured.id == route)
+    );
+    let route_source = configured.route_source.expect("configured route source");
+    let store = Store::open(directory.path().join("user-model.sqlite3")).unwrap();
+    let runtime = Runtime::new(
+        store.clone(),
+        directory.path().join("artifacts"),
+        configured.routes,
+        configured.providers,
+    )
+    .unwrap();
+    let fixture = seeded_ingestion_fixture(
+        &directory,
+        store,
+        runtime,
+        route,
+        route_source,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
+    )
+    .await;
+    let (project, task, expected_state) = prepare_rewrite(&fixture).await;
+    let outcome = fixture
+        .runtime
+        .rewrite_user_model(rewrite_input(&fixture, project, task, expected_state))
+        .await
+        .expect("real Luna low rewrite should complete");
+
+    assert_ne!(outcome.revision.beliefs(), []);
+    println!(
+        "Real Luna low rewrite succeeded: revision={:?}, beliefs={}, first_belief={}",
+        outcome.revision.revision(),
+        outcome.revision.beliefs().len(),
+        serde_json::to_string(&outcome.revision.beliefs()[0]).unwrap()
+    );
+}
+
+async fn prepare_rewrite(fixture: &IngestionFixture) -> (ProjectId, TaskId, ModelStateRevision) {
     fixture
         .runtime
         .submit(RuntimeCommand::AnswerDecision(answer_payload(
@@ -294,7 +379,7 @@ async fn bounded_rewrite_uses_approved_evidence_and_text_only_generation() {
         )
         .await
         .unwrap();
-    let enabled = fixture
+    let snapshot = fixture
         .runtime
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .await
@@ -316,39 +401,31 @@ async fn bounded_rewrite_uses_approved_evidence_and_text_only_generation() {
         })
         .await
         .unwrap();
-    let outcome = fixture
-        .runtime
-        .rewrite_user_model(RewriteUserModelInput {
-            command_id: CommandId::new(),
-            commit_command_id: CommandId::new(),
-            revision_id: UserModelRevisionId::new(),
-            committed_at: Timestamp::now(),
-            model: fixture.model,
-            scope: ModelScope::Project(project),
-            expected_state: enabled.state_revision,
-            sources: vec![fixture.source.id()],
-            task,
-            run: RunId::new(),
-            attempt: AttemptId::new(),
-            owner: fixture.requester,
-            route: RouteId::from(REWRITE_ROUTE),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("routes/user-model.toml").unwrap(),
-                hull_core::ContentHash::sha256(b"approved user-model rewrite route"),
-            ),
-        })
-        .await
-        .unwrap();
+    (project, task, snapshot.state_revision)
+}
 
-    let active = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, ModelScope::Project(project))
-        .await
-        .unwrap();
-    assert_eq!(active.active_revision.unwrap().id(), outcome.revision.id());
-    assert_eq!(outcome.revision.beliefs().len(), 1);
-    assert_eq!(fixture.streams.load(Ordering::SeqCst), 1);
-    assert!(fixture.saw_text_only_low_effort.load(Ordering::SeqCst));
+fn rewrite_input(
+    fixture: &IngestionFixture,
+    project: ProjectId,
+    task: TaskId,
+    expected_state: ModelStateRevision,
+) -> RewriteUserModelInput {
+    RewriteUserModelInput {
+        command_id: CommandId::new(),
+        commit_command_id: CommandId::new(),
+        revision_id: UserModelRevisionId::new(),
+        committed_at: Timestamp::now(),
+        model: fixture.model,
+        scope: ModelScope::Project(project),
+        expected_state,
+        sources: vec![fixture.source.id()],
+        task,
+        run: RunId::new(),
+        attempt: AttemptId::new(),
+        owner: fixture.requester,
+        route: fixture.route.clone(),
+        route_source: fixture.route_source.clone(),
+    }
 }
 
 struct IngestionFixture {
@@ -360,6 +437,8 @@ struct IngestionFixture {
     before_answers: hull_store::UserModelSnapshot,
     automatic: DecisionRequest,
     manual: DecisionRequest,
+    route: RouteId,
+    route_source: SourceRevision,
     saw_text_only_low_effort: Arc<AtomicBool>,
     streams: Arc<AtomicUsize>,
 }
@@ -368,6 +447,11 @@ async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
     let store = Store::open(directory.path().join("user-model.sqlite3")).unwrap();
     let saw_text_only_low_effort = Arc::new(AtomicBool::new(false));
     let streams = Arc::new(AtomicUsize::new(0));
+    let route = RouteId::from(REWRITE_ROUTE);
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/user-model.toml").unwrap(),
+        hull_core::ContentHash::sha256(b"approved user-model rewrite route"),
+    );
     let runtime = Runtime::new(
         store.clone(),
         directory.path().join("artifacts"),
@@ -395,6 +479,27 @@ async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
         }],
     )
     .unwrap();
+    seeded_ingestion_fixture(
+        directory,
+        store,
+        runtime,
+        route,
+        route_source,
+        saw_text_only_low_effort,
+        streams,
+    )
+    .await
+}
+
+async fn seeded_ingestion_fixture(
+    directory: &tempfile::TempDir,
+    store: Store,
+    runtime: Runtime,
+    route: RouteId,
+    route_source: SourceRevision,
+    saw_text_only_low_effort: Arc<AtomicBool>,
+    streams: Arc<AtomicUsize>,
+) -> IngestionFixture {
     let project = ProjectId::new();
     let requester = SeatId::new();
     runtime
@@ -443,7 +548,7 @@ async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
             hull_core::ContentHash::sha256(b"local decision journal"),
         ),
         "decision-journal-v1".into(),
-        SourcePermissions::new(true, true, vec![REWRITE_ROUTE.into()]).unwrap(),
+        SourcePermissions::new(true, true, vec![route.as_str().into()]).unwrap(),
         SourceStatus::Active,
         Timestamp::from_utc(chrono::Utc::now()),
     )
@@ -457,6 +562,8 @@ async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
         before_answers,
         automatic,
         manual,
+        route,
+        route_source,
         saw_text_only_low_effort,
         streams,
     }

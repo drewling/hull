@@ -155,21 +155,7 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, siwc) = match credentials {
-                OpenAiCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(|_| ProviderError::Authentication)?,
-                    false,
-                ),
-                OpenAiCredentials::Siwc(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|_| ProviderError::Authentication)?,
-                    true,
-                ),
-            };
+            let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
             let mut body = request_body(&request, siwc)?;
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
@@ -180,6 +166,12 @@ impl Provider for OpenAiAdapter {
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("reasoning");
+            let secret = match credentials {
+                OpenAiCredentials::ApiKey(source) => source
+                    .resolve(credential_ref)
+                    .map_err(|_| ProviderError::Authentication)?,
+                OpenAiCredentials::Siwc(_) => return conservative_input_token_estimate(&body),
+            };
             let send = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -298,6 +290,13 @@ impl Provider for OpenAiAdapter {
             Ok(Box::pin(stream) as ProviderStream)
         })
     }
+}
+
+fn conservative_input_token_estimate(body: &Value) -> Result<u32, ProviderError> {
+    const TOKEN_MARGIN: usize = 256;
+    let serialized = serde_json::to_vec(body).map_err(|_| ProviderError::InvalidRequest)?;
+    let estimate = serialized.len().div_ceil(3).saturating_add(TOKEN_MARGIN);
+    u32::try_from(estimate).map_err(|_| ProviderError::InvalidRequest)
 }
 
 fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {

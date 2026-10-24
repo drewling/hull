@@ -27,7 +27,7 @@ const REWRITE_PROMPT_VERSION: &str = "user-model-rewrite-v1";
 /// Inputs for one explicit project-scoped, provider-backed model replacement.
 ///
 /// The caller supplies ordinary Runtime run identity and route selection. Source disclosure,
-/// evidence bounds, exact provider token counting, and current-state checks are Runtime-owned.
+/// evidence bounds, provider-specific token preflight, and current-state checks are Runtime-owned.
 #[derive(Clone)]
 pub struct RewriteUserModelInput {
     pub command_id: CommandId,
@@ -105,11 +105,11 @@ impl Drop for RewriteLockGuard {
 
 impl Runtime {
     /// Generates and atomically installs a bounded user-model revision from explicitly selected
-    /// project sources. Only routes with an exact token-count preflight are accepted.
+    /// project sources. Routes must support a bounded token preflight before generation.
     ///
     /// # Errors
     /// Returns an error when controls or sources do not authorize the request, state changes,
-    /// selected evidence exceeds the declared bounds, the route lacks exact counting, provider
+    /// selected evidence exceeds the declared bounds, the route lacks a usable provider preflight,
     /// generation fails, or the returned model is malformed or unsupported.
     #[allow(clippy::too_many_lines)]
     pub async fn rewrite_user_model(
@@ -217,10 +217,12 @@ impl Runtime {
             Some(MAX_REWRITE_OUTPUT_TOKENS),
         )
         .with_effort(Some(ProviderEffort::Low));
-        let token_count = match provider
-            .adapter
-            .count_input_tokens(request, CancellationToken::new())
-            .await
+        let token_count = match <dyn hull_providers::Provider>::count_input_tokens(
+            provider.adapter.as_ref(),
+            request,
+            CancellationToken::new(),
+        )
+        .await
         {
             Ok(count) => count,
             Err(ProviderError::UnsupportedCapability) => {
