@@ -40,7 +40,9 @@ impl From<&str> for CredentialRef {
 }
 
 impl CredentialRef {
-    pub(crate) fn as_str(&self) -> &str {
+    /// Returns the opaque local reference identifier, never the credential value itself.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
