@@ -5,6 +5,10 @@ use std::rc::Rc;
 
 use gpui::{Context, Entity, Focusable, Render, Subscription, Window, div, prelude::*, px};
 use gpui_component::input::{InputEvent, TextareaState};
+use gpui_component::{
+    Disableable, Sizable,
+    button::{Button, ButtonVariants},
+};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
     Scope, SeatId, SeatViewSnapshot, TaskId, ViewAvailability,
@@ -156,6 +160,14 @@ struct ComposerPresentation {
     send_disabled_reason: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum SampleVoiceState {
+    #[default]
+    Idle,
+    Preparing,
+    Draft,
+}
+
 pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
@@ -165,6 +177,8 @@ pub(crate) struct NewWorkComposer {
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
     requested_seat: Option<SeatId>,
+    sample_voice: SampleVoiceState,
+    sample_voice_previous_text: Option<String>,
 }
 
 impl NewWorkComposer {
@@ -288,6 +302,8 @@ impl NewWorkComposer {
             submit_attempted: false,
             drafts: BTreeMap::new(),
             requested_seat: None,
+            sample_voice: SampleVoiceState::Idle,
+            sample_voice_previous_text: None,
         };
         composer.select_project(
             composer.data.project(),
@@ -353,6 +369,8 @@ impl NewWorkComposer {
         });
         self.status.seats.clear();
         self.status.seats_loaded = false;
+        self.sample_voice = SampleVoiceState::Idle;
+        self.sample_voice_previous_text = None;
         self.status.error = None;
         self.status.pending = None;
         self.submit_attempted = false;
@@ -591,6 +609,102 @@ impl NewWorkComposer {
             window.prevent_default();
         }
     }
+
+    fn insert_sample_voice_draft(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+        let Some(project) = self.status.selected_project else {
+            return;
+        };
+        if self.sample_voice == SampleVoiceState::Preparing {
+            return;
+        }
+        let previous_text = self.editor.read(cx).value().to_string();
+        self.sample_voice = SampleVoiceState::Preparing;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = crate::voice_draft::sample_voice_draft().await;
+            let _ = cx.update_window(window, |_, window, app| {
+                let _ = this.update(app, |this, app| {
+                    if this.status.selected_project != Some(project) {
+                        return;
+                    }
+                    this.sample_voice = SampleVoiceState::Idle;
+                    if let Ok(text) = result {
+                        this.editor.update(app, |editor, app| {
+                            editor.set_value(text, window, app);
+                        });
+                        this.sample_voice = SampleVoiceState::Draft;
+                        this.sample_voice_previous_text = Some(previous_text);
+                        this.status.error = None;
+                    } else {
+                        this.status.error =
+                            Some("The sample voice draft could not be prepared.".into());
+                        this.submit_attempted = true;
+                    }
+                    app.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn discard_sample_voice_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sample_voice != SampleVoiceState::Draft {
+            return;
+        }
+        self.sample_voice = SampleVoiceState::Idle;
+        let previous_text = self.sample_voice_previous_text.take().unwrap_or_default();
+        self.editor.update(cx, |editor, cx| {
+            editor.set_value(previous_text, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn sample_voice_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let voice_action = if self.sample_voice == SampleVoiceState::Draft {
+            Button::new("new-work.voice-discard")
+                .accessibility_id("new-work.voice-discard")
+                .accessibility_label("Discard sample voice draft")
+                .label("Discard sample")
+                .small()
+                .ghost()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.discard_sample_voice_draft(window, cx);
+                }))
+                .into_any_element()
+        } else {
+            Button::new("new-work.voice-sample")
+                .accessibility_id("new-work.voice-sample")
+                .accessibility_label("Insert sample voice draft preview")
+                .label(if self.sample_voice == SampleVoiceState::Preparing {
+                    "Preparing preview…"
+                } else {
+                    "Preview sample voice draft"
+                })
+                .small()
+                .ghost()
+                .disabled(self.sample_voice == SampleVoiceState::Preparing)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.insert_sample_voice_draft(window.window_handle(), cx);
+                }))
+                .into_any_element()
+        };
+        let voice_status = if self.sample_voice == SampleVoiceState::Draft {
+            div()
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child("Preview only, not recognized speech. Edit or discard before sending.")
+        } else {
+            div()
+        };
+        div()
+            .w_full()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(voice_status)
+            .child(voice_action)
+    }
 }
 
 impl Render for NewWorkComposer {
@@ -643,7 +757,15 @@ impl Render for NewWorkComposer {
             .pt(px(56.))
             .bg(gpui::rgba(0x3300_0000))
             .occlude()
-            .child(pill)
+            .child(
+                div()
+                    .w(px(640.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(pill)
+                    .child(self.sample_voice_controls(&theme, cx)),
+            )
             .into_any_element()
     }
 }
