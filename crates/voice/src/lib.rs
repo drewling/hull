@@ -7,6 +7,12 @@ use hull_core::{
 };
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
+#[cfg(target_os = "macos")]
+mod capture;
+
+#[cfg(target_os = "macos")]
+pub use capture::{CaptureError, CaptureSession, CapturedAudio};
+
 const MODEL_SAMPLE_RATE_HZ: u32 = 16_000;
 
 /// Paths to user-provided Parakeet transducer assets. This type never downloads models.

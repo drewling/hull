@@ -26,5 +26,7 @@
 	<string>26.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Hull uses the microphone only after you choose to start voice capture. Audio is processed on this Mac.</string>
 </dict>
 </plist>

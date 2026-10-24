@@ -117,6 +117,8 @@ Capture owner begin/stop/cancel APIs are V2-private and bind VoiceSession to a c
 
 Only explicit begin after the user action starts capture. Capability is a side-effect-free cached readiness read and cannot request permission or activate microphone. One active session, second begin returns Busy, no overlap. Stop means stop microphone and transcribe, never submit or inject into a PTY. Cancel terminates capture immediately and invalidates all later results for that session even if engine inference cannot be interrupted. Stop/cancel races must have deterministic terminal ownership and idempotent cancellation, stale IDs cannot affect the current session. Device loss, app deactivation, lost key-up/focus and shutdown are explicit cancellation/failure paths, not continuing recording.
 
+The current macOS CPAL capture implementation holds at most 30 seconds of mono samples in a bounded in-memory ring buffer. A supervisor owns the active stream and pauses then drops it on the sample cap, capture error, explicit stop or session drop. Hitting the cap preserves the bounded audio for the caller and marks the result as capped; a failed stream returns a typed error and no audio.
+
 Partial updates replace provisional display only, never accumulate edits. Draft is one final result for review. Insertion belongs to the app and checks the pinned target plus revision in one UI-state operation, preserving existing text/selection as one undoable edit. Changed target is reviewable in the original session, not inserted into whichever field now has focus. A transcript is ordinary draft text and cannot answer, accept work, change authority or dispatch by itself. Failed/cancelled sessions cannot emit a later insertable Draft.
 
 ## Bounds and ownership
@@ -124,3 +126,16 @@ Partial updates replace provisional display only, never accumulate edits. Draft 
 PCM capture/resampler/model handles remain V2-private except the minimal bounded PcmChunk inference input above. No Core audio persistence, backend-specific settings, service, new crate or database. Bounded PCM duration/bytes, update channel capacity and transcript limit must be frozen by V0 before V2 integration. V1 can define these enums/identity pins now without inventing numeric performance targets or claiming audited backend integration. Updates are coalesced/backpressured, no unbounded text queue. Release capture resources on all terminal paths and discard session PCM. Native microphone/permission/latency/accuracy evidence is mandatory later, not replaced by a fixture count.
 
 Acceptance mapping: shared identity and exact target pins, redacted typed failures, no raw PCM persistence, no implicit capture/submit, stale-session result rejection. This is a source-only boundary freeze. Native input, engine quality and complete insertion acceptance remain unexercised until V2/V3.
+
+## macOS microphone signing check
+
+`scripts/macos/Info.plist` supplies Apple's
+[`NSMicrophoneUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsmicrophoneusagedescription)
+and `scripts/macos/Hull.entitlements` grants Apple's
+[`com.apple.security.device.audio-input` entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input)
+to the packaged app. Sign the packaged bundle with
+`scripts/sign-dev app <path-to-Hull.app>`. Before distribution, run
+`codesign --verify --deep --strict <path-to-Hull.app>` and inspect its embedded
+entitlements with `codesign -d --entitlements :- <path-to-Hull.app>`. Confirm the
+audio-input entitlement is `true` and the app's `Contents/Info.plist` retains the
+usage description. Do not add the entitlement to compiler-linked helper binaries.
