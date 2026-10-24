@@ -38,15 +38,12 @@ UI quality, kept light (no extra gates, tests or lints):
 - Every interactive row and button has hover, selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
 - For a new screen, the designer first posts one annotated reference crop to build to.
 - The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
-- Before opening a UI PR, the implementer looks at their own screenshots as a harsh critic and answers these in the PR under "Design check". The designer grades against the same list, so a PR is not done until none is a "no":
-  1. Long names: does a very long project, seat or task name truncate cleanly with an ellipsis, never cut mid-letter or clip a neighbouring control? Shown in a screenshot with a long name.
-  2. Alignment: do titles, subtitles, breadcrumbs and cards share the same left edge? Is the heading hierarchy balanced (no tiny crumb next to a huge title)?
-  3. Controls: do buttons in a row share one style and size, and is each one clearly clickable? Anything crowded gets space.
-  4. State: does every item show what state it is in (active, paused, running, last result, empty, error), not only its name?
-  5. Wayfinding: can the user see how they got here (selected sidebar entry, breadcrumb) and where they can go next? Do dropdowns look like dropdowns?
-  6. Empty, loading and error states are designed (icon or short guidance plus the next action beside it), not bare grey text.
-  7. Space and contrast: is the page anchored and filled sensibly, and is secondary text readable against its background? Check light and dark.
-  8. Screenshots are distinct, current and show every state above (no duplicates, nothing stale).
+- Polish bar for every UI PR. Before opening it, look at your own screenshots as the harshest critic would, and fix what you find. The designer grades against the same bar.
+  - **Would it look at home next to the best reference app?** Put the screenshot beside the closest reference. Any gap you can name (spacing, weight, alignment, colour, density) is a defect to fix, not a note to leave.
+  - **Try to break it.** Show the screen with real, awkward data: very long and very short text, many items and none, loading, failure, small and large windows, light and dark. If it only looks right with tidy sample data, it is not done.
+  - **Every element earns its place and is obviously what it is.** Nothing crooked, cramped, clipped or half-styled. Things that look the same behave the same. Things that do something look clickable. Nothing is there just because it was easy to add.
+  - **The user is never lost.** They can tell where they are, what state things are in, and what to do next, including on empty and error screens.
+  - **Show the evidence.** Screenshots in the PR must be current and cover those awkward cases, not just the happy path.
 
 ## Research before building
 
