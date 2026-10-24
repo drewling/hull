@@ -186,7 +186,7 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
     }
 }
 
-fn format_relative_age(elapsed_seconds: i64) -> String {
+pub(crate) fn format_relative_age(elapsed_seconds: i64) -> String {
     if elapsed_seconds < 60 {
         return "now".to_owned();
     }

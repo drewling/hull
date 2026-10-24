@@ -258,6 +258,62 @@ impl NewWorkComposer {
             .flatten()
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    pub(crate) fn palette_start_reason(&self) -> Option<&'static str> {
+        if !self.open {
+            return Some("Open New work first");
+        }
+        if self.status.submitting {
+            return Some("Work is already starting");
+        }
+        let Some(project) = self.status.selected_project else {
+            return Some("Choose a project to continue");
+        };
+        let Some(draft) = self.drafts.get(&project) else {
+            return Some("Add a short description of the work");
+        };
+        draft
+            .validation_reason(self.status.projects_loaded, true)
+            .or_else(|| {
+                (self.status.roster_authority == RosterAuthority::Loading)
+                    .then_some("Loading available seats")
+            })
+            .or_else(|| {
+                (self.status.roster_authority != RosterAuthority::Authoritative)
+                    .then_some("Project seats could not be confirmed")
+            })
+            .or_else(|| {
+                self.data
+                    .default_route_presentation()
+                    .disabled_reason
+                    .as_ref()
+                    .map(|_| "Check provider sign-in and route settings")
+            })
+            .or_else(|| {
+                let available = available_seat_ids(project, &self.status.seats);
+                let explicit_seat_unavailable =
+                    draft.seat.is_some_and(|seat| !available.contains(&seat));
+                explicit_seat_unavailable.then_some("Choose Auto or an available seat")
+            })
+            .or_else(|| {
+                (self.status.roster_authority == RosterAuthority::Authoritative
+                    && !self.status.seats.is_empty()
+                    && available_seat_ids(project, &self.status.seats).is_empty())
+                .then_some("No idle seat is available for this project")
+            })
+    }
+
+    pub(crate) fn start_from_palette(&mut self, cx: &mut Context<Self>) {
+        self.begin_submit(cx);
+    }
+
     fn presentation(&self) -> ComposerPresentation {
         let project = self
             .status
