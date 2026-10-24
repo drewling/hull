@@ -1,13 +1,14 @@
 use gpui::{
-    Context, Entity, FocusHandle, FontFeatures, FontWeight, HighlightStyle, InteractiveElement,
-    Keystroke, MouseButton, Render, ScrollHandle, StyledText, Subscription, Task, Window,
-    WindowAppearance, div, prelude::*, px, svg, uniform_list,
+    Anchor, AnyElement, Context, Entity, FocusHandle, FontFeatures, FontWeight, HighlightStyle,
+    InteractiveElement, Keystroke, MouseButton, Render, ScrollHandle, StyledText, Subscription,
+    Task, Window, WindowAppearance, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable, h_flex, list::ListItem, tooltip::Tooltip,
+    Disableable, Icon, IconName, Sizable, h_flex, list::ListItem, menu::DropdownMenu as _,
+    menu::PopupMenuItem, tooltip::Tooltip,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -116,6 +117,8 @@ pub struct AppShell {
 #[derive(Default)]
 struct ShellUiState {
     increase_contrast: bool,
+    appearance_override: Option<WindowAppearance>,
+    switcher_open: bool,
     roster: RosterUiState,
     palette_enter_latched: bool,
 }
@@ -556,6 +559,38 @@ impl AppShell {
             Some((project, name)),
             cx,
         );
+    }
+
+    fn switch_project(&mut self, project: ProjectId, name: String, cx: &mut Context<Self>) {
+        if self
+            .runtime_data
+            .as_ref()
+            .is_some_and(|data| data.project() == project)
+        {
+            self.destination = AppDestination::ProjectHome;
+            self.selected_index = None;
+            self.seat_view_target = None;
+            self.request_project_home_load(cx);
+            cx.notify();
+            return;
+        }
+        if let Some(data) = self.runtime_data.as_ref() {
+            self.runtime_data = Some(data.for_project(project, name));
+            self.destination = AppDestination::ProjectHome;
+            self.selected_index = None;
+            self.seat_view_target = None;
+            self.request_project_home_load(cx);
+            cx.notify();
+        }
+    }
+
+    fn set_appearance_override(
+        &mut self,
+        appearance: Option<WindowAppearance>,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui.appearance_override = appearance;
+        cx.notify();
     }
 
     fn rename_project(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1343,8 +1378,6 @@ struct SidebarSelection {
 
 fn render_titlebar(
     layout: ShellLayout,
-    project_name: &str,
-    focus: FocusVisibility,
     selected_seat: Option<&AppSeat>,
     detail_layout: DetailLayout,
     theme: &Theme,
@@ -1371,12 +1404,15 @@ fn render_titlebar(
                 .border_color(theme.border),
         );
     } else if layout.sidebar_visible {
-        titlebar = titlebar.child(project_header(
-            project_name,
-            theme,
-            focus.project_switcher,
-            layout.fullscreen,
-        ));
+        titlebar = titlebar.child(
+            div()
+                .w(px(layout.sidebar_width))
+                .h_full()
+                .flex_shrink_0()
+                .bg(theme.surface)
+                .border_r_1()
+                .border_color(theme.border),
+        );
     }
 
     if let Some(seat) = selected_seat {
@@ -1390,10 +1426,11 @@ fn render_titlebar(
 impl Render for AppShell {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(
-            fixture_appearance(window.appearance()),
-            self.ui.increase_contrast,
-        );
+        let appearance = self
+            .ui
+            .appearance_override
+            .unwrap_or_else(|| fixture_appearance(window.appearance()));
+        let theme = Theme::for_appearance(appearance, self.ui.increase_contrast);
         theme.apply_to_kit(cx);
         let narrow = window.bounds().size.width < px(960.);
         let (project_switcher, roster, _) = focus_ring_visibility(&self.ui.roster, narrow);
@@ -1432,11 +1469,6 @@ impl Render for AppShell {
 
         let titlebar = render_titlebar(
             layout,
-            self.snapshot
-                .project_name
-                .as_deref()
-                .unwrap_or("No project"),
-            focus,
             self.selected_index
                 .filter(|_| self.destination == AppDestination::Seats)
                 .and_then(|index| self.snapshot.seats.get(index))
@@ -1591,6 +1623,7 @@ impl AppShell {
         cx.notify();
     }
 
+    #[allow(clippy::too_many_lines)]
     fn render_body(
         &mut self,
         layout: ShellLayout,
@@ -1615,6 +1648,19 @@ impl AppShell {
                     layout.sidebar_width,
                     &self.snapshot,
                     theme,
+                    project_switcher_header(
+                        self.snapshot.project_name.as_deref().unwrap_or("Hull"),
+                        &self.project_items,
+                        self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                        layout.sidebar_width,
+                        self.project_command_task.is_some(),
+                        self.ui.switcher_open,
+                        focus.project_switcher,
+                        self.ui.appearance_override,
+                        self.ui.increase_contrast,
+                        theme,
+                        cx.entity().downgrade(),
+                    ),
                 ));
             }
         } else if layout.sidebar_visible {
@@ -1640,6 +1686,19 @@ impl AppShell {
                     inbox_active: self.destination == AppDestination::Inbox,
                 },
                 cx.entity().downgrade(),
+                project_switcher_header(
+                    self.snapshot.project_name.as_deref().unwrap_or("Hull"),
+                    &self.project_items,
+                    self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                    layout.sidebar_width,
+                    self.project_command_task.is_some(),
+                    self.ui.switcher_open,
+                    focus.project_switcher,
+                    self.ui.appearance_override,
+                    self.ui.increase_contrast,
+                    theme,
+                    cx.entity().downgrade(),
+                ),
             ));
         }
 
@@ -1666,6 +1725,19 @@ impl AppShell {
                     inbox_active: self.destination == AppDestination::Inbox,
                 },
                 cx.entity().downgrade(),
+                project_switcher_header(
+                    self.snapshot.project_name.as_deref().unwrap_or("Hull"),
+                    &self.project_items,
+                    self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                    SIDEBAR_WIDTH,
+                    self.project_command_task.is_some(),
+                    self.ui.switcher_open,
+                    focus.project_switcher,
+                    self.ui.appearance_override,
+                    self.ui.increase_contrast,
+                    theme,
+                    cx.entity().downgrade(),
+                ),
             ));
         }
         body
@@ -2409,6 +2481,7 @@ fn sidebar_overlay(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
+    switcher: AnyElement,
 ) -> impl IntoElement {
     div()
         .absolute()
@@ -2433,6 +2506,7 @@ fn sidebar_overlay(
             theme,
             selection,
             shell,
+            switcher,
         ))
 }
 
@@ -2879,6 +2953,7 @@ fn sidebar(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
+    switcher: AnyElement,
 ) -> impl IntoElement {
     let mut sidebar = div()
         .w(px(width))
@@ -2893,6 +2968,8 @@ fn sidebar(
     if narrow {
         return narrow_sidebar(snapshot, theme, selection, shell);
     }
+
+    sidebar = sidebar.child(switcher);
 
     if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar
@@ -3102,14 +3179,7 @@ fn project_list_rows(
                     .on_click(move |_, _, cx| {
                         let _ = weak_select.update(cx, |shell, cx| {
                             if active {
-                                if let Some(data) = shell.runtime_data.as_ref() {
-                                    shell.runtime_data =
-                                        Some(data.for_project(project_id, project_name.clone()));
-                                }
-                                shell.destination = AppDestination::ProjectHome;
-                                shell.selected_index = None;
-                                shell.seat_view_target = None;
-                                shell.request_project_home_load(cx);
+                                shell.switch_project(project_id, project_name.clone(), cx);
                             }
                         });
                     }),
@@ -3642,29 +3712,47 @@ fn rail_project_initial(project_name: &str, theme: &Theme) -> impl IntoElement {
         })
 }
 
-fn project_header(
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
+fn project_switcher_header(
     project_name: &str,
-    theme: &Theme,
+    projects: &[hull_runtime::ProjectListItem],
+    selected_project: Option<ProjectId>,
+    sidebar_width: f32,
+    project_command_busy: bool,
+    menu_open: bool,
     focused: bool,
-    fullscreen: bool,
-) -> impl IntoElement {
-    let mut header = div()
-        .w(px(SIDEBAR_WIDTH))
-        .h(px(TITLEBAR_HEIGHT))
-        .flex_shrink_0()
-        .pl(px(titlebar_leading_inset(0.0, fullscreen)))
-        .pr(px(16.))
-        .pt(px(TITLEBAR_TOP_PAD))
-        .flex()
-        .items_center()
-        .bg(theme.surface)
+    appearance_override: Option<WindowAppearance>,
+    increase_contrast: bool,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> AnyElement {
+    let project_names = projects
+        .iter()
+        .filter(|project| project.archived_at.is_none())
+        .map(|project| (project.id, project.name.clone()))
+        .collect::<Vec<_>>();
+    let menu_shell = shell.clone();
+    let button = Button::new("hull-project-switcher")
+        .ghost()
+        .w(px(sidebar_width - 16.))
+        .h(px(28.))
+        .mx(px(8.))
+        .mt(px(8.))
+        .mb(px(4.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .justify_start()
+        .when(focused, |this| this.border_1().border_color(theme.focus))
+        .when(menu_open, |this| this.bg(theme.selected))
+        .focus(|style| style.border_1().border_color(theme.focus))
+        .accessibility_label(format!("Project switcher, {project_name}"))
         .child(
-            div()
-                .flex()
+            h_flex()
+                .w_full()
+                .min_w_0()
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(BODY_SIZE))
-                .font_weight(FontWeight::SEMIBOLD)
                 .child(
                     svg()
                         .data(include_bytes!(
@@ -3673,17 +3761,129 @@ fn project_header(
                         .size(px(16.))
                         .text_color(theme.text_muted),
                 )
-                .child(project_name.to_owned())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .child(project_name.to_owned()),
+                )
                 .child(
                     Icon::new(IconName::ChevronsUpDown)
-                        .size(px(14.))
-                        .text_color(theme.text_muted),
+                        .size(px(12.))
+                        .text_color(theme.text_faint),
                 ),
-        );
-    if focused {
-        header = header.border_1().border_color(theme.focus);
-    }
-    header
+        )
+        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
+            let mut menu = menu
+                .min_w(px(sidebar_width - 16.))
+                .max_w(px(sidebar_width - 16.))
+                .label("Projects");
+            for (project, name) in project_names.iter().cloned() {
+                let weak = menu_shell.clone();
+                let project_name = name.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(name)
+                        .checked(selected_project == Some(project))
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.switch_project(project, project_name.clone(), cx);
+                            });
+                        }),
+                );
+            }
+            let weak_add = menu_shell.clone();
+            menu = menu
+                .separator()
+                .item(
+                    PopupMenuItem::new("Add project…")
+                        .disabled(project_command_busy)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_add.update(cx, AppShell::create_project_from_picker);
+                        }),
+                )
+                .separator();
+
+            let system_shell = menu_shell.clone();
+            let light_shell = menu_shell.clone();
+            let dark_shell = menu_shell.clone();
+            let contrast_shell = menu_shell.clone();
+            menu = menu.submenu("Appearance", window, cx, move |appearance_menu, _, _| {
+                appearance_menu
+                    .item(
+                        PopupMenuItem::new("System")
+                            .checked(appearance_override.is_none())
+                            .on_click({
+                                let weak = system_shell.clone();
+                                move |_, _, cx| {
+                                    let _ = weak.update(cx, |shell, cx| {
+                                        shell.set_appearance_override(None, cx);
+                                    });
+                                }
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Light")
+                            .checked(appearance_override == Some(WindowAppearance::Light))
+                            .on_click({
+                                let weak = light_shell.clone();
+                                move |_, _, cx| {
+                                    let _ = weak.update(cx, |shell, cx| {
+                                        shell.set_appearance_override(
+                                            Some(WindowAppearance::Light),
+                                            cx,
+                                        );
+                                    });
+                                }
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Dark")
+                            .checked(appearance_override == Some(WindowAppearance::Dark))
+                            .on_click({
+                                let weak = dark_shell.clone();
+                                move |_, _, cx| {
+                                    let _ = weak.update(cx, |shell, cx| {
+                                        shell.set_appearance_override(
+                                            Some(WindowAppearance::Dark),
+                                            cx,
+                                        );
+                                    });
+                                }
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Increase contrast")
+                            .checked(increase_contrast)
+                            .on_click({
+                                let weak = contrast_shell.clone();
+                                move |_, _, cx| {
+                                    let _ = weak.update(cx, |shell, cx| {
+                                        shell.ui.increase_contrast = !shell.ui.increase_contrast;
+                                        cx.notify();
+                                    });
+                                }
+                            }),
+                    )
+            });
+
+            menu.item(PopupMenuItem::new("About Hull").action(Box::new(crate::ShowAbout)))
+                .separator()
+                .item(PopupMenuItem::new("Quit Hull").action(Box::new(crate::Quit)))
+        })
+        .on_open_change(move |open, _, cx| {
+            let open = *open;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.ui.switcher_open = open;
+                cx.notify();
+            });
+        });
+
+    button.into_any_element()
 }
 
 #[allow(clippy::too_many_lines)]
@@ -3871,7 +4071,12 @@ fn step_roster_index(index: usize, count: usize, forward: bool) -> usize {
     }
 }
 
-fn project_switcher_only(width: f32, snapshot: &AppSnapshot, theme: &Theme) -> impl IntoElement {
+fn project_switcher_only(
+    width: f32,
+    snapshot: &AppSnapshot,
+    theme: &Theme,
+    switcher: AnyElement,
+) -> impl IntoElement {
     div()
         .w(px(width))
         .h_full()
@@ -3881,6 +4086,7 @@ fn project_switcher_only(width: f32, snapshot: &AppSnapshot, theme: &Theme) -> i
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
+        .child(switcher)
         .child(
             div()
                 .px(px(16.))
