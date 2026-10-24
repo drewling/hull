@@ -18,8 +18,9 @@ pub use host_config::{
     host_provider_routes_path, load_host_provider_routes,
 };
 pub use hull_core::{
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
-    SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
+    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
+    LearningControls, ModelScope, ModelStateRevision, PresenceMode, SetPresenceInput, UserModelId,
+    WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -40,9 +41,10 @@ pub use hull_store::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, DecisionHistoryCursor,
     DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
     DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
-    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, HeldDeliveryCursor,
-    HeldDeliveryInput, HeldDeliveryPage, ProjectListItem, ProjectListPage, RetireHeldDeliveryInput,
-    WakeIntent, WorkSnapshot,
+    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, EvidenceEpisodePage,
+    EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, ModelSourcePage,
+    ModelSourcePageCursor, ProjectListItem, ProjectListPage, RetireHeldDeliveryInput,
+    UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -51,10 +53,10 @@ pub use tools::{
 
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails,
-    CommandId, ContentBlock, ContentHash, DecisionId, EffectId, EventCursor, McpCall, Message,
-    MessageId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId,
-    RunState, Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage,
-    ToolCall, ToolCallId, ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    ContentBlock, ContentHash, DecisionId, EffectId, EventCursor, McpCall, Message, MessageId,
+    OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
+    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
