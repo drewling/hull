@@ -559,9 +559,10 @@ impl NewWorkComposer {
             .child("Project")
             .child(
                 Button::new("new-work-project")
-                    .label(format!("{project_name}  ▾"))
+                    .label(project_name.to_owned())
                     .small()
                     .ghost()
+                    .dropdown_caret(true)
                     .on_click(cx.listener(|this, _, window, cx| this.next_project(window, cx))),
             )
             .child(div().flex_1())
@@ -582,9 +583,10 @@ impl NewWorkComposer {
             .child(chip("Ad-hoc", "new-work-mode"))
             .child(
                 Button::new("new-work-seat")
-                    .label(format!("Seat: {seat_label}  ▾"))
+                    .label(format!("Seat: {seat_label}"))
                     .small()
                     .ghost()
+                    .dropdown_caret(true)
                     .on_click(cx.listener(|this, _, _, cx| this.cycle_seat(cx))),
             )
             .child(
