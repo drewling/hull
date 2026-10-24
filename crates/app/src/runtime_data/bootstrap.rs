@@ -14,7 +14,7 @@ mod seat_control;
 pub(crate) mod terminal;
 #[path = "transcript.rs"]
 mod transcript;
-pub(crate) use decisions::AnswerSubmissionError;
+pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome};
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub(crate) use seat_control::SeatControlRequest;
 

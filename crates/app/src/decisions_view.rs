@@ -1,8 +1,11 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    Context, Entity, Render, Subscription, Task, Window, actions, div, prelude::*, px, uniform_list,
+    Context, Entity, Focusable, Render, Subscription, Task, Window, actions, div, prelude::*, px,
 };
 use gpui_component::{
     Disableable, Sizable,
@@ -11,7 +14,8 @@ use gpui_component::{
 };
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionConstraint, DecisionId,
-    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, WakeId,
+    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
+    WakeId,
 };
 use hull_store::{AnswerDecisionInput, DecisionInboxFilter};
 
@@ -35,6 +39,7 @@ pub(crate) struct DecisionsView {
     notices: Notices,
     confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
+    snoozed_toast: Option<DecisionId>,
     _editor_subscription: Subscription,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
@@ -65,6 +70,9 @@ impl DecisionsView {
                         if this.notices.toast.is_some() || this.state.status == InboxStatus::Loading
                         {
                             this.notices.tick(now);
+                            if this.notices.toast.is_none() {
+                                this.snoozed_toast = None;
+                            }
                             cx.notify();
                         }
                     })
@@ -85,6 +93,7 @@ impl DecisionsView {
             notices: Notices::default(),
             confirmation: None,
             detail_open: false,
+            snoozed_toast: None,
             _editor_subscription: subscription,
             load_task: None,
             answer_task: None,
@@ -104,10 +113,40 @@ impl DecisionsView {
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
         let data = self.data.clone();
+        let existing_projects = self.state.authorized_projects.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .load_inbox(request, vec![data.project()], filter, cursor)
-                .await;
+            let projects = if append {
+                Ok((existing_projects, HashMap::new()))
+            } else {
+                load_workspace_projects(&data).await
+            };
+            let (ids, project_names) = match projects {
+                Ok((ids, names)) => (ids, names),
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        let _ = this.state.finish_load(
+                            request,
+                            Err(read_error(&error).to_owned()),
+                            append,
+                        );
+                        this.state.inbox_count = crate::decisions::InboxCountState::Failed;
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let result = data.load_inbox(request, ids.clone(), filter, cursor).await;
+            if !append {
+                let count = data.load_inbox_count(ids.clone()).await;
+                let _ = this.update(cx, |this, _| {
+                    this.state.set_project_names(project_names);
+                    this.state.set_authorized_projects(ids);
+                    this.state.inbox_count = count.result.map_or(
+                        crate::decisions::InboxCountState::Failed,
+                        crate::decisions::InboxCountState::Ready,
+                    );
+                });
+            }
             let _ = this.update(cx, |this, cx| {
                 let disconnected = matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
                 let accepted = this.state.finish_load(
@@ -127,6 +166,88 @@ impl DecisionsView {
             });
         }));
         cx.notify();
+    }
+
+    fn snooze_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.state.snooze_selected() {
+            self.snoozed_toast = Some(id);
+            self.confirmation = None;
+            self.notices.confirm_action(
+                "Snoozed for this session. It returns on restart.",
+                Instant::now(),
+            );
+            cx.notify();
+        }
+    }
+
+    fn undo_snooze(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.undo_snooze(id) {
+            self.snoozed_toast = None;
+            self.notices.toast = None;
+            self.select(id, window, cx);
+            cx.notify();
+        }
+    }
+
+    fn accept_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let Some(option) = snapshot.request.response_options.first() else {
+            return;
+        };
+        if snapshot.request.response_options.len() != 1 {
+            self.state.answer_status =
+                Some("Choose the answer you want before accepting this question.".into());
+            cx.notify();
+            return;
+        }
+        let Some(payload) = default_accept_payload(option, &self.state.draft) else {
+            self.state.answer_status =
+                Some("Add an answer or choose an option before accepting this question.".into());
+            cx.notify();
+            return;
+        };
+        self.choose(option.id, payload, true, cx);
+    }
+
+    fn handle_inbox_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editor.read(cx).focus_handle(cx).is_focused(window)
+            || event.is_held
+            || event.keystroke.modifiers.platform
+            || event.keystroke.modifiers.control
+            || event.keystroke.modifiers.alt
+        {
+            return;
+        }
+        match event.keystroke.key.to_ascii_lowercase().as_str() {
+            "j" | "down" => {
+                if let Some(id) = self.state.move_selection(1) {
+                    self.select(id, window, cx);
+                }
+                window.prevent_default();
+            }
+            "k" | "up" => {
+                if let Some(id) = self.state.move_selection(-1) {
+                    self.select(id, window, cx);
+                }
+                window.prevent_default();
+            }
+            "h" if self.state.can_answer() => {
+                self.snooze_selected(cx);
+                window.prevent_default();
+            }
+            "enter" if self.state.can_answer() => {
+                self.accept_selected(cx);
+                window.prevent_default();
+            }
+            _ => {}
+        }
     }
 
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,14 +271,13 @@ impl DecisionsView {
         let id = selected.request.id;
         let project = selected.request.scope.project();
         self.history_for = Some(id);
+        let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
         self.history_task = Some(cx.spawn(async move |this, cx| {
             let history = data
-                .load_decision_history(vec![data.project()], project, id, None)
+                .load_decision_history(projects.clone(), project, id, None)
                 .await;
-            let outbox = data
-                .load_decision_notifications(vec![data.project()], None)
-                .await;
+            let outbox = data.load_decision_notifications(projects, None).await;
             let _ = this.update(cx, |this, cx| {
                 if this.state.selected != Some(id) || this.history_for != Some(id) {
                     return;
@@ -311,6 +431,30 @@ fn read_error(error: &ProjectLoadError) -> &'static str {
     }
 }
 
+async fn load_workspace_projects(
+    data: &RuntimeProjectData,
+) -> Result<(Vec<ProjectId>, HashMap<ProjectId, String>), ProjectLoadError> {
+    const PAGE_SIZE: usize = 100;
+    let mut offset = 0;
+    let mut projects = Vec::new();
+    loop {
+        let page = data.load_projects(offset, PAGE_SIZE).await.result?;
+        projects.extend(page.projects);
+        let Some(next) = page.next_offset else {
+            break;
+        };
+        offset = next;
+    }
+    let names = projects
+        .iter()
+        .map(|project| (project.id, project.name.clone()))
+        .collect();
+    Ok((
+        projects.into_iter().map(|project| project.id).collect(),
+        names,
+    ))
+}
+
 impl DecisionsView {
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut tabs = div()
@@ -321,8 +465,17 @@ impl DecisionsView {
             .px_3()
             .border_b_1()
             .border_color(theme.border);
+        let waiting_label = match self.state.inbox_count {
+            crate::decisions::InboxCountState::Loading => "Waiting on you".to_owned(),
+            crate::decisions::InboxCountState::Ready(count) => format!("Waiting on you  {count}"),
+            crate::decisions::InboxCountState::Failed => "Waiting on you".to_owned(),
+        };
         for (index, label, filter) in [
-            (0usize, "Waiting on you", DecisionInboxFilter::WaitingOnYou),
+            (
+                0usize,
+                waiting_label.as_str(),
+                DecisionInboxFilter::WaitingOnYou,
+            ),
             (1, "Elsewhere", DecisionInboxFilter::InProgressElsewhere),
             (2, "Answered", DecisionInboxFilter::Answered),
         ] {
@@ -346,13 +499,20 @@ impl DecisionsView {
                 .ghost()
                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
         );
+        tabs = tabs.child(
+            div()
+                .text_size(px(10.))
+                .text_color(theme.text_muted)
+                .child("J/K move · Enter accept · H snooze"),
+        );
         tabs
     }
 
     fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let theme = *theme;
         let mut list = div()
-            .w(px(330.))
+            .w(px(350.))
+            .min_w(px(280.))
             .h_full()
             .flex()
             .flex_col()
@@ -367,7 +527,9 @@ impl DecisionsView {
                         .child(div().h(px(10.)).w_full().bg(theme.hover)),
                 );
             }
-        } else if self.state.rows.is_empty() && self.state.status == InboxStatus::Ready {
+        } else if self.state.visible_rows().next().is_none()
+            && self.state.status == InboxStatus::Ready
+        {
             list = list.child(
                 div()
                     .p_6()
@@ -375,55 +537,102 @@ impl DecisionsView {
                     .child(self.state.empty_message()),
             );
         } else {
-            let count = self.state.rows.len();
+            let mut groups: Vec<(ProjectId, String, Vec<DecisionId>)> = Vec::new();
+            for row in self.state.visible_rows() {
+                let project = row.request.scope.project();
+                let name = self
+                    .state
+                    .project_names
+                    .get(&project)
+                    .cloned()
+                    .unwrap_or_else(|| project.to_string());
+                if let Some((_, _, ids)) = groups.iter_mut().find(|(id, _, _)| *id == project) {
+                    ids.push(row.request.id);
+                } else {
+                    groups.push((project, name, vec![row.request.id]));
+                }
+            }
+            groups.sort_by(|(left_id, left, _), (right_id, right, _)| {
+                left.to_lowercase()
+                    .cmp(&right.to_lowercase())
+                    .then_with(|| left_id.cmp(right_id))
+            });
+            let mut entries = Vec::new();
+            for (_project, name, ids) in groups {
+                entries.push((Some((name, ids.len())), None));
+                entries.extend(ids.into_iter().map(|id| (None, Some(id))));
+            }
+            let mut rows = Vec::with_capacity(entries.len());
+            for (index, (header, decision)) in entries.into_iter().enumerate() {
+                if let Some((name, count)) = header {
+                    rows.push(
+                        div()
+                            .id(("decision-project", index))
+                            .h(px(32.))
+                            .px_3()
+                            .pt_2()
+                            .text_size(px(11.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme.text_muted)
+                            .child(format!("{name}  {count}"))
+                            .into_any_element(),
+                    );
+                    continue;
+                }
+                let Some(id) = decision else { continue };
+                let Some(request) = self
+                    .state
+                    .rows
+                    .iter()
+                    .find(|row| row.request.id == id)
+                    .map(|row| &row.request)
+                else {
+                    continue;
+                };
+                rows.push(
+                    div()
+                        .id(("decision", index))
+                        .h(px(58.))
+                        .px_3()
+                        .py_1()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .overflow_hidden()
+                        .bg(if self.state.selected == Some(id) {
+                            theme.selected
+                        } else {
+                            theme.bg
+                        })
+                        .hover(|s| s.bg(theme.hover))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .truncate()
+                                .child(request.question.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.text_muted)
+                                .truncate()
+                                .child(format!(
+                                    "{} · {}",
+                                    request.origin.requester, request.blocked.summary
+                                )),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select(id, window, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
             list = list.child(
-                uniform_list(
-                    "decision-list",
-                    count,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .map(|index| {
-                                let request = &this.state.rows[index].request;
-                                let id = request.id;
-                                div()
-                                    .id(("decision", index))
-                                    .h(px(45.))
-                                    .px_3()
-                                    .py_1()
-                                    .flex()
-                                    .flex_col()
-                                    .justify_center()
-                                    .overflow_hidden()
-                                    .bg(if this.state.selected == Some(id) {
-                                        theme.selected
-                                    } else {
-                                        theme.bg
-                                    })
-                                    .hover(|s| s.bg(theme.hover))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .truncate()
-                                            .child(request.question.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(theme.text_muted)
-                                            .truncate()
-                                            .child(format!(
-                                                "{} · blocks {}",
-                                                request.origin.requester, request.blocked.count
-                                            )),
-                                    )
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.select(id, window, cx);
-                                    }))
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1(),
+                div()
+                    .id("inbox-list")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .children(rows),
             );
         }
         if self.state.next.is_some() {
@@ -459,7 +668,11 @@ impl DecisionsView {
                         .child(format!(
                             "Asked by {} · project {}",
                             request.origin.requester,
-                            request.scope.project()
+                            self.state
+                                .project_names
+                                .get(&request.scope.project())
+                                .map(String::as_str)
+                                .unwrap_or("Unknown project")
                         )),
                 )
                 .child(
@@ -490,6 +703,18 @@ impl DecisionsView {
                         .text_size(px(13.))
                         .child(request.blocked.summary.clone()),
                 );
+            if self.state.filter == DecisionInboxFilter::WaitingOnYou
+                && request.state == hull_core::DecisionState::Open
+            {
+                detail = detail.child(
+                    Button::new("snooze-decision")
+                        .label("Snooze (H)")
+                        .small()
+                        .ghost()
+                        .disabled(self.state.answer_in_flight)
+                        .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
+                );
+            }
             for item in &request.blocked.items {
                 detail = detail.child(div().text_size(px(12.)).child(item.summary.clone()));
             }
@@ -530,6 +755,12 @@ impl DecisionsView {
     ) -> gpui::Stateful<gpui::Div> {
         if self.state.can_answer() {
             detail = detail
+                .child(
+                    Button::new("accept-decision")
+                        .label("Accept")
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
+                )
                 .child(div().text_size(px(12.)).child("Your answer"))
                 .child(Textarea::new(&self.editor).h(px(76.)));
             for (index, option) in request.response_options.iter().enumerate() {
@@ -679,27 +910,42 @@ impl Render for DecisionsView {
             .child(tabs)
             .child(content);
         if let Some(toast) = &self.notices.toast {
-            root = root.child(
-                div()
-                    .id("inbox-toast")
-                    .absolute()
-                    .bottom_4()
-                    .right_4()
-                    .px_3()
-                    .py_2()
-                    .bg(theme.raised)
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_size(px(12.))
-                    .child(toast.text.clone())
-                    .on_hover(cx.listener(|this, hovered, _, _cx| {
-                        if let Some(toast) = &mut this.notices.toast {
-                            toast.set_interaction(*hovered, false, Instant::now());
-                        }
-                    })),
-            );
+            let mut toast_view = div()
+                .id("inbox-toast")
+                .absolute()
+                .bottom_4()
+                .right_4()
+                .px_3()
+                .py_2()
+                .flex()
+                .items_center()
+                .gap_3()
+                .bg(theme.raised)
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(12.))
+                .child(toast.text.clone())
+                .on_hover(cx.listener(|this, hovered, _, _cx| {
+                    if let Some(toast) = &mut this.notices.toast {
+                        toast.set_interaction(*hovered, false, Instant::now());
+                    }
+                }));
+            if let Some(id) = self.snoozed_toast {
+                toast_view = toast_view.child(
+                    Button::new("undo-snooze")
+                        .label("Undo")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.undo_snooze(id, window, cx);
+                        })),
+                );
+            }
+            root = root.child(toast_view);
         }
-        root
+        root.on_key_down(cx.listener(|this, event, window, cx| {
+            this.handle_inbox_key(event, window, cx);
+        }))
     }
 }
 
@@ -741,6 +987,36 @@ fn option_payloads(
         DecisionResponseKind::ResolveBlock => vec![DecisionResponsePayload::ResolveBlock {
             answer: draft.to_owned(),
         }],
+    }
+}
+
+fn default_accept_payload(
+    option: &hull_core::DecisionOption,
+    draft: &str,
+) -> Option<DecisionResponsePayload> {
+    match option.response {
+        DecisionResponseKind::Approve => Some(DecisionResponsePayload::Approve),
+        DecisionResponseKind::Reject => Some(DecisionResponsePayload::Reject {
+            reason: (!draft.trim().is_empty()).then(|| draft.to_owned()),
+        }),
+        DecisionResponseKind::Defer => Some(DecisionResponsePayload::Defer { until: None }),
+        DecisionResponseKind::ResolveBlock if !draft.trim().is_empty() => {
+            Some(DecisionResponsePayload::ResolveBlock {
+                answer: draft.to_owned(),
+            })
+        }
+        DecisionResponseKind::Choose => option.constraints.iter().find_map(|constraint| {
+            if let DecisionConstraint::AllowedValues(values) = constraint
+                && values.len() == 1
+            {
+                Some(DecisionResponsePayload::Choose {
+                    value: values[0].clone(),
+                })
+            } else {
+                None
+            }
+        }),
+        DecisionResponseKind::ResolveBlock => None,
     }
 }
 
@@ -790,6 +1066,38 @@ mod tests {
                     value: DecisionValue::Count(2)
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn accept_payload_never_guesses_between_allowed_values_or_empty_block_answers() {
+        let mut option = hull_core::DecisionOption {
+            id: DecisionOptionId::new(),
+            response: DecisionResponseKind::Choose,
+            label: "Route".into(),
+            action: None,
+            constraints: vec![DecisionConstraint::AllowedValues(vec![
+                DecisionValue::Text("left".into()),
+                DecisionValue::Text("right".into()),
+            ])],
+        };
+        assert!(default_accept_payload(&option, "").is_none());
+        option.constraints = vec![DecisionConstraint::AllowedValues(vec![
+            DecisionValue::Count(3),
+        ])];
+        assert_eq!(
+            default_accept_payload(&option, ""),
+            Some(DecisionResponsePayload::Choose {
+                value: DecisionValue::Count(3)
+            })
+        );
+        option.response = DecisionResponseKind::ResolveBlock;
+        assert!(default_accept_payload(&option, "  ").is_none());
+        assert_eq!(
+            default_accept_payload(&option, "Continue"),
+            Some(DecisionResponsePayload::ResolveBlock {
+                answer: "Continue".into()
+            })
         );
     }
 
