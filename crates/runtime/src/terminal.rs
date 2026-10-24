@@ -18,6 +18,7 @@ const OUTPUT_CAPACITY: usize = 4 * 1024 * 1024;
 const CHUNK_SIZE: usize = 16 * 1024;
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const INPUT_HISTORY: usize = 64;
+const START_RECEIPT_CAPACITY: usize = 256;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StartTerminalInput {
@@ -127,6 +128,7 @@ pub(super) struct TerminalRuntime {
     programs: Mutex<HashMap<(ProjectId, ContentHash), Program>>,
     sessions: Mutex<HashMap<(ProjectId, SeatId), Arc<Session>>>,
     start_receipts: Mutex<HashMap<CommandId, (ContentHash, TerminalSessionId)>>,
+    start_receipt_order: Mutex<VecDeque<CommandId>>,
     session_gate: Mutex<()>,
 }
 
@@ -215,6 +217,10 @@ impl TerminalRuntime {
         let mut command = CommandBuilder::new(program.executable);
         command.args(program.args);
         command.cwd(program.root);
+        command.env_clear();
+        command.env("TERM", "xterm-256color");
+        #[cfg(unix)]
+        command.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         let mut child = pair.slave.spawn_command(command).map_err(|_| ())?;
         let process_group = safe_process_group(pair.master.process_group_leader());
         drop(pair.slave);
@@ -226,6 +232,15 @@ impl TerminalRuntime {
             terminate_spawned(child.as_mut(), process_group);
             return Err(());
         };
+        #[cfg(unix)]
+        {
+            let nonblocking = pair.master.as_raw_fd().ok_or(());
+            let nonblocking = nonblocking.and_then(|fd| set_nonblocking(fd).map_err(|_| ()));
+            if nonblocking.is_err() {
+                terminate_spawned(child.as_mut(), process_group);
+                return Err(());
+            }
+        }
         let id = TerminalSessionId::new();
         let output = Arc::new(Mutex::new(OutputState {
             chunks: VecDeque::new(),
@@ -260,11 +275,28 @@ impl TerminalRuntime {
             .lock()
             .map_err(|_| ())?
             .insert(key, session.clone());
-        self.start_receipts
-            .lock()
-            .map_err(|_| ())?
-            .insert(command_id, (command_hash, id));
+        self.record_start_receipt(command_id, command_hash, id)?;
         session_info(&session)
+    }
+
+    fn record_start_receipt(
+        &self,
+        command_id: CommandId,
+        command_hash: ContentHash,
+        session: TerminalSessionId,
+    ) -> Result<(), ()> {
+        let mut receipts = self.start_receipts.lock().map_err(|_| ())?;
+        let mut order = self.start_receipt_order.lock().map_err(|_| ())?;
+        if !receipts.contains_key(&command_id) {
+            order.push_back(command_id);
+        }
+        receipts.insert(command_id, (command_hash, session));
+        while order.len() > START_RECEIPT_CAPACITY {
+            if let Some(oldest) = order.pop_front() {
+                receipts.remove(&oldest);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn current(
@@ -827,6 +859,9 @@ fn read_output(mut reader: Box<dyn Read + Send>, output: Arc<Mutex<OutputState>>
     let mut buffer = vec![0; CHUNK_SIZE];
     loop {
         match reader.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(5));
+            }
             Ok(0) | Err(_) => break,
             Ok(count) => {
                 let Ok(mut state) = output.lock() else { break };
@@ -856,6 +891,18 @@ fn read_output(mut reader: Box<dyn Read + Send>, output: Arc<Mutex<OutputState>>
         state.ended = true;
     }
     drop(output);
+}
+
+#[cfg(unix)]
+fn set_nonblocking(fd: std::os::fd::RawFd) -> Result<(), std::io::Error> {
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn terminate_spawned(child: &mut dyn portable_pty::Child, process_group: Option<i32>) {
@@ -941,6 +988,151 @@ mod tests {
         assert!(state.bytes <= OUTPUT_CAPACITY);
         assert!(state.chunks.front().unwrap().sequence > 1);
         assert!(state.ended);
+    }
+
+    #[test]
+    fn start_receipts_remain_bounded() {
+        let runtime = TerminalRuntime::default();
+        for _ in 0..START_RECEIPT_CAPACITY + 7 {
+            runtime
+                .record_start_receipt(
+                    CommandId::new(),
+                    ContentHash::sha256(b"start"),
+                    TerminalSessionId::new(),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            runtime.start_receipts.lock().unwrap().len(),
+            START_RECEIPT_CAPACITY
+        );
+        assert_eq!(
+            runtime.start_receipt_order.lock().unwrap().len(),
+            START_RECEIPT_CAPACITY
+        );
+    }
+
+    #[test]
+    fn pty_child_receives_only_the_runtime_environment_allowlist() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = TerminalRuntime::default();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let configuration = runtime
+            .register_configuration(
+                project,
+                root.path(),
+                Path::new("/bin/sh"),
+                vec!["-c".into(), "env; sleep 30".into()],
+            )
+            .unwrap();
+        let info = runtime
+            .start(
+                CommandId::new(),
+                project,
+                seat,
+                None,
+                &configuration,
+                TerminalSize {
+                    rows: 24,
+                    columns: 80,
+                },
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut collected = Vec::new();
+        while Instant::now() < deadline {
+            let page = runtime
+                .output(
+                    project,
+                    seat,
+                    TerminalCursor {
+                        session: info.session,
+                        after_sequence: 0,
+                    },
+                    4096,
+                )
+                .unwrap();
+            collected.extend(page.chunks.into_iter().flat_map(|chunk| chunk.bytes));
+            if String::from_utf8_lossy(&collected).contains("TERM=") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let env = String::from_utf8_lossy(&collected);
+        assert!(env.contains("TERM=xterm-256color"), "missing TERM: {env:?}");
+        #[cfg(unix)]
+        assert!(
+            env.contains("PATH=/usr/bin:/bin:/usr/sbin:/sbin"),
+            "missing PATH: {env:?}"
+        );
+        assert!(!env.contains("HOME="), "unexpected inherited HOME: {env:?}");
+        assert!(
+            !env.contains("SECRET"),
+            "unexpected inherited secret: {env:?}"
+        );
+        runtime.shutdown().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saturated_pty_input_does_not_block_stop() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = Arc::new(TerminalRuntime::default());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let configuration = runtime
+            .register_configuration(
+                project,
+                root.path(),
+                Path::new("/bin/sh"),
+                vec!["-c".into(), "sleep 30".into()],
+            )
+            .unwrap();
+        let info = runtime
+            .start(
+                CommandId::new(),
+                project,
+                seat,
+                None,
+                &configuration,
+                TerminalSize {
+                    rows: 24,
+                    columns: 80,
+                },
+            )
+            .unwrap();
+        let write_runtime = runtime.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let writer = thread::spawn(move || {
+            let outcome = write_runtime.write_input(
+                project,
+                seat,
+                None,
+                1,
+                info.session,
+                1,
+                &vec![b'x'; MAX_INPUT_BYTES],
+            );
+            let _ = sender.send(outcome);
+        });
+        let outcome = match receiver.recv_timeout(Duration::from_secs(2)) {
+            Ok(Ok(outcome)) => outcome,
+            other => {
+                let _ = runtime.stop(project, seat, info.session);
+                let _ = writer.join();
+                panic!("PTY write did not return promptly: {other:?}");
+            }
+        };
+        writer.join().unwrap();
+        assert!(matches!(
+            outcome,
+            TerminalInputOutcome::Written { .. } | TerminalInputOutcome::Uncertain { .. }
+        ));
+        let started = Instant::now();
+        runtime.stop(project, seat, info.session).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        runtime.shutdown().unwrap();
     }
 
     #[test]
