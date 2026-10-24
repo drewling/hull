@@ -10,6 +10,7 @@ use gpui_component::{
     Disableable, Icon, IconName, Sizable, h_flex, list::ListItem, menu::PopupMenu,
     menu::PopupMenuItem, popover::Popover, tooltip::Tooltip,
 };
+use std::cell::RefCell;
 use std::time::Duration;
 use std::{rc::Rc, sync::Arc};
 
@@ -85,6 +86,7 @@ pub struct AppShell {
     inbox_count_epoch: u64,
     project_command_task: Option<Task<()>>,
     project_menu: Option<ProjectId>,
+    switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
     rename_project: Option<ProjectId>,
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
@@ -428,6 +430,7 @@ impl AppShell {
             inbox_count_epoch: 0,
             project_command_task: None,
             project_menu: None,
+            switcher_menu: Rc::new(RefCell::new(None)),
             rename_project: None,
             rename_input,
             _rename_subscription: rename_subscription,
@@ -1745,6 +1748,7 @@ impl AppShell {
                         self.ui.increase_contrast,
                         theme,
                         &cx.entity().downgrade(),
+                        self.switcher_menu.clone(),
                     ),
                     &self.provider_usage,
                 ));
@@ -1785,6 +1789,7 @@ impl AppShell {
                     self.ui.increase_contrast,
                     theme,
                     &cx.entity().downgrade(),
+                    self.switcher_menu.clone(),
                 ),
             ));
         }
@@ -1824,6 +1829,7 @@ impl AppShell {
                     self.ui.increase_contrast,
                     theme,
                     &cx.entity().downgrade(),
+                    self.switcher_menu.clone(),
                 ),
                 &self.provider_usage,
             ));
@@ -3828,13 +3834,14 @@ fn project_switcher_header(
     increase_contrast: bool,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
 ) -> AnyElement {
     let compact = sidebar_width <= SIDEBAR_RAIL_WIDTH;
     let trigger_width = if compact { 32.0 } else { sidebar_width - 16.0 };
     let menu_width = if compact {
-        SIDEBAR_WIDTH - 16.0
+        (SIDEBAR_WIDTH - 16.0).min(360.0)
     } else {
-        sidebar_width - 16.0
+        (sidebar_width - 16.0).min(360.0)
     };
     let project_names = projects
         .iter()
@@ -3916,13 +3923,24 @@ fn project_switcher_header(
                 let weak = menu_shell.clone();
                 let project_name = name.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(name)
-                        .checked(selected_project == Some(project))
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.switch_project(project, project_name.clone(), cx);
-                            });
-                        }),
+                    PopupMenuItem::element({
+                        let display_name = name.clone();
+                        move |_, _| {
+                            h_flex().w_full().min_w_0().child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(display_name.clone()),
+                            )
+                        }
+                    })
+                    .checked(selected_project == Some(project))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |shell, cx| {
+                            shell.switch_project(project, project_name.clone(), cx);
+                        });
+                    }),
                 );
             }
             let weak_add = menu_shell.clone();
@@ -4008,13 +4026,18 @@ fn project_switcher_header(
     );
 
     let popover_shell = shell.clone();
+    let content_menu = switcher_menu.clone();
+    let open_menu = switcher_menu;
     Popover::new("hull-project-switcher-popover")
         .appearance(false)
         .overlay_closable(false)
         .trigger(button)
-        .anchor(Anchor::BottomLeft)
+        .anchor(Anchor::TopLeft)
         .open(menu_open)
         .content(move |_, window, cx| {
+            if let Some(menu) = content_menu.borrow().clone() {
+                return menu;
+            }
             let builder = menu_builder.clone();
             let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
                 builder(menu, window, cx)
@@ -4028,10 +4051,14 @@ fn project_switcher_header(
                     }
                 })
                 .detach();
+            *content_menu.borrow_mut() = Some(menu.clone());
             menu
         })
         .on_open_change(move |open, _, cx| {
             let open = *open;
+            if !open {
+                *open_menu.borrow_mut() = None;
+            }
             let _ = popover_shell.update(cx, |shell, cx| {
                 shell.ui.switcher_open = open;
                 cx.notify();
