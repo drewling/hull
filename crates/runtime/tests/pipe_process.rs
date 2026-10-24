@@ -50,7 +50,7 @@ fn prompt_argument_does_not_wait_for_open_piped_stdin() {
     let output = child.wait_with_output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("provider routes"),
+        stderr.contains("provider route configuration"),
         "unexpected stderr: {stderr}"
     );
 }

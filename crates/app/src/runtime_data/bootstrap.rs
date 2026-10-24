@@ -16,11 +16,14 @@ pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome};
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub(crate) use seat_control::SeatControlRequest;
 
-use hull_core::{CommandId, ProjectId, SeatViewSnapshot};
-use hull_runtime::{
-    CommandReceipt, ProjectListPage, Runtime, RuntimeCommand, RuntimeError, ShutdownMode,
+use hull_core::{
+    Actor, AttemptId, CommandId, Message, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
 };
-use hull_store::{Store, StoreError};
+use hull_runtime::{
+    CommandReceipt, HostProviderRouteSettings, ProjectListPage, ProviderUsageSnapshot,
+    ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, ShutdownMode, open_host_runtime,
+};
+use hull_store::{CreateWorkInput, StoreError};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -29,13 +32,34 @@ use std::{
 };
 use tokio::{
     runtime::Handle,
-    sync::{Notify, oneshot},
+    sync::{Notify, broadcast, oneshot},
     task::JoinError,
 };
 use uuid::Uuid;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub const MAX_ACTIVE_READS: usize = 4;
+
+#[derive(Clone)]
+pub(crate) struct WorkStartPlan {
+    pub create: CreateWorkInput,
+    pub authored_message: Message,
+    pub pin_command: CommandId,
+    pub run: RunId,
+    pub attempt: AttemptId,
+    pub generate_command: CommandId,
+}
+
+pub(crate) struct StartedRun {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub owner: SeatId,
+    pub run: RunId,
+    pub attempt: AttemptId,
+    pub provisional: broadcast::Receiver<ProvisionalOutput>,
+    pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
+    pub finished: tokio::sync::watch::Receiver<bool>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectSelection {
@@ -153,6 +177,18 @@ impl ReadTracker {
         ReadAdmission::Acquired(ReadGuard(self.clone()))
     }
 
+    fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
+        let mut reads = self
+            .reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !reads.accepting {
+            return None;
+        }
+        reads.active += 1;
+        Some(ReadGuard(self.clone()))
+    }
+
     async fn wait_for_capacity(&self) -> bool {
         loop {
             let changed = self.changed.notified();
@@ -222,6 +258,7 @@ pub struct RuntimeProjectData {
     runtime: Runtime,
     executor: Handle,
     tracker: Arc<ReadTracker>,
+    route_settings: HostProviderRouteSettings,
     project: ProjectId,
     project_name: String,
 }
@@ -237,6 +274,7 @@ impl RuntimeProjectData {
         Self {
             runtime,
             executor,
+            route_settings: HostProviderRouteSettings::default(),
             tracker: Arc::new(ReadTracker {
                 reads: Mutex::new(Reads {
                     accepting: true,
@@ -267,6 +305,7 @@ impl RuntimeProjectData {
             runtime: self.runtime.clone(),
             executor: self.executor.clone(),
             tracker: self.tracker.clone(),
+            route_settings: self.route_settings.clone(),
             project,
             project_name: project_name.into(),
         }
@@ -337,6 +376,29 @@ impl RuntimeProjectData {
 
     #[allow(
         dead_code,
+        reason = "Consumed by the connected-provider sidebar surface"
+    )]
+    pub async fn provider_usage_snapshot(
+        &self,
+    ) -> Result<Vec<ProviderUsageSnapshot>, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.provider_usage_snapshot()
+            })
+            .await
+            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    #[allow(
+        dead_code,
         reason = "Consumed by the projects-first sidebar integration"
     )]
     pub async fn submit_project_command(
@@ -362,32 +424,232 @@ impl RuntimeProjectData {
             .map_err(ProjectCommandError::Runtime)
     }
 
-    #[allow(
-        dead_code,
-        reason = "Consumed by the New Work composer when its AppShell mount lands"
-    )]
-    pub async fn submit_work_command(
+    pub(crate) async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, String> {
+        if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
+        {
+            return Err("The work request is invalid. Review it and try again.".to_owned());
+        }
+        let (route, route_source, defaults) = self.resolve_start_route()?;
+        let guard = self.tracker.begin_operation().ok_or_else(|| {
+            "The Runtime is shutting down. Reopen the project to retry.".to_owned()
+        })?;
+        self.persist_start_work(&plan).await?;
+        self.dispatch_start_run(plan, route, route_source, defaults, guard)
+            .await
+    }
+
+    fn resolve_start_route(
         &self,
-        command: RuntimeCommand,
-    ) -> Result<CommandReceipt, ProjectCommandError> {
-        if !matches!(
-            &command,
-            RuntimeCommand::CreateWork { input } if input.scope.project() == self.project
-        ) {
-            return Err(ProjectCommandError::Runtime(
-                RuntimeError::InvalidProjectCommand,
-            ));
+    ) -> Result<
+        (
+            hull_runtime::RouteId,
+            hull_core::SourceRevision,
+            hull_runtime::ProviderRequestDefaults,
+        ),
+        String,
+    > {
+        let route = self
+            .route_settings
+            .default_route
+            .clone()
+            .ok_or_else(|| "No default provider route is configured.".to_owned())?;
+        if !self.route_settings.configured_routes.contains(&route) {
+            return Err(
+                "The default provider route is not available. Check provider settings.".into(),
+            );
+        }
+        let route_source = self
+            .route_settings
+            .route_source
+            .clone()
+            .ok_or_else(|| "The provider route source is unavailable.".to_owned())?;
+        let defaults = self
+            .route_settings
+            .request_defaults
+            .iter()
+            .find(|(configured, _)| *configured == route)
+            .map(|(_, defaults)| *defaults)
+            .unwrap_or_default();
+        Ok((route, route_source, defaults))
+    }
+
+    async fn persist_start_work(&self, plan: &WorkStartPlan) -> Result<(), String> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let create = plan.create.clone();
+        let snapshot = self
+            .executor
+            .spawn(async move {
+                runtime
+                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
+                    .await
+            })
+            .await
+            .map_err(|_| "Project seats could not be checked. Try again.".to_owned())?
+            .map_err(|_| "Project seats could not be checked. Try again.".to_owned())?;
+        if !hull_runtime::eligible_seat_ids(&snapshot).contains(&create.owner) {
+            return Err("That seat is no longer available. Choose another seat and retry.".into());
         }
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.submit(command).await })
+        let receipt = self
+            .executor
+            .spawn(async move {
+                runtime
+                    .submit(RuntimeCommand::CreateWork { input: create })
+                    .await
+            })
             .await
-            .map_err(|_| ProjectCommandError::ExecutorStopped)?
-            .map_err(ProjectCommandError::Runtime)
+            .map_err(|_| "The Runtime stopped before saving this work.".to_owned())?
+            .map_err(|_| {
+                "The work could not be saved. Retry to check the same request.".to_owned()
+            })?;
+        if receipt.task != Some(plan.create.task) {
+            return Err("The saved work could not be confirmed. Retry the same request.".into());
+        }
+
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let task = plan.create.task;
+        let work = self
+            .executor
+            .spawn(async move { runtime.work_snapshot(project, task, 100).await })
+            .await
+            .map_err(|_| "The saved work could not be prepared for a run.".to_owned())?
+            .map_err(|_| "The saved work could not be prepared for a run.".to_owned())?;
+        if work.execution_input.is_none() {
+            let runtime = self.runtime.clone();
+            let authored_message = plan.authored_message.clone();
+            let artifact = self
+                .executor
+                .spawn(async move {
+                    runtime
+                        .write_work_execution_input_artifact(project, task, vec![authored_message])
+                        .await
+                })
+                .await
+                .map_err(|_| "The authored request could not be saved for the run.".to_owned())?
+                .map_err(|_| "The authored request could not be saved for the run.".to_owned())?;
+            let runtime = self.runtime.clone();
+            let pin_command = plan.pin_command;
+            self.executor
+                .spawn(async move {
+                    runtime
+                        .submit(RuntimeCommand::SetWorkExecutionInput {
+                            command_id: pin_command,
+                            project,
+                            task,
+                            actor: Actor::User,
+                            expected_revision: 0,
+                            input: artifact,
+                        })
+                        .await
+                })
+                .await
+                .map_err(|_| "The authored request could not be attached to this work.".to_owned())?
+                .map_err(|_| {
+                    "The authored request could not be attached to this work.".to_owned()
+                })?;
+        }
+        Ok(())
+    }
+
+    async fn dispatch_start_run(
+        &self,
+        plan: WorkStartPlan,
+        route: hull_runtime::RouteId,
+        route_source: hull_core::SourceRevision,
+        defaults: hull_runtime::ProviderRequestDefaults,
+        guard: ReadGuard,
+    ) -> Result<StartedRun, String> {
+        let mut admitted = self.runtime.subscribe_run_admitted();
+        let provisional = self.runtime.subscribe_provisional();
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let task = plan.create.task;
+        let owner = plan.create.owner;
+        let run = plan.run;
+        let attempt = plan.attempt;
+        let message = plan.authored_message.clone();
+        let (completion_tx, mut completion) = oneshot::channel();
+        let (finished_tx, finished) = tokio::sync::watch::channel(false);
+        let generate = RuntimeCommand::Generate {
+            command_id: plan.generate_command,
+            run,
+            attempt,
+            task,
+            scope: plan.create.scope.clone(),
+            owner,
+            route,
+            route_source,
+            messages: vec![message],
+            max_output_tokens: defaults.max_output_tokens,
+            effort: defaults.effort,
+        };
+        self.executor.spawn(async move {
+            let _guard = guard;
+            let result = runtime.submit(generate).await;
+            let _ = completion_tx.send(result);
+            let _ = finished_tx.send(true);
+        });
+        loop {
+            tokio::select! {
+                event = admitted.recv() => match event {
+                    Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
+                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion, finished });
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
+                    Err(broadcast::error::RecvError::Closed) => return Err("The run could not be observed after dispatch.".into()),
+                },
+                result = &mut completion => {
+                    let Ok(result) = result else {
+                        return Err("The Runtime stopped before the run could be confirmed.".into());
+                    };
+                    let receipt_confirms_run = result
+                        .as_ref()
+                        .is_ok_and(|receipt| receipt.task == Some(task));
+                    if receipt_confirms_run || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
+                        let (completion_tx, completion) = oneshot::channel();
+                        let _ = completion_tx.send(result);
+                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion, finished });
+                    }
+                    if result.is_ok() {
+                        return Err("The run could not be confirmed for this work. Reload the seat and check its transcript.".into());
+                    }
+                    return Err("The work was saved, but the provider run did not start. Retry the same work.".into());
+                }
+            }
+        }
     }
 
     pub async fn wait_for_read_capacity(&self) -> bool {
         self.tracker.wait_for_capacity().await
+    }
+}
+
+fn has_matching_admission(
+    receiver: &mut broadcast::Receiver<hull_runtime::RunAdmitted>,
+    project: ProjectId,
+    task: TaskId,
+    run: RunId,
+    attempt: AttemptId,
+    owner: SeatId,
+) -> bool {
+    loop {
+        match receiver.try_recv() {
+            Ok(event)
+                if event.project == project
+                    && event.task == task
+                    && event.run == run
+                    && event.attempt == attempt
+                    && event.owner == owner =>
+            {
+                return true;
+            }
+            Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed) => {
+                return false;
+            }
+        }
     }
 }
 
@@ -442,13 +704,14 @@ impl RuntimeHost {
                     let _ = ready_tx.send(Err("Runtime executor could not start".to_owned()));
                     return;
                 };
-                let (runtime, project, project_name) = match initialize_runtime(&tokio, &root) {
-                    Ok(initialized) => initialized,
-                    Err(error) => {
-                        let _ = ready_tx.send(Err(error));
-                        return;
-                    }
-                };
+                let (runtime, route_settings, project, project_name) =
+                    match initialize_runtime(&tokio, &root) {
+                        Ok(initialized) => initialized,
+                        Err(error) => {
+                            let _ = ready_tx.send(Err(error));
+                            return;
+                        }
+                    };
                 let tracker = Arc::new(ReadTracker {
                     reads: Mutex::new(Reads {
                         accepting: true,
@@ -460,6 +723,7 @@ impl RuntimeHost {
                     runtime: runtime.clone(),
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
+                    route_settings,
                     project,
                     project_name,
                 };
@@ -518,13 +782,21 @@ impl Drop for RuntimeHost {
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
-) -> Result<(Runtime, ProjectId, String), String> {
+) -> Result<(Runtime, HostProviderRouteSettings, ProjectId, String), String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
     let project = load_or_create_project_id(root)?;
-    let store = Store::open(root.join("hull.sqlite"))
-        .map_err(|_| "Hull database could not be opened".to_owned())?;
-    let runtime = Runtime::new(store, root.join("artifacts"), Vec::new(), Vec::new())
-        .map_err(|_| "Hull Runtime could not start".to_owned())?;
+    let opened = open_host_runtime(root).map_err(|error| {
+        match error {
+            hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
+            hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => {
+                "Provider route configuration could not be loaded"
+            }
+            hull_runtime::OpenHostRuntimeError::Runtime(_) => "Hull Runtime could not start",
+        }
+        .to_owned()
+    })?;
+    let runtime = opened.runtime;
+    let route_settings = opened.route_settings;
     let project_name = tokio
         .block_on(async {
             match runtime.project_roster(project, 1).await {
@@ -550,7 +822,7 @@ fn initialize_runtime(
             }
         })
         .map_err(|_| "Hull workspace could not be loaded".to_owned())?;
-    Ok((runtime, project, project_name))
+    Ok((runtime, route_settings, project, project_name))
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
@@ -592,9 +864,23 @@ mod tests {
     use super::{
         MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
         ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
+        RuntimeProjectData, WorkStartPlan,
     };
-    use hull_core::{CommandId, ProjectId};
-    use hull_runtime::RuntimeCommand;
+    use futures_util::{StreamExt, stream};
+    use hull_core::{
+        AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
+        ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+        ViewAvailability,
+    };
+    use hull_providers::{
+        Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
+        DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+        ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    };
+    use hull_runtime::{
+        HostProviderRouteSettings, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
+    };
+    use hull_store::{CreateWorkInput, Store};
     use std::{
         fs,
         future::Future,
@@ -604,7 +890,253 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+    use tokio_util::sync::CancellationToken;
     use uuid::Uuid;
+
+    struct StartProofProvider {
+        requested: Arc<std::sync::Mutex<Option<String>>>,
+        started: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    impl Provider for StartProofProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            let requested = self.requested.clone();
+            let started = self.started.clone();
+            let release = self.release.clone();
+            Box::pin(async move {
+                *requested.lock().unwrap() =
+                    request.messages()[0]
+                        .content()
+                        .iter()
+                        .find_map(|block| match block {
+                            ContentBlock::Text { text } => Some(text.clone()),
+                            _ => None,
+                        });
+                started.notify_one();
+                let tail = stream::once(async move {
+                    release.notified().await;
+                    Ok(ProviderEvent::Completed)
+                });
+                Ok(Box::pin(
+                    stream::iter([Ok(ProviderEvent::TextDelta("Started reply".into()))])
+                        .chain(tail),
+                ) as ProviderStream)
+            })
+        }
+    }
+
+    struct ComposerStartFixture {
+        root: std::path::PathBuf,
+        executor: tokio::runtime::Runtime,
+        runtime: Runtime,
+        data: RuntimeProjectData,
+        project: ProjectId,
+        owner: SeatId,
+        task: TaskId,
+        requested: Arc<std::sync::Mutex<Option<String>>>,
+        provider_started: Arc<tokio::sync::Notify>,
+        provider_release: Arc<tokio::sync::Notify>,
+    }
+
+    impl ComposerStartFixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("hull-start-proof-{}", Uuid::now_v7()));
+            fs::create_dir_all(&root).unwrap();
+            let project = ProjectId::new();
+            let owner = SeatId::new();
+            let task = TaskId::new();
+            let route_id = RouteId::from("composer-start-proof-route");
+            let source = SourceRevision::new(
+                ProjectRelativePath::new("routes/composer-start-proof.toml").unwrap(),
+                ContentHash::sha256(b"composer start route"),
+            );
+            let route = Route::new(
+                route_id.clone(),
+                ProviderId::from("composer-start-proof-provider"),
+                "https://example.invalid",
+                "fixture-model",
+                None,
+                RouteCapabilities {
+                    required: CapabilityRequirements::from_iter([Capability::Streaming]),
+                    available: CapabilityAvailability::from_iter([Capability::Streaming]),
+                },
+                DisclosureApprovals::from_iter([DisclosureCategory::Project]),
+            );
+            let requested = Arc::new(std::sync::Mutex::new(None));
+            let provider_started = Arc::new(tokio::sync::Notify::new());
+            let provider_release = Arc::new(tokio::sync::Notify::new());
+            let runtime = Runtime::new(
+                Store::open(root.join("hull.sqlite")).unwrap(),
+                root.join("artifacts"),
+                vec![route],
+                vec![ProviderRegistration {
+                    id: ProviderId::from("composer-start-proof-provider"),
+                    name: "Start proof provider".into(),
+                    adapter: Arc::new(StartProofProvider {
+                        requested: requested.clone(),
+                        started: provider_started.clone(),
+                        release: provider_release.clone(),
+                    }),
+                }],
+            )
+            .unwrap();
+            let executor = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            executor
+                .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                    command_id: CommandId::new(),
+                    project,
+                    name: "Start proof".into(),
+                    root: Some(root.clone()),
+                }))
+                .unwrap();
+            executor
+                .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                    command_id: CommandId::new(),
+                    project,
+                    seat: owner,
+                    name: "Builder".into(),
+                    role: "implementer".into(),
+                }))
+                .unwrap();
+            let data = RuntimeProjectData {
+                runtime: runtime.clone(),
+                executor: executor.handle().clone(),
+                tracker: Arc::new(ReadTracker {
+                    reads: std::sync::Mutex::new(Reads {
+                        accepting: true,
+                        active: 0,
+                    }),
+                    changed: tokio::sync::Notify::new(),
+                }),
+                route_settings: HostProviderRouteSettings {
+                    default_route: Some(route_id.clone()),
+                    route_source: Some(source),
+                    request_defaults: Vec::new(),
+                    configured_routes: vec![route_id],
+                },
+                project,
+                project_name: "Start proof".into(),
+            };
+            Self {
+                root,
+                executor,
+                runtime,
+                data,
+                project,
+                owner,
+                task,
+                requested,
+                provider_started,
+                provider_release,
+            }
+        }
+
+        fn plan(&self, authored: &str) -> WorkStartPlan {
+            WorkStartPlan {
+                create: CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task: self.task,
+                    scope: Scope::new(self.project, None, None).unwrap(),
+                    title: "Say only: Started reply".into(),
+                    outcome: "A different outcome field that is not the prompt".into(),
+                    done_condition: "The requested output is returned".into(),
+                    first_obligation: QueueItemId::new(),
+                    owner: self.owner,
+                    source_revision: None,
+                },
+                authored_message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: authored.into(),
+                    }],
+                ),
+                pin_command: CommandId::new(),
+                run: RunId::new(),
+                attempt: AttemptId::new(),
+                generate_command: CommandId::new(),
+            }
+        }
+    }
+
+    #[test]
+    fn composer_start_persists_authored_prompt_and_tracks_the_admitted_run() {
+        let fixture = ComposerStartFixture::new();
+        let authored = "Say only: Started reply";
+
+        fixture.executor.block_on(async {
+            let mut started = fixture
+                .data
+                .start_work(fixture.plan(authored))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+                .await
+                .expect("provider received the started run");
+            assert_eq!(fixture.requested.lock().unwrap().as_deref(), Some(authored));
+            let mut competing_plan = fixture.plan("A second prompt");
+            competing_plan.create.task = TaskId::new();
+            let competing_start = fixture.data.start_work(competing_plan).await;
+            assert!(matches!(
+                competing_start,
+                Err(message) if message.contains("seat is no longer available")
+            ));
+            let active = fixture
+                .runtime
+                .seat_view_snapshot(fixture.project, 10)
+                .await
+                .unwrap();
+            assert!(matches!(
+                active.seats[0].current_run,
+                ViewAvailability::Available(Some(_))
+            ));
+
+            let output = tokio::time::timeout(Duration::from_secs(5), started.provisional.recv())
+                .await
+                .expect("provisional output arrives")
+                .unwrap();
+            assert_eq!(output.run, started.run);
+            fixture.provider_release.notify_one();
+            started.completion.await.unwrap().unwrap();
+            assert!(started.finished.changed().await.is_ok());
+
+            let transcript = fixture
+                .runtime
+                .transcript_content_page(fixture.project, started.run, None, 10, 16_384)
+                .await
+                .unwrap();
+            assert!(transcript.blocks.iter().any(|block| matches!(
+                block.message.content(),
+                [ContentBlock::Text { text }] if text == "Started reply"
+            )));
+            let completed = fixture
+                .runtime
+                .seat_view_snapshot(fixture.project, 10)
+                .await
+                .unwrap();
+            assert!(matches!(
+                completed.seats[0].current_run,
+                ViewAvailability::Available(None)
+            ));
+            fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        });
+        drop(fixture.data);
+        drop(fixture.runtime);
+        drop(fixture.executor);
+        fs::remove_dir_all(fixture.root).unwrap();
+    }
 
     struct ThreadWake(thread::Thread);
 
@@ -846,5 +1378,20 @@ mod tests {
         host.shutdown_and_join();
         drop(host);
         fs::remove_dir_all(root).expect("database is closed before cleanup");
+    }
+
+    #[test]
+    fn app_runtime_does_not_start_with_invalid_provider_routes() {
+        let root = std::env::temp_dir().join(format!("hull-invalid-routes-{}", Uuid::now_v7()));
+        fs::create_dir_all(&root).expect("app data directory exists");
+        fs::write(root.join("provider-routes.json"), b"not valid route config")
+            .expect("invalid provider routes are written");
+
+        let Err(error) = RuntimeHost::start_at(root.clone()) else {
+            panic!("invalid routes must prevent Runtime startup");
+        };
+        assert_eq!(error, "Provider route configuration could not be loaded");
+
+        fs::remove_dir_all(root).expect("failed Runtime startup released the database");
     }
 }

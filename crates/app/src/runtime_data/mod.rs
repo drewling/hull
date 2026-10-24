@@ -1,7 +1,6 @@
 mod bootstrap;
 pub(crate) use bootstrap::AnswerSubmissionError;
 pub(crate) use bootstrap::ProjectHomeLoadOutcome;
-pub(crate) use bootstrap::SeatControlRequest;
 pub(crate) use bootstrap::new_work;
 pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
 #[expect(
@@ -9,7 +8,8 @@ pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
     reason = "Project and Routines screens consume these adapters in their UI steps"
 )]
 pub(crate) use bootstrap::{
-    InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, routines,
+    InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, SeatControlRequest, StartedRun,
+    WorkStartPlan, routines,
 };
 
 pub use bootstrap::{
