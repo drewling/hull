@@ -8,12 +8,13 @@ State 2026-10-24: in progress. Design: [docs/architecture/voice.md](../../../../
 - `crates/voice`: local sherpa-onnx Parakeet adapter. Its build script downloads an archive without a hash; pin the hash.
 - Model/runtime options, published artifact digests, licenses, and unverified Apple Silicon latency are recorded in [RESEARCH.md](RESEARCH.md) (2026-10-24).
 - The New Work composer offers a deterministic sample-audio preview through the `Transcriber` seam, with an editable draft and discard action. This preview is explicitly not speech recognition and requires no microphone permission or external service.
+- macOS CPAL capture is explicit-start only, resamples bounded mono PCM to 16 kHz, and tears down its stream on the 30-second audio cap, device error, stop or session drop. Fake-PCM lifecycle tests exercise cap, error and drop paths. App-level transcription and real-device permission proof are still outstanding.
 
 ## Acceptance gaps
 
 - The composer sample preview is deterministic and does not recognize speech. Real model-backed transcription and the release-app draft flow remain unproven.
 - Fixed-corpus latency and accuracy measurements and a recorded demo have not been produced.
-- Microphone capture, checksum-verified model installation and offline use, and push-to-talk/dictation across every input including Inbox remain unproven.
+- Signed-app microphone capture and its reviewable transcript draft, checksum-verified model installation and offline use, and push-to-talk/dictation across every input including Inbox remain unproven.
 - The Parakeet build archive is not hash-pinned.
 
 ## Next, in order

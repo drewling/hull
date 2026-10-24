@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
 usage() {
     printf '%s\n' "usage: scripts/sign-dev <auto|live-proof|app> <binary-or-app-path>" >&2
     exit 2
@@ -50,6 +52,11 @@ case "$kind" in
     app)
         identifier=com.hull.desktop
         identity='Apple Development'
+        entitlements="$script_dir/macos/Hull.entitlements"
+        [ -f "$entitlements" ] || {
+            printf '%s\n' 'sign-dev: app entitlements file is missing' >&2
+            exit 2
+        }
         ;;
     *)
         usage
@@ -67,11 +74,23 @@ command -v codesign >/dev/null 2>&1 || {
 
 # rustc treats successful linker stderr as a warning, including codesign's
 # routine "replacing existing signature" message. Keep diagnostics on failure.
-if diagnostics=$(codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$target" 2>&1); then
-    :
+# `app` is the packaged release app only; compiler-linked executables keep the
+# existing stable identifiers and do not receive sandbox audio privileges.
+if [ "$kind" = app ]; then
+    if diagnostics=$(codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" --entitlements "$entitlements" "$target" 2>&1); then
+        :
+    else
+        status=$?
+        printf '%s\n' "$diagnostics" >&2
+        exit "$status"
+    fi
 else
-    status=$?
-    printf '%s\n' "$diagnostics" >&2
-    exit "$status"
+    if diagnostics=$(codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$target" 2>&1); then
+        :
+    else
+        status=$?
+        printf '%s\n' "$diagnostics" >&2
+        exit "$status"
+    fi
 fi
 codesign --verify --strict "$target"

@@ -11,6 +11,11 @@ hull-core = { path = "../core" }
 sherpa-onnx.workspace = true
 sherpa-onnx-sys.workspace = true
 tokio.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal = "=0.18.2"
+ringbuf = "=0.4.8"
 
 [lints]
 workspace = true
