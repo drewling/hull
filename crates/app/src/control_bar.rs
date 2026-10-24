@@ -63,6 +63,7 @@ pub(crate) fn render(
                 .text_color(theme.text)
                 .child(label)
                 .focusable()
+                .debug_selector(|| "seat-control-action".into())
                 .on_click(on_action),
         );
     }
