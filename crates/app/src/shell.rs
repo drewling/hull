@@ -1105,7 +1105,13 @@ impl Render for AppShell {
             focus,
             self.selected_index
                 .and_then(|index| self.snapshot.seats.get(index))
-                .filter(|_| self.seat_view.is_none() || self.destination != AppDestination::Seats),
+                .filter(|seat| {
+                    self.destination != AppDestination::Seats
+                        || !self
+                            .runtime_seats
+                            .iter()
+                            .any(|runtime_seat| runtime_seat.seat.to_string() == seat.id)
+                }),
             detail_layout,
             &theme,
         );
