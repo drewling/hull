@@ -198,6 +198,42 @@ pub const TITLE_SIZE: f32 = 15.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const POPOVER_RADIUS: f32 = 8.0;
 
+static CAPTURE_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Marks this process as a `--capture-fixture` run. Call once at launch.
+pub fn set_capture_mode(enabled: bool) {
+    let _ = CAPTURE_MODE.set(enabled);
+}
+
+/// Whether `HULL_APPEARANCE` and `HULL_INCREASE_CONTRAST` apply: debug builds and
+/// capture runs only. A normal release launch always follows the system.
+pub fn overrides_enabled() -> bool {
+    overrides_apply(
+        cfg!(debug_assertions),
+        CAPTURE_MODE.get().copied().unwrap_or(false),
+    )
+}
+
+fn overrides_apply(debug_build: bool, capture_mode: bool) -> bool {
+    debug_build || capture_mode
+}
+
+/// The appearance every view renders with, so release grades can cover dark mode.
+pub fn effective_appearance(system: WindowAppearance) -> WindowAppearance {
+    if !overrides_enabled() {
+        return system;
+    }
+    appearance_override(std::env::var("HULL_APPEARANCE").ok().as_deref(), system)
+}
+
+pub fn appearance_override(value: Option<&str>, fallback: WindowAppearance) -> WindowAppearance {
+    match value {
+        Some("dark") => WindowAppearance::Dark,
+        Some("light") => WindowAppearance::Light,
+        _ => fallback,
+    }
+}
+
 /// The Hull palette last pushed into the kit theme.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct AppliedKitTheme {
@@ -229,6 +265,13 @@ mod tests {
     use super::Theme;
     use crate::fixtures::AppSeatStatus;
     use gpui::WindowAppearance;
+
+    #[test]
+    fn overrides_apply_in_debug_or_capture_runs_never_in_a_plain_release_launch() {
+        assert!(super::overrides_apply(true, false));
+        assert!(super::overrides_apply(false, true));
+        assert!(!super::overrides_apply(false, false));
+    }
 
     #[test]
     fn increase_contrast_uses_stronger_borders_and_muted_faint_text() {

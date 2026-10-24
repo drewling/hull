@@ -42,6 +42,7 @@ fn main() {
             std::process::exit(2);
         }
     };
+    theme::set_capture_mode(launch.fixture.is_some());
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
@@ -102,7 +103,7 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
             ..Default::default()
         },
         |window, cx| {
-            let appearance = window.appearance();
+            let appearance = theme::effective_appearance(window.appearance());
             cx.new(|_| AboutWindow::new(appearance))
         },
     )

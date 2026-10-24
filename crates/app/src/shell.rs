@@ -960,7 +960,7 @@ fn system_increase_contrast_enabled() -> bool {
 }
 
 fn fixture_increase_contrast(system_setting: bool) -> bool {
-    if !cfg!(debug_assertions) {
+    if !crate::theme::overrides_enabled() {
         return system_setting;
     }
     increase_contrast_override(
@@ -1678,21 +1678,7 @@ fn palette_row_child_index(
 }
 
 fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
-    if !cfg!(debug_assertions) {
-        return system_appearance;
-    }
-    appearance_override(
-        std::env::var("HULL_APPEARANCE").ok().as_deref(),
-        system_appearance,
-    )
-}
-
-fn appearance_override(value: Option<&str>, fallback: WindowAppearance) -> WindowAppearance {
-    match value {
-        Some("dark") => WindowAppearance::Dark,
-        Some("light") => WindowAppearance::Light,
-        _ => fallback,
-    }
+    crate::theme::effective_appearance(system_appearance)
 }
 
 fn palette_footer(palette: &PaletteState, notice: Option<&str>, theme: &Theme) -> impl IntoElement {
@@ -2737,14 +2723,14 @@ fn disconnected_banner(theme: &Theme) -> impl IntoElement {
 mod tests {
     use super::{
         DetailTab, PaletteFocusTarget, RosterUiState, SidebarEntry, WideFocusTarget,
-        WideSidebarVisibility, appearance_override, consume_palette_enter_key_up,
-        detail_empty_copy, detail_focus_is_visible, detail_tab_shortcut,
-        disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-        increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
-        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
-        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
-        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
-        titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+        WideSidebarVisibility, consume_palette_enter_key_up, detail_empty_copy,
+        detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
+        focus_narrow_detail, focus_ring_visibility, focus_roster_seat, increase_contrast_override,
+        move_narrow_focus_for_tab, palette_row_child_index, roster_status_label,
+        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
+        set_keyboard_navigation_active, sidebar_entries, sidebar_is_visible, status_mark_path,
+        step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
+        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
@@ -2752,7 +2738,7 @@ mod tests {
     use crate::theme::{
         GROUP_LABEL_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
         TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET,
+        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
     };
 
     #[test]

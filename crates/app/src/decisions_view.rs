@@ -639,7 +639,10 @@ impl Render for DecisionsView {
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
         }
-        let theme = Theme::for_appearance(window.appearance(), false);
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
         let tabs = self.render_tabs(&theme, cx);
         let list = self.render_list(&theme, cx);
         let detail = self.render_detail(&theme, cx);
