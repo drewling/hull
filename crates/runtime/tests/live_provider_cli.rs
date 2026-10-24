@@ -174,13 +174,55 @@ fn hull_oauth_routes_signed_in(binary: &str, data_dir: &Path) -> bool {
         String::from_utf8_lossy(&status.stderr)
     );
     let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    ["luna", "haiku"].into_iter().all(|route| {
-        status["providers"]
-            .as_array()
-            .and_then(|providers| providers.iter().find(|item| item["route"] == route))
+    let route_config: serde_json::Value = serde_json::from_slice(
+        &fs::read(data_dir.join("provider-routes.json")).expect("read provider route metadata"),
+    )
+    .expect("parse provider route metadata");
+    let Some(route_ids) = oauth_route_ids_by_auth_type(&route_config) else {
+        return false;
+    };
+    let Some(providers) = status["providers"].as_array() else {
+        return false;
+    };
+    route_ids.into_iter().all(|route| {
+        providers
+            .iter()
+            .find(|item| item["route"] == route)
             .and_then(|item| item["signed_in"].as_bool())
             == Some(true)
     })
+}
+
+fn oauth_route_ids_by_auth_type(config: &serde_json::Value) -> Option<[String; 2]> {
+    let routes = config["routes"].as_array()?;
+    let route_id = |auth_type: &str| {
+        routes
+            .iter()
+            .find(|route| route["auth"] == auth_type)
+            .and_then(|route| route["id"].as_str())
+            .map(str::to_owned)
+    };
+    Some([
+        route_id("openai_siwc")?,
+        route_id("anthropic_subscription_oauth")?,
+    ])
+}
+
+#[test]
+fn oauth_route_selection_uses_auth_type_not_default_route_ids() {
+    let config = serde_json::json!({
+        "routes": [
+            {"id": "custom-openai-route", "auth": "openai_siwc"},
+            {"id": "custom-anthropic-route", "auth": "anthropic_subscription_oauth"}
+        ]
+    });
+    assert_eq!(
+        oauth_route_ids_by_auth_type(&config),
+        Some([
+            "custom-openai-route".to_owned(),
+            "custom-anthropic-route".to_owned()
+        ])
+    );
 }
 
 async fn create_automatic_route_seats(data_dir: &Path) -> Vec<(SeatId, &'static str)> {

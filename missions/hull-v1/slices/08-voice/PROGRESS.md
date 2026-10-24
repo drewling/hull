@@ -8,6 +8,12 @@ State 2026-10-23: in progress. Design: [docs/architecture/voice.md](../../../../
 - `crates/voice`: local sherpa-onnx Parakeet adapter. Its build script downloads an archive without a hash; pin the hash.
 - Model/runtime options, published artifact digests, licenses, and unverified Apple Silicon latency are recorded in [RESEARCH.md](RESEARCH.md) (2026-10-24).
 
+## Acceptance gaps
+
+- Fixed-corpus latency and accuracy measurements and a recorded demo have not been produced.
+- Microphone capture, checksum-verified model installation and offline use, and push-to-talk/dictation across every input including Inbox remain unproven.
+- The Parakeet build archive is not hash-pinned.
+
 ## Next, in order
 
 1. Microphone capture, resampling, cancel and cleanup.

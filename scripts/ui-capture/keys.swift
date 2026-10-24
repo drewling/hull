@@ -20,7 +20,7 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags = [], text: String? = nil) {
 for tok in CommandLine.arguments.dropFirst(2) {
   if tok.hasPrefix("text:") {
     let us: [Character: CGKeyCode] = ["a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,"w":13,"e":14,"r":15,"y":16,"t":17,"o":31,"u":32,"i":34,"p":35,"l":37,"j":38,"k":40,"n":45,"m":46," ":49,"-":27,"1":18,"2":19,"3":20,"4":21,"5":23,"6":22,"7":26,"8":28,"9":25,"0":29]
-    for ch in tok.dropFirst(5) { post(us[ch] ?? 0, text: String(ch)) }
+    for ch in tok.dropFirst(5).replacingOccurrences(of: "_", with: " ") { post(us[ch] ?? 0, text: String(ch)) }
   } else if tok.hasPrefix("sleep:") {
     usleep(UInt32(tok.dropFirst(6))! * 1000)
   } else if tok == "enterhold" {
