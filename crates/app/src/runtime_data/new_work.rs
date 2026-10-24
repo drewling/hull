@@ -111,9 +111,7 @@ fn task_title(ask: &str) -> String {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct StartedWork {
-    pub project: ProjectId,
-    pub task: TaskId,
-    pub title: String,
+    pub project_name: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -197,10 +195,6 @@ impl NewWorkComposer {
         self.open = false;
         self.status.error = None;
         cx.notify();
-    }
-
-    pub(crate) fn is_open(&self) -> bool {
-        self.open
     }
 
     pub(crate) fn take_started_work(&mut self) -> Option<StartedWork> {
@@ -396,7 +390,15 @@ impl NewWorkComposer {
             .for_project(input.scope.project(), self.data.project_name().to_owned());
         let task = input.task;
         let project = input.scope.project();
-        let title = input.title.clone();
+        let project_name = self
+            .status
+            .projects
+            .iter()
+            .find(|item| item.id == project)
+            .map_or_else(
+                || self.data.project_name().to_owned(),
+                |item| item.name.clone(),
+            );
         let command = RuntimeCommand::CreateWork { input };
         cx.spawn(async move |this, cx| {
             let result = data.submit_work_command(command).await;
@@ -406,9 +408,7 @@ impl NewWorkComposer {
                     Ok(receipt) if receipt.task == Some(task) => {
                         this.status.pending = None;
                         this.status.started_work = Some(StartedWork {
-                            project,
-                            task,
-                            title,
+                            project_name,
                         });
                         this.open = false;
                     }
@@ -453,7 +453,10 @@ impl Render for NewWorkComposer {
         if !self.open {
             return div().into_any_element();
         }
-        let theme = Theme::for_appearance(window.appearance(), false);
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
         let project = self
             .status
             .projects
@@ -556,9 +559,10 @@ impl NewWorkComposer {
             .child("Project")
             .child(
                 Button::new("new-work-project")
-                    .label(format!("{project_name}  ▾"))
+                    .label(project_name.to_owned())
                     .small()
                     .ghost()
+                    .dropdown_caret(true)
                     .on_click(cx.listener(|this, _, window, cx| this.next_project(window, cx))),
             )
             .child(div().flex_1())
@@ -579,9 +583,10 @@ impl NewWorkComposer {
             .child(chip("Ad-hoc", "new-work-mode"))
             .child(
                 Button::new("new-work-seat")
-                    .label(format!("Seat: {seat_label}  ▾"))
+                    .label(format!("Seat: {seat_label}"))
                     .small()
                     .ghost()
+                    .dropdown_caret(true)
                     .on_click(cx.listener(|this, _, _, cx| this.cycle_seat(cx))),
             )
             .child(
