@@ -3,7 +3,7 @@ mod decisions;
 #[path = "seat_control.rs"]
 mod seat_control;
 #[path = "terminal.rs"]
-mod terminal;
+pub(crate) mod terminal;
 #[path = "transcript.rs"]
 mod transcript;
 pub(crate) use decisions::AnswerSubmissionError;

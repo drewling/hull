@@ -2,6 +2,11 @@ mod bootstrap;
 pub(crate) use bootstrap::AnswerSubmissionError;
 #[expect(
     unused_imports,
+    reason = "Consumed by the retained SeatView terminal read integration"
+)]
+pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
+#[expect(
+    unused_imports,
     reason = "The projects-first sidebar consumes these adapters in its next UI step"
 )]
 pub(crate) use bootstrap::{ProjectCommandError, ProjectListLoadOutcome};

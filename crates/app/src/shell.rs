@@ -51,6 +51,7 @@ pub struct AppShell {
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
     seat_view_dto: Option<hull_core::SeatView>,
+    seat_view_theme_key: Option<(bool, bool)>,
     seat_view_epoch: u64,
     runtime_bootstrap_task: Option<Task<()>>,
     selection_epochs: ProjectSelectionEpoch,
@@ -358,6 +359,7 @@ impl AppShell {
             seat_view: None,
             seat_view_target: None,
             seat_view_dto: None,
+            seat_view_theme_key: None,
             seat_view_epoch: 0,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
@@ -1264,17 +1266,23 @@ impl AppShell {
                 };
                 self.seat_view_target = Some(target);
                 let dto_changed = self.seat_view_dto.as_ref() != Some(&runtime_seat);
+                let theme_key = (theme.dark, theme.increase_contrast);
+                let theme_changed = self.seat_view_theme_key != Some(theme_key);
                 if let Some(view) = &self.seat_view {
                     if target_changed || dto_changed {
                         view.update(cx, |view, cx| {
                             view.set_target(data, target, runtime_seat.clone(), window, cx);
                         });
                     }
+                    if theme_changed {
+                        view.update(cx, |view, cx| view.set_theme(theme, cx));
+                    }
                 } else {
                     self.seat_view = Some(cx.new(|cx| {
                         SeatViewEntity::new(data, target, runtime_seat.clone(), theme, window, cx)
                     }));
                 }
+                self.seat_view_theme_key = Some(theme_key);
                 self.seat_view_dto = Some(runtime_seat);
                 div()
                     .flex_1()
@@ -2629,12 +2637,12 @@ mod tests {
         PaletteFocusTarget, RosterUiState, SeatViewTab, SidebarEntry, WideFocusTarget,
         WideSidebarVisibility, appearance_override, consume_palette_enter_key_up,
         detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
-        focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-        increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
-        roster_status_label, seat_accessibility_label, seat_name_has_id_suffix,
-        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_entries,
-        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
-        titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+        focus_narrow_detail, focus_ring_visibility, focus_roster_seat, increase_contrast_override,
+        move_narrow_focus_for_tab, palette_row_child_index, roster_status_label,
+        seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
+        set_keyboard_navigation_active, sidebar_entries, sidebar_is_visible, status_mark_path,
+        step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
+        toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
