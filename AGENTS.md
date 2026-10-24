@@ -58,3 +58,4 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 - No em dashes in docs or UI copy. Plain wording.
 - Never print or commit keys or tokens.
 - One heavy Cargo build at a time on this machine (`scripts/cargo-gate` handles it).
+- Attach PR screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
