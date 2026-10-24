@@ -5,7 +5,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 ## Built
 
 - App shell on gpui-pre 0.3.9 and gpui-kit 0.8, Hull theme driving the kit, light and dark.
-- Cmd-K palette, native menus, About window, new app icon.
+- Cmd-K palette, native menus, About window, new app icon. Palette actions include New work and Start, with unavailable reasons and current-project routing.
 - Seat sidebar on kit `ListItem`, with an Inbox row.
 - Runtime seat projection (`AppSeat::from_runtime`) and Runtime-owned terminal PTY transport, with bounded output and start receipts, allowlisted child environment, nonblocking input, resize and session lifecycle. App terminal adapter reads the current Runtime session and incrementally polls bounded output without starting a process.
 - [Seat-view module boundaries](../../../../docs/architecture/seat-view-ui.md): transcript and terminal/control in separate child entities, ui-impl owns shell and module wiring. Terminal transport ownership in terminal.md is aligned to core-impl, with app terminal UI owned by core-impl-3.

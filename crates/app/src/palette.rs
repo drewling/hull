@@ -34,6 +34,8 @@ pub enum PaletteCommandId {
     ClearSearch,
     OpenInbox,
     OpenRoutines,
+    NewWork,
+    StartWork,
     PreviewSampleVoiceDraft,
 }
 
@@ -94,6 +96,7 @@ impl PaletteResult {
 pub fn app_palette_results(
     snapshot: &AppSnapshot,
     selected_seat_id: Option<&str>,
+    start_work_reason: Option<&str>,
 ) -> Vec<PaletteResult> {
     let selected_seat_exists =
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
@@ -111,6 +114,7 @@ pub fn app_palette_results(
     let mut results = control_actions(selected_seat, &no_seat, &runtime_unavailable, disconnected);
     results.extend(project_actions(snapshot));
     results.extend(navigation_actions(snapshot, selected_seat_exists));
+    results.extend(work_actions(start_work_reason));
     if crate::shell::runtime_data::new_work::sample_voice_preview_enabled() {
         results.insert(
             0,
@@ -127,6 +131,33 @@ pub fn app_palette_results(
     }
     results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
+}
+
+fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
+    vec![
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::NewWork),
+            "Actions",
+            "New work".to_owned(),
+            "Open the composer for this project".to_owned(),
+            &["new", "work", "task", "composer"],
+            Some("cmd-n".to_owned()),
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::StartWork),
+            "Actions",
+            "Start".to_owned(),
+            start_work_reason
+                .unwrap_or("Start the current ask")
+                .to_owned(),
+            &["start", "run", "submit", "send"],
+            Some("cmd-enter".to_owned()),
+            start_work_reason.map_or(Availability::Available, |reason| {
+                Availability::Unavailable(reason.to_owned())
+            }),
+        ),
+    ]
 }
 
 fn control_actions(
@@ -984,7 +1015,7 @@ mod tests {
     #[test]
     fn fixture_registry_uses_stable_seat_ids_and_explains_unavailable_actions() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
-        let results = app_palette_results(&snapshot, None);
+        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let seat = results
             .iter()
             .find(|item| item.label == "impl")
@@ -1007,6 +1038,8 @@ mod tests {
                     PaletteResultId::Command(
                         PaletteCommandId::ToggleSidebar
                             | PaletteCommandId::OpenProjectSwitcher
+                            | PaletteCommandId::NewWork
+                            | PaletteCommandId::StartWork
                             | PaletteCommandId::PreviewSampleVoiceDraft
                     )
                 )
@@ -1015,7 +1048,11 @@ mod tests {
 
     #[test]
     fn routines_navigation_is_available_and_searchable() {
-        let results = app_palette_results(&fixture_snapshot(AppScreen::Populated), None);
+        let results = app_palette_results(
+            &fixture_snapshot(AppScreen::Populated),
+            None,
+            Some("Open New work first"),
+        );
         let routine = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenRoutines))
@@ -1028,8 +1065,45 @@ mod tests {
     }
 
     #[test]
+    fn new_work_is_searchable_and_start_explains_when_the_composer_is_closed() {
+        let results = app_palette_results(
+            &fixture_snapshot(AppScreen::Populated),
+            None,
+            Some("Open New work first"),
+        );
+        let new_work = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::NewWork))
+            .expect("New work command is registered");
+        assert_eq!(new_work.availability, Availability::Available);
+        assert_eq!(rank_results(&results, "composer")[0].id, new_work.id);
+
+        let start = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
+            .expect("Start command is registered");
+        assert_eq!(start.label, "Start");
+        assert_eq!(
+            start.availability,
+            Availability::Unavailable("Open New work first".to_owned())
+        );
+        assert_eq!(rank_results(&results, "start")[0].id, start.id);
+
+        let valid = app_palette_results(&fixture_snapshot(AppScreen::Populated), None, None);
+        let valid_start = valid
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
+            .expect("Start command remains registered");
+        assert_eq!(valid_start.availability, Availability::Available);
+    }
+
+    #[test]
     fn fixture_registry_explains_no_seats_and_disconnected_runtime() {
-        let no_seats = app_palette_results(&fixture_snapshot(AppScreen::NoSeats), None);
+        let no_seats = app_palette_results(
+            &fixture_snapshot(AppScreen::NoSeats),
+            None,
+            Some("Open New work first"),
+        );
         let open_selected = no_seats
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
@@ -1048,7 +1122,11 @@ mod tests {
         );
 
         let snapshot = fixture_snapshot(AppScreen::Disconnected);
-        let disconnected = app_palette_results(&snapshot, Some(&snapshot.seats[0].id));
+        let disconnected = app_palette_results(
+            &snapshot,
+            Some(&snapshot.seats[0].id),
+            Some("Open New work first"),
+        );
         let seat_results = disconnected
             .iter()
             .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
@@ -1070,7 +1148,7 @@ mod tests {
         let mut single_stale = fixture_snapshot(AppScreen::Populated);
         single_stale.seats.truncate(1);
         single_stale.seats[0].status = crate::fixtures::AppSeatStatus::Stale;
-        let single_stale = app_palette_results(&single_stale, None);
+        let single_stale = app_palette_results(&single_stale, None, Some("Open New work first"));
         let single_stale_seat = single_stale
             .iter()
             .find(|item| matches!(&item.id, PaletteResultId::Seat(_)))
@@ -1090,7 +1168,7 @@ mod tests {
     #[test]
     fn no_project_open_project_explains_recent_projects_and_unavailable_action() {
         let mut snapshot = fixture_snapshot(AppScreen::NoProject);
-        let results = app_palette_results(&snapshot, None);
+        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let open_project = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
@@ -1104,7 +1182,7 @@ mod tests {
         ));
 
         snapshot.recent_projects.clear();
-        let results = app_palette_results(&snapshot, None);
+        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let open_project = results
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
