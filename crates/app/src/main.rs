@@ -16,6 +16,7 @@ mod sidebar;
 mod terminal;
 mod theme;
 mod transcript;
+mod voice_draft;
 
 use about::AboutWindow;
 use gpui::{

@@ -40,6 +40,7 @@ pub(crate) struct ComposerPillHandlers {
     pub model: Option<Listener>,
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
+    pub voice_action: Option<Listener>,
     pub key_down: Option<KeyListener>,
 }
 
@@ -48,6 +49,9 @@ pub(crate) struct ComposerPillHandlers {
 pub(crate) struct ComposerPill {
     props: ComposerPillProps,
     handlers: ComposerPillHandlers,
+    voice_enabled: bool,
+    voice_draft: bool,
+    voice_status: Option<String>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -77,16 +81,18 @@ fn presentation(
     } else if let Some(reason) = disabled_reason {
         format!("Send work unavailable: {reason}")
     } else if ask_is_empty {
-        "Send work, describe the work first".to_owned()
+        "Send work unavailable: Write a task to start".to_owned()
     } else if !has_send_handler {
         "Send work unavailable".to_owned()
     } else {
         "Send work".to_owned()
     };
-    let send_hint = if !ask_is_empty && !sending {
-        disabled_reason.map(str::to_owned)
-    } else {
+    let send_hint = if sending {
         None
+    } else {
+        disabled_reason
+            .map(str::to_owned)
+            .or_else(|| ask_is_empty.then(|| "Write a task to start.".to_owned()))
     };
 
     ComposerPillPresentation {
@@ -102,11 +108,26 @@ impl ComposerPill {
         Self {
             props,
             handlers: ComposerPillHandlers::default(),
+            voice_enabled: false,
+            voice_draft: false,
+            voice_status: None,
         }
     }
 
     pub(crate) fn handlers(mut self, handlers: ComposerPillHandlers) -> Self {
         self.handlers = handlers;
+        self
+    }
+
+    pub(crate) fn voice_preview(
+        mut self,
+        enabled: bool,
+        draft: bool,
+        status: Option<String>,
+    ) -> Self {
+        self.voice_enabled = enabled;
+        self.voice_draft = draft;
+        self.voice_status = status;
         self
     }
 
@@ -205,6 +226,35 @@ impl ComposerPill {
                 theme,
             ))
             .child(div().flex_1())
+            .when(self.voice_enabled, |this| {
+                let (icon, label, tooltip) = if self.voice_draft {
+                    (
+                        IconName::Close,
+                        "Discard sample voice draft",
+                        "Discard sample voice draft",
+                    )
+                } else {
+                    (
+                        IconName::Mic,
+                        "Preview sample voice draft (sample, not speech)",
+                        "Preview sample voice draft (sample, not speech)",
+                    )
+                };
+                this.child(
+                    Button::new(id("voice-preview"))
+                        .accessibility_id(id("voice-preview"))
+                        .accessibility_label(label)
+                        .icon(icon)
+                        .size(px(28.))
+                        .ghost()
+                        .rounded_full()
+                        .tooltip(tooltip)
+                        .disabled(self.handlers.voice_action.is_none())
+                        .when_some(self.handlers.voice_action.clone(), |button, handler| {
+                            button.on_click(move |event, window, cx| handler(event, window, cx))
+                        }),
+                )
+            })
             .child(
                 Button::new(id("send"))
                     .accessibility_id(id("send"))
@@ -267,8 +317,18 @@ impl RenderOnce for ComposerPill {
                     .text_color(theme.text)
                     .accessibility_id(id("input"))
                     .aria_label("Describe the work"),
-            )
-            .child(toolbar);
+            );
+
+        if let Some(status) = self.voice_status {
+            pill = pill.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(status),
+            );
+        }
+
+        pill = pill.child(toolbar);
 
         if let Some(hint) = presentation.send_hint {
             pill = pill.child(
@@ -331,9 +391,9 @@ mod tests {
         assert!(empty.send_disabled);
         assert_eq!(
             empty.send_accessibility_label,
-            "Send work, describe the work first"
+            "Send work unavailable: Write a task to start"
         );
-        assert!(empty.send_hint.is_none());
+        assert_eq!(empty.send_hint.as_deref(), Some("Write a task to start."));
 
         let filled = presentation("Ship the feature", false, true, None);
         assert!(!filled.send_disabled);
