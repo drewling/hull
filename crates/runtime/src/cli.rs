@@ -3,12 +3,14 @@
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
-    DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
-    MessageId, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability, WakeId,
+    DecisionValue, DeliveryPolicy, DomainEvent, EventCursor, HeldDeliveryId, HeldDeliveryReason,
+    HeldDeliverySource, Message, MessageId, MissionId, ProjectId, ProjectRelativePath, Role, RunId,
+    Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
-use hull_store::{AnswerDecisionInput, HeldDeliveryInput, Store};
+use hull_store::{
+    AnswerDecisionInput, CreateMissionInput, CreateSliceInput, HeldDeliveryInput, Store,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -27,6 +29,7 @@ const TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 const TRANSCRIPT_MAX_PAGES: usize = 100;
 const STARTUP_LIMIT: usize = 10_000;
+const MISSION_HISTORY_EVENT_LIMIT: usize = 100_000;
 
 #[derive(Debug)]
 pub struct CliError(pub String);
@@ -73,6 +76,14 @@ pub enum CliCommand {
         seat: String,
     },
     Projects,
+    MissionCreate {
+        name: String,
+    },
+    MissionList,
+    MissionSlice {
+        mission: String,
+        name: String,
+    },
     Inbox,
     InboxAnswer {
         decision: String,
@@ -99,6 +110,14 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
         ["status"] => CliCommand::Status,
         ["seats"] => CliCommand::Seats,
         ["projects"] => CliCommand::Projects,
+        ["mission", "create", name] => CliCommand::MissionCreate {
+            name: (*name).to_owned(),
+        },
+        ["mission", "list"] => CliCommand::MissionList,
+        ["mission", "slice", mission, name] => CliCommand::MissionSlice {
+            mission: (*mission).to_owned(),
+            name: (*name).to_owned(),
+        },
         ["inbox"] => CliCommand::Inbox,
         ["inbox", "answer", decision, option] => CliCommand::InboxAnswer {
             decision: (*decision).to_owned(),
@@ -184,7 +203,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | inbox [answer DECISION OPTION [RESPONSE]]"
+    "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | inbox [answer DECISION OPTION [RESPONSE]]"
 }
 
 /// Resolves the same per-user data directory used by the app host.
@@ -301,6 +320,37 @@ pub async fn execute(
         }
         CliCommand::SeatStop { seat } => stop(runtime, project, seat).await,
         CliCommand::Projects => projects(runtime).await,
+        CliCommand::MissionCreate { name } => {
+            let mission = MissionId::new();
+            runtime
+                .submit(RuntimeCommand::CreateMission {
+                    input: CreateMissionInput {
+                        command_id: CommandId::new(),
+                        project,
+                        mission,
+                        name: name.clone(),
+                    },
+                })
+                .await?;
+            Ok(json!({"project": project, "mission": mission, "name": name}))
+        }
+        CliCommand::MissionList => mission_list(runtime, project).await,
+        CliCommand::MissionSlice { mission, name } => {
+            let mission = parse_id::<MissionId>(mission, "mission")?;
+            let slice = SliceId::new();
+            runtime
+                .submit(RuntimeCommand::CreateSlice {
+                    input: CreateSliceInput {
+                        command_id: CommandId::new(),
+                        parent: Scope::new(project, Some(mission), None)
+                            .map_err(|error| CliError(error.to_string()))?,
+                        slice,
+                        name: name.clone(),
+                    },
+                })
+                .await?;
+            Ok(json!({"project": project, "mission": mission, "slice": slice, "name": name}))
+        }
         CliCommand::Inbox => inbox(runtime, project).await,
         CliCommand::InboxAnswer {
             decision,
@@ -329,6 +379,49 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
 async fn projects(runtime: &Runtime) -> Result<Value, CliError> {
     let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
     serde_json::to_value(page).map_err(json_error)
+}
+
+async fn mission_list(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
+    let mut cursor = EventCursor::ZERO;
+    let mut missions = std::collections::BTreeMap::<String, Value>::new();
+    let mut event_count = 0;
+    loop {
+        let page = runtime.events_after(project, cursor).await?;
+        if page.events.is_empty() {
+            break;
+        }
+        event_count += page.events.len();
+        if event_count > MISSION_HISTORY_EVENT_LIMIT {
+            return Err(CliError("mission history exceeds the CLI listing limit".into()));
+        }
+        for envelope in page.events {
+            match envelope.event {
+                DomainEvent::MissionCreated { mission, name } => {
+                    missions.insert(
+                        mission.to_string(),
+                        json!({"id": mission, "name": name, "slices": []}),
+                    );
+                }
+                DomainEvent::SliceCreated { mission, slice, name } => {
+                    let Some(mission_value) = missions.get_mut(&mission.to_string()) else {
+                        return Err(CliError(
+                            "mission history is missing a parent mission event".into(),
+                        ));
+                    };
+                    mission_value["slices"]
+                        .as_array_mut()
+                        .expect("mission slices are initialized as an array")
+                        .push(json!({"id": slice, "name": name}));
+                }
+                _ => {}
+            }
+        }
+        if page.next_cursor == cursor {
+            return Err(CliError("mission history cursor did not advance".into()));
+        }
+        cursor = page.next_cursor;
+    }
+    Ok(json!({"project": project, "missions": missions.into_values().collect::<Vec<_>>() }))
 }
 
 async fn transcript(
@@ -889,5 +982,78 @@ mod tests {
     fn parser_rejects_unknown_commands_with_usage() {
         let error = parse_args(&["unknown".into()]).unwrap_err();
         assert!(error.0.contains("Usage: hull"));
+    }
+
+    #[test]
+    fn parser_accepts_mission_create_list_and_slice_commands() {
+        assert_eq!(
+            parse_args(&["mission".into(), "create".into(), "Slice 05".into()])
+                .unwrap()
+                .command,
+            CliCommand::MissionCreate {
+                name: "Slice 05".into()
+            }
+        );
+        assert_eq!(
+            parse_args(&["mission".into(), "list".into()])
+                .unwrap()
+                .command,
+            CliCommand::MissionList
+        );
+        assert_eq!(
+            parse_args(&[
+                "mission".into(),
+                "slice".into(),
+                "mission-id".into(),
+                "Build CLI".into()
+            ])
+            .unwrap()
+            .command,
+            CliCommand::MissionSlice {
+                mission: "mission-id".into(),
+                name: "Build CLI".into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn mission_commands_create_slice_and_list_from_runtime_events() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            crate::host_provider_routes_path(directory.path()),
+            r#"{"routes":[]}"#,
+        )
+        .unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let artifacts = directory.path().join("artifacts");
+        let created = execute(
+            &runtime,
+            project,
+            &artifacts,
+            &CliCommand::MissionCreate {
+                name: "Slice 05".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let mission = created["mission"].as_str().unwrap().to_owned();
+        let created_slice = execute(
+            &runtime,
+            project,
+            &artifacts,
+            &CliCommand::MissionSlice {
+                mission: mission.clone(),
+                name: "CLI commands".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let listed = execute(&runtime, project, &artifacts, &CliCommand::MissionList)
+            .await
+            .unwrap();
+        assert_eq!(listed["missions"][0]["id"], mission);
+        assert_eq!(listed["missions"][0]["slices"][0]["id"], created_slice["slice"]);
+        assert_eq!(listed["missions"][0]["slices"][0]["name"], "CLI commands");
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
