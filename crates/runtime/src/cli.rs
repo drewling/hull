@@ -1335,7 +1335,7 @@ pub async fn run_pipe_prompt(
         .to_owned();
     let after_usage = pipe_seat_usage(runtime, project, seat).await?;
     let usage = usage_delta(&before_usage, &after_usage);
-    let provider_usage = provider_usage_events(runtime.provider_usage_snapshot().await?);
+    let provider_usage = provider_usage_events(runtime.provider_usage_snapshot()?);
     let mut events = vec![json!({"type": "turn.started", "run": run})];
     events.extend(assistant_messages);
     events.push(json!({

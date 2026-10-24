@@ -98,6 +98,10 @@ pub enum OpenHostRuntimeError {
 /// The caller owns project identity and project creation. The data directory must already exist.
 /// Missing route configuration is valid and produces an empty route set; malformed configuration
 /// fails closed.
+///
+/// # Errors
+/// Returns an error if the Store cannot be opened, provider route configuration is invalid, or
+/// Runtime initialization fails.
 pub fn open_host_runtime(data_dir: &Path) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     let store = Store::open(data_dir.join("hull.sqlite")).map_err(OpenHostRuntimeError::Store)?;
     let host_routes =

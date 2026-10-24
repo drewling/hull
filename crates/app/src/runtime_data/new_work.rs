@@ -559,7 +559,7 @@ impl NewWorkComposer {
                         this.status.error = Some(
                             "The run started for a different work item. Reload the project."
                                 .to_owned(),
-                        )
+                        );
                     }
                 }
                 cx.notify();

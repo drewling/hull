@@ -388,7 +388,7 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime.provider_usage_snapshot().await
+                runtime.provider_usage_snapshot()
             })
             .await
             .map_err(map_join_error)?
@@ -595,13 +595,12 @@ impl RuntimeProjectData {
                     Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
                         return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion, finished });
                     }
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err("The run could not be observed after dispatch.".into()),
                 },
                 result = &mut completion => {
-                    let result = match result {
-                        Ok(result) => result,
-                        Err(_) => return Err("The Runtime stopped before the run could be confirmed.".into()),
+                    let Ok(result) = result else {
+                        return Err("The Runtime stopped before the run could be confirmed.".into());
                     };
                     let receipt_confirms_run = result
                         .as_ref()
@@ -644,7 +643,7 @@ fn has_matching_admission(
             {
                 return true;
             }
-            Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+            Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
             Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed) => {
                 return false;
             }
@@ -1085,6 +1084,13 @@ mod tests {
                 .await
                 .expect("provider received the started run");
             assert_eq!(fixture.requested.lock().unwrap().as_deref(), Some(authored));
+            let mut competing_plan = fixture.plan("A second prompt");
+            competing_plan.create.task = TaskId::new();
+            let competing_start = fixture.data.start_work(competing_plan).await;
+            assert!(matches!(
+                competing_start,
+                Err(message) if message.contains("seat is no longer available")
+            ));
             let active = fixture
                 .runtime
                 .seat_view_snapshot(fixture.project, 10)

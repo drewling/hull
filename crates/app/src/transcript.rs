@@ -156,7 +156,7 @@ impl TranscriptView {
                             cx.notify();
                         });
                     }
-                    Ok(_) => continue,
+                    Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let _ = this.update(cx, |this, cx| {
                             if this.target != target || this.run != Some(run) {

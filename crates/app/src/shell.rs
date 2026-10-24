@@ -1546,7 +1546,7 @@ impl AppShell {
                     if !*finished.borrow() {
                         let _ = finished.changed().await;
                     }
-                    let _ = this.update(cx, |shell, cx| shell.request_project_load(cx));
+                    let _ = this.update(cx, AppShell::request_project_load);
                 })
                 .detach();
                 cx.spawn(async move |this, cx| {
