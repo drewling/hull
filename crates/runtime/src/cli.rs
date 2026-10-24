@@ -1112,6 +1112,32 @@ async fn pipe_seat(
             role: "assistant".into(),
         })
         .await?;
+    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let created = snapshot
+        .seats
+        .iter()
+        .find(|item| item.seat == seat)
+        .ok_or_else(|| CliError("the Hull CLI seat could not be read after creation".into()))?;
+    let ViewAvailability::Available(generation) = created.generation else {
+        return Err(CliError(
+            "the Hull CLI seat generation is unknown after creation".into(),
+        ));
+    };
+    let ViewAvailability::Available(control_revision) = created.delivery.control_revision else {
+        return Err(CliError(
+            "the Hull CLI seat control revision is unknown after creation".into(),
+        ));
+    };
+    runtime
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            generation,
+            control_revision,
+            DeliveryPolicy::Automatic,
+        )
+        .await?;
     fs::write(&seat_file, seat.to_string())
         .map_err(|error| CliError(format!("save pipe seat identity: {error}")))?;
     Ok(seat)
@@ -1423,6 +1449,36 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(status["project"], project.to_string());
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn new_pipe_seat_is_ready_for_one_shot_delivery() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            crate::host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
+        )
+        .unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+
+        let seat = pipe_seat(&runtime, project, directory.path())
+            .await
+            .unwrap();
+        let snapshot = runtime
+            .seat_view_snapshot(project, ROSTER_LIMIT)
+            .await
+            .unwrap();
+        let view = snapshot
+            .seats
+            .iter()
+            .find(|item| item.seat == seat)
+            .unwrap();
+        assert_eq!(
+            view.delivery.desired_policy,
+            ViewAvailability::Available(DeliveryPolicy::Automatic)
+        );
+
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
