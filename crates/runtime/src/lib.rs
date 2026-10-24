@@ -20,17 +20,20 @@ mod user_model;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use host_config::{
-    HostProviderConfigError, HostProviderRoutes, OAuthRouteProfile, ProviderRequestDefaults,
-    configured_oauth_profiles, host_provider_routes_path, initialize_host_provider_routes,
-    load_host_provider_routes,
+    HostProviderConfigError, HostProviderRouteSettings, HostProviderRoutes, OAuthRouteProfile,
+    OpenHostRuntime, OpenHostRuntimeError, ProviderRequestDefaults, configured_oauth_profiles,
+    host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
+    open_host_runtime,
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     LearningControls, ModelScope, ModelStateRevision, PresenceMode, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
+pub use hull_providers::RouteId;
 pub use routine_scheduler_task::SchedulerClock;
-pub use routines::{AuthoredRoutineInput, RoutineNextRunPreview};
+pub use routines::AuthoredRoutineInput;
+pub use routines::RoutineNextRunPreview;
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
     TranscriptMessageBlock,
@@ -75,7 +78,7 @@ use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
     Capability, DisclosureCategory, PRICE_CATALOG_REVISION, Provider, ProviderEffort,
     ProviderError, ProviderEvent, ProviderId, ProviderRateLimitWindow, ProviderRequest,
-    ProviderStream, Route, RouteId, calculate_usage_cost,
+    ProviderStream, Route, calculate_usage_cost,
 };
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
@@ -636,6 +639,16 @@ pub struct ProvisionalOutput {
     pub text: String,
 }
 
+/// A Generate command whose running state and owner fence are durably admitted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RunAdmitted {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub run: RunId,
+    pub attempt: AttemptId,
+    pub owner: SeatId,
+}
+
 /// An adapter registration binds a provider identity to a concrete implementation.
 #[derive(Clone)]
 pub struct ProviderRegistration {
@@ -644,7 +657,7 @@ pub struct ProviderRegistration {
     pub adapter: Arc<dyn Provider>,
 }
 
-/// Current in-memory rate-limit view for one signed-in OAuth route.
+/// Current in-memory rate-limit view for one configured OAuth route.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProviderUsageSnapshot {
     pub provider_id: ProviderId,
@@ -812,6 +825,7 @@ struct RuntimeInner {
     reservations: Mutex<HashSet<RunId>>,
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
+    admitted: broadcast::Sender<RunAdmitted>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
@@ -1004,6 +1018,7 @@ impl Runtime {
             return Err(RuntimeError::InvalidToolRegistration);
         }
         let (provisional, _) = broadcast::channel(PROVISIONAL_CAPACITY);
+        let (admitted, _) = broadcast::channel(PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 store: Mutex::new(Some(store)),
@@ -1022,6 +1037,7 @@ impl Runtime {
                 reservations: Mutex::new(HashSet::new()),
                 user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
+                admitted,
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
@@ -1043,6 +1059,12 @@ impl Runtime {
     #[must_use]
     pub fn subscribe_provisional(&self) -> broadcast::Receiver<ProvisionalOutput> {
         self.inner.provisional.subscribe()
+    }
+
+    /// Receives notifications after Generate admission and durable run start succeed.
+    #[must_use]
+    pub fn subscribe_run_admitted(&self) -> broadcast::Receiver<RunAdmitted> {
+        self.inner.admitted.subscribe()
     }
 
     /// Submits one project, task, generation or cancellation command.
@@ -1638,13 +1660,13 @@ impl Runtime {
     }
 
     /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
-    /// for signed-in routes that have not returned usable headers yet. This is not plan quota data.
+    /// for configured OAuth routes that have not returned usable headers yet. Route configuration
+    /// is non-secret metadata; this read never checks the Keychain or other credential storage.
+    /// This is not plan quota data.
     ///
     /// # Errors
-    /// Returns an error if a provider's saved OAuth credential state cannot be read.
-    pub async fn provider_usage_snapshot(
-        &self,
-    ) -> Result<Vec<ProviderUsageSnapshot>, RuntimeError> {
+    /// Returns an error if Runtime is shutting down or its usage snapshot is poisoned.
+    pub fn provider_usage_snapshot(&self) -> Result<Vec<ProviderUsageSnapshot>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let observations = self
             .inner
@@ -1660,12 +1682,6 @@ impl Runtime {
             let Some(kinds) = provider.adapter.oauth_rate_limit_window_kinds(route) else {
                 continue;
             };
-            let Some(session_status) = provider.adapter.oauth_session_expires_at(route) else {
-                continue;
-            };
-            if session_status.await?.is_none() {
-                continue;
-            }
             let observed = observations.get(&route.id);
             let windows = kinds
                 .into_iter()
@@ -3012,6 +3028,13 @@ impl Runtime {
                 return Err(error);
             }
         };
+        let _ = self.inner.admitted.send(RunAdmitted {
+            project: scope.project(),
+            task,
+            run,
+            attempt,
+            owner,
+        });
 
         let cancellation = CancellationToken::new();
         let finalization = Arc::new(AsyncMutex::new(()));
@@ -5214,7 +5237,9 @@ mod tests {
         calls: Option<Arc<AtomicUsize>>,
     }
 
-    struct OAuthUsageProvider;
+    struct OAuthUsageProvider {
+        session_status_reads: Arc<AtomicUsize>,
+    }
 
     impl Provider for OAuthUsageProvider {
         fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
@@ -5232,6 +5257,7 @@ mod tests {
             &self,
             route: &Route,
         ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
+            self.session_status_reads.fetch_add(1, Ordering::SeqCst);
             let signed_in = route
                 .credential
                 .as_ref()
@@ -5260,12 +5286,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oauth_usage_snapshot_keeps_missing_headers_unknown_and_updates_after_a_run() {
+    async fn oauth_usage_snapshot_never_reads_credentials_and_updates_observed_headers() {
         let root = tempfile::tempdir().unwrap();
         let provider_id = ProviderId::from("openai");
         let route = usage_test_route("signed-in", "signed-in");
-        let routes = vec![route.clone(), usage_test_route("signed-out", "signed-out")];
-        let adapter = Arc::new(OAuthUsageProvider);
+        let routes = vec![route.clone()];
+        let session_status_reads = Arc::new(AtomicUsize::new(0));
+        let adapter = Arc::new(OAuthUsageProvider {
+            session_status_reads: session_status_reads.clone(),
+        });
         let runtime = Runtime::new(
             Store::open(root.path().join("store.sqlite")).unwrap(),
             root.path().join("artifacts"),
@@ -5278,7 +5307,8 @@ mod tests {
         )
         .unwrap();
 
-        let before = runtime.provider_usage_snapshot().await.unwrap();
+        let before = runtime.provider_usage_snapshot().unwrap();
+        assert_eq!(session_status_reads.load(Ordering::SeqCst), 0);
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].plan_name, None);
         assert_eq!(before[0].windows[0].label, "request rate limit");
@@ -5301,7 +5331,8 @@ mod tests {
             .await;
         assert!(result.is_ok(), "provider turn should complete");
 
-        let after = runtime.provider_usage_snapshot().await.unwrap();
+        let after = runtime.provider_usage_snapshot().unwrap();
+        assert_eq!(session_status_reads.load(Ordering::SeqCst), 0);
         assert_eq!(after[0].windows[0].used_fraction, Some(0.25));
         assert_eq!(
             after[0].windows[0].resets_at_unix_seconds,
