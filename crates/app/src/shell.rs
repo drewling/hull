@@ -2952,7 +2952,7 @@ fn project_list_rows(
         let row = h_flex()
             .id(("project-row-container", index))
             .group(format!("project-row-group-{index}"))
-            .w_full()
+            .w(px(sidebar_width - 2.0 * crate::sidebar::ROW_INSET_X))
             .h(px(SEAT_ROW_HEIGHT))
             .mx(px(crate::sidebar::ROW_INSET_X))
             .rounded(px(CONTROL_RADIUS))
@@ -3442,8 +3442,6 @@ fn narrow_sidebar(
                         let rail_focus =
                             keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
                         let tooltip_name = name.clone();
-                        let status_color =
-                            theme.status_mark_color(*status, theme.increase_contrast);
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
                             .focusable()
@@ -3454,7 +3452,7 @@ fn narrow_sidebar(
                             .justify_center()
                             .when(selected, |this| this.bg(theme.selected))
                             .when(!selected, |this| this.hover(|style| style.bg(theme.hover)))
-                            .child(status_mark(*status, status_color));
+                            .child(status_dot(*status, &theme));
                         if rail_focus {
                             glyph_element = glyph_element.border_1().border_color(theme.focus);
                         }

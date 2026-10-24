@@ -134,13 +134,7 @@ pub fn sidebar_rows(seats: &[AppSeat]) -> Vec<SidebarRow> {
 /// with min width 0 and a truncating label, so long names end in an ellipsis
 /// instead of clipping ("provider-smoke-20" bug on main).
 pub fn name_budget(sidebar_width: f32) -> f32 {
-    sidebar_width
-        - 2.0 * LIST_INSET_X
-        - 2.0 * ROW_INSET_X
-        - 2.0 * ROW_PAD_X
-        - STATUS_SLOT
-        - STATUS_GAP
-        - TRAILING_GAP
+    sidebar_width - 2.0 * ROW_INSET_X - 2.0 * ROW_PAD_X - STATUS_SLOT - STATUS_GAP - TRAILING_GAP
 }
 
 /// Width the trailing status word and held count take before the age column,
@@ -239,6 +233,6 @@ mod tests {
     fn name_keeps_a_usable_budget_at_minimum_width() {
         // About 15 characters of 13 px system UI text at the narrowest width.
         assert!(name_budget(MIN_WIDTH) >= 104.0);
-        assert!((name_budget(WIDTH) - 162.0).abs() < f32::EPSILON);
+        assert!((name_budget(WIDTH) - 178.0).abs() < f32::EPSILON);
     }
 }
