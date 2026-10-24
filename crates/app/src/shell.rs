@@ -2938,6 +2938,19 @@ fn seat_row(
     let status_color = theme.status_mark_color(status, theme.increase_contrast);
     let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
     let status_word = roster_status_label(status);
+    let age_label = match status {
+        AppSeatStatus::Waiting if !age.is_empty() => format!("Waiting on you {age}"),
+        AppSeatStatus::Failed if !age.is_empty() => format!("Failed {age} ago"),
+        AppSeatStatus::Stale => "Offline".to_owned(),
+        AppSeatStatus::Human => "You have control".to_owned(),
+        _ if age == "Not started" => age.clone(),
+        _ => String::new(),
+    };
+    let age_column = if age_label == "Not started" {
+        84.0
+    } else {
+        crate::sidebar::AGE_COLUMN
+    };
     let display_title = current_task.map_or_else(
         || format!("{name} · No current task"),
         |task| format!("{task} · {name}"),
@@ -2949,7 +2962,8 @@ fn seat_row(
     // flexible name cannot shrink and long names push the suffix out of the
     // row. Give the name the measured budget instead.
     let name_width = crate::sidebar::name_budget(sidebar_width)
-        - crate::sidebar::suffix_width(status_word, held);
+        - crate::sidebar::suffix_width(status_word, held)
+        - (age_column - crate::sidebar::AGE_COLUMN);
 
     // gpui-component ListItem owns hover, the selected highlight and the
     // accessible name. Learned from gpui-component `src/list/list_item.rs` and
@@ -3002,22 +3016,12 @@ fn seat_row(
                 })
                 .child(
                     div()
-                        .w(px(crate::sidebar::AGE_COLUMN))
+                        .w(px(age_column))
+                        .flex_shrink_0()
                         .text_right()
                         .text_color(faint)
                         .font_features(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
-                        .child(match status {
-                            AppSeatStatus::Waiting if !age.is_empty() => {
-                                format!("Waiting on you {age}")
-                            }
-                            AppSeatStatus::Failed if !age.is_empty() => {
-                                format!("Failed {age} ago")
-                            }
-                            AppSeatStatus::Stale => "Offline".to_owned(),
-                            AppSeatStatus::Human => "You have control".to_owned(),
-                            _ if age == "Not started" => age.clone(),
-                            _ => String::new(),
-                        }),
+                        .child(age_label.clone()),
                 )
         })
         .on_click(on_click)

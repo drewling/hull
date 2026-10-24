@@ -148,10 +148,6 @@ impl InboxState {
                         self.rows.push(row);
                     }
                 }
-                let index = self
-                    .selected
-                    .and_then(|id| self.rows.iter().position(|r| r.request.id == id))
-                    .unwrap_or(0);
                 if !self
                     .rows
                     .iter()
