@@ -27,7 +27,6 @@ pub(crate) struct RoutinePreviewLoadOutcome {
 }
 
 /// A completed routine command, correlated to both the project selection and immutable command ID.
-#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutineCommandOutcome<T> {
     pub selection: ProjectSelection,
     pub command_id: CommandId,
@@ -35,7 +34,6 @@ pub(crate) struct RoutineCommandOutcome<T> {
 }
 
 /// Result of creating the immutable artifact pins for a routine's authored instruction.
-#[expect(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutineArtifactOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
@@ -48,7 +46,6 @@ impl RuntimeProjectData {
     /// # Errors
     /// Returns an error if Runtime is stopped, the project selection does not match this adapter,
     /// or the instruction cannot be written as a pinned artifact.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn author_routine_input(
         &self,
         selection: ProjectSelection,
@@ -82,7 +79,6 @@ impl RuntimeProjectData {
     ///
     /// # Errors
     /// Returns an error if the project scope is wrong, Runtime is stopped, or Store rejects the command.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn create_routine(
         &self,
         selection: ProjectSelection,
@@ -112,7 +108,6 @@ impl RuntimeProjectData {
     ///
     /// # Errors
     /// Returns an error if the project scope is wrong, Runtime is stopped, or Store rejects the revision.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn edit_routine(
         &self,
         selection: ProjectSelection,
@@ -143,7 +138,6 @@ impl RuntimeProjectData {
     /// # Errors
     /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
     /// stopped, or Store rejects the revision transition.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn set_routine_paused(
         &self,
         selection: ProjectSelection,
@@ -179,7 +173,6 @@ impl RuntimeProjectData {
     /// # Errors
     /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
     /// stopped, or Store rejects the revision transition.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn delete_routine(
         &self,
         selection: ProjectSelection,
@@ -215,7 +208,6 @@ impl RuntimeProjectData {
     /// # Errors
     /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
     /// stopped, or Store rejects the revision or immutable command payload.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn run_routine_now(
         &self,
         selection: ProjectSelection,
