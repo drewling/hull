@@ -49,6 +49,7 @@ impl crate::Runtime {
     /// # Errors
     /// Returns a fixed import error for changed or ineligible sources, invalid user-model input,
     /// a Store conflict for stale state or disabled learning, or `ShuttingDown` if unavailable.
+    #[allow(clippy::too_many_arguments)]
     pub async fn adopt_user_model_import(
         &self,
         command_id: hull_core::CommandId,
@@ -237,6 +238,7 @@ impl crate::Runtime {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_import_adoption_sources(
     scope: &ModelScope,
     paths: &[PathBuf],
