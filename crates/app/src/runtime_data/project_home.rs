@@ -87,7 +87,6 @@ impl ProjectHomeLoadOutcome {
 mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::super::{ProjectSelection, RuntimeHost};
-    use super::*;
     use hull_core::CommandId;
     use std::fs;
     use uuid::Uuid;
@@ -103,9 +102,15 @@ mod tests {
         assert_eq!(outcome.selection, selection);
         let roster = outcome.roster.expect("project metadata loads");
         assert_eq!(roster.project.id, data.project());
-        assert!(!roster.project.name.is_empty());
-        assert!(outcome.seat_view.unwrap().seats.is_empty());
-        assert!(outcome.needs_you.unwrap().decisions.is_empty());
+        assert_ne!(roster.project.name, "");
+        assert_eq!(
+            outcome.seat_view.unwrap().seats,
+            Vec::<hull_core::SeatView>::new()
+        );
+        assert_eq!(
+            outcome.needs_you.unwrap().decisions,
+            Vec::<hull_core::DecisionSnapshot>::new()
+        );
         host.shutdown_and_join();
         let _ = fs::remove_dir_all(root);
     }

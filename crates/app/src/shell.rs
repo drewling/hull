@@ -466,9 +466,9 @@ impl AppShell {
                     .selected_index
                     .and_then(|index| self.snapshot.seats.get(index))
                     .map(|seat| seat.id.clone());
-                self.snapshot = match outcome.result {
-                    Ok(snapshot) => {
-                        self.runtime_seats = snapshot.seats.clone();
+                self.snapshot =
+                    if let Ok(snapshot) = outcome.result {
+                        self.runtime_seats.clone_from(&snapshot.seats);
                         AppSnapshot::from_runtime(
                             self.runtime_data.as_ref().map_or_else(
                                 || "Hull".to_owned(),
@@ -476,15 +476,13 @@ impl AppShell {
                             ),
                             snapshot,
                         )
-                    }
-                    Err(_) => {
+                    } else {
                         self.runtime_seats.clear();
                         AppSnapshot::load_error(self.runtime_data.as_ref().map_or_else(
                             || "Hull".to_owned(),
                             |data| data.project_name().to_owned(),
                         ))
-                    }
-                };
+                    };
                 self.selected_index = selected_seat
                     .and_then(|id| self.snapshot.seats.iter().position(|seat| seat.id == id));
                 self.rail_index = self
@@ -2635,9 +2633,9 @@ fn disconnected_banner(theme: &Theme) -> impl IntoElement {
 mod tests {
     use super::{
         PaletteFocusTarget, RosterUiState, SeatViewTab, SidebarEntry, WideFocusTarget,
-        WideSidebarVisibility, appearance_override, consume_palette_enter_key_up,
-        detail_focus_is_visible, detail_tab_shortcut, disconnected_banner_visible,
-        focus_narrow_detail, focus_ring_visibility, focus_roster_seat, increase_contrast_override,
+        WideSidebarVisibility, consume_palette_enter_key_up, detail_focus_is_visible,
+        detail_tab_shortcut, disconnected_banner_visible, focus_narrow_detail,
+        focus_ring_visibility, focus_roster_seat, increase_contrast_override,
         move_narrow_focus_for_tab, palette_row_child_index, roster_status_label,
         seat_accessibility_label, seat_name_has_id_suffix, selected_seat_unavailability,
         set_keyboard_navigation_active, sidebar_entries, sidebar_is_visible, status_mark_path,

@@ -507,9 +507,8 @@ fn terminal_panel_from_outcome(
                 panel.availability = Availability::Ended;
             }
         }
-        Ok(Some(_)) => panel.availability = Availability::Failed,
         Ok(None) => {}
-        Err(_) => panel.availability = Availability::Failed,
+        Ok(Some(_)) | Err(_) => panel.availability = Availability::Failed,
     }
     panel
 }

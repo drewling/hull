@@ -313,7 +313,7 @@ mod tests {
         let snapshot = snapshot(vec![usage(UsageCoverage::Unknown, Vec::new())]);
         let summary = ProjectCostSummary::from_snapshot(&snapshot);
         assert_eq!(summary.coverage, ProjectCostCoverage::Unknown);
-        assert!(summary.amounts.is_empty());
+        assert_eq!(summary.amounts, Vec::<CostAmount>::new());
     }
 
     #[test]
