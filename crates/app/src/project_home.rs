@@ -66,13 +66,18 @@ impl ProjectCostSummary {
         }
 
         let mut coverage = ProjectCostCoverage::Complete;
+        let mut has_incomplete_usage = false;
         let mut totals = BTreeMap::<String, CostAmount>::new();
         for seat in &snapshot.seats {
             let ViewAvailability::Available(usage) = &seat.usage else {
-                return Self::unknown();
+                has_incomplete_usage = true;
+                continue;
             };
             match usage.cost_coverage {
-                UsageCoverage::Unknown => return Self::unknown(),
+                UsageCoverage::Unknown => {
+                    has_incomplete_usage = true;
+                    continue;
+                }
                 UsageCoverage::Partial => coverage = ProjectCostCoverage::Partial,
                 UsageCoverage::Complete => {}
             }
@@ -87,6 +92,13 @@ impl ProjectCostSummary {
                     totals.insert(key, cost.clone());
                 }
             }
+        }
+        if has_incomplete_usage {
+            coverage = if totals.is_empty() {
+                ProjectCostCoverage::Unknown
+            } else {
+                ProjectCostCoverage::Partial
+            };
         }
         Self {
             coverage,
@@ -302,6 +314,17 @@ mod tests {
         let summary = ProjectCostSummary::from_snapshot(&snapshot);
         assert_eq!(summary.coverage, ProjectCostCoverage::Unknown);
         assert!(summary.amounts.is_empty());
+    }
+
+    #[test]
+    fn known_costs_remain_a_lower_bound_when_another_seat_is_unknown() {
+        let snapshot = snapshot(vec![
+            usage(UsageCoverage::Complete, vec![cost(1_250_000, "USD")]),
+            ViewAvailability::Unknown,
+        ]);
+        let summary = ProjectCostSummary::from_snapshot(&snapshot);
+        assert_eq!(summary.coverage, ProjectCostCoverage::Partial);
+        assert_eq!(summary.amounts, vec![cost(1_250_000, "USD")]);
     }
 
     #[test]
