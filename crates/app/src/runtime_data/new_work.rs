@@ -1,12 +1,10 @@
 //! New Work composer: durable, project-scoped ad-hoc work entry.
 use std::collections::BTreeMap;
 
+use std::rc::Rc;
+
 use gpui::{Context, Entity, Focusable, Render, Subscription, Window, div, prelude::*, px};
-use gpui_component::{
-    Disableable, Sizable,
-    button::{Button, ButtonVariants},
-    input::{InputEvent, Textarea, TextareaState},
-};
+use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
     Scope, SeatId, SeatViewSnapshot, TaskId, ViewAvailability,
@@ -15,6 +13,7 @@ use hull_runtime::eligible_seat_ids;
 use hull_store::{CreateWorkInput, ProjectListItem};
 
 use crate::{
+    composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
     shell::runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
     theme::Theme,
 };
@@ -126,6 +125,10 @@ fn task_title(ask: &str) -> String {
     title
 }
 
+fn is_submit_shortcut(platform_modifier: bool, key: &str) -> bool {
+    platform_modifier && key.eq_ignore_ascii_case("enter")
+}
+
 pub(crate) struct StartedWork {
     pub project_name: String,
     pub run: StartedRun,
@@ -145,6 +148,14 @@ struct ComposerStatus {
     submitting: bool,
 }
 
+struct ComposerPresentation {
+    project_name: String,
+    seat_label: String,
+    model_label: String,
+    error: Option<String>,
+    send_disabled_reason: Option<String>,
+}
+
 pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
@@ -157,13 +168,102 @@ pub(crate) struct NewWorkComposer {
 }
 
 impl NewWorkComposer {
+    fn presentation(&self) -> ComposerPresentation {
+        let project = self
+            .status
+            .projects
+            .iter()
+            .find(|item| Some(item.id) == self.status.selected_project);
+        let project_name = project.map_or_else(
+            || {
+                if self.status.selected_project.is_some() {
+                    self.data.project_name().to_owned()
+                } else {
+                    "Choose project".to_owned()
+                }
+            },
+            |item| item.name.clone(),
+        );
+        let draft = self
+            .status
+            .selected_project
+            .and_then(|project| self.drafts.get(&project))
+            .cloned()
+            .unwrap_or_default();
+        let has_project = self.status.selected_project.is_some();
+        let visible_validation = draft.visible_validation_reason(
+            self.status.projects_loaded,
+            has_project,
+            self.submit_attempted,
+        );
+        let available_seats = self
+            .status
+            .selected_project
+            .map_or_else(Vec::new, |project| {
+                available_seat_ids(project, &self.status.seats)
+            });
+        let auto_owner = available_seats.first().copied();
+        let selected_owner = draft
+            .seat
+            .filter(|selected| available_seats.contains(selected));
+        let seat_label = draft
+            .seat
+            .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
+            .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
+        let model_label = selected_owner
+            .or(auto_owner)
+            .and_then(|owner| self.status.seats.iter().find(|seat| seat.seat == owner))
+            .and_then(|seat| match &seat.route_label {
+                ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
+                    Some(label.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| "Model unavailable".to_owned());
+        let send_disabled_reason = if !self.status.seats_loaded {
+            Some("Available seats are still loading.".to_owned())
+        } else if available_seats.is_empty() {
+            Some("No available seat. Add an idle seat to start work.".to_owned())
+        } else if draft.seat.is_some() && selected_owner.is_none() {
+            Some("That seat is unavailable. Choose Auto or another seat.".to_owned())
+        } else {
+            None
+        };
+        let error = self
+            .submit_attempted
+            .then(|| {
+                self.status
+                    .error
+                    .clone()
+                    .or_else(|| visible_validation.map(str::to_owned))
+                    .or_else(|| {
+                        (self.status.seats_loaded && available_seats.is_empty()).then(|| {
+                            "No available seat. Choose a seat or try again later.".to_owned()
+                        })
+                    })
+                    .or_else(|| {
+                        (draft.seat.is_some() && selected_owner.is_none()).then(|| {
+                            "That seat is unavailable. Choose Auto or another seat.".to_owned()
+                        })
+                    })
+            })
+            .flatten();
+
+        ComposerPresentation {
+            project_name,
+            seat_label,
+            model_label,
+            error,
+            send_disabled_reason,
+        }
+    }
+
     pub(crate) fn new(
         data: RuntimeProjectData,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let editor =
-            cx.new(|cx| TextareaState::new(window, cx).placeholder("What should this project do?"));
+        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work…"));
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 if let Some(project) = this.status.selected_project {
@@ -175,6 +275,7 @@ impl NewWorkComposer {
                 }
                 this.status.pending = None;
                 this.status.error = None;
+                this.submit_attempted = false;
                 cx.notify();
             }
         });
@@ -485,7 +586,7 @@ impl NewWorkComposer {
                 window.focus_next(cx);
             }
             window.prevent_default();
-        } else if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("enter") {
+        } else if is_submit_shortcut(event.keystroke.modifiers.platform, key) {
             self.begin_submit(cx);
             window.prevent_default();
         }
@@ -501,230 +602,50 @@ impl Render for NewWorkComposer {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
-        let project = self
-            .status
-            .projects
-            .iter()
-            .find(|item| Some(item.id) == self.status.selected_project);
-        let project_name =
-            project.map_or_else(|| "Choose project".to_owned(), |item| item.name.clone());
-        let draft = self
-            .status
-            .selected_project
-            .and_then(|project| self.drafts.get(&project))
-            .cloned()
-            .unwrap_or_default();
-        let has_project = self.status.selected_project.is_some();
-        let validation = draft.validation_reason(self.status.projects_loaded, has_project);
-        let visible_validation = draft.visible_validation_reason(
-            self.status.projects_loaded,
-            has_project,
-            self.submit_attempted,
-        );
-        let available_seats = self
-            .status
-            .selected_project
-            .map_or_else(Vec::new, |project| {
-                available_seat_ids(project, &self.status.seats)
-            });
-        let auto_owner = available_seats.first().copied();
-        let selected_owner = draft
-            .seat
-            .filter(|selected| available_seats.contains(selected));
-        let start_reason = if let Some(reason) = visible_validation {
-            Some(reason)
-        } else if !self.status.seats_loaded {
-            Some("Loading available seats")
-        } else if draft.seat.is_some() && selected_owner.is_none() {
-            Some("That seat is unavailable. Choose another seat or Auto.")
-        } else if draft.seat.is_none() && auto_owner.is_none() {
-            Some("No available seat. Choose a seat or try again later.")
-        } else if self.status.submitting {
-            Some("Starting work")
-        } else {
-            None
-        };
-        let seat_label = draft
-            .seat
-            .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
-            .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let start_disabled = validation.is_some()
-            || !self.status.seats_loaded
-            || draft.seat.is_some() && selected_owner.is_none()
-            || auto_owner.is_none() && draft.seat.is_none()
-            || self.status.submitting;
-        let sheet = div()
-            .w(px(640.))
-            .max_w(px(640.))
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .p(px(20.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.raised)
-            .shadow_lg()
-            .text_color(theme.text)
-            .on_key_down(cx.listener(|this, event, window, cx| {
+        let presentation = self.presentation();
+        let handlers = ComposerPillHandlers {
+            project: Some(Rc::new(
+                cx.listener(|this, _, window, cx| this.next_project(window, cx)),
+            )),
+            seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
+            model: None,
+            send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
+            retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if let Some(input) = this.status.pending.clone() {
+                    this.submit(input, cx);
+                }
+            }))),
+            key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_key_down(event, window, cx);
-            }))
-            .child(Self::render_project_row(&project_name, &theme, cx))
-            .child(self.render_ask_editor(&theme, window, cx))
-            .child(self.render_controls(&seat_label, start_disabled, cx))
-            .child(self.render_status(start_reason, &theme, cx));
+            }))),
+        };
+        let pill = ComposerPill::new(ComposerPillProps {
+            id_prefix: "new-work".to_owned(),
+            editor: self.editor.clone(),
+            project: presentation.project_name,
+            seat: presentation.seat_label,
+            model: presentation.model_label,
+            error: presentation.error,
+            send_disabled_reason: presentation.send_disabled_reason,
+            sending: self.status.submitting,
+            model_picker_enabled: false,
+            theme,
+        })
+        .handlers(handlers);
         div()
             .absolute()
             .top(px(0.))
             .left(px(0.))
             .size_full()
             .flex()
-            .items_center()
+            .items_start()
             .justify_center()
-            .bg(gpui::rgba(0x0000_0000))
+            .pt(px(56.))
+            .bg(gpui::rgba(0x3300_0000))
             .occlude()
-            .child(sheet)
+            .child(pill)
             .into_any_element()
     }
-}
-
-impl NewWorkComposer {
-    fn render_ask_editor(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let border_color = if self.editor.read(cx).focus_handle(cx).is_focused(window) {
-            theme.focus
-        } else {
-            theme.border
-        };
-        div()
-            .w_full()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(border_color)
-            .child(
-                Textarea::new(&self.editor)
-                    .bordered(false)
-                    .h(px(148.))
-                    .w_full(),
-            )
-    }
-
-    fn render_project_row(
-        project_name: &str,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_size(px(12.))
-            .text_color(theme.text_muted)
-            .child("Project")
-            .child(
-                Button::new("new-work-project")
-                    .label(project_name.to_owned())
-                    .small()
-                    .ghost()
-                    .dropdown_caret(true)
-                    .on_click(cx.listener(|this, _, window, cx| this.next_project(window, cx))),
-            )
-            .child(div().flex_1())
-            .child("Esc to close")
-            .into_any_element()
-    }
-
-    fn render_controls(
-        &mut self,
-        seat_label: &str,
-        start_disabled: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(chip("Ad-hoc", "new-work-mode"))
-            .child(
-                Button::new("new-work-seat")
-                    .label(format!("Seat: {seat_label}"))
-                    .small()
-                    .ghost()
-                    .dropdown_caret(true)
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_seat(cx))),
-            )
-            .child(
-                Button::new("new-work-model")
-                    .label("Model: Seat default")
-                    .small()
-                    .ghost()
-                    .disabled(true),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("new-work-start")
-                    .label(if self.status.submitting {
-                        "Starting…"
-                    } else {
-                        "Start"
-                    })
-                    .small()
-                    .primary()
-                    .disabled(start_disabled)
-                    .on_click(cx.listener(|this, _, _, cx| this.begin_submit(cx))),
-            )
-            .into_any_element()
-    }
-
-    fn render_status(
-        &mut self,
-        start_reason: Option<&'static str>,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let mut status = div().flex().flex_col().gap(px(6.));
-        if let Some(reason) = start_reason {
-            status = status.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.text_muted)
-                    .child(reason),
-            );
-        }
-        if let Some(error) = &self.status.error {
-            let pending = self.status.pending.clone();
-            status = status.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.))
-                    .text_color(theme.status_error)
-                    .child(error.clone())
-                    .child(
-                        Button::new("new-work-retry")
-                            .label("Retry")
-                            .small()
-                            .ghost()
-                            .disabled(pending.is_none() || self.status.submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(input) = this.status.pending.clone() {
-                                    this.submit(input, cx);
-                                }
-                            })),
-                    ),
-            );
-        }
-        status.into_any_element()
-    }
-}
-
-fn chip(label: &'static str, id: &'static str) -> impl IntoElement {
-    Button::new(id).label(label).small().ghost().disabled(true)
 }
 
 #[cfg(test)]
@@ -771,5 +692,12 @@ mod tests {
         assert_eq!(input.title.chars().count(), MAX_TITLE_CHARS + 1);
         assert!(input.title.ends_with('…'));
         assert_eq!(input.scope.mission(), None);
+    }
+
+    #[test]
+    fn cmd_enter_is_the_submit_shortcut() {
+        assert!(is_submit_shortcut(true, "enter"));
+        assert!(!is_submit_shortcut(false, "enter"));
+        assert!(!is_submit_shortcut(true, "escape"));
     }
 }

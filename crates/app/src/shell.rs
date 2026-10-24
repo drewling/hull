@@ -1945,11 +1945,21 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
     h_flex()
         .gap(px(spacing::XXXS))
         .items_center()
-        .child(status_dot(AppSeatStatus::Running, theme))
-        .child(format!("{working} working"))
+        .child(
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(status_dot(AppSeatStatus::Running, theme))
+                .child(format!("{working} working")),
+        )
         .child("·")
-        .child(status_dot(AppSeatStatus::Idle, theme))
-        .child(format!("{idle} idle"))
+        .child(
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(status_dot(AppSeatStatus::Idle, theme))
+                .child(format!("{idle} idle")),
+        )
 }
 
 fn project_home_activity_label(activity: hull_core::LastActivity) -> String {
