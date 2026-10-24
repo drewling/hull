@@ -883,6 +883,100 @@ async fn bounded_rewrite_uses_approved_evidence_and_text_only_generation() {
 }
 
 #[tokio::test]
+async fn runtime_forget_source_purges_model_content_and_survives_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("user-model.sqlite3");
+    let fixture = ingestion_fixture(&directory).await;
+    let (project, task, expected_state) = prepare_rewrite(&fixture).await;
+    fixture
+        .runtime
+        .rewrite_user_model(rewrite_input(&fixture, project, task, expected_state))
+        .await
+        .unwrap();
+
+    let before = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    assert!(before.active_revision.is_some());
+    assert_eq!(
+        fixture
+            .runtime
+            .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024,)
+            .await
+            .unwrap()
+            .episodes
+            .len(),
+        1
+    );
+
+    let receipt = fixture
+        .runtime
+        .remove_user_model_source(hull_runtime::RemoveModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: before.state_revision,
+            source: fixture.source.id(),
+        })
+        .await
+        .unwrap();
+    assert!(receipt.first_cursor.is_some());
+    let after = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    assert!(after.state_revision > before.state_revision);
+    assert!(after.active_revision.is_none());
+    assert_eq!(
+        fixture
+            .runtime
+            .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024,)
+            .await
+            .unwrap()
+            .episodes
+            .len(),
+        0
+    );
+    fixture
+        .runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(fixture.store);
+
+    let reopened = Runtime::new(
+        Store::open(&database).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let persisted = reopened
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    assert_eq!(persisted.state_revision, after.state_revision);
+    assert!(persisted.active_revision.is_none());
+    assert_eq!(
+        reopened
+            .user_model_evidence_page(fixture.model, fixture.scope, None, 10, 16 * 1024)
+            .await
+            .unwrap()
+            .episodes
+            .len(),
+        0
+    );
+    reopened
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn optional_live_luna_rewrite_uses_bounded_synthetic_evidence() {
     if env::var("HULL_RUN_REAL_PROVIDER_ACCEPTANCE")
         .ok()
