@@ -136,6 +136,13 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
         SeatAttention::NeedsAttention {
             reason: AttentionReason::Stale,
         } => AppSeatStatus::Stale,
+        SeatAttention::Unknown
+            if seat.last_activity == LastActivity::NeverActive
+                && seat.current_run == ViewAvailability::Available(None)
+                && seat.current_task == ViewAvailability::Available(None) =>
+        {
+            AppSeatStatus::Idle
+        }
         SeatAttention::Unknown => AppSeatStatus::Unknown,
         SeatAttention::None => match (&seat.current_run, &seat.current_task, &seat.lifecycle) {
             (ViewAvailability::Available(Some(_)), _, _) => AppSeatStatus::Running,
@@ -357,10 +364,43 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppScreen, AppSeatStatus, current_task_title, fixture_seats, fixture_snapshot,
-        format_last_activity, format_relative_age, runtime_pod_label,
+        AppScreen, AppSeatStatus, app_seat_status_for_view, current_task_title, fixture_seats,
+        fixture_snapshot, format_last_activity, format_relative_age, runtime_pod_label,
     };
-    use hull_core::{LastActivity, PodId, SeatTaskSummary, TaskId, Timestamp, ViewAvailability};
+    use hull_core::{
+        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, PodId, ProjectId,
+        QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatTaskSummary, SeatView,
+        TaskId, Timestamp, ViewAvailability,
+    };
+
+    #[test]
+    fn never_started_seat_with_no_run_or_task_is_idle_even_when_attention_is_unknown() {
+        let seat = SeatView {
+            project: ProjectId::new(),
+            seat: SeatId::new(),
+            pod: ViewAvailability::Unknown,
+            generation: ViewAvailability::Unknown,
+            display_name: "New seat".to_owned(),
+            lifecycle: ViewAvailability::Unknown,
+            attention: SeatAttention::Unknown,
+            current_task: ViewAvailability::Available(None),
+            current_run: ViewAvailability::Available(None),
+            route_label: ViewAvailability::Unknown,
+            last_activity: LastActivity::NeverActive,
+            usage: ViewAvailability::Unknown,
+            delivery: SeatDeliveryControl {
+                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
+                effective_guard: DeliveryGuardState::Unknown,
+                execution: ExecutionState::Unknown,
+                quiescence: QuiescenceState::Unknown,
+                control_revision: ViewAvailability::Unknown,
+                held_delivery_count: ViewAvailability::Unknown,
+                reason: None,
+            },
+        };
+
+        assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Idle);
+    }
 
     #[test]
     fn current_task_title_preserves_available_title_and_does_not_invent_unknown_work() {
