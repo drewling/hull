@@ -49,7 +49,9 @@ use runtime_data::{
 };
 
 fn initial_destination(launch: &AppLaunch) -> AppDestination {
-    if launch.fixture.is_some() {
+    if launch.capture_decision.is_some() {
+        AppDestination::Inbox
+    } else if launch.fixture.is_some() {
         AppDestination::Seats
     } else {
         AppDestination::ProjectHome
@@ -67,6 +69,8 @@ enum AppDestination {
 #[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
+    capture_decision: Option<hull_core::DecisionId>,
+    capture_answered: bool,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
     new_work_subscription: Option<Subscription>,
@@ -411,6 +415,8 @@ impl AppShell {
         });
         let mut shell = Self {
             inbox: None,
+            capture_decision: launch.capture_decision,
+            capture_answered: launch.capture_answered,
             routines_view: None,
             new_work: None,
             new_work_subscription: None,
@@ -1730,8 +1736,17 @@ impl AppShell {
             && self.inbox.is_none()
             && let Some(data) = self.runtime_data.clone()
         {
-            self.inbox =
-                Some(cx.new(|cx| crate::decisions_view::DecisionsView::new(data, window, cx)));
+            let filter = if self.capture_answered {
+                hull_store::DecisionInboxFilter::Answered
+            } else {
+                hull_store::DecisionInboxFilter::WaitingOnYou
+            };
+            self.inbox = Some(
+                cx.new(|cx| crate::decisions_view::DecisionsView::new(data, filter, window, cx)),
+            );
+            if let (Some(inbox), Some(decision)) = (&self.inbox, self.capture_decision.take()) {
+                inbox.update(cx, |inbox, cx| inbox.open_decision(decision, cx));
+            }
         }
     }
 

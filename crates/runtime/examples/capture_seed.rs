@@ -5,16 +5,84 @@
 //! seat whose task has a committed transcript. Nothing is faked in the app: every row comes from
 //! the Store through the Runtime, the same path a real workspace uses.
 
+use futures_util::stream;
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
-    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
-    DecisionUrgency, Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role,
-    RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    Actor, AnswerOrigin, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
+    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
+    LearningControls, Message, MessageId, ModelProposalReplayKey, ModelScope, ModelSource,
+    ModelSourceId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope,
+    SeatId, SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp,
+    UserModelProposalId, UserModelRevisionId,
 };
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
-use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, Store};
-use std::{fs, path::PathBuf, process::ExitCode};
+use hull_providers::{
+    Capability, CapabilityAvailability, DisclosureCategory, Provider, ProviderError, ProviderEvent,
+    ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+};
+use hull_runtime::{
+    DecisionReadContext, GenerateDecisionProposalInput, ProviderRegistration,
+    RewriteUserModelInput, Runtime, RuntimeCommand, ShutdownMode, TransitionDecisionProposalInput,
+};
+use hull_store::{
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput,
+    ProposalTerminalTransition, Store,
+};
+use std::{
+    fs,
+    path::PathBuf,
+    process::ExitCode,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use tokio_util::sync::CancellationToken;
+
+const CAPTURE_ROUTE: &str = "capture-proposal-route";
+const REWRITE_OUTPUT: &str = r#"{"beliefs":[{"dimension":"Priorities","condition":"when choosing between clear options","belief":"prefers the reversible option","supporting":[0],"counterexamples":[],"uncertainty":"Supported"}],"insufficient_dimensions":["Tradeoffs","Risk","Taste","Communication"]}"#;
+const PROPOSAL_OUTPUT: &str = r#"{"selected_option":0,"payload":{"kind":"choose","value":{"value":{"kind":"text","value":"keep"}}},"basis":"The cited choice supports keeping the current choice in this instance, while preserving room to revise it as new evidence arrives.","evidence":[0]}"#;
+const ABSTAIN_OUTPUT: &str =
+    r#"{"abstain":true,"reason":"The available examples do not settle this choice yet."}"#;
+
+struct CaptureProvider(AtomicUsize);
+
+impl Provider for CaptureProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn count_input_tokens(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        Box::pin(async { Ok(100) })
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let output = if request.max_output_tokens() == Some(1_024) {
+            let index = self.0.fetch_add(1, Ordering::SeqCst);
+            if index == 3 {
+                ABSTAIN_OUTPUT
+            } else {
+                PROPOSAL_OUTPUT
+            }
+        } else {
+            REWRITE_OUTPUT
+        };
+        Box::pin(async move {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta(output.to_owned())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
 
 const SEATS: &[(&str, &str, Option<&str>)] = &[
     (
@@ -55,11 +123,48 @@ const QUESTIONS: &[(&str, &str, &[&str])] = &[
         "Use the Zed or the Linear pattern for the sidebar project switcher?",
         &["Zed", "Linear"],
     ),
+    (
+        "Reviewer",
+        "Should the invalidated suggestion remain visible?",
+        &["Keep it visible", "Hide it"],
+    ),
+    (
+        "Designer",
+        "Should the expired suggestion remain visible?",
+        &["Keep it visible", "Hide it"],
+    ),
+    (
+        "Reviewer",
+        "Which direction should the project summary take?",
+        &["Keep the current summary", "Rewrite the summary"],
+    ),
+    (
+        "Designer",
+        "Should the proposed copy be accepted?",
+        &["Use the suggested copy", "Keep the existing copy"],
+    ),
+    (
+        "Reviewer",
+        "Should this suggestion be rejected?",
+        &["Reject this suggestion", "Keep it available"],
+    ),
+    (
+        "Designer",
+        "What should happen to a question without a suggestion?",
+        &["Answer it manually", "Wait for more evidence"],
+    ),
 ];
 
 fn main() -> ExitCode {
-    let Some(root) = std::env::args_os().nth(1).map(PathBuf::from) else {
-        eprintln!("usage: capture_seed <empty-scratch-dir>");
+    let mut args = std::env::args_os().skip(1);
+    let proposal_fixture = args.next().is_some_and(|arg| arg == "--proposal-fixture");
+    let root = args.next().map(PathBuf::from);
+    if args.next().is_some() {
+        eprintln!("usage: capture_seed [--proposal-fixture] <empty-scratch-dir>");
+        return ExitCode::from(2);
+    }
+    let Some(root) = root else {
+        eprintln!("usage: capture_seed [--proposal-fixture] <empty-scratch-dir>");
         return ExitCode::from(2);
     };
     if fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
@@ -67,7 +172,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    match runtime.block_on(seed(&root)) {
+    match runtime.block_on(seed(&root, proposal_fixture)) {
         Ok(summary) => {
             println!("{summary}");
             ExitCode::SUCCESS
@@ -79,13 +184,17 @@ fn main() -> ExitCode {
     }
 }
 
-async fn seed(root: &std::path::Path) -> Result<String, Box<dyn std::error::Error>> {
+async fn seed(
+    root: &std::path::Path,
+    proposal_fixture: bool,
+) -> Result<String, Box<dyn std::error::Error>> {
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
     let store = Store::open(root.join("hull.sqlite"))?;
     let artifacts = root.join("artifacts");
-    let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![])?;
+    let route_source = capture_route_source()?;
+    let runtime = create_capture_runtime(&store, &artifacts, proposal_fixture)?;
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -95,6 +204,84 @@ async fn seed(root: &std::path::Path) -> Result<String, Box<dyn std::error::Erro
         })
         .await?;
 
+    let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
+
+    if !proposal_fixture {
+        let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
+        seed_transcript(&store, &artifacts, project, seat, task)?;
+    }
+    let questions = seed_questions(&store, project, &seat_ids)?;
+    if proposal_fixture {
+        Box::pin(seed_proposals(&runtime, project, route_source, &questions)).await?;
+    }
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    Ok(format!(
+        "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
+        root.display(),
+        SEATS.len(),
+        if proposal_fixture {
+            0
+        } else {
+            TRANSCRIPT.len()
+        },
+        QUESTIONS.len(),
+        if proposal_fixture {
+            " and Store-admitted proposal capture data"
+        } else {
+            ""
+        }
+    ))
+}
+
+fn capture_route_source() -> Result<SourceRevision, Box<dyn std::error::Error>> {
+    Ok(SourceRevision::new(
+        ProjectRelativePath::new("routes/capture-fixture.toml")?,
+        ContentHash::sha256(b"explicit capture-only fake provider route"),
+    ))
+}
+
+fn create_capture_runtime(
+    store: &Store,
+    artifacts: &std::path::Path,
+    proposal_fixture: bool,
+) -> Result<Runtime, Box<dyn std::error::Error>> {
+    if !proposal_fixture {
+        return Ok(Runtime::new(
+            store.clone(),
+            artifacts.to_path_buf(),
+            vec![],
+            vec![],
+        )?);
+    }
+    let route = Route::new(
+        RouteId::from(CAPTURE_ROUTE),
+        ProviderId::from("capture-only-fake"),
+        "https://capture.invalid",
+        "capture-fixture",
+        None,
+        RouteCapabilities {
+            required: [Capability::Streaming].into_iter().collect(),
+            available: [Capability::Streaming].into_iter().collect(),
+        },
+        [DisclosureCategory::Project].into_iter().collect(),
+    );
+    Ok(Runtime::new(
+        store.clone(),
+        artifacts.to_path_buf(),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("capture-only-fake"),
+            name: "Capture-only fake provider".into(),
+            adapter: Arc::new(CaptureProvider(AtomicUsize::new(0))),
+        }],
+    )?)
+}
+
+async fn create_capture_seats(
+    runtime: &Runtime,
+    store: &Store,
+    project: ProjectId,
+) -> Result<(Vec<(&'static str, SeatId)>, Option<(SeatId, TaskId)>), Box<dyn std::error::Error>> {
     let mut transcript_seat = None;
     let mut seat_ids = Vec::new();
     for (name, role, task_title) in SEATS {
@@ -119,13 +306,19 @@ async fn seed(root: &std::path::Path) -> Result<String, Box<dyn std::error::Erro
                 QueueItemId::new(),
                 seat,
             )?;
-            if transcript_seat.is_none() {
-                transcript_seat = Some((seat, task));
-            }
+            transcript_seat.get_or_insert((seat, task));
         }
     }
+    Ok((seat_ids, transcript_seat))
+}
 
-    let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
+fn seed_transcript(
+    store: &Store,
+    artifacts: &std::path::Path,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
             seat,
@@ -160,22 +353,310 @@ async fn seed(root: &std::path::Path) -> Result<String, Box<dyn std::error::Erro
         let full_path = artifacts.join(path.as_str());
         fs::create_dir_all(full_path.parent().ok_or("artifact path has no parent")?)?;
         fs::write(&full_path, &bytes)?;
-        let artifact = ArtifactRef {
-            path,
-            content_hash: ContentHash::sha256(&bytes),
-            media_type: Some("application/json".into()),
-        };
-        store.commit_transcript(CommandId::new(), run, artifact, sequence, fence)?;
+        store.commit_transcript(
+            CommandId::new(),
+            run,
+            ArtifactRef {
+                path,
+                content_hash: ContentHash::sha256(&bytes),
+                media_type: Some("application/json".into()),
+            },
+            sequence,
+            fence,
+        )?;
     }
-    seed_questions(&store, project, &seat_ids)?;
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(format!(
-        "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions",
-        root.display(),
-        SEATS.len(),
-        TRANSCRIPT.len(),
-        QUESTIONS.len()
-    ))
+    Ok(())
+}
+
+/// Builds a visibly labelled capture dataset using the same Runtime generation and Store
+/// admission paths as an ordinary suggestion. The provider is an in-process deterministic fake.
+async fn seed_proposals(
+    runtime: &Runtime,
+    project: ProjectId,
+    route_source: SourceRevision,
+    questions: &[(DecisionRequest, SeatId)],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if questions.len() < 8 {
+        return Err("proposal fixture needs eight seeded questions".into());
+    }
+    let setup = prepare_proposal_fixture(runtime, project, questions).await?;
+    let proposals =
+        create_fixture_proposals(runtime, project, &route_source, questions, &setup).await?;
+    finish_proposal_fixture(runtime, &proposals).await
+}
+
+struct ProposalFixtureSetup {
+    model: hull_core::UserModelId,
+    scope: ModelScope,
+    source: ModelSource,
+    seat: SeatId,
+    task: TaskId,
+    episode: hull_core::EvidenceEpisodeId,
+    context: DecisionReadContext,
+}
+
+async fn prepare_proposal_fixture(
+    runtime: &Runtime,
+    project: ProjectId,
+    questions: &[(DecisionRequest, SeatId)],
+) -> Result<ProposalFixtureSetup, Box<dyn std::error::Error>> {
+    let model_snapshot = runtime
+        .get_or_create_default_user_model(ModelScope::Project(project))
+        .await?;
+    let model = model_snapshot.model;
+    let scope = ModelScope::Project(project);
+
+    seed_answered_example(runtime, &questions[1].0).await?;
+
+    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
+    runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            model,
+            scope.clone(),
+            snapshot.state_revision,
+            LearningControls::new(true, true),
+        )
+        .await?;
+    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
+    let source = ModelSource::new(
+        ModelSourceId::new(),
+        scope.clone(),
+        SourceRevision::new(
+            ProjectRelativePath::new("decision-journal.jsonl")?,
+            ContentHash::sha256(b"explicit capture fixture journal source"),
+        ),
+        "decision-journal-v1".into(),
+        SourcePermissions::new(true, true, vec![CAPTURE_ROUTE.into()])?,
+        SourceStatus::Active,
+        Timestamp::now(),
+    )?;
+    runtime
+        .ingest_user_behavior(
+            CommandId::new(),
+            model,
+            scope.clone(),
+            source.clone(),
+            model_snapshot.event_cursor,
+            snapshot.state_revision,
+            100,
+        )
+        .await?;
+    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
+    let seat = questions[0].1;
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Rebuild the user model (capture fixture)".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await?;
+    let route = RouteId::from(CAPTURE_ROUTE);
+    runtime
+        .rewrite_user_model(RewriteUserModelInput {
+            command_id: CommandId::new(),
+            commit_command_id: CommandId::new(),
+            revision_id: UserModelRevisionId::new(),
+            committed_at: Timestamp::now(),
+            model,
+            scope: scope.clone(),
+            expected_state: snapshot.state_revision,
+            sources: vec![source.id()],
+            task,
+            run: RunId::new(),
+            attempt: hull_core::AttemptId::new(),
+            owner: seat,
+            route: route.clone(),
+            route_source: capture_route_source()?,
+        })
+        .await?;
+    let evidence = runtime
+        .user_model_evidence_page(model, scope.clone(), None, 10, 16 * 1024)
+        .await?;
+    let episode = evidence
+        .episodes
+        .first()
+        .ok_or("capture fixture evidence missing")?;
+    let context = DecisionReadContext::for_local_user(vec![project])?;
+    Ok(ProposalFixtureSetup {
+        model,
+        scope,
+        source,
+        seat,
+        task,
+        episode: episode.id(),
+        context,
+    })
+}
+
+async fn seed_answered_example(
+    runtime: &Runtime,
+    example: &DecisionRequest,
+) -> Result<(), Box<dyn std::error::Error>> {
+    runtime
+        .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: example.id,
+                expected_revision: DecisionRevision::new(2)?,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: example.response_options[0].id,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("keep".into()),
+                },
+                proposal: None,
+                model_proposal: None,
+                note: None,
+            },
+            fence: None,
+            continuation_wake: None,
+        }))
+        .await?;
+    Ok(())
+}
+
+async fn create_fixture_proposals(
+    runtime: &Runtime,
+    project: ProjectId,
+    route_source: &SourceRevision,
+    questions: &[(DecisionRequest, SeatId)],
+    setup: &ProposalFixtureSetup,
+) -> Result<Vec<(DecisionRequest, hull_core::UserModelProposal)>, Box<dyn std::error::Error>> {
+    let ProposalFixtureSetup {
+        model,
+        scope,
+        source,
+        seat,
+        task,
+        episode,
+        context,
+    } = setup;
+    let task_ids = [task, task, task, task, task, task];
+    let proposal_questions = [0_usize, 2, 3, 4, 5, 6];
+    let mut proposals = Vec::new();
+    for (index, (question_index, task)) in proposal_questions.into_iter().zip(task_ids).enumerate()
+    {
+        let request = &questions[question_index].0;
+        let current = runtime.user_model_snapshot(*model, scope.clone()).await?;
+        let expires_at = Timestamp::from_utc(
+            chrono::Utc::now()
+                + chrono::Duration::milliseconds(if index == 2 { 900 } else { 30 * 60 * 1_000 }),
+        );
+        let key = ModelProposalReplayKey {
+            proposal_id: UserModelProposalId::new(),
+            proposal_command: CommandId::new(),
+            generation_command: CommandId::new(),
+            decision: request.id,
+            project,
+            request_revision: DecisionRevision::new(2)?,
+            expected_proposal: None,
+            model: *model,
+            scope: scope.clone(),
+            model_state: current.state_revision,
+            model_revision: current
+                .active_revision
+                .as_ref()
+                .ok_or("model revision missing")?
+                .id(),
+            evidence_cursor: current.evidence_cursor,
+            source_set_revision: current.source_set_revision,
+            sources: vec![source.id()],
+            evidence: vec![*episode],
+            generation_run: RunId::new(),
+            generation_attempt: hull_core::AttemptId::new(),
+            route: CAPTURE_ROUTE.into(),
+            route_source: route_source.clone(),
+            created_at: Timestamp::now(),
+            expires_at,
+        };
+        let receipt = runtime
+            .generate_decision_proposal(GenerateDecisionProposalInput {
+                context: context.clone(),
+                replay_key: key,
+                task: *task,
+                owner: *seat,
+            })
+            .await?;
+        proposals.push((request.clone(), receipt.proposal));
+        if index == 0 {
+            // A real control revision change leaves the suggestion visible but non-actionable.
+            let state = runtime
+                .user_model_snapshot(*model, scope.clone())
+                .await?
+                .state_revision;
+            runtime
+                .set_user_model_controls(
+                    CommandId::new(),
+                    *model,
+                    scope.clone(),
+                    state,
+                    LearningControls::new(false, false),
+                )
+                .await?;
+            let state = runtime
+                .user_model_snapshot(*model, scope.clone())
+                .await?
+                .state_revision;
+            runtime
+                .set_user_model_controls(
+                    CommandId::new(),
+                    *model,
+                    scope.clone(),
+                    state,
+                    LearningControls::new(true, true),
+                )
+                .await?;
+        }
+        if index == 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        }
+    }
+    Ok(proposals)
+}
+
+async fn finish_proposal_fixture(
+    runtime: &Runtime,
+    proposals: &[(DecisionRequest, hull_core::UserModelProposal)],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (accepted_request, accepted) = &proposals[4];
+    let hull_core::ModelProposalContent::Suggested(suggestion) = &accepted.content else {
+        return Err("capture fake did not produce the accepted suggestion".into());
+    };
+    runtime
+        .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: accepted_request.id,
+                expected_revision: DecisionRevision::new(2)?,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: suggestion.option,
+                payload: suggestion.payload.clone(),
+                proposal: None,
+                model_proposal: Some(accepted.pin()),
+                note: None,
+            },
+            fence: None,
+            continuation_wake: None,
+        }))
+        .await?;
+    let (rejected_request, rejected) = &proposals[5];
+    runtime
+        .transition_decision_proposal(TransitionDecisionProposalInput {
+            command_id: CommandId::new(),
+            decision: rejected_request.id,
+            expected_request_revision: DecisionRevision::new(2)?,
+            expected_proposal: rejected.pin(),
+            at: Timestamp::now(),
+            transition: ProposalTerminalTransition::Reject,
+        })
+        .await?;
+    Ok(())
 }
 
 /// Opens every entry in `QUESTIONS` from its seeded seat.
@@ -183,15 +664,19 @@ fn seed_questions(
     store: &Store,
     project: ProjectId,
     seat_ids: &[(&str, SeatId)],
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Vec<(DecisionRequest, SeatId)>, Box<dyn std::error::Error>> {
+    let mut requests = Vec::new();
     for (asker, question, options) in QUESTIONS {
         let seat = seat_ids
             .iter()
             .find_map(|(name, id)| (name == asker).then_some(*id))
             .ok_or("question asker is not a seeded seat")?;
-        seed_question(store, project, seat, asker, question, options)?;
+        requests.push((
+            seed_question(store, project, seat, asker, question, options)?,
+            seat,
+        ));
     }
-    Ok(())
+    Ok(requests)
 }
 
 /// Opens one question from `seat` and routes it to the user, as a seat asking would.
@@ -202,7 +687,7 @@ fn seed_question(
     asker: &str,
     question: &str,
     options: &[&str],
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
     let holder = format!("capture-seed-{asker}");
     let fence = store
         .acquire_owner(
@@ -263,7 +748,7 @@ fn seed_question(
         command_id: CommandId::new(),
         actor: Actor::Seat(seat),
         fence,
-        request,
+        request: request.clone(),
     })?;
     store.advance_decision_route(AdvanceDecisionRouteInput {
         command_id: CommandId::new(),
@@ -274,5 +759,5 @@ fn seed_question(
         user_override_reason: None,
     })?;
     store.release_owner(fence, &holder)?;
-    Ok(())
+    Ok(request)
 }
