@@ -55,6 +55,49 @@ pub struct AuthStatus {
     pub expires_at_unix_seconds: Option<u64>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AuthCommand {
+    Login {
+        provider: AuthProvider,
+        route: Option<String>,
+    },
+    Status,
+    Logout {
+        provider: AuthProvider,
+        route: Option<String>,
+    },
+}
+
+/// Parses only the `hull auth` command family. Provider selection is exact and never infers
+/// credentials from a shell environment variable.
+pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["auth", "status"] => Ok(AuthCommand::Status),
+        ["auth", "login", provider] => Ok(AuthCommand::Login {
+            provider: AuthProvider::parse(provider)?,
+            route: None,
+        }),
+        ["auth", "login", provider, "--route", route] => Ok(AuthCommand::Login {
+            provider: AuthProvider::parse(provider)?,
+            route: Some((*route).to_owned()),
+        }),
+        ["auth", "logout", provider] => Ok(AuthCommand::Logout {
+            provider: AuthProvider::parse(provider)?,
+            route: None,
+        }),
+        ["auth", "logout", provider, "--route", route] => Ok(AuthCommand::Logout {
+            provider: AuthProvider::parse(provider)?,
+            route: Some((*route).to_owned()),
+        }),
+        _ => Err(AuthError::UnsupportedProvider),
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum AuthError {
     #[error("unsupported provider; choose openai or anthropic")]
@@ -249,7 +292,7 @@ pub async fn login(
         AuthProvider::Anthropic => {
             let sessions =
                 Arc::new(AnthropicOAuthSessionManager::new().map_err(|_| AuthError::Provider)?);
-            let reference = CredentialRef::from(route_profile);
+            let reference = existing.unwrap_or_else(|| CredentialRef::from(route_profile));
             let attempt = sessions
                 .begin_sign_in(reference.clone())
                 .await
@@ -353,7 +396,10 @@ fn open_browser(url: &str) -> Result<(), AuthError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthError, AuthProvider, credential_for, read_metadata, set_credential};
+    use super::{
+        AuthCommand, AuthError, AuthProvider, credential_for, parse_args, read_metadata,
+        set_credential,
+    };
     use hull_providers::CredentialRef;
 
     #[test]
@@ -367,6 +413,37 @@ mod tests {
             AuthProvider::parse("other"),
             Err(AuthError::UnsupportedProvider)
         ));
+    }
+
+    #[test]
+    fn auth_command_parser_handles_login_status_logout_and_route_selection() {
+        assert_eq!(
+            parse_args(&["auth".into(), "login".into(), "openai".into()]).unwrap(),
+            AuthCommand::Login {
+                provider: AuthProvider::OpenAi,
+                route: None,
+            }
+        );
+        assert_eq!(
+            parse_args(&[
+                "auth".into(),
+                "login".into(),
+                "anthropic".into(),
+                "--route".into(),
+                "claude-main".into(),
+            ])
+            .unwrap(),
+            AuthCommand::Login {
+                provider: AuthProvider::Anthropic,
+                route: Some("claude-main".into()),
+            }
+        );
+        assert_eq!(
+            parse_args(&["auth".into(), "status".into()]).unwrap(),
+            AuthCommand::Status
+        );
+        assert!(parse_args(&["auth".into(), "login".into(), "unknown".into()]).is_err());
+        assert!(parse_args(&["auth".into(), "status".into(), "openai".into()]).is_err());
     }
 
     #[test]
