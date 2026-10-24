@@ -2,8 +2,8 @@ use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, ControlHolderId, DecisionAnswer,
     DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation,
     HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ProjectId,
-    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId,
-    UserModelChange, UserModelId,
+    ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope,
+    SeatId, TaskId, Timestamp, ToolCallId, UserModelChange, UserModelId,
 };
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -156,6 +156,7 @@ pub enum AggregateId {
     Effect(EffectId),
     HeldDelivery(HeldDeliveryId),
     Decision(DecisionId),
+    Routine(RoutineId),
     AwayPolicy,
     UserModel(UserModelId),
 }
@@ -372,6 +373,27 @@ pub enum DomainEvent {
     DecisionCancelled {
         snapshot: DecisionSnapshot,
         reason: String,
+    },
+    RoutineCreated {
+        definition: RoutineDefinition,
+    },
+    RoutineRevisionCreated {
+        definition: RoutineDefinition,
+    },
+    RoutinePaused {
+        routine: RoutineId,
+        revision: RoutineRevision,
+        paused_at: Timestamp,
+    },
+    RoutineResumed {
+        routine: RoutineId,
+        revision: RoutineRevision,
+        resumed_at: Timestamp,
+    },
+    RoutineDeleted {
+        routine: RoutineId,
+        revision: RoutineRevision,
+        deleted_at: Timestamp,
     },
     AwayPolicyChanged {
         change: AwayPolicyEvent,

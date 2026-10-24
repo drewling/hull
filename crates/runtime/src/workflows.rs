@@ -277,7 +277,10 @@ impl Runtime {
     }
 }
 
-fn verify_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<(), RuntimeError> {
+pub(super) fn verify_artifact_file(
+    root: &Path,
+    artifact: &ArtifactRef,
+) -> Result<(), RuntimeError> {
     read_artifact_file(root, artifact).map(|_| ())
 }
 

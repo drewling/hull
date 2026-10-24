@@ -528,10 +528,10 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
     assert_eq!(wakes[0].task, requester_task);
     assert_eq!(wakes[0].target, seat);
 
-    // BLOCKED: the current CLI grammar has no mission/work or routine commands. The Runtime
-    // paths above are used for mission-slice work, and routine waking cannot be exercised yet.
-    assert!(parse_args(&["routine".into(), "list".into()]).is_err());
-    assert!(parse_args(&["mission".into(), "list".into()]).is_err());
+    // Mission and routine management now have CLI entry points. Routine waking still cannot be
+    // exercised through a live provider in this acceptance fixture.
+    assert!(parse_args(&["routine".into(), "list".into()]).is_ok());
+    assert!(parse_args(&["mission".into(), "list".into()]).is_ok());
 
     fs::write(
         directory.path().join("provider-routes.json"),
