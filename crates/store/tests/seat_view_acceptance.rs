@@ -380,28 +380,28 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         content_hash: ContentHash::sha256(sequence.to_string().as_bytes()),
         media_type: Some("application/json".into()),
     };
-    for sequence in 0..2 {
+    for sequence in 1..=2 {
         store
             .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
             .unwrap();
     }
 
     let first = store.transcript_page(project, run, None, 1, 4096).unwrap();
-    assert_eq!(first.high_water_sequence, Some(1));
+    assert_eq!(first.high_water_sequence, Some(2));
     assert_eq!(
         first
             .records
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
-        vec![0]
+        vec![1]
     );
     let cursor = first
         .next_cursor
         .expect("second record remains in this snapshot");
 
     store
-        .commit_transcript(CommandId::new(), run, artifact(2), 2, fence)
+        .commit_transcript(CommandId::new(), run, artifact(3), 3, fence)
         .unwrap();
     drop(store);
 
@@ -410,14 +410,14 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         .transcript_page(project, run, Some(cursor), 1, 4096)
         .unwrap();
     assert_eq!(second.snapshot_cursor, first.snapshot_cursor);
-    assert_eq!(second.high_water_sequence, Some(1));
+    assert_eq!(second.high_water_sequence, Some(2));
     assert_eq!(
         second
             .records
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
-        vec![1]
+        vec![2]
     );
     assert!(second.next_cursor.is_none());
     assert!(matches!(
@@ -743,6 +743,10 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              DROP TABLE user_model_episodes;
              DROP TABLE user_model_sources;
              DROP TABLE user_model_aggregates;
+             DROP INDEX projects_by_archive_order;
+             ALTER TABLE projects DROP COLUMN archived_at;
+             ALTER TABLE projects DROP COLUMN sort_order;
+             ALTER TABLE projects DROP COLUMN root;
              ALTER TABLE queue_items DROP COLUMN blocked_reason;
              PRAGMA user_version=10;",
             )

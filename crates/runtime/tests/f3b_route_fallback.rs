@@ -338,6 +338,7 @@ async fn setup_runtime(
             command_id: CommandId::new(),
             project,
             name: "Fallback behavior project".to_owned(),
+            root: Some(std::env::temp_dir()),
         })
         .await
         .unwrap();
@@ -492,6 +493,7 @@ async fn create_project_and_task(
             command_id: CommandId::new(),
             project,
             name: project_name.to_owned(),
+            root: Some(std::env::temp_dir()),
         })
         .await
         .unwrap();
@@ -775,6 +777,7 @@ async fn public_runtime_does_not_fallback_after_committing_a_tool_effect() {
             command_id: CommandId::new(),
             project,
             name: "Committed effect project".to_owned(),
+            root: Some(std::env::temp_dir()),
         })
         .await
         .unwrap();

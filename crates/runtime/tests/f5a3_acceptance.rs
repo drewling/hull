@@ -203,6 +203,7 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
             command_id: CommandId::new(),
             project,
             name: "F5a3 public acceptance".into(),
+            root: Some(std::env::temp_dir()),
         })
         .await
         .unwrap();

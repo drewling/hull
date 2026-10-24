@@ -150,6 +150,7 @@ async fn measure_cell(
             command_id: CommandId::new(),
             project,
             name: format!("F6 {state} {seats} seats"),
+            root: Some(std::env::temp_dir()),
         })
         .await?;
 

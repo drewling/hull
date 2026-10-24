@@ -271,6 +271,7 @@ async fn f5b_runtime_child_restart_entrypoint() {
                     command_id: CommandId::new(),
                     project: ids.project,
                     name: "F5b process restart acceptance".into(),
+                    root: Some(std::env::temp_dir()),
                 })
                 .await
                 .unwrap();

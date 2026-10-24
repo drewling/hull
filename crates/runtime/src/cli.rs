@@ -191,6 +191,7 @@ pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliEr
                     command_id: CommandId::new(),
                     project,
                     name: "My workspace".to_owned(),
+                    root: None,
                 })
                 .await?;
         }
