@@ -2872,7 +2872,6 @@ fn palette_results_rows(
         .flex()
         .flex_col()
         .w_full()
-        .px(px(3.0))
         .max_h(px((max_height - 112.0).max(0.0)))
         .id("palette-results")
         .overflow_y_scroll()
@@ -3028,7 +3027,9 @@ fn palette_result_row(
             .text_ellipsis()
             .child(result.detail.clone()),
     );
-    if let Availability::Unavailable(reason) = &result.availability {
+    if let Availability::Unavailable(reason) = &result.availability
+        && result.detail.as_str() != reason.as_str()
+    {
         row = row.child(
             div()
                 .max_w(px(180.0))
@@ -3039,7 +3040,8 @@ fn palette_result_row(
                 .text_ellipsis()
                 .child(reason.clone()),
         );
-    } else if let Some(shortcut) = &result.shortcut
+    } else if matches!(&result.availability, Availability::Available)
+        && let Some(shortcut) = &result.shortcut
         && let Ok(stroke) = Keystroke::parse(shortcut)
     {
         row = row.child(Kbd::new(stroke));
@@ -3112,7 +3114,7 @@ fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
 fn palette_footer(palette: &PaletteState, notice: Option<&str>, theme: &Theme) -> impl IntoElement {
     let footer_status = match palette.selected_result() {
         Some(result) => match &result.availability {
-            Availability::Unavailable(reason) => format!("Unavailable: {reason}"),
+            Availability::Unavailable(_) => "Unavailable".to_owned(),
             Availability::Available => notice.map_or_else(
                 || match &result.id {
                     PaletteResultId::Seat(_) => "Open".to_owned(),
