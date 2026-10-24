@@ -16,7 +16,8 @@ mod user_model;
 mod workflows;
 pub use host_config::{
     HostProviderConfigError, HostProviderRoutes, OAuthRouteProfile, ProviderRequestDefaults,
-    configured_oauth_profiles, host_provider_routes_path, load_host_provider_routes,
+    configured_oauth_profiles, host_provider_routes_path, initialize_host_provider_routes,
+    load_host_provider_routes,
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
