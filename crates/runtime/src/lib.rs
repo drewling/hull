@@ -6,6 +6,7 @@
 
 use futures_util::StreamExt;
 pub mod auth;
+mod auto_seat;
 pub mod cli;
 pub mod host_config;
 pub mod lifecycle;
@@ -16,6 +17,7 @@ mod seat_view;
 pub mod terminal;
 mod user_model;
 mod workflows;
+pub use auto_seat::eligible_seat_ids;
 pub use host_config::{
     HostProviderConfigError, HostProviderRoutes, OAuthRouteProfile, ProviderRequestDefaults,
     configured_oauth_profiles, host_provider_routes_path, initialize_host_provider_routes,
@@ -36,10 +38,10 @@ pub use terminal::{
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
 pub use user_model::{
-    BehaviorIngestionProgress, BehaviorPair, ConversationMessage, ImportCandidate,
-    ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview, MessageRole,
-    RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs, is_decision_proposal,
-    parse_import_bytes, preview_selected_files, read_selected_file,
+    BehaviorIngestionProgress, BehaviorPair, ConversationMessage, ImportAdoptionSelection,
+    ImportCandidate, ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview,
+    MessageRole, RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs,
+    is_decision_proposal, parse_import_bytes, preview_selected_files, read_selected_file,
 };
 mod tools;
 pub use hull_store::{

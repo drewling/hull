@@ -8,10 +8,9 @@ use gpui_component::{
     input::{InputEvent, Textarea, TextareaState},
 };
 use hull_core::{
-    CommandId, ProjectId, QueueItemId, Scope, SeatAttention, SeatId, SeatLifecycleState, SeatView,
-    SeatViewSnapshot, TaskId, ViewAvailability,
+    CommandId, ProjectId, QueueItemId, Scope, SeatId, SeatViewSnapshot, TaskId, ViewAvailability,
 };
-use hull_runtime::RuntimeCommand;
+use hull_runtime::{RuntimeCommand, eligible_seat_ids};
 use hull_store::{CreateWorkInput, ProjectListItem};
 
 use crate::{shell::runtime_data::RuntimeProjectData, theme::Theme};
@@ -67,43 +66,14 @@ impl WorkDraft {
     }
 }
 
-/// Picks a stable eligible seat when the user leaves assignment on Auto.
-/// Running, blocked, failed, stale, and uncertain seats are not picked.
-pub(crate) fn auto_seat(snapshot: &SeatViewSnapshot) -> Option<SeatId> {
-    if !matches!(snapshot.availability, ViewAvailability::Available(())) {
-        return None;
-    }
-    snapshot
-        .seats
-        .iter()
-        .filter(|seat| seat_is_eligible(seat))
-        .min_by_key(|seat| (auto_seat_priority(seat), seat.seat))
-        .map(|seat| seat.seat)
-}
-
-fn auto_seat_priority(seat: &SeatView) -> u8 {
-    match &seat.lifecycle {
-        ViewAvailability::Available(
-            SeatLifecycleState::Awake | SeatLifecycleState::IdlePending,
-        ) => 0,
-        ViewAvailability::Available(SeatLifecycleState::Dormant) => 1,
-        ViewAvailability::Unavailable
-        | ViewAvailability::Unsupported
-        | ViewAvailability::Unknown => 2,
-    }
-}
-
-fn seat_is_eligible(seat: &hull_core::SeatView) -> bool {
-    seat.attention == SeatAttention::None
-        && matches!(
-            &seat.lifecycle,
-            ViewAvailability::Available(
-                SeatLifecycleState::Awake
-                    | SeatLifecycleState::IdlePending
-                    | SeatLifecycleState::Dormant
-            )
-        )
-        && matches!(&seat.current_run, ViewAvailability::Available(None))
+fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatView]) -> Vec<SeatId> {
+    eligible_seat_ids(&SeatViewSnapshot {
+        project,
+        cursor: hull_core::EventCursor::new(0),
+        observed_at: hull_core::Timestamp::now(),
+        availability: ViewAvailability::Available(()),
+        seats: seats.to_vec(),
+    })
 }
 
 pub(crate) fn work_input(draft: &WorkDraft, owner: SeatId) -> Option<CreateWorkInput> {
@@ -329,13 +299,7 @@ impl NewWorkComposer {
         let Some(project) = self.status.selected_project else {
             return;
         };
-        let choices = self
-            .status
-            .seats
-            .iter()
-            .filter(|seat| seat_is_eligible(seat))
-            .map(|seat| seat.seat)
-            .collect::<Vec<_>>();
+        let choices = available_seat_ids(project, &self.status.seats);
         let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
             project: Some(project),
             ..WorkDraft::default()
@@ -379,26 +343,16 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
+        let available_seats = available_seat_ids(project, &self.status.seats);
         let selected = draft
             .seat
-            .filter(|selected| {
-                self.status
-                    .seats
-                    .iter()
-                    .any(|seat| seat.seat == *selected && seat_is_eligible(seat))
-            })
+            .filter(|selected| available_seats.contains(selected))
             .or_else(|| {
-                if draft.seat.is_some() {
-                    return None;
+                if draft.seat.is_none() {
+                    available_seats.first().copied()
+                } else {
+                    None
                 }
-                let snapshot = SeatViewSnapshot {
-                    project,
-                    cursor: hull_core::EventCursor::new(0),
-                    observed_at: hull_core::Timestamp::now(),
-                    availability: ViewAvailability::Available(()),
-                    seats: self.status.seats.clone(),
-                };
-                auto_seat(&snapshot)
             });
         let Some(owner) = selected else {
             self.status.error =
@@ -515,21 +469,16 @@ impl Render for NewWorkComposer {
             has_project,
             self.submit_attempted,
         );
-        let auto_owner = self.status.selected_project.and_then(|project| {
-            auto_seat(&SeatViewSnapshot {
-                project,
-                cursor: hull_core::EventCursor::new(0),
-                observed_at: hull_core::Timestamp::now(),
-                availability: ViewAvailability::Available(()),
-                seats: self.status.seats.clone(),
-            })
-        });
-        let selected_owner = draft.seat.filter(|selected| {
-            self.status
-                .seats
-                .iter()
-                .any(|seat| seat.seat == *selected && seat_is_eligible(seat))
-        });
+        let available_seats = self
+            .status
+            .selected_project
+            .map_or_else(Vec::new, |project| {
+                available_seat_ids(project, &self.status.seats)
+            });
+        let auto_owner = available_seats.first().copied();
+        let selected_owner = draft
+            .seat
+            .filter(|selected| available_seats.contains(selected));
         let start_reason = if let Some(reason) = visible_validation {
             Some(reason)
         } else if !self.status.seats_loaded {
@@ -730,47 +679,6 @@ fn chip(label: &'static str, id: &'static str) -> impl IntoElement {
 mod tests {
     use super::*;
 
-    use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
-        SeatDeliveryControl,
-    };
-
-    fn seat_view(seat: SeatId, lifecycle: SeatLifecycleState) -> SeatView {
-        SeatView {
-            project: ProjectId::new(),
-            seat,
-            pod: ViewAvailability::Unknown,
-            generation: ViewAvailability::Unknown,
-            display_name: "seat".to_owned(),
-            lifecycle: ViewAvailability::Available(lifecycle),
-            attention: SeatAttention::None,
-            current_task: ViewAvailability::Available(None),
-            current_run: ViewAvailability::Available(None),
-            route_label: ViewAvailability::Unknown,
-            last_activity: LastActivity::NeverActive,
-            usage: ViewAvailability::Unknown,
-            delivery: SeatDeliveryControl {
-                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
-                effective_guard: DeliveryGuardState::Open,
-                execution: ExecutionState::Idle,
-                quiescence: QuiescenceState::Quiescent,
-                control_revision: ViewAvailability::Available(0),
-                held_delivery_count: ViewAvailability::Available(0),
-                reason: None,
-            },
-        }
-    }
-
-    fn seat_snapshot(seats: Vec<SeatView>) -> SeatViewSnapshot {
-        SeatViewSnapshot {
-            project: ProjectId::new(),
-            cursor: hull_core::EventCursor::new(0),
-            observed_at: hull_core::Timestamp::now(),
-            availability: ViewAvailability::Available(()),
-            seats,
-        }
-    }
-
     #[test]
     fn composer_requires_project_and_nonempty_ask_and_disables_schedule() {
         let mut draft = WorkDraft::default();
@@ -813,33 +721,4 @@ mod tests {
         assert_eq!(input.scope.mission(), None);
     }
 
-    #[test]
-    fn auto_prefers_awake_or_idle_pending_seats_before_never_woken_dormant_seats() {
-        let dormant = SeatId::new();
-        let preferred = SeatId::new();
-        let snapshot = seat_snapshot(vec![
-            seat_view(dormant, SeatLifecycleState::Dormant),
-            seat_view(preferred, SeatLifecycleState::IdlePending),
-        ]);
-
-        assert_eq!(auto_seat(&snapshot), Some(preferred));
-    }
-
-    #[test]
-    fn auto_selects_a_never_woken_dormant_seat_when_it_is_the_only_eligible_seat() {
-        let dormant = SeatId::new();
-        let snapshot = seat_snapshot(vec![seat_view(dormant, SeatLifecycleState::Dormant)]);
-
-        assert_eq!(auto_seat(&snapshot), Some(dormant));
-    }
-
-    #[test]
-    fn auto_does_not_select_dormant_seats_with_attention_or_active_runs() {
-        let mut blocked = seat_view(SeatId::new(), SeatLifecycleState::Dormant);
-        blocked.attention = SeatAttention::Unknown;
-        let mut active = seat_view(SeatId::new(), SeatLifecycleState::Dormant);
-        active.current_run = ViewAvailability::Available(Some(hull_core::RunId::new()));
-
-        assert_eq!(auto_seat(&seat_snapshot(vec![blocked, active])), None);
-    }
 }
