@@ -14,7 +14,7 @@ State 2026-10-24: in progress.
 ## Acceptance gaps
 
 - Recurrence expansion, real next-run calculation and scheduled firing that wakes a dormant seat remain unimplemented and are not acceptance-proven.
-- Mission and routine CLI management now exists, including `hull work create`, `hull work list`, and `hull work status`. Ad-hoc work creation follows the New Work composer’s Auto seat eligibility and is reported as queued; scheduled routine waking and live provider execution remain unproven.
+- Mission and routine CLI management now exists, including `hull work create`, `hull work list`, and `hull work status`. Ad-hoc work creation follows the New Work composer’s Auto seat eligibility and is reported as queued. Composer Start currently does not start a provider run; app-side dispatch, scheduled routine waking, and live provider execution from the composer remain unproven.
 - Real-provider verification for provider controls passed through the Hull CLI on 2026-10-24 for both configured OAuth routes. The test is opt-in with `HULL_RUN_REAL_PROVIDER_ACCEPTANCE=1` and `HULL_REAL_PROVIDER_AUTH_DIR` pointing to a Hull data directory containing `provider-routes.json` and `provider-auth.json`; test records and transcripts use a disposable directory.
 
 ## Next, in order
