@@ -148,6 +148,61 @@ async fn user_model_facade_reads_persisted_state_and_cas_updates_controls() {
 }
 
 #[tokio::test]
+async fn default_user_model_identity_and_controls_survive_runtime_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("user-model.sqlite3");
+    let first_runtime = Runtime::new(
+        Store::open(&database).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let initial = first_runtime
+        .get_or_create_default_user_model(ModelScope::OwnerGlobal)
+        .await
+        .unwrap();
+    first_runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            initial.model,
+            initial.scope.clone(),
+            initial.state_revision,
+            LearningControls::new(true, true),
+        )
+        .await
+        .unwrap();
+    first_runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+
+    let reopened = Runtime::new(
+        Store::open(&database).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let current = reopened
+        .get_or_create_default_user_model(ModelScope::OwnerGlobal)
+        .await
+        .unwrap();
+
+    assert_eq!(current.model, initial.model);
+    assert!(current.controls.learn_enabled());
+    assert!(current.controls.use_enabled());
+    assert_eq!(
+        current.state_revision,
+        initial.state_revision.next().unwrap()
+    );
+    reopened
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn runtime_import_preview_is_local_and_leaves_candidates_pending() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("preferences.md");

@@ -11,7 +11,7 @@ use hull_core::{
 use hull_store::{
     AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
     EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor,
-    RecordEvidenceInput, SetLearningControlsInput, UserModelSnapshot,
+    RecordEvidenceInput, RemoveModelSourceInput, SetLearningControlsInput, UserModelSnapshot,
 };
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -26,6 +26,23 @@ pub use matcher::{
 pub use rewrite::{RewriteUserModelInput, RewriteUserModelOutcome};
 
 impl crate::Runtime {
+    /// Gets or creates the stable default user model for an owner-global or project scope.
+    ///
+    /// The model identity is a UUIDv5 derived from a fixed Hull namespace and the scope, so app
+    /// callers never create or persist their own model ID. The Store initializes an empty model
+    /// aggregate on first access without a schema migration.
+    ///
+    /// # Errors
+    /// Returns a Store error for an invalid scope/project or `ShuttingDown` if Runtime is unavailable.
+    pub async fn get_or_create_default_user_model(
+        &self,
+        scope: ModelScope,
+    ) -> Result<UserModelSnapshot, crate::RuntimeError> {
+        let model = default_user_model_id(&scope);
+        self.store_call(move |store| store.get_or_create_user_model(model, scope))
+            .await
+    }
+
     /// Records a direct owner correction of one existing evidence episode.
     ///
     /// The Store verifies the active source and superseded episode in one transaction, records
@@ -252,6 +269,36 @@ impl crate::Runtime {
         })
         .await
     }
+
+    /// Forgets one source and immediately removes its evidence and dependent model revisions.
+    ///
+    /// The Store checks the expected state and commits source removal and content purge together.
+    /// The external source file is never modified.
+    ///
+    /// # Errors
+    /// Returns a Store error for stale state, missing source, or rejected removal, or `ShuttingDown`
+    /// if the Runtime is unavailable.
+    pub async fn remove_user_model_source(
+        &self,
+        input: RemoveModelSourceInput,
+    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+        self.store_call(move |store| store.remove_model_source(input))
+            .await
+    }
+}
+
+const USER_MODEL_ID_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x9b6d_9d70_a5dd_4e48_8b11_9da5_ba12_0641);
+
+fn default_user_model_id(scope: &ModelScope) -> UserModelId {
+    let name = match scope {
+        ModelScope::OwnerGlobal => "hull-user-model/v1/owner-global".to_owned(),
+        ModelScope::Project(project) => format!("hull-user-model/v1/project/{project}"),
+    };
+    UserModelId::from_uuid(uuid::Uuid::new_v5(
+        &USER_MODEL_ID_NAMESPACE,
+        name.as_bytes(),
+    ))
 }
 
 #[allow(clippy::too_many_lines)]
