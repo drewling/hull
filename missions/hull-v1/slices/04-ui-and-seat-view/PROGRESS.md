@@ -13,10 +13,11 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - `AppSeat::current_task` carries the available runtime task title into seat rows, ahead of the role, with a `No current task` fallback.
 - Bounded transcript adapter and virtualized variable-height view with explicit snapshot position, paged continuation, and GPUI tail-follow scroll state.
 - Durable project-list Runtime API with root-aware create, rename, archive/restore, reorder, and bounded active-first pagination. App adapter supports selected-project rebinding without a second Runtime host.
+- Capture runs (`--capture-fixture`) honor `HULL_APPEARANCE` and `HULL_INCREASE_CONTRAST` in release builds, across the shell, Inbox, transcript and About, so grades cover dark mode on the release binary.
 
 ## Next, in order
 
 1. Projects-first sidebar per ia.md: Inbox on top, projects that expand to Needs you, Active work, Seats. Add, inline rename, hover "..." menu, drag, keyboard, empty/loading/error states.
 2. Seat view: wire the live Runtime terminal facade into the app adapter, then finish control refresh and typing guard acceptance. Header/tabs and bounded TranscriptView composition are implemented in seat-view modules.
 3. Project home per the "Project home layout" section of ia.md: header, Needs you and Seats first. Active work and Recently done wait for a per-project mission and thread projection.
-4. Designer native grade against Zed and Zeron, light and dark, wide and rail. Fix fails.
+4. Fix the 2026-10-24 designer grade fails, owners told: sidebar copy and group shape (ui-impl), Inbox reachability and focus ring weight (ui-impl), seat header copy and duplicate Control button (core-impl-3). Regrade after they land.
