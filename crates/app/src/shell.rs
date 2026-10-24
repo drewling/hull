@@ -40,6 +40,7 @@ pub(crate) mod runtime_data;
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
+use crate::user_model_view::UserModelView;
 use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
@@ -60,12 +61,14 @@ enum AppDestination {
     Inbox,
     ProjectHome,
     Routines,
+    UserModel,
 }
 
 #[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     routines_view: Option<gpui::Entity<RoutinesView>>,
+    user_model_view: Option<gpui::Entity<UserModelView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
@@ -400,6 +403,7 @@ impl AppShell {
         let mut shell = Self {
             inbox: None,
             routines_view: None,
+            user_model_view: None,
             new_work: None,
             new_work_subscription: None,
             new_work_notice: None,
@@ -954,6 +958,10 @@ impl AppShell {
                     self.close_palette(window, cx);
                     self.open_routines(window, cx);
                 }
+                PaletteResultId::Command(PaletteCommandId::OpenUserModel) => {
+                    self.close_palette(window, cx);
+                    self.open_user_model(window, cx);
+                }
                 PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
                     self.close_palette(window, cx);
                     self.open_new_work(window, cx);
@@ -1363,6 +1371,7 @@ struct SidebarSelection {
     overlay_focus: Option<(usize, FocusHandle)>,
     inbox_active: bool,
     routines_active: bool,
+    user_model_active: bool,
 }
 
 fn render_titlebar(
@@ -1620,6 +1629,24 @@ impl AppShell {
         cx.notify();
     }
 
+    fn open_user_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            self.new_work_notice =
+                Some("Connect to Runtime to view what Hull has learned".to_owned());
+            cx.notify();
+            return;
+        };
+        if let Some(view) = &self.user_model_view {
+            view.update(cx, |view, cx| view.set_target(data, window, cx));
+        } else {
+            self.user_model_view = Some(cx.new(|cx| UserModelView::new(data, window, cx)));
+        }
+        self.destination = AppDestination::UserModel;
+        self.selected_index = None;
+        self.seat_view_target = None;
+        cx.notify();
+    }
+
     pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
         self.destination = AppDestination::ProjectHome;
         cx.notify();
@@ -1716,6 +1743,7 @@ impl AppShell {
                     overlay_focus: None,
                     inbox_active: self.destination == AppDestination::Inbox,
                     routines_active: self.destination == AppDestination::Routines,
+                    user_model_active: self.destination == AppDestination::UserModel,
                 },
                 cx.entity().downgrade(),
             ));
@@ -1743,6 +1771,7 @@ impl AppShell {
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     inbox_active: self.destination == AppDestination::Inbox,
                     routines_active: self.destination == AppDestination::Routines,
+                    user_model_active: self.destination == AppDestination::UserModel,
                 },
                 cx.entity().downgrade(),
             ));
@@ -1791,6 +1820,25 @@ impl AppShell {
         }
         if self.destination == AppDestination::Routines {
             return self.render_routines_content(theme);
+        }
+        if self.destination == AppDestination::UserModel {
+            return self.user_model_view.as_ref().map_or_else(
+                || {
+                    empty_state(
+                        "What Hull has learned unavailable",
+                        "Connect to Runtime to inspect the user model.",
+                        theme,
+                    )
+                    .into_any_element()
+                },
+                |view| {
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .child(view.clone())
+                        .into_any_element()
+                },
+            );
         }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
@@ -3329,6 +3377,39 @@ fn project_list_rows(
                             weak_routines.update(cx, |shell, cx| shell.open_routines(window, cx));
                     }),
             );
+            let weak_user_model = shell.clone();
+            rows = rows.child(
+                ListItem::new("project-user-model")
+                    .h(px(SEAT_ROW_HEIGHT))
+                    .w_full()
+                    .mx(px(crate::sidebar::ROW_INSET_X))
+                    .px(px(crate::sidebar::ROW_PAD_X))
+                    .py_0()
+                    .gap_x(px(8.))
+                    .rounded(px(CONTROL_RADIUS))
+                    .text_size(px(BODY_SIZE))
+                    .selected(selection.user_model_active)
+                    .focus(|style| style.border_1().border_color(theme.focus))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(crate::sidebar::STATUS_GAP))
+                            .child(
+                                div()
+                                    .w(px(crate::sidebar::STATUS_SLOT))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .justify_center()
+                                    .child(Icon::new(IconName::CircleUser).size(px(16.))),
+                            )
+                            .child(div().min_w_0().truncate().child("What Hull has learned")),
+                    )
+                    .on_click(move |_, window, cx| {
+                        let _ = weak_user_model
+                            .update(cx, |shell, cx| shell.open_user_model(window, cx));
+                    }),
+            );
         }
         if menu_is_open {
             let weak = shell.clone();
@@ -3496,6 +3577,7 @@ fn sidebar_seat_roster(
         overlay_focus: selection.overlay_focus.clone(),
         inbox_active: selection.inbox_active,
         routines_active: selection.routines_active,
+        user_model_active: selection.user_model_active,
     };
     let weak_shell = shell.clone();
     uniform_list("seat-roster", length, move |range, _window, _cx| {

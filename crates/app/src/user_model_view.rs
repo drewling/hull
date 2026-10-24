@@ -1,0 +1,869 @@
+use gpui::{Context, Entity, FontWeight, Render, Task, Window, div, prelude::*, px};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement;
+use gpui_component::switch::Switch;
+use gpui_component::{Disableable, Selectable, Sizable, h_flex};
+use hull_core::{
+    Actor, CommandId, EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust, LearningControls,
+    ModelDimension, ModelScope,
+};
+use hull_store::CorrectUserModelEvidenceInput;
+
+use crate::{
+    shell::runtime_data::{ProjectSelection, RuntimeProjectData, user_model::UserModelBundle},
+    theme::{
+        BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
+        PROJECT_HOME_MAX_WIDTH, Theme, spacing,
+    },
+};
+
+pub(crate) struct UserModelView {
+    data: RuntimeProjectData,
+    selection: ProjectSelection,
+    scope: ModelScope,
+    bundle: Option<UserModelBundle>,
+    loading: bool,
+    failed: bool,
+    notice: Option<String>,
+    expanded: Option<hull_core::EvidenceEpisodeId>,
+    correcting: Option<hull_core::EvidenceEpisodeId>,
+    forgetting: Option<hull_core::ModelSourceId>,
+    busy: bool,
+    correction_input: Entity<InputState>,
+    why_input: Entity<InputState>,
+    _correction_subscription: gpui::Subscription,
+    _why_subscription: gpui::Subscription,
+    load_task: Option<Task<()>>,
+}
+
+impl UserModelView {
+    pub(crate) fn new(
+        data: RuntimeProjectData,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let scope = ModelScope::Project(data.project());
+        let selection = ProjectSelection::new(data.project(), CommandId::new());
+        let correction_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("What should Hull know instead?"));
+        let why_input = cx.new(|cx| InputState::new(window, cx).placeholder("Why? (optional)"));
+        let correction_subscription = cx.subscribe(&correction_input, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let why_subscription = cx.subscribe(&why_input, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let mut view = Self {
+            data,
+            selection,
+            scope,
+            bundle: None,
+            loading: false,
+            failed: false,
+            notice: None,
+            expanded: None,
+            correcting: None,
+            forgetting: None,
+            busy: false,
+            correction_input,
+            why_input,
+            _correction_subscription: correction_subscription,
+            _why_subscription: why_subscription,
+            load_task: None,
+        };
+        view.reload(cx);
+        view
+    }
+
+    pub(crate) fn set_target(
+        &mut self,
+        data: RuntimeProjectData,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.data.project() == data.project() {
+            return;
+        }
+        self.data = data;
+        self.scope = ModelScope::Project(self.data.project());
+        self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
+        self.bundle = None;
+        self.expanded = None;
+        self.correcting = None;
+        self.busy = false;
+        self.reload(cx);
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let selection = ProjectSelection::new(self.data.project(), CommandId::new());
+        self.selection = selection;
+        let scope = self.scope.clone();
+        let data = self.data.clone();
+        self.loading = true;
+        self.failed = false;
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = data.load_user_model(selection, scope).await;
+            let _ = this.update(cx, |this, cx| {
+                if outcome.selection != this.selection {
+                    return;
+                }
+                this.loading = false;
+                this.failed = outcome.result.is_err();
+                if let Ok(bundle) = outcome.result {
+                    this.bundle = Some(bundle);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn toggle_scope(&mut self, cx: &mut Context<Self>) {
+        self.scope = match self.scope {
+            ModelScope::Project(_) => ModelScope::OwnerGlobal,
+            ModelScope::OwnerGlobal => ModelScope::Project(self.data.project()),
+        };
+        self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
+        self.bundle = None;
+        self.expanded = None;
+        self.correcting = None;
+        self.busy = false;
+        self.reload(cx);
+    }
+
+    fn toggle_control(&mut self, learning: bool, cx: &mut Context<Self>) {
+        let Some(bundle) = &self.bundle else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let snapshot = &bundle.snapshot;
+        let controls = snapshot.controls;
+        let next = if learning {
+            LearningControls::new(!controls.learn_enabled(), controls.use_enabled())
+        } else {
+            LearningControls::new(controls.learn_enabled(), !controls.use_enabled())
+        };
+        let data = self.data.clone();
+        let model = snapshot.model;
+        let scope = self.scope.clone();
+        let selection = self.selection;
+        let state = snapshot.state_revision;
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let outcome = data
+                .set_user_model_controls(model, scope, state, next)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.selection != selection {
+                    return;
+                }
+                this.busy = false;
+                if outcome.result.is_err() {
+                    this.notice = Some("Changed elsewhere. Showing the latest.".into());
+                }
+                this.reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn save_correction(
+        &mut self,
+        episode_id: hull_core::EvidenceEpisodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bundle) = &self.bundle else {
+            return;
+        };
+        let Some(original) = bundle
+            .evidence
+            .episodes
+            .iter()
+            .find(|episode| episode.id() == episode_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(source) = bundle
+            .sources
+            .sources
+            .iter()
+            .find(|source| source.id() == original.source())
+            .cloned()
+        else {
+            self.notice = Some("This choice's source is no longer available.".into());
+            cx.notify();
+            return;
+        };
+        let correction = self.correction_input.read(cx).value().to_string();
+        if correction.trim().is_empty() {
+            return;
+        }
+        let why = self.why_input.read(cx).value().to_string();
+        let now = hull_core::Timestamp::now();
+        let episode = match EvidenceEpisode::new(EvidenceEpisodeInput {
+            id: hull_core::EvidenceEpisodeId::new(),
+            source: source.id(),
+            source_revision: source.revision().clone(),
+            origin_event: None,
+            dedup_key: format!("correction-{}", CommandId::new()),
+            scope: self.scope.clone(),
+            actor: Actor::User,
+            trust: EvidenceTrust::ExplicitUser,
+            situation: original.situation().to_owned(),
+            options: original.options().to_vec(),
+            selection_or_correction: correction,
+            rationale: (!why.trim().is_empty()).then_some(why),
+            supersedes: Some(original.id()),
+            occurred_at: Some(now),
+            recorded_at: now,
+        }) {
+            Ok(episode) => episode,
+            Err(_) => {
+                self.notice = Some("That correction is too long. Shorten it and try again.".into());
+                cx.notify();
+                return;
+            }
+        };
+        let input = CorrectUserModelEvidenceInput {
+            command_id: CommandId::new(),
+            model: bundle.snapshot.model,
+            scope: self.scope.clone(),
+            expected_state: bundle.snapshot.state_revision,
+            source,
+            episode,
+        };
+        let data = self.data.clone();
+        let selection = self.selection;
+        self.busy = true;
+        self.correcting = None;
+        self.correction_input
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        self.why_input
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        cx.spawn(async move |this, cx| {
+            let outcome = data.correct_user_model(input).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.selection != selection {
+                    return;
+                }
+                this.busy = false;
+                if outcome.result.is_ok() {
+                    this.notice = Some("Saved. Hull will use it from the next update.".into());
+                } else {
+                    this.notice = Some("Changed elsewhere. Showing the latest.".into());
+                }
+                this.reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_forget(&mut self, source: hull_core::ModelSourceId, cx: &mut Context<Self>) {
+        let Some(bundle) = &self.bundle else {
+            return;
+        };
+        let data = self.data.clone();
+        let scope = self.scope.clone();
+        let model = bundle.snapshot.model;
+        let selection = self.selection;
+        let state = bundle.snapshot.state_revision;
+        self.busy = true;
+        self.forgetting = None;
+        cx.spawn(async move |this, cx| {
+            let outcome = data
+                .forget_user_model_source(model, scope, state, source)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.selection != selection {
+                    return;
+                }
+                this.busy = false;
+                if outcome.result.is_err() {
+                    this.notice = Some("Changed elsewhere. Showing the latest.".into());
+                }
+                this.reload(cx);
+            });
+        })
+        .detach();
+    }
+}
+
+fn dimension_name(dimension: ModelDimension) -> &'static str {
+    match dimension {
+        ModelDimension::Priorities => "Priorities",
+        ModelDimension::Tradeoffs => "Trade-offs",
+        ModelDimension::Risk => "Risk",
+        ModelDimension::Taste => "Taste",
+        ModelDimension::Communication => "Voice",
+    }
+}
+
+impl Render for UserModelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::for_appearance(window.appearance(), false);
+        let bundle = self.bundle.as_ref();
+        let weak = cx.entity().downgrade();
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .overflow_y_scrollbar()
+            .bg(theme.bg)
+            .text_color(theme.text);
+        let mut content = div()
+            .w_full()
+            .max_w(px(PROJECT_HOME_MAX_WIDTH))
+            .mx_auto()
+            .px(px(spacing::XL))
+            .pt(px(spacing::XL))
+            .pb(px(spacing::XL))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::LG));
+        content = content.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(self.data.project_name().to_owned())
+                        .child("›"),
+                )
+                .child(
+                    div()
+                        .text_size(px(PAGE_TITLE_SIZE))
+                        .line_height(px(PAGE_TITLE_LINE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("What Hull has learned"),
+                )
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("How you decide, learned from your answers and corrections. Hull uses it to suggest Inbox answers. Fix anything that is wrong."),
+                ),
+        );
+        let project_scope = matches!(self.scope, ModelScope::Project(_));
+        let snapshot = bundle.map(|bundle| &bundle.snapshot);
+        let learning = snapshot.is_some_and(|snapshot| snapshot.controls.learn_enabled());
+        let use_model = snapshot.is_some_and(|snapshot| snapshot.controls.use_enabled());
+        let updated = snapshot
+            .and_then(|snapshot| snapshot.active_revision.as_ref())
+            .map(|revision| {
+                revision
+                    .committed_at()
+                    .as_utc()
+                    .with_timezone(&chrono::Local)
+                    .format("%b %-d, %-I:%M %p")
+                    .to_string()
+            });
+        let new_choices = bundle.map_or(0, |bundle| {
+            let Some(revision) = bundle.snapshot.active_revision.as_ref() else {
+                return 0;
+            };
+            bundle
+                .evidence
+                .episodes
+                .iter()
+                .filter(|episode| episode.recorded_at().as_utc() > revision.committed_at().as_utc())
+                .count()
+        });
+        let scope_weak = weak.clone();
+        let learn_weak = weak.clone();
+        let use_weak = weak.clone();
+        let control_bar = h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(spacing::SM))
+            .border_1()
+            .border_color(theme.border)
+            .rounded(px(CONTROL_RADIUS))
+            .px(px(spacing::SM))
+            .py(px(spacing::XS))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .child(
+                        Button::new("user-model-scope-project")
+                            .label("This project")
+                            .small()
+                            .selected(project_scope)
+                            .on_click(move |_, _, cx| {
+                                let _ = scope_weak.update(cx, |view, cx| {
+                                    if !matches!(view.scope, ModelScope::Project(_)) {
+                                        view.toggle_scope(cx);
+                                    }
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("user-model-scope-everywhere")
+                            .label("Everywhere")
+                            .small()
+                            .selected(!project_scope)
+                            .on_click({
+                                let weak = weak.clone();
+                                move |_, _, cx| {
+                                    let _ = weak.update(cx, |view, cx| {
+                                        if matches!(view.scope, ModelScope::Project(_)) {
+                                            view.toggle_scope(cx);
+                                        }
+                                    });
+                                }
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(spacing::XS))
+                            .child(
+                                Switch::new("user-model-learn")
+                                    .checked(learning)
+                                    .disabled(self.busy || snapshot.is_none())
+                                    .label("Learn")
+                                    .on_change(move |_, _, cx| {
+                                        let _ = learn_weak
+                                            .update(cx, |view, cx| view.toggle_control(true, cx));
+                                    }),
+                            )
+                            .child(
+                                Switch::new("user-model-suggest")
+                                    .checked(use_model)
+                                    .disabled(self.busy || snapshot.is_none())
+                                    .label("Suggest answers")
+                                    .on_change(move |_, _, cx| {
+                                        let _ = use_weak
+                                            .update(cx, |view, cx| view.toggle_control(false, cx));
+                                    }),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(if let Some(bundle) = bundle {
+                        if bundle.evidence.next.is_some() {
+                            format!("{}+ choices", bundle.evidence.episodes.len())
+                        } else {
+                            format!("{} choices", bundle.evidence.episodes.len())
+                        }
+                    } else {
+                        "Loading choices".to_owned()
+                    })
+                    .when_some(updated, |this, updated| {
+                        this.child(format!("Updated {updated}"))
+                    })
+                    .child(
+                        Button::new("user-model-update")
+                            .label("Update now")
+                            .small()
+                            .outline()
+                            .disabled(true)
+                            .tooltip("Rewriting the model is not available yet."),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_faint)
+                    .child("Rewriting the model is not available yet."),
+            );
+        content = content.child(control_bar);
+        if new_choices > 0 {
+            content = content.child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(div().size(px(6.)).rounded(px(3.)).bg(theme.status_waiting))
+                    .child(format!(
+                        "{} new choices since the last update.",
+                        if bundle.is_some_and(|bundle| bundle.evidence.next.is_some()) {
+                            format!("{new_choices}+")
+                        } else {
+                            new_choices.to_string()
+                        }
+                    )),
+            );
+        }
+        if let Some(notice) = &self.notice {
+            content = content.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(notice.clone()),
+            );
+        }
+        if self.loading && bundle.is_none() {
+            content = content.child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Loading what Hull has learned…"),
+            );
+        } else if self.failed && bundle.is_none() {
+            let retry = weak.clone();
+            content = content.child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child("Couldn't load what Hull has learned.")
+                    .child(
+                        Button::new("user-model-retry")
+                            .label("Retry")
+                            .small()
+                            .on_click(move |_, _, cx| {
+                                let _ = retry.update(cx, |view, cx| view.reload(cx));
+                            }),
+                    ),
+            );
+        } else if let Some(bundle) = bundle {
+            if bundle.snapshot.active_revision.is_none() {
+                content = content.child(div().py(px(spacing::LG)).text_color(theme.text_muted).child("Hull has not learned anything yet. Answer a few questions in the Inbox."));
+            } else {
+                if let Some(revision) = bundle.snapshot.active_revision.as_ref() {
+                    for dimension in [
+                        ModelDimension::Priorities,
+                        ModelDimension::Tradeoffs,
+                        ModelDimension::Risk,
+                        ModelDimension::Taste,
+                        ModelDimension::Communication,
+                    ] {
+                        let beliefs = revision
+                            .beliefs()
+                            .iter()
+                            .filter(|belief| belief.dimension() == dimension)
+                            .collect::<Vec<_>>();
+                        let mut section = div().flex().flex_col().gap(px(spacing::XS)).child(
+                            div()
+                                .text_size(px(LABEL_SIZE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(dimension_name(dimension)),
+                        );
+                        if beliefs.is_empty() {
+                            section = section.child(
+                                div()
+                                    .w_full()
+                                    .px(px(spacing::SM))
+                                    .py(px(spacing::SM))
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .rounded(px(CONTROL_RADIUS))
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child("Not enough choices yet. Hull learns this as you answer and correct."),
+                            );
+                        }
+                        for belief in beliefs {
+                            let belief_text = belief.belief().to_owned();
+                            let condition = belief.condition().to_owned();
+                            let evidence_ids = belief
+                                .supporting()
+                                .iter()
+                                .chain(belief.counterexamples())
+                                .copied()
+                                .collect::<Vec<_>>();
+                            let expanded = evidence_ids.iter().any(|id| self.expanded == Some(*id));
+                            let evidence_details = bundle
+                                .evidence
+                                .episodes
+                                .iter()
+                                .filter(|episode| evidence_ids.contains(&episode.id()))
+                                .map(|episode| {
+                                    let trust = match episode.trust() {
+                                        EvidenceTrust::ExplicitUser => "You said",
+                                        EvidenceTrust::ObservedUserChoice => "You chose",
+                                        EvidenceTrust::ImportedAttributed => "Imported",
+                                        EvidenceTrust::AgentInference => "Hull inferred",
+                                    };
+                                    let date = episode
+                                        .recorded_at()
+                                        .as_utc()
+                                        .with_timezone(&chrono::Local)
+                                        .format("%b %-d")
+                                        .to_string();
+                                    let mut detail = format!(
+                                        "{trust} · {date}: {}\n{}",
+                                        episode.selection_or_correction(),
+                                        episode.situation()
+                                    );
+                                    if let Some(rationale) = episode.rationale() {
+                                        detail.push_str(&format!("\nWhy: {rationale}"));
+                                    }
+                                    detail
+                                })
+                                .collect::<Vec<_>>();
+                            let first_episode = belief
+                                .supporting()
+                                .first()
+                                .or_else(|| belief.counterexamples().first())
+                                .copied();
+                            let row_weak = weak.clone();
+                            let edit_weak = weak.clone();
+                            let expand_ids = evidence_ids.clone();
+                            let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).border_1().border_color(theme.border).rounded(px(CONTROL_RADIUS)).px(px(spacing::SM)).py(px(spacing::SM)).hover(|style| style.bg(theme.hover))
+                                .child(h_flex().w_full().items_center().justify_between().gap(px(spacing::SM))
+                                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(spacing::XS)).child(div().text_size(px(BODY_SIZE)).child(belief_text)).child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(condition)))
+                                    .child(h_flex().items_center().gap(px(spacing::XS)).text_size(px(META_SIZE)).text_color(theme.text_muted)
+                                        .child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" })
+                                        .child(format!("From {} answers", evidence_ids.len()))
+                                        .child(Button::new(format!("belief-expand-{}", dimension_name(dimension))).label(if expanded { "Hide" } else { "Evidence" }).small().ghost().on_click(move |_, _, cx| { let _ = row_weak.update(cx, |view, cx| { view.expanded = if expanded { None } else { expand_ids.first().copied() }; cx.notify(); }); }))
+                                        .child(Button::new(format!("belief-edit-{}", dimension_name(dimension))).label("Edit").small().ghost().disabled(first_episode.is_none()).on_click(move |_, _, cx| { let _ = edit_weak.update(cx, |view, cx| { if let Some(id) = first_episode { view.correcting = Some(id); view.expanded = Some(id); cx.notify(); } }); }))))
+                                .child(div().id(format!("belief-expansion-{}", dimension_name(dimension))).when(expanded, |this| {
+                                    if evidence_details.is_empty() {
+                                        this.child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child("The referenced choices are outside the loaded evidence page."))
+                                    } else {
+                                        this.children(evidence_details.into_iter().map(|detail| div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child(detail)))
+                                    }
+                                }));
+                            if let Some(correction_id) =
+                                self.correcting.filter(|id| evidence_ids.contains(id))
+                            {
+                                let save_weak = weak.clone();
+                                let cancel_weak = weak.clone();
+                                row = row.child(
+                                    div()
+                                        .pl(px(spacing::LG))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(spacing::XS))
+                                        .child(Input::new(&self.correction_input).w_full())
+                                        .child(Input::new(&self.why_input).w_full())
+                                        .child(
+                                            h_flex()
+                                                .justify_end()
+                                                .gap(px(spacing::XS))
+                                                .child(
+                                                    Button::new("cancel-correction")
+                                                        .label("Cancel")
+                                                        .small()
+                                                        .ghost()
+                                                        .on_click(move |_, _, cx| {
+                                                            let _ = cancel_weak.update(
+                                                                cx,
+                                                                |view, cx| {
+                                                                    view.correcting = None;
+                                                                    cx.notify();
+                                                                },
+                                                            );
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new("save-correction")
+                                                        .label("Save correction")
+                                                        .small()
+                                                        .on_click(move |_, window, cx| {
+                                                            let _ =
+                                                                save_weak.update(cx, |view, cx| {
+                                                                    view.save_correction(
+                                                                        correction_id,
+                                                                        window,
+                                                                        cx,
+                                                                    )
+                                                                });
+                                                        }),
+                                                ),
+                                        ),
+                                );
+                            }
+                            section = section.child(row);
+                        }
+                        content = content.child(section);
+                    }
+                }
+                for episode in &bundle.evidence.episodes {
+                    let id = episode.id();
+                    let episode_text = episode.selection_or_correction().to_owned();
+                    let trust = match episode.trust() {
+                        EvidenceTrust::ExplicitUser => "You said",
+                        EvidenceTrust::ObservedUserChoice => "You chose",
+                        EvidenceTrust::ImportedAttributed => "Imported",
+                        EvidenceTrust::AgentInference => "Hull inferred",
+                    };
+                    let source = episode.source();
+                    let date = episode
+                        .recorded_at()
+                        .as_utc()
+                        .with_timezone(&chrono::Local)
+                        .format("%b %-d")
+                        .to_string();
+                    let correcting = self.correcting == Some(id);
+                    let expanded = self.expanded == Some(id);
+                    let expand_weak = weak.clone();
+                    let correct_weak = weak.clone();
+                    let save_weak = weak.clone();
+                    let forget_weak = weak.clone();
+                    let mut evidence_row = div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XS))
+                        .px(px(spacing::SM))
+                        .py(px(spacing::XS))
+                        .rounded(px(CONTROL_RADIUS))
+                        .hover(|style| style.bg(theme.hover))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .gap(px(spacing::SM))
+                                .child(
+                                    Button::new(format!("episode-{id}"))
+                                        .label(format!("{trust}: {episode_text}"))
+                                        .small()
+                                        .ghost()
+                                        .flex_1()
+                                        .on_click(move |_, _, cx| {
+                                            let _ = expand_weak.update(cx, |view, cx| {
+                                                view.expanded =
+                                                    if expanded { None } else { Some(id) };
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_faint)
+                                        .child(date),
+                                )
+                                .child(
+                                    Button::new(format!("correct-{id}"))
+                                        .label("Correct")
+                                        .small()
+                                        .ghost()
+                                        .on_click(move |_, _, cx| {
+                                            let _ = correct_weak.update(cx, |view, cx| {
+                                                view.correcting = Some(id);
+                                                view.expanded = Some(id);
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new(format!("forget-{id}"))
+                                        .label("Forget source")
+                                        .small()
+                                        .ghost()
+                                        .on_click(move |_, _, cx| {
+                                            let _ = forget_weak.update(cx, |view, cx| {
+                                                view.forgetting = Some(source);
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
+                        );
+                    if expanded {
+                        let source_label = bundle
+                            .sources
+                            .sources
+                            .iter()
+                            .find(|item| item.id() == source)
+                            .map(|item| item.revision().path.as_str().to_owned())
+                            .unwrap_or_else(|| "Source unavailable".to_owned());
+                        evidence_row = evidence_row.child(
+                            div()
+                                .pl(px(spacing::LG))
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::XS))
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(episode.situation().to_owned())
+                                .when(!episode.options().is_empty(), |this| {
+                                    this.child(format!(
+                                        "Options: {}",
+                                        episode.options().join(" · ")
+                                    ))
+                                })
+                                .when_some(
+                                    episode.rationale().map(str::to_owned),
+                                    |this, rationale| this.child(format!("Why: {rationale}")),
+                                )
+                                .child(format!("Source: {source_label}"))
+                                .when(episode.supersedes().is_some(), |this| {
+                                    this.child(
+                                        div().text_color(theme.status_running).child("Learned"),
+                                    )
+                                }),
+                        );
+                    }
+                    if correcting {
+                        evidence_row = evidence_row.child(
+                            div()
+                                .pl(px(spacing::LG))
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::XS))
+                                .child(Input::new(&self.correction_input).w_full())
+                                .child(Input::new(&self.why_input).w_full())
+                                .child(
+                                    h_flex()
+                                        .justify_end()
+                                        .gap(px(spacing::XS))
+                                        .child(
+                                            Button::new("cancel-correction")
+                                                .label("Cancel")
+                                                .small()
+                                                .ghost()
+                                                .on_click({
+                                                    let weak = weak.clone();
+                                                    move |_, _, cx| {
+                                                        let _ = weak.update(cx, |view, cx| {
+                                                            view.correcting = None;
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("save-correction")
+                                                .label("Save correction")
+                                                .small()
+                                                .on_click(move |_, window, cx| {
+                                                    let _ = save_weak.update(cx, |view, cx| {
+                                                        view.save_correction(id, window, cx)
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        );
+                    }
+                    content = content.child(evidence_row);
+                }
+                if let Some(source) = self.forgetting {
+                    content = content.child(div().p(px(spacing::SM)).border_1().border_color(theme.border_strong).rounded(px(CONTROL_RADIUS)).bg(theme.raised)
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Forget this source?"))
+                        .child(div().py(px(spacing::XS)).text_color(theme.text_muted).child("Hull removes the choices it learned from this source and rebuilds without them. The original file is not touched."))
+                        .child(h_flex().justify_end().gap(px(spacing::XS))
+                            .child(Button::new("cancel-forget-source").label("Cancel").small().ghost().on_click({ let weak = weak.clone(); move |_, _, cx| { let _ = weak.update(cx, |view, cx| { view.forgetting = None; cx.notify(); }); } }))
+                            .child(Button::new("confirm-forget-source").label("Forget").small().on_click({ let weak = weak.clone(); move |_, _, cx| { let _ = weak.update(cx, |view, cx| view.confirm_forget(source, cx)); } }))));
+                }
+            }
+        }
+        page = page.child(content);
+        page
+    }
+}
