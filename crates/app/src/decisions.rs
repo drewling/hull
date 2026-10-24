@@ -1,10 +1,10 @@
 //! Inbox presentation state. Runtime remains the authority for every durable fact.
-use hull_core::{Actor, CommandId, DecisionId, DecisionSnapshot, DecisionState};
+use hull_core::{Actor, CommandId, DecisionId, DecisionSnapshot, DecisionState, ProjectId};
 use hull_store::{
     AnswerDecisionInput, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -55,6 +55,10 @@ pub(crate) struct InboxState {
     pub pending_answer: Option<AnswerDecisionInput>,
     pub answer_status: Option<String>,
     pub answer_in_flight: bool,
+    pub inbox_count: InboxCountState,
+    pub project_names: HashMap<ProjectId, String>,
+    pub authorized_projects: Vec<ProjectId>,
+    pub snoozed: HashSet<DecisionId>,
     drafts: HashMap<DecisionId, String>,
     answer_statuses: HashMap<DecisionId, String>,
     request: CommandId,
@@ -73,6 +77,10 @@ impl Default for InboxState {
             pending_answer: None,
             answer_status: None,
             answer_in_flight: false,
+            inbox_count: InboxCountState::Loading,
+            project_names: HashMap::new(),
+            authorized_projects: Vec::new(),
+            snoozed: HashSet::new(),
             drafts: HashMap::new(),
             answer_statuses: HashMap::new(),
             request: CommandId::new(),
@@ -149,10 +157,7 @@ impl InboxState {
                     .iter()
                     .any(|r| Some(r.request.id) == self.selected)
                 {
-                    let next = self
-                        .rows
-                        .get(index.min(self.rows.len().saturating_sub(1)))
-                        .map(|r| r.request.id);
+                    let next = self.ordered_visible_ids().first().copied();
                     // A refresh never transfers text to another question.
                     if !self.answer_in_flight {
                         self.select(next);
@@ -173,6 +178,98 @@ impl InboxState {
         self.rows
             .iter()
             .find(|r| Some(r.request.id) == self.selected)
+    }
+    pub fn move_selection(&mut self, delta: isize) -> Option<DecisionId> {
+        let visible = self.ordered_visible_ids();
+        if visible.is_empty() {
+            return None;
+        }
+        let current = self
+            .selected
+            .and_then(|id| visible.iter().position(|candidate| *candidate == id));
+        let next = match current {
+            Some(index) if delta < 0 => index.saturating_sub(delta.unsigned_abs()),
+            Some(index) => index
+                .saturating_add(delta.unsigned_abs())
+                .min(visible.len() - 1),
+            None if delta < 0 => visible.len() - 1,
+            None => 0,
+        };
+        let id = visible[next];
+        self.select(Some(id));
+        Some(id)
+    }
+    pub fn snooze_selected(&mut self) -> Option<DecisionId> {
+        if !self.can_answer() {
+            return None;
+        }
+        let id = self.selected?;
+        let position = self
+            .ordered_visible_ids()
+            .iter()
+            .position(|candidate| *candidate == id)
+            .unwrap_or_default();
+        self.snoozed.insert(id);
+        let visible = self.ordered_visible_ids();
+        let next = visible
+            .get(position)
+            .or_else(|| {
+                position
+                    .checked_sub(1)
+                    .and_then(|previous| visible.get(previous))
+            })
+            .copied();
+        self.select(next);
+        Some(id)
+    }
+    pub fn undo_snooze(&mut self, id: DecisionId) -> bool {
+        self.snoozed.remove(&id)
+    }
+    pub fn set_project_names(&mut self, names: HashMap<ProjectId, String>) {
+        self.project_names = names;
+    }
+    pub fn set_authorized_projects(&mut self, projects: Vec<ProjectId>) {
+        self.authorized_projects = projects;
+    }
+    pub fn visible_rows(&self) -> impl Iterator<Item = &DecisionSnapshot> {
+        self.ordered_visible_ids()
+            .into_iter()
+            .filter_map(|id| self.rows.iter().find(|row| row.request.id == id))
+    }
+    fn ordered_visible_ids(&self) -> Vec<DecisionId> {
+        let mut groups = self
+            .rows
+            .iter()
+            .filter(|row| !self.snoozed.contains(&row.request.id))
+            .fold(
+                HashMap::<ProjectId, (String, Vec<DecisionId>)>::new(),
+                |mut groups, row| {
+                    let project = row.request.scope.project();
+                    let name = self
+                        .project_names
+                        .get(&project)
+                        .cloned()
+                        .unwrap_or_else(|| project.to_string());
+                    groups
+                        .entry(project)
+                        .or_insert_with(|| (name, Vec::new()))
+                        .1
+                        .push(row.request.id);
+                    groups
+                },
+            )
+            .into_iter()
+            .map(|(project, (name, decisions))| (project, name, decisions))
+            .collect::<Vec<_>>();
+        groups.sort_by(|(left_id, left, _), (right_id, right, _)| {
+            left.to_lowercase()
+                .cmp(&right.to_lowercase())
+                .then_with(|| left_id.cmp(right_id))
+        });
+        groups
+            .into_iter()
+            .flat_map(|(_, _, decisions)| decisions)
+            .collect()
     }
     pub fn can_answer(&self) -> bool {
         self.status == InboxStatus::Ready
@@ -319,6 +416,37 @@ pub(crate) mod tests {
             state.answer_status.as_deref(),
             Some("Answer recorded · not delivered yet")
         );
+    }
+
+    #[test]
+    fn navigation_follows_project_groups_and_snooze_can_be_undone() {
+        let (alpha, _) = fixture();
+        let (beta, _) = fixture();
+        let alpha_project = alpha.request.scope.project();
+        let beta_project = beta.request.scope.project();
+        let alpha_id = alpha.request.id;
+        let beta_id = beta.request.id;
+        let mut state = InboxState::default();
+        state.set_project_names(HashMap::from([
+            (alpha_project, "Alpha".to_owned()),
+            (beta_project, "Beta".to_owned()),
+        ]));
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        state.finish_load(load, Ok(page(vec![beta, alpha])), false);
+
+        assert_eq!(state.selected, Some(alpha_id));
+        assert_eq!(state.move_selection(1), Some(beta_id));
+        assert_eq!(state.snooze_selected(), Some(beta_id));
+        assert_eq!(
+            state
+                .visible_rows()
+                .map(|row| row.request.id)
+                .collect::<Vec<_>>(),
+            vec![alpha_id]
+        );
+        assert!(state.undo_snooze(beta_id));
+        assert_eq!(state.visible_rows().count(), 2);
+        assert_eq!(state.move_selection(-1), Some(alpha_id));
     }
 
     #[test]

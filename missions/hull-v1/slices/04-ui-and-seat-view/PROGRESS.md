@@ -21,4 +21,4 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 
 1. Complete projects-first sidebar navigation: show per-project Needs you, Active work and Seats sections, plus drag and keyboard reordering. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built.
 2. Project home per the "Project home layout" section of ia.md: compose the available model into a centered single-column view with header, Needs you and Seats first. Active work and Recently done wait for a per-project mission and thread projection.
-3. Regrade the sidebar copy, Inbox count and Cmd-K reachability, and focus ring fixes after the populated light/dark captures land. Seat header "Status unknown" disagreeing with the sidebar dot, and the terminal empty state having no action (core-impl-3). Transcript truncation banner, role ordinals and line measure (core-impl-2). Regrade after they land.
+3. Regrade the sidebar copy, Inbox count and Cmd-K reachability, and focus ring fixes after the populated light/dark captures land. Transcript truncation banner, role ordinals and line measure (core-impl-2). Regrade after they land.
