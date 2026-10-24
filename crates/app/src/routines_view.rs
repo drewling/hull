@@ -605,8 +605,7 @@ impl RoutinesView {
             .w_full()
             .min_w_0()
             .items_center()
-            .justify_between()
-            .gap(px(16.))
+            .gap(px(12.))
             .px(px(16.))
             .py(px(12.))
             .id(format!("routine-row-{}", routine.id))
@@ -620,26 +619,20 @@ impl RoutinesView {
                 div()
                     .min_w_0()
                     .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .when(!routine.enabled, |title| title.text_color(theme.text_muted))
-                            .child(routine.work.outcome.clone()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.))
-                            .text_color(theme.text_muted)
-                            .child(format!("{schedule} · {seat}")),
-                    ),
+                    .truncate()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .when(!routine.enabled, |title| title.text_color(theme.text_muted))
+                    .child(routine.work.outcome.clone()),
+            )
+            .child(
+                div()
+                    .max_w(px(190.))
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(format!("{schedule} · {seat}")),
             )
             .child(
                 h_flex()
@@ -735,12 +728,7 @@ impl RoutinesView {
             )
     }
 
-    fn render_content(
-        &self,
-        theme: &Theme,
-        _narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut content = div().flex().flex_col().w_full().gap(px(16.));
         if self.state.loading && self.state.rows.is_empty() {
             content = content.child(
@@ -1070,65 +1058,71 @@ impl Render for RoutinesView {
             false,
         );
         let weak_shell = self.shell.clone();
-        let narrow = window.bounds().size.width < px(1000.);
-        let header = h_flex()
+        let header = div()
             .w_full()
-            .items_start()
-            .justify_between()
-            .gap(px(16.))
-            .when(narrow, |header| header.flex_col().items_start())
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
             .child(
-                div()
+                h_flex()
                     .w_full()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
+                    .items_center()
                     .gap(px(6.))
                     .child(
-                        h_flex()
+                        Button::new("routines-back")
+                            .label(self.data.project_name())
+                            .small()
+                            .ghost()
+                            .max_w(px(240.))
                             .min_w_0()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                Button::new("routines-back")
-                                    .label(self.data.project_name())
-                                    .small()
-                                    .ghost()
-                                    .max_w(px(240.))
-                                    .min_w_0()
-                                    .ml(px(-8.))
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        let _ = weak_shell.update(cx, AppShell::show_project_home);
-                                    })),
-                            )
-                            .child(div().text_color(theme.text_muted).child("›")),
+                            .ml(px(-8.))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let _ = weak_shell.update(cx, AppShell::show_project_home);
+                            })),
                     )
                     .child(
                         div()
-                            .w_full()
+                            .flex_shrink_0()
+                            .text_color(theme.text_muted)
+                            .child("›"),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
                             .min_w_0()
                             .truncate()
+                            .whitespace_nowrap()
                             .text_size(px(PAGE_TITLE_SIZE))
                             .line_height(px(PAGE_TITLE_LINE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Routines"),
                     )
                     .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Work that runs on a schedule"),
+                        Button::new("routines-new")
+                            .label("New routine")
+                            .outline()
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_editor(None, window, cx);
+                            })),
                     ),
             )
             .child(
-                Button::new("routines-new")
-                    .label("New routine")
-                    .outline()
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.open_editor(None, window, cx)),
-                    ),
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Work that runs on a schedule"),
             );
-        let content = self.render_content(&theme, narrow, cx);
+        let content = self.render_content(&theme, cx);
         let editor = self.render_editor(&theme, cx);
         let delete_confirmation = self.render_delete_confirmation(&theme, cx);
 
