@@ -20,8 +20,9 @@ use hull_core::{
     Actor, AttemptId, CommandId, Message, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
 };
 use hull_runtime::{
-    CommandReceipt, HostProviderRouteSettings, ProjectListPage, ProviderUsageSnapshot,
-    ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, ShutdownMode, open_host_runtime,
+    CommandReceipt, ConfiguredRouteSummary, HostProviderRouteSettings, ProjectListPage,
+    ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, ShutdownMode,
+    open_host_runtime,
 };
 use hull_store::{CreateWorkInput, StoreError};
 use std::{
@@ -263,6 +264,21 @@ pub struct RuntimeProjectData {
     project_name: String,
 }
 
+pub(crate) struct DefaultRoutePresentation {
+    pub model: Option<String>,
+    pub disabled_reason: Option<String>,
+}
+
+struct ResolvedStartRoute {
+    route: hull_runtime::RouteId,
+    route_source: hull_core::SourceRevision,
+    defaults: hull_runtime::ProviderRequestDefaults,
+}
+
+fn sign_in_reason(provider_name: &str) -> String {
+    format!("Sign in to {provider_name} to start work.")
+}
+
 impl RuntimeProjectData {
     #[cfg(test)]
     pub(crate) fn for_test(
@@ -292,6 +308,20 @@ impl RuntimeProjectData {
     }
     pub fn project_name(&self) -> &str {
         &self.project_name
+    }
+
+    pub(crate) fn default_route_presentation(&self) -> DefaultRoutePresentation {
+        match self.resolve_default_route() {
+            Ok(route) => DefaultRoutePresentation {
+                model: Some(route.model.clone()),
+                disabled_reason: (!route.has_credential_metadata)
+                    .then(|| sign_in_reason(route.provider_name)),
+            },
+            Err(reason) => DefaultRoutePresentation {
+                model: None,
+                disabled_reason: Some(reason),
+            },
+        }
     }
 
     /// Returns a project-scoped view sharing the same Runtime and read/shutdown tracker.
@@ -429,35 +459,42 @@ impl RuntimeProjectData {
         {
             return Err("The work request is invalid. Review it and try again.".to_owned());
         }
-        let (route, route_source, defaults) = self.resolve_start_route()?;
+        let resolved = self.resolve_start_route()?;
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             "The Runtime is shutting down. Reopen the project to retry.".to_owned()
         })?;
         self.persist_start_work(&plan).await?;
-        self.dispatch_start_run(plan, route, route_source, defaults, guard)
-            .await
+        self.dispatch_start_run(
+            plan,
+            resolved.route,
+            resolved.route_source,
+            resolved.defaults,
+            guard,
+        )
+        .await
     }
 
-    fn resolve_start_route(
-        &self,
-    ) -> Result<
-        (
-            hull_runtime::RouteId,
-            hull_core::SourceRevision,
-            hull_runtime::ProviderRequestDefaults,
-        ),
-        String,
-    > {
+    fn resolve_default_route(&self) -> Result<&ConfiguredRouteSummary, String> {
         let route = self
             .route_settings
             .default_route
-            .clone()
+            .as_ref()
             .ok_or_else(|| "No default provider route is configured.".to_owned())?;
-        if !self.route_settings.configured_routes.contains(&route) {
-            return Err(
-                "The default provider route is not available. Check provider settings.".into(),
-            );
+        self.route_settings
+            .route_summaries
+            .iter()
+            .find(|summary| &summary.id == route)
+            .ok_or_else(|| {
+                "The default provider route is not available. Check provider settings.".to_owned()
+            })
+    }
+
+    fn resolve_start_route(&self) -> Result<ResolvedStartRoute, String> {
+        let summary = self.resolve_default_route()?;
+        if !summary.has_credential_metadata {
+            return Err(sign_in_reason(summary.provider_name));
         }
+        let route = summary.id.clone();
         let route_source = self
             .route_settings
             .route_source
@@ -470,7 +507,11 @@ impl RuntimeProjectData {
             .find(|(configured, _)| *configured == route)
             .map(|(_, defaults)| *defaults)
             .unwrap_or_default();
-        Ok((route, route_source, defaults))
+        Ok(ResolvedStartRoute {
+            route,
+            route_source,
+            defaults,
+        })
     }
 
     async fn persist_start_work(&self, plan: &WorkStartPlan) -> Result<(), String> {
@@ -876,12 +917,14 @@ mod tests {
         ViewAvailability,
     };
     use hull_providers::{
-        Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-        DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-        ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+        Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef,
+        DisclosureApprovals, DisclosureCategory, Provider, ProviderError, ProviderEvent,
+        ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities,
+        RouteId,
     };
     use hull_runtime::{
-        HostProviderRouteSettings, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
+        ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
+        RuntimeCommand, ShutdownMode,
     };
     use hull_store::{CreateWorkInput, Store};
     use std::{
@@ -967,7 +1010,7 @@ mod tests {
                 ProviderId::from("composer-start-proof-provider"),
                 "https://example.invalid",
                 "fixture-model",
-                None,
+                Some(CredentialRef::from("fixture-credential")),
                 RouteCapabilities {
                     required: CapabilityRequirements::from_iter([Capability::Streaming]),
                     available: CapabilityAvailability::from_iter([Capability::Streaming]),
@@ -1027,7 +1070,13 @@ mod tests {
                     default_route: Some(route_id.clone()),
                     route_source: Some(source),
                     request_defaults: Vec::new(),
-                    configured_routes: vec![route_id],
+                    configured_routes: vec![route_id.clone()],
+                    route_summaries: vec![ConfiguredRouteSummary {
+                        id: route_id,
+                        model: "fixture-model".into(),
+                        provider_name: "OpenAI",
+                        has_credential_metadata: true,
+                    }],
                 },
                 project,
                 project_name: "Start proof".into(),
@@ -1072,6 +1121,30 @@ mod tests {
                 generate_command: CommandId::new(),
             }
         }
+    }
+
+    #[test]
+    fn default_route_presentation_uses_configured_model_and_reports_missing_auth_metadata() {
+        let mut fixture = ComposerStartFixture::new();
+        let presentation = fixture.data.default_route_presentation();
+        assert_eq!(presentation.model.as_deref(), Some("fixture-model"));
+        assert!(presentation.disabled_reason.is_none());
+
+        fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+        let presentation = fixture.data.default_route_presentation();
+        assert_eq!(presentation.model.as_deref(), Some("fixture-model"));
+        assert_eq!(
+            presentation.disabled_reason.as_deref(),
+            Some("Sign in to OpenAI to start work.")
+        );
+        assert_eq!(
+            fixture.data.resolve_start_route().err().as_deref(),
+            Some("Sign in to OpenAI to start work.")
+        );
+        fixture
+            .executor
+            .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
     }
 
     #[test]

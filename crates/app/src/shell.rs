@@ -947,6 +947,15 @@ impl AppShell {
                     self.close_palette(window, cx);
                     self.destination = AppDestination::Inbox;
                 }
+                PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
+                    self.close_palette(window, cx);
+                    self.open_new_work(window, cx);
+                    if let Some(composer) = &self.new_work {
+                        composer.update(cx, |composer, cx| {
+                            composer.preview_sample_voice_from_palette(window, cx);
+                        });
+                    }
+                }
                 PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
                     if !self.snapshot.seats.is_empty() {
                         let count = self.snapshot.seats.len();

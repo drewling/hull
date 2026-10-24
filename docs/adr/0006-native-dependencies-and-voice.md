@@ -46,6 +46,8 @@ Voice ships only in slice 08. Document a Rust `Transcriber` seam over bounded au
 
 Capture is explicit push-to-talk, with visible state, cancel and editable transcript review. Capability checks/startup never start the microphone. Do not silently upload audio or silently submit transcribed text. The cloud adapter is available only with explicit configuration, authority and disclosure that audio leaves the machine. It is not an automatic response to local failure. If offline engines are unavailable, text input remains usable and voice fails clearly. Retain bounded temporary audio only as needed, and verify cleanup after cancellation/crash.
 
+Before shipping native microphone capture, include a clear `NSMicrophoneUsageDescription` and verify the release app's signed audio-input entitlement and signing metadata. A debug-only fake source is not microphone permission or release-signing evidence.
+
 ## Alternatives and consequences
 
 Reject interpreting a Rust wrapper as proof the entire build is Rust. Also reject banning all FFI while depending on native macOS services without acknowledging the contradiction. The chosen interpretation preserves a Rust product architecture and a replaceable inference boundary, but packaging/model/security review remains real work. No paid service, signup or model download is authorized here.
