@@ -1175,6 +1175,37 @@ mod tests {
     }
 
     #[test]
+    fn missing_route_credentials_reject_start_before_creating_a_seat() {
+        let mut fixture = ComposerStartFixture::new();
+        fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+
+        let result = fixture.executor.block_on(
+            fixture
+                .data
+                .start_work(fixture.plan("Say only: Started reply")),
+        );
+        assert!(matches!(
+            result,
+            Err(message) if message == "Sign in to OpenAI to start work."
+        ));
+
+        let snapshot = fixture
+            .executor
+            .block_on(fixture.runtime.seat_view_snapshot(fixture.project, 10))
+            .unwrap();
+        assert_eq!(snapshot.seats, Vec::default());
+
+        fixture
+            .executor
+            .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+        drop(fixture.data);
+        drop(fixture.runtime);
+        drop(fixture.executor);
+        fs::remove_dir_all(fixture.root).unwrap();
+    }
+
+    #[test]
     fn composer_start_persists_authored_prompt_and_tracks_the_admitted_run() {
         let fixture = ComposerStartFixture::new();
         let authored = "Say only: Started reply";
@@ -1204,7 +1235,7 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 active.seats[0].current_run,
-                ViewAvailability::Available(Some(_))
+                ViewAvailability::Available(Some(run)) if run == started.run
             ));
 
             let output = tokio::time::timeout(Duration::from_secs(5), started.provisional.recv())
