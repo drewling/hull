@@ -48,7 +48,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 19;
+pub const CURRENT_SCHEMA_VERSION: i64 = 20;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -105,6 +105,12 @@ pub enum StoreError {
     SliceNotFound,
     #[error("task does not have a W2a work intent")]
     WorkNotFound,
+    #[error("task has no executable work input")]
+    WorkExecutionInputNotFound,
+    #[error("work execution input is not authorized for this actor")]
+    WorkExecutionInputNotAuthorized,
+    #[error("work execution input pin changed before admission")]
+    WorkExecutionInputChanged,
     #[error("work obligation does not belong to the task")]
     WorkObligationNotFound,
     #[error("work obligation is blocked")]
@@ -354,6 +360,7 @@ pub struct WorkSnapshot {
     pub outcome: String,
     pub done_condition: String,
     pub revision: u64,
+    pub execution_input: Option<hull_core::WorkExecutionInputPin>,
     pub obligations: Vec<WorkObligationRecord>,
     pub evidence: Vec<WorkEvidenceRecord>,
     pub acceptance: Option<WorkAcceptanceRecord>,
@@ -383,6 +390,17 @@ pub struct GenerateAdmission {
     pub context: RunContext,
     pub attempt: AttemptId,
     pub newly_admitted: bool,
+}
+
+/// Existing wake claim and pinned input required to admit its linked work without a new lease.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WakeGenerateAdmission {
+    pub wake: WakeId,
+    pub wake_revision: u64,
+    pub input_revision: u64,
+    pub input: ArtifactRef,
+    pub fence: OwnerFence,
+    pub holder: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1632,6 +1650,21 @@ impl Store {
                     })
                 })
                 .transpose()?;
+            let execution_input: Option<(i64, String)> = transaction
+                .query_row(
+                    "SELECT revision,artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    params![task.to_string(), project.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let execution_input = execution_input
+                .map(|(revision, artifact)| -> Result<_, StoreError> {
+                    Ok(hull_core::WorkExecutionInputPin {
+                        revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                        artifact: serde_json::from_str(&artifact)?,
+                    })
+                })
+                .transpose()?;
             let cursor = current_cursor(&transaction)?;
             transaction.commit()?;
             Ok(WorkSnapshot {
@@ -1641,11 +1674,116 @@ impl Store {
                 outcome,
                 done_condition,
                 revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                execution_input,
                 obligations,
                 evidence,
                 acceptance,
                 cursor,
             })
+        })
+    }
+
+    /// Pins an explicitly authored, hash-addressed execution input to a task.
+    ///
+    /// Runtime verifies the artifact bytes and schema before calling this transaction. The pin
+    /// itself is immutable for this revision and is replaced only by an expected-revision update.
+    ///
+    /// # Errors
+    /// Returns an error if the actor is not the user, the task/project or work intent is missing,
+    /// the expected revision is stale, the command ID conflicts, or persistence fails.
+    pub fn set_work_execution_input(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        actor: Actor,
+        expected_revision: u64,
+        artifact: ArtifactRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        if actor != Actor::User {
+            return Err(StoreError::WorkExecutionInputNotAuthorized);
+        }
+        let payload_hash = payload_hash(
+            "set_work_execution_input_v1",
+            &(project, task, actor, expected_revision, &artifact),
+        )?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt::<CommitReceipt>(
+                &transaction,
+                command_id,
+                &payload_hash,
+            )? {
+                return Ok(receipt);
+            }
+            let task_project: Option<(String, bool)> = transaction
+                .query_row(
+                    "SELECT t.project_id,EXISTS(SELECT 1 FROM work_intents w WHERE w.task_id=t.id) FROM tasks t WHERE t.id=?1",
+                    [task.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((task_project, has_work_intent)) = task_project else {
+                return Err(StoreError::TaskNotFound);
+            };
+            if parse_id::<ProjectId>(&task_project)? != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            if !has_work_intent {
+                return Err(StoreError::WorkNotFound);
+            }
+            let current: Option<i64> = transaction
+                .query_row(
+                    "SELECT revision FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    params![task.to_string(), project.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let current_revision = current
+                .map(|revision| u64::try_from(revision).map_err(|_| StoreError::MalformedRecord))
+                .transpose()?
+                .unwrap_or(0);
+            if current_revision != expected_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            let revision = current_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+            let artifact_json = serde_json::to_string(&artifact)?;
+            transaction.execute(
+                "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json)
+                 VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(task_id) DO UPDATE SET project_id=excluded.project_id,
+                    revision=excluded.revision,artifact_json=excluded.artifact_json",
+                params![
+                    task.to_string(),
+                    project.to_string(),
+                    i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    artifact_json,
+                ],
+            )?;
+            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Task(task),
+                next_aggregate_version(&transaction, "task", &task.to_string())?,
+                command_id,
+                actor,
+                DomainEvent::WorkExecutionInputPinned {
+                    task,
+                    revision,
+                    artifact,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: Some(task),
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
         })
     }
 
@@ -2498,6 +2636,43 @@ impl Store {
             holder,
             expires_at,
             None,
+            None,
+        )
+    }
+
+    /// Admits generation under an existing wake claim and consumes the wake atomically with the
+    /// run admission. The claim fence is validated and reused, never replaced by a new generation.
+    ///
+    /// # Errors
+    /// Returns an error if the wake, claim, fence, task input pin, project, or automatic admission
+    /// state is stale or ineligible, or if the command conflicts or persistence fails.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_wake_generate(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        expires_at: Timestamp,
+        held: &WakeGenerateAdmission,
+    ) -> Result<GenerateAdmission, StoreError> {
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            &held.holder,
+            expires_at,
+            None,
+            Some(held),
         )
     }
 
@@ -2536,6 +2711,7 @@ impl Store {
             holder,
             expires_at,
             Some(held),
+            None,
         )
     }
 
@@ -2553,6 +2729,7 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
         held: Option<&seat_view::HeldGenerateAdmission>,
+        wake: Option<&WakeGenerateAdmission>,
     ) -> Result<GenerateAdmission, StoreError> {
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         self.with_connection(|connection| {
@@ -2651,6 +2828,70 @@ impl Store {
                 Timestamp::now(),
             )?;
             validate_unblocked_pending_obligation(&transaction, task, owner)?;
+            if let Some(wake) = wake {
+                let wake_row: Option<(String, String, i64, String)> = transaction
+                    .query_row(
+                        "SELECT task_id,target_seat,revision,state FROM wake_intents
+                         WHERE id=?1 AND project_id=?2 AND stop_reason IS NULL",
+                        params![wake.wake.to_string(), scope.project().to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .optional()?;
+                let Some((wake_task, target, revision, state)) = wake_row else {
+                    return Err(StoreError::WakeNotEligible);
+                };
+                if state != "pending"
+                    || parse_id::<TaskId>(&wake_task)? != task
+                    || parse_id::<SeatId>(&target)? != owner
+                    || u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?
+                        != wake.wake_revision
+                {
+                    return Err(StoreError::WakeNotEligible);
+                }
+                let claim: Option<(String, i64, String)> = transaction
+                    .query_row(
+                        "SELECT holder,generation,expires_at FROM wake_claims
+                         WHERE project_id=?1 AND wake_id=?2 AND seat_id=?3",
+                        params![
+                            scope.project().to_string(),
+                            wake.wake.to_string(),
+                            owner.to_string(),
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()?;
+                let Some((holder, generation, claim_expiry)) = claim else {
+                    return Err(StoreError::WakeNotEligible);
+                };
+                if holder != wake.holder
+                    || generation != i64::try_from(wake.fence.generation.get()).unwrap_or(i64::MAX)
+                    || !is_unexpired(&claim_expiry, chrono::Utc::now())
+                {
+                    return Err(StoreError::StaleFence);
+                }
+                validate_fence(&transaction, wake.fence)?;
+                let pin: Option<(i64, String)> = transaction
+                    .query_row(
+                        "SELECT revision,artifact_json FROM work_execution_inputs
+                         WHERE task_id=?1 AND project_id=?2",
+                        params![task.to_string(), scope.project().to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                let Some((pin_revision, artifact_json)) = pin else {
+                    return Err(StoreError::WorkExecutionInputNotFound);
+                };
+                let artifact: ArtifactRef = serde_json::from_str(&artifact_json)?;
+                if u64::try_from(pin_revision).map_err(|_| StoreError::MalformedRecord)?
+                    != wake.input_revision
+                    || artifact != wake.input
+                    || !sources.iter().any(|source| {
+                        source.path == artifact.path && source.content_hash == artifact.content_hash
+                    })
+                {
+                    return Err(StoreError::WorkExecutionInputChanged);
+                }
+            }
             let run_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
                 [run.to_string()],
@@ -2660,34 +2901,54 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
 
-            let existing_lease: Option<(i64, String)> = transaction
-                .query_row(
-                    "SELECT generation, expires_at FROM owner_leases WHERE seat_id=?1",
-                    [owner.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let generation = match existing_lease {
-                Some((_generation, expiry)) if is_unexpired(&expiry, chrono::Utc::now()) => {
+            let fence = if let Some(wake) = wake {
+                let changed = transaction.execute(
+                    "UPDATE owner_leases SET expires_at=?3 WHERE seat_id=?1 AND generation=?2 AND holder=?4",
+                    params![
+                        owner.to_string(),
+                        i64::try_from(wake.fence.generation.get()).unwrap_or(i64::MAX),
+                        expires_at.as_utc().to_rfc3339(),
+                        wake.holder,
+                    ],
+                )?;
+                if changed != 1 {
                     return Err(StoreError::StaleFence);
                 }
-                Some((generation, _)) => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
-                None => 1,
+                wake.fence
+            } else {
+                let existing_lease: Option<(i64, String)> = transaction
+                    .query_row(
+                        "SELECT generation, expires_at FROM owner_leases WHERE seat_id=?1",
+                        [owner.to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                let generation = match existing_lease {
+                    Some((_generation, expiry)) if is_unexpired(&expiry, chrono::Utc::now()) => {
+                        return Err(StoreError::StaleFence);
+                    }
+                    Some((generation, _)) => {
+                        generation.checked_add(1).ok_or(StoreError::StaleFence)?
+                    }
+                    None => 1,
+                };
+                let generation_value =
+                    u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?;
+                let fence = OwnerFence::new(
+                    owner,
+                    Generation::new(generation_value).map_err(|_| StoreError::MalformedRecord)?,
+                );
+                transaction.execute(
+                    "INSERT INTO owner_leases(seat_id,generation,holder,expires_at) VALUES(?1,?2,?3,?4) ON CONFLICT(seat_id) DO UPDATE SET generation=excluded.generation, holder=excluded.holder, expires_at=excluded.expires_at",
+                    params![
+                        owner.to_string(),
+                        generation,
+                        holder,
+                        expires_at.as_utc().to_rfc3339(),
+                    ],
+                )?;
+                fence
             };
-            let generation_value = u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?;
-            let fence = OwnerFence::new(
-                owner,
-                Generation::new(generation_value).map_err(|_| StoreError::MalformedRecord)?,
-            );
-            transaction.execute(
-                "INSERT INTO owner_leases(seat_id,generation,holder,expires_at) VALUES(?1,?2,?3,?4) ON CONFLICT(seat_id) DO UPDATE SET generation=excluded.generation, holder=excluded.holder, expires_at=excluded.expires_at",
-                params![
-                    owner.to_string(),
-                    generation,
-                    holder,
-                    expires_at.as_utc().to_rfc3339(),
-                ],
-            )?;
 
             let context = RunContext::new(run, task, scope.clone(), fence, sources);
             transaction.execute(
@@ -2698,9 +2959,23 @@ impl Store {
                     task.to_string(),
                     serde_json::to_string(&context)?,
                     owner.to_string(),
-                    generation,
+                    i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
                 ],
             )?;
+            if let Some(wake) = wake {
+                let changed = transaction.execute(
+                    "UPDATE wake_intents SET state='delivered', attempts=attempts+1
+                     WHERE id=?1 AND project_id=?2 AND state='pending' AND revision=?3",
+                    params![
+                        wake.wake.to_string(),
+                        scope.project().to_string(),
+                        i64::try_from(wake.wake_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    ],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::WakeNotEligible);
+                }
+            }
             let cursor = append_event(
                 &transaction,
                 scope,
@@ -6192,12 +6467,13 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     }
     user_model::migrate(connection)?;
     migrate_project_list(connection)?;
+    migrate_work_execution_inputs(connection)?;
     Ok(())
 }
 
 fn migrate_project_list(connection: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= CURRENT_SCHEMA_VERSION {
+    if version >= 19 {
         return Ok(());
     }
     if version != 18 {
@@ -6219,6 +6495,28 @@ fn migrate_project_list(connection: &mut Connection) -> Result<(), StoreError> {
             );
          CREATE INDEX projects_by_archive_order ON projects(archived_at, sort_order, id);
          PRAGMA user_version=19;",
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_work_execution_inputs(connection: &mut Connection) -> Result<(), StoreError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= CURRENT_SCHEMA_VERSION {
+        return Ok(());
+    }
+    if version != 19 {
+        return Err(StoreError::MalformedRecord);
+    }
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(
+        "CREATE TABLE work_execution_inputs(
+             task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+             project_id TEXT NOT NULL REFERENCES projects(id),
+             revision INTEGER NOT NULL CHECK(revision > 0),
+             artifact_json TEXT NOT NULL
+         );
+         PRAGMA user_version=20;",
     )?;
     transaction.commit()?;
     Ok(())

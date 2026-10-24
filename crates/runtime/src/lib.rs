@@ -19,7 +19,7 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
-    SetPresenceInput,
+    SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -42,7 +42,7 @@ pub use hull_store::{
     DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, HeldDeliveryCursor,
     HeldDeliveryInput, HeldDeliveryPage, ProjectListItem, ProjectListPage, RetireHeldDeliveryInput,
-    WorkSnapshot,
+    WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -64,7 +64,7 @@ use hull_providers::{
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
     OwnerLease, ProjectRoster, SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, Store,
-    StoreError, WakeClaim, WakeFailure, WakeIntent, WakeState, WakeStopReason,
+    StoreError, WakeClaim, WakeFailure, WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use std::{
@@ -359,6 +359,45 @@ pub enum RuntimeError {
     InvalidProjectCommand,
     #[error("terminal operation was rejected")]
     TerminalRejected,
+    #[error("task execution input artifact is invalid or unsupported")]
+    InvalidWorkExecutionInput,
+}
+
+/// Trusted host configuration and durable wake identity for one automatic work dispatch.
+#[derive(Clone, Debug)]
+pub struct WakeDispatchInput {
+    pub project: ProjectId,
+    pub wake: WakeIntent,
+    pub claim_command_id: CommandId,
+    pub generate_command_id: CommandId,
+    pub holder: String,
+    pub now: Timestamp,
+    pub expires_at: Timestamp,
+    pub route: RouteId,
+    pub route_source: SourceRevision,
+    pub max_output_tokens: Option<u32>,
+}
+
+/// Why a wake cannot currently be dispatched without changing durable wake state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WakeUnavailableReason {
+    ExecutorUnavailable,
+    MissingWorkInput,
+    InvalidWorkInput,
+    RouteUnavailable,
+}
+
+/// Result of checking and dispatching one pending wake.
+#[derive(Clone, Debug)]
+pub enum WakeDispatchOutcome {
+    Dispatched {
+        wake: WakeId,
+        receipt: CommitReceipt,
+    },
+    Unavailable {
+        wake: WakeId,
+        reason: WakeUnavailableReason,
+    },
 }
 
 /// Host-constructed read scope for local-user decision pages.
@@ -430,6 +469,14 @@ pub enum RuntimeCommand {
         title: String,
         queue_item: QueueItemId,
         owner: SeatId,
+    },
+    SetWorkExecutionInput {
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        actor: Actor,
+        expected_revision: u64,
+        input: ArtifactRef,
     },
     CreateMission {
         input: CreateMissionInput,
@@ -937,6 +984,7 @@ impl Runtime {
             | RuntimeCommand::ReorderProject { .. }
             | RuntimeCommand::CreateSeat { .. }
             | RuntimeCommand::CreateTask { .. }
+            | RuntimeCommand::SetWorkExecutionInput { .. }
             | RuntimeCommand::CreateDecision(_)
             | RuntimeCommand::AdvanceDecisionRoute(_)
             | RuntimeCommand::AnswerDecision(_)
@@ -1010,23 +1058,7 @@ impl Runtime {
                 project,
                 name,
                 root,
-            } => {
-                let root = root
-                    .map(|path| {
-                        let canonical =
-                            fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                        if !canonical.is_dir() || canonical.to_str().is_none() {
-                            return Err(RuntimeError::InvalidProjectRoot);
-                        }
-                        Ok(canonical)
-                    })
-                    .transpose()?;
-                self.store_call(move |store| match root {
-                    Some(root) => store.create_project_with_root(command_id, project, &name, &root),
-                    None => store.create_project(command_id, project, &name),
-                })
-                .await
-            }
+            } => self.create_project(command_id, project, name, root).await,
             RuntimeCommand::RenameProject {
                 command_id,
                 project,
@@ -1078,6 +1110,24 @@ impl Runtime {
                 })
                 .await
             }
+            RuntimeCommand::SetWorkExecutionInput {
+                command_id,
+                project,
+                task,
+                actor,
+                expected_revision,
+                input,
+            } => {
+                self.set_work_execution_input(
+                    command_id,
+                    project,
+                    task,
+                    actor,
+                    expected_revision,
+                    input,
+                )
+                .await
+            }
             RuntimeCommand::CreateDecision(input) => {
                 self.store_call(move |store| store.create_decision(input))
                     .await
@@ -1096,6 +1146,63 @@ impl Runtime {
             }
             _ => unreachable!("submit_store_command only receives direct Store commands"),
         }
+    }
+
+    async fn set_work_execution_input(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        actor: Actor,
+        expected_revision: u64,
+        input: ArtifactRef,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        if actor != Actor::User {
+            return Err(RuntimeError::Store(
+                StoreError::WorkExecutionInputNotAuthorized,
+            ));
+        }
+        let artifact_root = self.inner.artifact_root.clone();
+        let artifact = input.clone();
+        self.blocking_call(move || {
+            workflows::read_work_execution_input(&artifact_root, project, &artifact)
+        })
+        .await?;
+        self.store_call(move |store| {
+            store.set_work_execution_input(
+                command_id,
+                project,
+                task,
+                actor,
+                expected_revision,
+                input,
+            )
+        })
+        .await
+    }
+
+    async fn create_project(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        name: String,
+        root: Option<PathBuf>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let root = root
+            .map(|path| {
+                let canonical =
+                    fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                if !canonical.is_dir() || canonical.to_str().is_none() {
+                    return Err(RuntimeError::InvalidProjectRoot);
+                }
+                Ok(canonical)
+            })
+            .transpose()?;
+        self.store_call(move |store| match root {
+            Some(root) => store.create_project_with_root(command_id, project, &name, &root),
+            None => store.create_project(command_id, project, &name),
+        })
+        .await
     }
 
     /// Reads a bounded, coherent project roster through the blocking Store boundary.
@@ -1264,6 +1371,7 @@ impl Runtime {
             false,
             None,
             None,
+            None,
         )
         .await
     }
@@ -1333,6 +1441,7 @@ impl Runtime {
             false,
             Some(routes),
             None,
+            None,
         )
         .await
     }
@@ -1378,6 +1487,7 @@ impl Runtime {
                     false,
                     None,
                     None,
+                    None,
                 )
                 .await;
         }
@@ -1405,6 +1515,7 @@ impl Runtime {
             messages,
             max_output_tokens,
             true,
+            None,
             None,
             None,
         )
@@ -1616,6 +1727,146 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.pending_wakes_due(project, now, limit))
             .await
+    }
+
+    /// Verifies a task's authored execution input before claiming its wake, then dispatches it
+    /// through the normal Generate machinery under the `WakeClaim`'s existing owner fence.
+    ///
+    /// # Errors
+    /// Returns an error if a Store or Runtime operation fails after preflight, including when the
+    /// wake claim becomes stale or the run cannot be admitted.
+    pub async fn dispatch_wake(
+        &self,
+        input: WakeDispatchInput,
+    ) -> Result<WakeDispatchOutcome, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let wake_id = input.wake.id;
+        if input.project != input.wake.project || input.wake.state != WakeState::Pending {
+            return Ok(WakeDispatchOutcome::Unavailable {
+                wake: wake_id,
+                reason: WakeUnavailableReason::ExecutorUnavailable,
+            });
+        }
+
+        if !self.wake_route_ready(input.project, &input.route) {
+            return Ok(WakeDispatchOutcome::Unavailable {
+                wake: wake_id,
+                reason: WakeUnavailableReason::RouteUnavailable,
+            });
+        }
+
+        let project = input.project;
+        let task = input.wake.task;
+        let snapshot = self
+            .store_call(move |store| {
+                store.work_snapshot(project, task, workflows::WORK_SNAPSHOT_LIMIT)
+            })
+            .await?;
+        if snapshot.task != task || snapshot.scope.project() != project {
+            return Ok(WakeDispatchOutcome::Unavailable {
+                wake: wake_id,
+                reason: WakeUnavailableReason::ExecutorUnavailable,
+            });
+        }
+        let Some(pin) = snapshot.execution_input else {
+            return Ok(WakeDispatchOutcome::Unavailable {
+                wake: wake_id,
+                reason: WakeUnavailableReason::MissingWorkInput,
+            });
+        };
+        let artifact_root = self.inner.artifact_root.clone();
+        let artifact = pin.artifact.clone();
+        let messages = match self
+            .blocking_call(move || {
+                workflows::read_work_execution_input(&artifact_root, project, &artifact)
+            })
+            .await
+        {
+            Ok(input) => input.messages,
+            Err(RuntimeError::ArtifactWrite | RuntimeError::InvalidWorkExecutionInput) => {
+                return Ok(WakeDispatchOutcome::Unavailable {
+                    wake: wake_id,
+                    reason: WakeUnavailableReason::InvalidWorkInput,
+                });
+            }
+            Err(error) => return Err(error),
+        };
+
+        let claim = self
+            .store_call({
+                let input = input.clone();
+                move |store| {
+                    store.claim_wake(
+                        input.claim_command_id,
+                        input.project,
+                        wake_id,
+                        &input.holder,
+                        input.now,
+                        input.expires_at,
+                    )
+                }
+            })
+            .await?;
+        let wake_admission = hull_store::WakeGenerateAdmission {
+            wake: wake_id,
+            wake_revision: input.wake.revision,
+            input_revision: pin.revision,
+            input: pin.artifact,
+            fence: claim.lease.fence,
+            holder: input.holder,
+        };
+        let receipt = self
+            .generate(
+                input.generate_command_id,
+                RunId::new(),
+                AttemptId::new(),
+                task,
+                snapshot.scope,
+                input.wake.target,
+                input.route,
+                input.route_source,
+                messages,
+                input.max_output_tokens,
+                false,
+                None,
+                None,
+                Some(wake_admission),
+            )
+            .await?;
+        Ok(WakeDispatchOutcome::Dispatched {
+            wake: wake_id,
+            receipt,
+        })
+    }
+
+    fn wake_route_ready(&self, project: ProjectId, route_id: &RouteId) -> bool {
+        let Some(route) = self.inner.routes.get(route_id) else {
+            return false;
+        };
+        let Some(provider) = self.inner.providers.get(&route.provider) else {
+            return false;
+        };
+        let has_tools = self
+            .inner
+            .tools
+            .keys()
+            .any(|(tool_project, _)| tool_project.is_none() || *tool_project == Some(project));
+        let adapter_capabilities = provider.adapter.capabilities(route);
+        let tools_required = route.required_capabilities.contains(Capability::ToolCalls);
+        let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
+        let adapter_supports_tools = adapter_capabilities.contains(Capability::ToolCalls);
+        route
+            .allowed_disclosures
+            .contains(DisclosureCategory::Project)
+            && route
+                .available_capabilities
+                .supports(&route.required_capabilities)
+            && route.available_capabilities.contains(Capability::Streaming)
+            && (!tools_required || has_tools)
+            && (!has_tools || route_supports_tools)
+            && adapter_capabilities.supports(&route.required_capabilities)
+            && adapter_capabilities.contains(Capability::Streaming)
+            && (!has_tools || adapter_supports_tools)
     }
 
     /// Claims a due wake and acquires its target seat generation atomically in Store.
@@ -2112,6 +2363,7 @@ impl Runtime {
         retry_interrupted: bool,
         route_plan: Option<Vec<(AttemptId, RouteId)>>,
         held_submission: Option<hull_store::HeldGenerateAdmission>,
+        wake_admission: Option<hull_store::WakeGenerateAdmission>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let route_plan_hash = route_plan.as_ref().map(|routes| {
             routes
@@ -2119,7 +2371,21 @@ impl Runtime {
                 .map(|(attempt, route)| (attempt.to_string(), route.as_str().to_owned()))
                 .collect::<Vec<_>>()
         });
-        let payload_bytes = if let Some(held) = held_submission.as_ref() {
+        let payload_bytes = if let Some(wake) = wake_admission.as_ref() {
+            serde_json::to_vec(&(
+                "dispatch_wake_v1",
+                wake,
+                run,
+                attempt,
+                task,
+                &scope,
+                owner,
+                route_id.as_str(),
+                &route_source,
+                &messages,
+                max_output_tokens,
+            ))
+        } else if let Some(held) = held_submission.as_ref() {
             if route_plan.is_some() {
                 return Err(RuntimeError::InvalidRouteSet);
             }
@@ -2350,7 +2616,9 @@ impl Runtime {
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
-        let admission_holder = format!("hull-runtime:{run}");
+        let admission_holder = wake_admission
+            .as_ref()
+            .map_or_else(|| format!("hull-runtime:{run}"), |wake| wake.holder.clone());
         let hash_for_admission = external_payload_hash.clone();
         let (admission, lease, transcript_history, prior_transcript_sequence) = if retry_interrupted
         {
@@ -2420,11 +2688,30 @@ impl Runtime {
             let scope_for_admission = scope.clone();
             let route_source_for_admission = route_source.clone();
             let held_for_admission = held_submission;
+            let wake_for_admission = wake_admission.clone();
             let admission = self
                 .store_call(move |store| {
-                    let sources = vec![route_source_for_admission];
-                    match held_for_admission {
-                        Some(held) => store.admit_held_generate(
+                    let mut sources = vec![route_source_for_admission];
+                    if let Some(wake) = &wake_for_admission {
+                        sources.push(SourceRevision::new(
+                            wake.input.path.clone(),
+                            wake.input.content_hash.clone(),
+                        ));
+                    }
+                    match (held_for_admission, wake_for_admission) {
+                        (_, Some(wake)) => store.admit_wake_generate(
+                            command_id,
+                            &hash_for_admission,
+                            run,
+                            attempt,
+                            task,
+                            &scope_for_admission,
+                            sources,
+                            owner,
+                            expiry,
+                            &wake,
+                        ),
+                        (Some(held), None) => store.admit_held_generate(
                             command_id,
                             &hash_for_admission,
                             run,
@@ -2437,7 +2724,7 @@ impl Runtime {
                             expiry,
                             &held,
                         ),
-                        None => store.admit_generate(
+                        (None, None) => store.admit_generate(
                             command_id,
                             &hash_for_admission,
                             run,

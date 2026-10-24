@@ -39,7 +39,9 @@ fn main() {
             std::process::exit(2);
         }
     };
-    theme::set_capture_mode(launch.fixture.is_some());
+    // Fixture runs and scratch --data-dir runs (validated never to overlap owner data) are
+    // capture runs, so HULL_APPEARANCE can grade dark mode on the release binary.
+    theme::set_capture_mode(launch.fixture.is_some() || launch.data_dir.is_some());
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
