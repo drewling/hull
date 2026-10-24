@@ -344,13 +344,36 @@ impl EvidenceEpisode {
     /// # Errors
     /// Returns an error for invalid bounds, a self-supersession, unsupported imported trust, or incompatible actor/trust.
     pub fn new(input: EvidenceEpisodeInput) -> Result<Self, UserModelValueError> {
+        Self::new_with_import(input, false)
+    }
+
+    /// Creates an imported episode attributed to the import record, not to the adopting owner.
+    ///
+    /// The adopting user's action is recorded separately by the Store command event.
+    ///
+    /// # Errors
+    /// Returns an error unless the episode uses `System` as its recording actor and
+    /// `ImportedAttributed` as its trust, or when any normal episode validation fails.
+    pub fn new_imported_attributed(
+        input: EvidenceEpisodeInput,
+    ) -> Result<Self, UserModelValueError> {
+        if input.actor != Actor::System || input.trust != EvidenceTrust::ImportedAttributed {
+            return Err(UserModelValueError::InvalidTrust);
+        }
+        Self::new_with_import(input, true)
+    }
+
+    fn new_with_import(
+        input: EvidenceEpisodeInput,
+        allow_imported: bool,
+    ) -> Result<Self, UserModelValueError> {
         if input.actor == Actor::User && input.trust == EvidenceTrust::AgentInference
             || input.actor != Actor::User
                 && matches!(
                     input.trust,
                     EvidenceTrust::ExplicitUser | EvidenceTrust::ObservedUserChoice
                 )
-            || input.trust == EvidenceTrust::ImportedAttributed
+            || (input.trust == EvidenceTrust::ImportedAttributed && !allow_imported)
         {
             return Err(UserModelValueError::InvalidTrust);
         }
@@ -527,7 +550,12 @@ impl<'de> Deserialize<'de> for EvidenceEpisode {
             occurred_at: value.occurred_at,
             recorded_at: value.recorded_at,
         };
-        Self::new(input).map_err(serde::de::Error::custom)
+        if input.trust == EvidenceTrust::ImportedAttributed {
+            Self::new_imported_attributed(input)
+        } else {
+            Self::new(input)
+        }
+        .map_err(serde::de::Error::custom)
     }
 }
 
