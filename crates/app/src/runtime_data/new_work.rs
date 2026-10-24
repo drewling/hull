@@ -133,6 +133,7 @@ pub(crate) struct NewWorkComposer {
     open: bool,
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
+    requested_seat: Option<SeatId>,
 }
 
 impl NewWorkComposer {
@@ -164,6 +165,7 @@ impl NewWorkComposer {
             open: false,
             submit_attempted: false,
             drafts: BTreeMap::new(),
+            requested_seat: None,
         };
         composer.select_project(
             composer.data.project(),
@@ -188,6 +190,18 @@ impl NewWorkComposer {
         self.submit_attempted = false;
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
         cx.notify();
+    }
+
+    pub(crate) fn open_for_seat(
+        &mut self,
+        project: ProjectId,
+        project_name: impl Into<String>,
+        seat: SeatId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.requested_seat = Some(seat);
+        self.open_for_project(project, project_name, window, cx);
     }
 
     pub(crate) fn close(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -267,6 +281,19 @@ impl NewWorkComposer {
                     Ok(snapshot) => {
                         this.status.seats = snapshot.seats;
                         this.status.seats_loaded = true;
+                        if let Some(requested) = this.requested_seat.take()
+                            && available_seat_ids(selection.project(), &this.status.seats)
+                                .contains(&requested)
+                        {
+                            let draft =
+                                this.drafts.entry(selection.project()).or_insert_with(|| {
+                                    WorkDraft {
+                                        project: Some(selection.project()),
+                                        ..WorkDraft::default()
+                                    }
+                                });
+                            draft.seat = Some(requested);
+                        }
                     }
                     Err(_) => {
                         this.status.error = Some(
