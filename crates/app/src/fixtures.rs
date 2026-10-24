@@ -136,10 +136,9 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
         SeatAttention::NeedsAttention {
             reason: AttentionReason::Stale,
         } => AppSeatStatus::Stale,
-        SeatAttention::Unknown
+        SeatAttention::Unknown | SeatAttention::None
             if seat.last_activity == LastActivity::NeverActive
-                && seat.current_run == ViewAvailability::Available(None)
-                && seat.current_task == ViewAvailability::Available(None) =>
+                && !matches!(seat.current_run, ViewAvailability::Available(Some(_))) =>
         {
             AppSeatStatus::Idle
         }
@@ -374,7 +373,7 @@ mod tests {
     };
 
     #[test]
-    fn never_started_seat_with_no_run_or_task_is_idle_even_when_attention_is_unknown() {
+    fn never_active_seat_without_a_known_run_is_idle_even_when_projection_is_partial() {
         let seat = SeatView {
             project: ProjectId::new(),
             seat: SeatId::new(),
@@ -383,8 +382,8 @@ mod tests {
             display_name: "New seat".to_owned(),
             lifecycle: ViewAvailability::Unknown,
             attention: SeatAttention::Unknown,
-            current_task: ViewAvailability::Available(None),
-            current_run: ViewAvailability::Available(None),
+            current_task: ViewAvailability::Unknown,
+            current_run: ViewAvailability::Unknown,
             route_label: ViewAvailability::Unknown,
             last_activity: LastActivity::NeverActive,
             usage: ViewAvailability::Unknown,
