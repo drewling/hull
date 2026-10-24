@@ -114,6 +114,10 @@ impl OpenAiAdapter {
             format!("{}/v1/responses", self.base_url)
         }
     }
+
+    fn input_tokens_url(&self) -> String {
+        format!("{}/input_tokens", self.responses_url())
+    }
 }
 
 impl Provider for OpenAiAdapter {
@@ -121,6 +125,97 @@ impl Provider for OpenAiAdapter {
         [Capability::Streaming, Capability::ToolCalls]
             .into_iter()
             .collect()
+    }
+
+    fn count_input_tokens(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        let client = self.client.clone();
+        let url = self.input_tokens_url();
+        let provider_id = self.provider_id.clone();
+        let base_url = self.base_url.clone();
+        let credentials = self.credentials.clone();
+
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            if request.route().provider != provider_id
+                || request.route().endpoint().trim_end_matches('/') != base_url
+                || base_url != "https://api.openai.com/v1"
+                || request.route().model != "gpt-6-luna"
+                || !request.tools().is_empty()
+            {
+                return Err(ProviderError::UnsupportedCapability);
+            }
+            let credential_ref = request
+                .route()
+                .credential
+                .as_ref()
+                .ok_or(ProviderError::Authentication)?;
+            let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
+            let mut body = request_body(&request, siwc)?;
+            body.as_object_mut()
+                .ok_or(ProviderError::InvalidRequest)?
+                .remove("stream");
+            body.as_object_mut()
+                .ok_or(ProviderError::InvalidRequest)?
+                .remove("max_output_tokens");
+            body.as_object_mut()
+                .ok_or(ProviderError::InvalidRequest)?
+                .remove("reasoning");
+            let secret = match credentials {
+                OpenAiCredentials::ApiKey(source) => source
+                    .resolve(credential_ref)
+                    .map_err(|_| ProviderError::Authentication)?,
+                OpenAiCredentials::Siwc(_) => return conservative_input_token_estimate(&body),
+            };
+            let send = client
+                .post(url)
+                .bearer_auth(secret.expose())
+                .header("content-type", "application/json")
+                .json(&body)
+                .send();
+            pin_mut!(send);
+            let cancellation_wait = cancellation.clone();
+            let cancelled = cancellation_wait.cancelled();
+            pin_mut!(cancelled);
+            let response = match select(cancelled, send).await {
+                Either::Left(_) => return Err(ProviderError::Cancelled),
+                Either::Right((response, _)) => {
+                    response.map_err(|error| map_transport_error(&error))?
+                }
+            };
+            let response = checked_response(response).await?;
+            if response
+                .content_length()
+                .is_some_and(|length| length > 4096)
+            {
+                return Err(ProviderError::Protocol);
+            }
+            let mut stream = response.bytes_stream();
+            let mut bytes = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                if cancellation.is_cancelled() {
+                    return Err(ProviderError::Cancelled);
+                }
+                let chunk = chunk.map_err(|error| map_transport_error(&error))?;
+                if bytes.len().saturating_add(chunk.len()) > 4096 {
+                    return Err(ProviderError::Protocol);
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let value: Value =
+                serde_json::from_slice(&bytes).map_err(|_| ProviderError::Protocol)?;
+            let count = value
+                .get("input_tokens")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(ProviderError::Protocol)?;
+            Ok(count)
+        })
     }
 
     fn stream(
@@ -195,6 +290,13 @@ impl Provider for OpenAiAdapter {
             Ok(Box::pin(stream) as ProviderStream)
         })
     }
+}
+
+fn conservative_input_token_estimate(body: &Value) -> Result<u32, ProviderError> {
+    const TOKEN_MARGIN: usize = 256;
+    let serialized = serde_json::to_vec(body).map_err(|_| ProviderError::InvalidRequest)?;
+    let estimate = serialized.len().div_ceil(3).saturating_add(TOKEN_MARGIN);
+    u32::try_from(estimate).map_err(|_| ProviderError::InvalidRequest)
 }
 
 fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {

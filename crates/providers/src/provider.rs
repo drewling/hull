@@ -203,6 +203,18 @@ pub enum ProviderError {
 pub trait Provider: Send + Sync {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability;
 
+    /// Counts the exact model input for a request when the provider offers a trusted preflight.
+    ///
+    /// Implementations without an exact provider-side counter fail closed. Callers must not
+    /// substitute a character or byte heuristic for this result.
+    fn count_input_tokens(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        Box::pin(async { Err(ProviderError::UnsupportedCapability) })
+    }
+
     fn stream(
         &self,
         request: ProviderRequest,
