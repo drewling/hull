@@ -1075,6 +1075,7 @@ impl Render for RoutinesView {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
+        let content_max_width = (window.bounds().size.width - px(96.)).min(px(ROUTINES_MAX_WIDTH));
         let weak_shell = self.shell.clone();
         let header = div()
             .w_full()
@@ -1155,7 +1156,7 @@ impl Render for RoutinesView {
                 div().w_full().flex().justify_center().child(
                     div()
                         .w_full()
-                        .max_w(px(ROUTINES_MAX_WIDTH))
+                        .max_w(content_max_width)
                         .px(px(24.))
                         .pt(px(64.))
                         .pb(px(32.))
