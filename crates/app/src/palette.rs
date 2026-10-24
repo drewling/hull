@@ -32,6 +32,7 @@ pub enum PaletteCommandId {
     OpenProject,
     ClearSearch,
     OpenInbox,
+    PreviewSampleVoiceDraft,
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -108,6 +109,20 @@ pub fn app_palette_results(
     let mut results = control_actions(selected_seat, &no_seat, &runtime_unavailable, disconnected);
     results.extend(project_actions(snapshot));
     results.extend(navigation_actions(snapshot, selected_seat_exists));
+    if crate::shell::runtime_data::new_work::sample_voice_preview_enabled() {
+        results.insert(
+            0,
+            PaletteResult::new(
+                PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft),
+                "Actions",
+                "Preview sample voice draft".to_owned(),
+                "Insert a sample draft in New Work. Sample, not speech.".to_owned(),
+                &["voice", "dictation", "microphone", "new work"],
+                Some("⌘⇧V".to_owned()),
+                Availability::Available,
+            ),
+        );
+    }
     results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
 }
@@ -966,7 +981,12 @@ mod tests {
 
         assert!(results.iter().all(|item| {
             item.shortcut.is_none()
-                || item.id == PaletteResultId::Command(PaletteCommandId::ToggleSidebar)
+                || matches!(
+                    &item.id,
+                    PaletteResultId::Command(
+                        PaletteCommandId::ToggleSidebar | PaletteCommandId::PreviewSampleVoiceDraft
+                    )
+                )
         }));
     }
 

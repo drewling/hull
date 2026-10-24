@@ -5,10 +5,6 @@ use std::rc::Rc;
 
 use gpui::{Context, Entity, Focusable, Render, Subscription, Window, div, prelude::*, px};
 use gpui_component::input::{InputEvent, TextareaState};
-use gpui_component::{
-    Disableable, Sizable,
-    button::{Button, ButtonVariants},
-};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
     Scope, SeatId, SeatViewSnapshot, TaskId, ViewAvailability,
@@ -25,7 +21,7 @@ use crate::{
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
 
-fn sample_voice_preview_enabled() -> bool {
+pub(crate) fn sample_voice_preview_enabled() -> bool {
     sample_voice_preview_enabled_for(
         cfg!(debug_assertions),
         std::env::var("HULL_VOICE_PREVIEW").ok().as_deref(),
@@ -142,6 +138,10 @@ fn task_title(ask: &str) -> String {
 
 fn is_submit_shortcut(platform_modifier: bool, key: &str) -> bool {
     platform_modifier && key.eq_ignore_ascii_case("enter")
+}
+
+fn is_sample_voice_shortcut(platform_modifier: bool, shift: bool, key: &str) -> bool {
+    sample_voice_preview_enabled() && platform_modifier && shift && key.eq_ignore_ascii_case("v")
 }
 
 pub(crate) struct StartedWork {
@@ -623,6 +623,13 @@ impl NewWorkComposer {
                 window.focus_next(cx);
             }
             window.prevent_default();
+        } else if is_sample_voice_shortcut(
+            event.keystroke.modifiers.platform,
+            event.keystroke.modifiers.shift,
+            key,
+        ) {
+            self.toggle_sample_voice_draft(window.window_handle(), window, cx);
+            window.prevent_default();
         } else if is_submit_shortcut(event.keystroke.modifiers.platform, key) {
             self.begin_submit(cx);
             window.prevent_default();
@@ -669,6 +676,30 @@ impl NewWorkComposer {
         .detach();
     }
 
+    fn toggle_sample_voice_draft(
+        &mut self,
+        handle: gpui::AnyWindowHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sample_voice == SampleVoiceState::Draft {
+            self.discard_sample_voice_draft(window, cx);
+        } else {
+            self.insert_sample_voice_draft(handle, cx);
+        }
+    }
+
+    pub(crate) fn preview_sample_voice_from_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.open {
+            return;
+        }
+        self.toggle_sample_voice_draft(window.window_handle(), window, cx);
+    }
+
     fn discard_sample_voice_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sample_voice != SampleVoiceState::Draft {
             return;
@@ -679,56 +710,6 @@ impl NewWorkComposer {
             editor.set_value(previous_text, window, cx);
         });
         cx.notify();
-    }
-
-    fn sample_voice_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        if !sample_voice_preview_enabled() {
-            return div();
-        }
-        let voice_action = if self.sample_voice == SampleVoiceState::Draft {
-            Button::new("new-work.voice-discard")
-                .accessibility_id("new-work.voice-discard")
-                .accessibility_label("Discard sample voice draft")
-                .label("Discard sample")
-                .small()
-                .ghost()
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.discard_sample_voice_draft(window, cx);
-                }))
-                .into_any_element()
-        } else {
-            Button::new("new-work.voice-sample")
-                .accessibility_id("new-work.voice-sample")
-                .accessibility_label("Insert sample voice draft preview")
-                .label(if self.sample_voice == SampleVoiceState::Preparing {
-                    "Preparing preview…"
-                } else {
-                    "Preview sample voice draft"
-                })
-                .small()
-                .ghost()
-                .disabled(self.sample_voice == SampleVoiceState::Preparing)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.insert_sample_voice_draft(window.window_handle(), cx);
-                }))
-                .into_any_element()
-        };
-        let voice_status = if self.sample_voice == SampleVoiceState::Draft {
-            div()
-                .text_size(px(12.))
-                .text_color(theme.text_muted)
-                .child("Preview only, not recognized speech. Edit or discard before sending.")
-        } else {
-            div()
-        };
-        div()
-            .w_full()
-            .px(px(8.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(voice_status)
-            .child(voice_action)
     }
 }
 
@@ -754,11 +735,17 @@ impl Render for NewWorkComposer {
                     this.submit(input, cx);
                 }
             }))),
+            voice_action: (sample_voice_preview_enabled()
+                && self.sample_voice != SampleVoiceState::Preparing)
+                .then(|| {
+                    Rc::new(cx.listener(|this, _, window, cx| {
+                        this.toggle_sample_voice_draft(window.window_handle(), window, cx);
+                    })) as crate::composer_pill::Listener
+                }),
             key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))),
         };
-        let voice_controls = self.sample_voice_controls(&theme, cx);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),
@@ -772,7 +759,12 @@ impl Render for NewWorkComposer {
             theme,
         })
         .handlers(handlers)
-        .footer(voice_controls);
+        .voice_preview(
+            sample_voice_preview_enabled(),
+            self.sample_voice == SampleVoiceState::Draft,
+            (self.sample_voice == SampleVoiceState::Draft)
+                .then(|| "Sample only, not speech. Edit or discard before sending.".to_owned()),
+        );
         div()
             .absolute()
             .top(px(0.))
@@ -849,5 +841,14 @@ mod tests {
         assert!(is_submit_shortcut(true, "enter"));
         assert!(!is_submit_shortcut(false, "enter"));
         assert!(!is_submit_shortcut(true, "escape"));
+    }
+
+    #[test]
+    fn cmd_shift_v_is_the_sample_voice_shortcut() {
+        assert!(is_sample_voice_shortcut(true, true, "v"));
+        assert!(is_sample_voice_shortcut(true, true, "V"));
+        assert!(!is_sample_voice_shortcut(true, false, "v"));
+        assert!(!is_sample_voice_shortcut(false, true, "v"));
+        assert!(!is_sample_voice_shortcut(true, true, "x"));
     }
 }
