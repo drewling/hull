@@ -42,6 +42,7 @@ pub(crate) struct DecisionsView {
     confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
     snoozed_toast: Option<DecisionId>,
+    pending_decision: Option<DecisionId>,
     _editor_subscription: Subscription,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
@@ -96,6 +97,7 @@ impl DecisionsView {
             confirmation: None,
             detail_open: false,
             snoozed_toast: None,
+            pending_decision: None,
             _editor_subscription: subscription,
             load_task: None,
             answer_task: None,
@@ -175,6 +177,14 @@ impl DecisionsView {
                 );
                 if !accepted {
                     return;
+                }
+                if let Some(id) = this.pending_decision.take()
+                    && this.state.rows.iter().any(|row| row.request.id == id)
+                {
+                    this.state.select(Some(id));
+                    this.detail_open = true;
+                    this.editor_decision = None;
+                    this.refresh_history(cx);
                 }
                 this.notices.disconnected = disconnected;
                 if disconnected {
@@ -280,6 +290,19 @@ impl DecisionsView {
             self.refresh_history(cx);
             cx.notify();
         }
+    }
+
+    pub(crate) fn open_decision(&mut self, id: DecisionId, cx: &mut Context<Self>) {
+        self.pending_decision = Some(id);
+        if self.state.rows.iter().any(|row| row.request.id == id) {
+            self.pending_decision = None;
+            self.state.select(Some(id));
+            self.detail_open = true;
+            self.editor_decision = None;
+            self.confirmation = None;
+            self.refresh_history(cx);
+        }
+        cx.notify();
     }
 
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
