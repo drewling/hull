@@ -1207,6 +1207,9 @@ pub fn resolve_pipe_input(prompt: Option<&str>, stdin: &str) -> Result<String, C
 }
 
 /// Formats one event as a JSONL stream record.
+///
+/// # Errors
+/// Returns an error when the event cannot be serialized as JSON.
 pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
     serde_json::to_string(event).map_err(json_error)
 }
