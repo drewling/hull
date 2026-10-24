@@ -934,7 +934,7 @@ impl Store {
             }
 
             let mut advanced = definition.clone();
-            advanced.next_due = input.following_due.clone();
+            advanced.next_due.clone_from(&input.following_due);
             validate_routine_definition(&advanced)?;
             let updated = transaction.execute(
                 "UPDATE routines SET definition_json=?4,updated_at=?5
@@ -1286,8 +1286,17 @@ fn validate_scheduled_occurrence_definition(
     input: &AdmitScheduledOccurrenceInput,
     definition: &RoutineDefinition,
 ) -> Result<(), StoreError> {
-    let key = &input.expected_due.nominal;
-    let identity_is_valid = match (&definition.recurrence, key) {
+    if !scheduled_occurrence_identity_matches(input, definition) {
+        return Err(StoreError::InvalidRoutine);
+    }
+    validate_following_due(input, definition)
+}
+
+fn scheduled_occurrence_identity_matches(
+    input: &AdmitScheduledOccurrenceInput,
+    definition: &RoutineDefinition,
+) -> bool {
+    match (&definition.recurrence, &input.expected_due.nominal) {
         (
             hull_core::Recurrence::OneOff { at },
             NominalScheduledOccurrenceKey::OneOff {
@@ -1334,11 +1343,14 @@ fn validate_scheduled_occurrence_definition(
                 && zone.tzdata_revision() == tzdata_revision
         }
         _ => false,
-    };
-    if !identity_is_valid {
-        return Err(StoreError::InvalidRoutine);
     }
+}
 
+fn validate_following_due(
+    input: &AdmitScheduledOccurrenceInput,
+    definition: &RoutineDefinition,
+) -> Result<(), StoreError> {
+    let key = &input.expected_due.nominal;
     match (&definition.recurrence, &input.following_due) {
         (hull_core::Recurrence::OneOff { .. }, None) => Ok(()),
         (hull_core::Recurrence::Daily { at_local, zone }, Some(next)) => {
