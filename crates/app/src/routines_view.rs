@@ -465,6 +465,9 @@ impl RoutinesView {
                 if view.selection != selection {
                     return;
                 }
+                if artifact.selection != selection || artifact.request != author.request {
+                    return;
+                }
                 let Ok(pins) = artifact.result else {
                     view.mutation_busy = false;
                     view.mutation_error =
@@ -523,31 +526,46 @@ impl RoutinesView {
         let selection = self.selection;
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
-            let (command_id, result) = match command {
+            let (outcome_selection, command_id, result) = match command {
                 PendingCommand::Pause(input) => {
-                    let command_id = input.command_id;
                     let outcome = data.set_routine_paused(selection, input).await;
-                    (command_id, outcome.result.map(|_| ()))
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
                 }
                 PendingCommand::Delete(input) => {
-                    let command_id = input.command_id;
                     let outcome = data.delete_routine(selection, input).await;
-                    (command_id, outcome.result.map(|_| ()))
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
                 }
                 PendingCommand::RunNow(input) => {
-                    let command_id = input.command_id;
                     let outcome = data.run_routine_now(selection, input).await;
-                    (command_id, outcome.result.map(|_| ()))
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
                 }
                 PendingCommand::Create(input) => {
-                    let command_id = input.command_id;
                     let outcome = data.create_routine(selection, input).await;
-                    (command_id, outcome.result.map(|_| ()))
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
                 }
                 PendingCommand::Edit(input) => {
-                    let command_id = input.command_id;
                     let outcome = data.edit_routine(selection, input).await;
-                    (command_id, outcome.result.map(|_| ()))
+                    (
+                        outcome.selection,
+                        outcome.command_id,
+                        outcome.result.map(|_| ()),
+                    )
                 }
             };
             let _ = this.update(cx, |view, cx| {
@@ -555,7 +573,7 @@ impl RoutinesView {
                     .pending_command
                     .as_ref()
                     .is_some_and(|pending| pending.command_id() == command_id);
-                if view.selection != selection || !matches_pending {
+                if view.selection != outcome_selection || !matches_pending {
                     return;
                 }
                 view.mutation_busy = false;
