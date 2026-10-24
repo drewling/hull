@@ -56,6 +56,21 @@ fn initial_destination(launch: &AppLaunch) -> AppDestination {
     }
 }
 
+fn selected_seat_position(
+    seats: &[AppSeat],
+    started_seat: &mut Option<String>,
+    previously_selected: Option<&str>,
+) -> Option<usize> {
+    if let Some(started_seat_id) = started_seat.clone() {
+        let position = seats.iter().position(|seat| seat.id == started_seat_id);
+        if position.is_some() {
+            *started_seat = None;
+        }
+        return position;
+    }
+    previously_selected.and_then(|id| seats.iter().position(|seat| seat.id == id))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum AppDestination {
     Seats,
@@ -96,6 +111,7 @@ pub struct AppShell {
     project_notice: Option<String>,
     runtime_seats: Vec<hull_core::SeatView>,
     pending_run_stream: Option<StartedRun>,
+    started_seat_to_select: Option<String>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
     seat_view_dto: Option<hull_core::SeatView>,
@@ -444,6 +460,7 @@ impl AppShell {
             project_notice: None,
             runtime_seats: Vec::new(),
             pending_run_stream: None,
+            started_seat_to_select: None,
             seat_view: None,
             seat_view_target: None,
             seat_view_dto: None,
@@ -610,6 +627,7 @@ impl AppShell {
         {
             self.destination = AppDestination::ProjectHome;
             self.selected_index = None;
+            self.started_seat_to_select = None;
             self.seat_view_target = None;
             self.request_project_home_load(cx);
             cx.notify();
@@ -619,6 +637,7 @@ impl AppShell {
             self.runtime_data = Some(data.for_project(project, name));
             self.destination = AppDestination::ProjectHome;
             self.selected_index = None;
+            self.started_seat_to_select = None;
             self.seat_view_target = None;
             self.request_project_home_load(cx);
             cx.notify();
@@ -862,15 +881,10 @@ impl AppShell {
             if matches!(outcome.result, Err(ProjectLoadError::Busy)) {
                 self.wait_for_read_capacity(outcome.selection, cx);
             } else {
-                let selected_seat = self
-                    .pending_run_stream
-                    .as_ref()
-                    .map(|run| run.owner.to_string())
-                    .or_else(|| {
-                        self.selected_index
-                            .and_then(|index| self.snapshot.seats.get(index))
-                            .map(|seat| seat.id.clone())
-                    });
+                let previously_selected = self
+                    .selected_index
+                    .and_then(|index| self.snapshot.seats.get(index))
+                    .map(|seat| seat.id.clone());
                 self.snapshot =
                     if let Ok(snapshot) = outcome.result {
                         self.runtime_seats.clone_from(&snapshot.seats);
@@ -888,8 +902,11 @@ impl AppShell {
                             |data| data.project_name().to_owned(),
                         ))
                     };
-                self.selected_index = selected_seat
-                    .and_then(|id| self.snapshot.seats.iter().position(|seat| seat.id == id));
+                self.selected_index = selected_seat_position(
+                    &self.snapshot.seats,
+                    &mut self.started_seat_to_select,
+                    previously_selected.as_deref(),
+                );
                 self.rail_index = self
                     .selected_index
                     .unwrap_or(0)
@@ -992,6 +1009,7 @@ impl AppShell {
             PaletteEffect::Execute(id) => match id {
                 PaletteResultId::Seat(seat_id) => {
                     self.palette.remember_seat(&seat_id);
+                    self.started_seat_to_select = None;
                     self.selected_index = self
                         .snapshot
                         .seats
@@ -1081,6 +1099,7 @@ impl AppShell {
             let index = (self.rail_index + offset) % count;
             self.rail_index = index;
             self.selected_index = Some(index);
+            self.started_seat_to_select = None;
             if keyboard_navigation {
                 focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
             }
@@ -1406,6 +1425,7 @@ impl AppShell {
                     return;
                 }
                 self.selected_index = Some(self.rail_index);
+                self.started_seat_to_select = None;
                 self.destination = AppDestination::Seats;
                 if !wide_mode {
                     focus_narrow_detail(&mut self.ui.roster);
@@ -1675,6 +1695,7 @@ impl AppShell {
                 }
                 shell.destination = AppDestination::Seats;
                 shell.pending_run_stream = Some(started.run);
+                shell.started_seat_to_select = Some(owner.to_string());
                 shell.selected_index = shell
                     .snapshot
                     .seats
@@ -3757,6 +3778,7 @@ fn sidebar_seat_roster(
                     move |_, _, cx| {
                         let _ = weak_shell.update(cx, |shell, cx| {
                             shell.selected_index = Some(seat_index);
+                            shell.started_seat_to_select = None;
                             shell.rail_index = seat_index;
                             shell.destination = AppDestination::Seats;
                             cx.notify();
@@ -4752,18 +4774,77 @@ mod tests {
         disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
         increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
         project_home_activity_label, seat_accessibility_label, seat_name_has_id_suffix,
-        selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
-        status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+        selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
+        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
         titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
         wide_focus_target_is_visible,
     };
-    use crate::fixtures::{AppScreen, AppSeatStatus, fixture_snapshot};
+    use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
     use crate::palette::{PaletteState, app_palette_results};
     use crate::theme::{
         SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
         TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
     };
+
+    #[test]
+    fn started_run_selects_its_seat_after_the_roster_refresh() {
+        let existing_seat = AppSeat {
+            id: "existing-seat".to_owned(),
+            name: "Builder".to_owned(),
+            current_task: None,
+            pod: None,
+            status: AppSeatStatus::Idle,
+            age: String::new(),
+            activity_detail: String::new(),
+            held: None,
+        };
+        let started_seat = AppSeat {
+            id: "started-seat".to_owned(),
+            name: "Builder 2".to_owned(),
+            current_task: Some("Ship the feature".to_owned()),
+            pod: None,
+            status: AppSeatStatus::Running,
+            age: String::new(),
+            activity_detail: String::new(),
+            held: None,
+        };
+
+        let first_roster = [existing_seat.clone()];
+        let mut started_seat_to_select = Some("started-seat".to_owned());
+
+        assert_eq!(
+            selected_seat_position(
+                &first_roster,
+                &mut started_seat_to_select,
+                Some("existing-seat")
+            ),
+            None,
+            "a stale roster must not select an unrelated seat"
+        );
+        assert_eq!(started_seat_to_select.as_deref(), Some("started-seat"));
+
+        let refreshed_roster = [existing_seat, started_seat];
+        assert_eq!(
+            selected_seat_position(
+                &refreshed_roster,
+                &mut started_seat_to_select,
+                Some("existing-seat")
+            ),
+            Some(1)
+        );
+        assert_eq!(started_seat_to_select, None);
+
+        assert_eq!(
+            selected_seat_position(
+                &refreshed_roster,
+                &mut started_seat_to_select,
+                Some("started-seat")
+            ),
+            Some(1),
+            "subsequent refreshes preserve the user's current selection"
+        );
+    }
 
     #[test]
     fn project_first_sidebar_rows_keep_their_fixture_seat_indices() {

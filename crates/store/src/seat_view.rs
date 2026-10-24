@@ -1753,7 +1753,12 @@ fn create_native_assistant(
     seat: SeatId,
     command_id: CommandId,
 ) -> Result<(SeatId, bool, Option<EventCursor>), StoreError> {
-    let name = "Hull";
+    let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
+    let existing_names = statement
+        .query_map([project.to_string()], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
+    let name = next_native_assistant_name(&existing_names);
     let role = "assistant";
     let created_at = timestamp_text(Timestamp::now());
     transaction.execute(
@@ -1780,11 +1785,51 @@ fn create_native_assistant(
         Actor::User,
         DomainEvent::SeatCreated {
             seat,
-            name: name.to_owned(),
+            name: name.clone(),
             role: role.to_owned(),
         },
     )?;
     Ok((seat, true, Some(cursor)))
+}
+
+fn next_native_assistant_name(existing_names: &[String]) -> String {
+    let candidate = |index: usize| {
+        if index == 1 {
+            "Builder".to_owned()
+        } else {
+            format!("Builder {index}")
+        }
+    };
+    (1..)
+        .map(candidate)
+        .find(|candidate| {
+            !existing_names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(candidate))
+        })
+        .unwrap_or_else(|| "Builder".to_owned())
+}
+
+#[cfg(test)]
+mod native_assistant_name_tests {
+    use super::next_native_assistant_name;
+
+    #[test]
+    fn native_assistant_names_are_distinct_within_a_project() {
+        assert_eq!(next_native_assistant_name(&[]), "Builder");
+        assert_eq!(
+            next_native_assistant_name(&["Builder".to_owned()]),
+            "Builder 2"
+        );
+        assert_eq!(
+            next_native_assistant_name(&[
+                "Builder".to_owned(),
+                "builder 2".to_owned(),
+                "Seat".to_owned(),
+            ]),
+            "Builder 3"
+        );
+    }
 }
 
 type RunProjection = (

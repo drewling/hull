@@ -703,9 +703,9 @@ impl NewWorkComposer {
             && self.status.seats.is_empty()
             && !self.status.seat_ready_for_pending;
         self.status.progress = Some(if creating_seat {
-            "No idle seat, creating one for this task.".to_owned()
+            "Creating a seat for this task…".to_owned()
         } else {
-            "Starting".to_owned()
+            "Starting…".to_owned()
         });
         let data = self.data.for_project(
             plan.create.scope.project(),
@@ -731,7 +731,7 @@ impl NewWorkComposer {
                     if ready.is_ok() {
                         let _ = this.update(cx, |this, cx| {
                             this.status.seat_ready_for_pending = true;
-                            this.status.progress = Some("Starting".to_owned());
+                            this.status.progress = Some("Starting…".to_owned());
                             cx.notify();
                         });
                     }

@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{App, ClickEvent, Entity, RenderOnce, Styled, Window, div, prelude::*, px};
+use gpui_component::spinner::Spinner;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -227,6 +228,18 @@ impl ComposerPill {
                 theme,
             ))
             .child(div().flex_1())
+            .when_some(self.props.progress.clone(), |this, progress| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(theme.text_muted)
+                        .child(Spinner::new().small().color(theme.text_muted.into()))
+                        .child(progress),
+                )
+            })
             .when(self.voice_enabled, |this| {
                 let (icon, label, tooltip) = if self.voice_draft {
                     (
@@ -311,6 +324,7 @@ impl RenderOnce for ComposerPill {
                 Textarea::new(&self.props.editor)
                     .appearance(false)
                     .bordered(false)
+                    .disabled(self.props.sending)
                     .bg(gpui::rgba(0x0000_0000))
                     .h(editor_height)
                     .w_full()
@@ -326,15 +340,6 @@ impl RenderOnce for ComposerPill {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(status),
-            );
-        }
-
-        if let Some(progress) = self.props.progress {
-            pill = pill.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(progress),
             );
         }
 

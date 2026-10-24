@@ -30,7 +30,7 @@ fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
     assert_eq!(snapshot.seats.len(), 1);
     let seat = &snapshot.seats[0];
     assert_eq!(seat.seat, candidate);
-    assert_eq!(seat.display_name, "Hull");
+    assert_eq!(seat.display_name, "Builder");
     assert_eq!(
         seat.delivery.desired_policy,
         ViewAvailability::Available(DeliveryPolicy::Automatic)
