@@ -5,6 +5,11 @@ pub(crate) use bootstrap::SeatControlRequest;
 pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
 #[expect(
     unused_imports,
+    reason = "AppShell mounts the composer after its component API lands"
+)]
+pub(crate) use bootstrap::new_work;
+#[expect(
+    unused_imports,
     reason = "The projects-first sidebar consumes these adapters in its next UI step"
 )]
 pub(crate) use bootstrap::{ProjectCommandError, ProjectListLoadOutcome};
