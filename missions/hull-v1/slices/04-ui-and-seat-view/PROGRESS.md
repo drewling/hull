@@ -21,4 +21,8 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 
 1. Complete projects-first sidebar navigation: show per-project Needs you, Active work and Seats sections, plus drag and keyboard reordering. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built.
 2. Project home per the "Project home layout" section of ia.md: compose the available model into a centered single-column view with header, Needs you and Seats first. Active work and Recently done wait for a per-project mission and thread projection.
-3. Regrade the sidebar copy, Inbox count and Cmd-K reachability, and focus ring fixes after the populated light/dark captures land. Transcript truncation banner, role ordinals and line measure (core-impl-2). Regrade after they land.
+3. Clear the slice 04 acceptance grade blockers (designer, 2026-10-24 on ffe7f25, owners told). Seat view passes.
+   - ui-impl: Inbox shows the old placeholder seat header ("Ungrouped", "model unavailable", "cost unavailable"). Seat rows say "No c..." even when a task exists. Seats are not indented under their project, and "+ New project" sits between the project and its seats. Loading shows "No projects yet" alongside the skeleton rows.
+   - core-impl (Inbox): the asker shows as a raw UUID. Accept appears with no proposal. Option labels end in a stray colon. Snooze is not in an action row.
+   - core-impl-2: transcript truncation banner and role ordinals. Composer shows the dev "Schedule is unavailable..." copy and a validation error before anything is typed.
+   Then regrade with `cargo run -p hull-runtime --example capture_seed -- <dir>` (it now also seeds two open questions) and `--data-dir <copy>`.
