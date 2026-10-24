@@ -5,7 +5,7 @@ use hull_core::{
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
     DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
     MessageId, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability,
+    Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{AnswerDecisionInput, HeldDeliveryInput, Store};
@@ -648,11 +648,16 @@ async fn answer_inbox(
         proposal: decision.request.proposal.clone(),
         note: None,
     };
+    let continuation_wake = matches!(
+        &answer.payload,
+        DecisionResponsePayload::ResolveBlock { .. }
+    )
+    .then(WakeId::new);
     runtime
         .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
             answer,
             fence: None,
-            continuation_wake: None,
+            continuation_wake,
         }))
         .await?;
     Ok(json!({ "decision": decision_id, "answered": true }))
