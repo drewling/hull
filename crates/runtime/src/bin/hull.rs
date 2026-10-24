@@ -75,46 +75,7 @@ async fn run() -> Result<(), (String, bool)> {
         output_format,
     } = &request.command
     {
-        let mut stdin = String::new();
-        if !std::io::stdin().is_terminal() {
-            std::io::stdin()
-                .read_to_string(&mut stdin)
-                .map_err(|error| (format!("read pipe input: {error}"), json_output))?;
-        }
-        let prompt = cli::resolve_pipe_input(prompt.as_deref(), &stdin)
-            .map_err(|error| (error.to_string(), json_output))?;
-        let artifact_root = data_dir.join("artifacts");
-        let (runtime, project) = cli::open_runtime(&data_dir)
-            .await
-            .map_err(|error| (error.to_string(), json_output))?;
-        eprintln!("Running one task on the Hull CLI seat...");
-        let result = cli::run_pipe_prompt(&runtime, project, &data_dir, &artifact_root, &prompt)
-            .await
-            .map_err(|error| (error.to_string(), json_output));
-        let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
-        let result = result?;
-        shutdown.map_err(|error| (error.to_string(), json_output))?;
-        if *output_format == cli::PipeOutputFormat::StreamJson {
-            for event in result["events"].as_array().into_iter().flatten() {
-                println!(
-                    "{}",
-                    cli::render_stream_event(event)
-                        .map_err(|error| (error.to_string(), json_output))?
-                );
-            }
-        } else {
-            for event in result["events"].as_array().into_iter().flatten() {
-                if event["type"] == "tool_call" {
-                    eprintln!(
-                        "{}",
-                        cli::render_stream_event(event)
-                            .map_err(|error| (error.to_string(), json_output))?
-                    );
-                }
-            }
-            println!("{}", result["answer"].as_str().unwrap_or_default());
-        }
-        return Ok(());
+        return run_pipe(&data_dir, prompt.as_deref(), *output_format).await;
     }
     let artifact_root = data_dir.join("artifacts");
     let (runtime, project) = cli::open_runtime(&data_dir)
@@ -145,6 +106,54 @@ async fn run() -> Result<(), (String, bool)> {
         cli::render_output(&value, json_output)
             .map_err(|error| (error.to_string(), json_output))?
     );
+    Ok(())
+}
+
+async fn run_pipe(
+    data_dir: &PathBuf,
+    prompt: Option<&str>,
+    output_format: cli::PipeOutputFormat,
+) -> Result<(), (String, bool)> {
+    let json_output = false;
+    let mut stdin = String::new();
+    if !std::io::stdin().is_terminal() {
+        std::io::stdin()
+            .read_to_string(&mut stdin)
+            .map_err(|error| (format!("read pipe input: {error}"), json_output))?;
+    }
+    let prompt = cli::resolve_pipe_input(prompt, &stdin)
+        .map_err(|error| (error.to_string(), json_output))?;
+    let artifact_root = data_dir.join("artifacts");
+    let (runtime, project) = cli::open_runtime(data_dir)
+        .await
+        .map_err(|error| (error.to_string(), json_output))?;
+    eprintln!("Running one task on the Hull CLI seat...");
+    let result = cli::run_pipe_prompt(&runtime, project, data_dir, &artifact_root, &prompt)
+        .await
+        .map_err(|error| (error.to_string(), json_output));
+    let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
+    let result = result?;
+    shutdown.map_err(|error| (error.to_string(), json_output))?;
+    if output_format == cli::PipeOutputFormat::StreamJson {
+        for event in result["events"].as_array().into_iter().flatten() {
+            println!(
+                "{}",
+                cli::render_stream_event(event)
+                    .map_err(|error| (error.to_string(), json_output))?
+            );
+        }
+    } else {
+        for event in result["events"].as_array().into_iter().flatten() {
+            if event["type"] == "tool_call" {
+                eprintln!(
+                    "{}",
+                    cli::render_stream_event(event)
+                        .map_err(|error| (error.to_string(), json_output))?
+                );
+            }
+        }
+        println!("{}", result["answer"].as_str().unwrap_or_default());
+    }
     Ok(())
 }
 
