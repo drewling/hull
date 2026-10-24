@@ -10,7 +10,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - Runtime seat projection (`AppSeat::from_runtime`) and Runtime-owned terminal PTY transport, with bounded output and start receipts, allowlisted child environment, nonblocking input, resize and session lifecycle. App terminal adapter reads the current Runtime session and incrementally polls bounded output without starting a process.
 - [Seat-view module boundaries](../../../../docs/architecture/seat-view-ui.md): transcript and terminal/control in separate child entities, ui-impl owns shell and module wiring. Terminal transport ownership in terminal.md is aligned to core-impl, with app terminal UI owned by core-impl-3.
 - Seat-view UI mounted in the shell with typed selection epochs, header and Transcript/Terminal tabs, bounded transcript composition, explicit control request/acquire/handback flow with lease confined to the control owner. Terminal refreshes use session-scoped cursors every second while a live Terminal tab is open, discard stale targets, and cap rendered output at 256 KiB.
-- Project-home data model and adapter preserve independent roster, seat-view, and Needs you results, plus honest per-currency cost coverage. The project-home screen composition remains upcoming.
+- Project-home data model and adapter preserve independent roster, seat-view, and Needs you results, plus honest per-currency cost coverage. Project Home now shows the project header, Needs you, and Seats from Runtime data.
 - `AppSeat::current_task` carries the available runtime task title into seat rows; seats without a task show only their name.
 - Bounded transcript adapter and virtualized variable-height view with explicit snapshot position, paged continuation, and GPUI tail-follow scroll state.
 - Durable project-list Runtime API with root-aware create, rename, archive/restore, reorder, and bounded active-first pagination. App adapter supports selected-project rebinding without a second Runtime host.
@@ -20,6 +20,5 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 
 ## Next, in order
 
-1. Project home per the "Project home layout" section of ia.md: compose the available model into a centered single-column view with header, Needs you and Seats first. Active work and Recently done wait for a per-project mission and thread projection.
-2. Complete projects-first sidebar navigation: show per-project Needs you, Active work and Seats sections, plus drag and keyboard reordering. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built.
-3. Resolve remaining Slice 04 acceptance follow-ups with their owners, then regrade. Seat view passes; sidebar blockers assigned to ui-impl are fixed and captured. Inbox and transcript follow-ups remain with core-impl and core-impl-2.
+1. Complete projects-first sidebar navigation: show per-project Needs you, Active work and Seats sections, plus drag and keyboard reordering. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built.
+2. Resolve remaining Slice 04 acceptance follow-ups with their owners, then regrade. Seat view and sidebar pass; Inbox and transcript follow-ups remain with core-impl and core-impl-2.
