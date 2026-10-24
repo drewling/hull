@@ -37,8 +37,8 @@ pub use terminal::{
 pub use user_model::{
     BehaviorIngestionProgress, BehaviorPair, ConversationMessage, ImportCandidate,
     ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview, MessageRole,
-    extract_behavior_pairs, is_decision_proposal, parse_import_bytes, preview_selected_files,
-    read_selected_file,
+    RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs, is_decision_proposal,
+    parse_import_bytes, preview_selected_files, read_selected_file,
 };
 mod tools;
 pub use hull_store::{
@@ -326,6 +326,8 @@ pub enum RuntimeError {
     DisclosureNotApproved,
     #[error("provider proposed a tool call, but no matching tool is registered")]
     ToolsNotSupported,
+    #[error("provider proposed a tool call during text-only generation")]
+    TextOnlyToolCall,
     #[error("provider stream ended without a Completed event")]
     IncompleteStream,
     #[error("the previously admitted run failed")]
@@ -374,6 +376,14 @@ pub enum RuntimeError {
     UserModelImport(#[source] crate::ImportParseError),
     #[error("user-model input or scope is invalid")]
     InvalidUserModelInput,
+    #[error("user-model rewrite is unavailable for this provider route or policy")]
+    UserModelRewriteUnavailable,
+    #[error("user-model rewrite input exceeds the bounded evidence or token limit")]
+    UserModelRewriteLimitExceeded,
+    #[error("user-model rewrite output is invalid or does not match its evidence")]
+    InvalidUserModelRewriteOutput,
+    #[error("user-model state or source permissions changed during rewrite")]
+    UserModelRewriteStale,
 }
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
@@ -707,6 +717,12 @@ enum ProcessWait {
     TimedOut,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ToolDispatchMode {
+    Enabled,
+    Disabled,
+}
+
 struct StartedToolCall {
     provider_call_id: hull_core::ProviderCallId,
     name: String,
@@ -765,6 +781,7 @@ struct RuntimeInner {
     issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
     seat_control_observations: Mutex<HashMap<SeatControlKey, SeatControlObservation>>,
     reservations: Mutex<HashSet<RunId>>,
+    user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
@@ -776,6 +793,17 @@ struct RuntimeInner {
     terminals: Arc<terminal::TerminalRuntime>,
     terminal_input_gate: AsyncMutex<()>,
     terminal_input_queue: Semaphore,
+}
+
+#[derive(Clone)]
+struct UserModelRewriteDispatchPin {
+    model: UserModelId,
+    scope: hull_core::ModelScope,
+    state_revision: hull_core::ModelStateRevision,
+    evidence_cursor: hull_core::EvidenceCursor,
+    source_set_revision: u64,
+    route: RouteId,
+    sources: Vec<hull_core::ModelSource>,
 }
 
 /// The only owner of the initial headless run loop.
@@ -960,6 +988,7 @@ impl Runtime {
                 issued_control_leases: Mutex::new(HashMap::new()),
                 seat_control_observations: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
+                user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
@@ -1037,6 +1066,7 @@ impl Runtime {
                     messages,
                     max_output_tokens,
                     effort,
+                    ToolDispatchMode::Enabled,
                 )
                 .await
             }
@@ -1332,6 +1362,7 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
+        tool_dispatch: ToolDispatchMode,
     ) -> Result<CommandReceipt, RuntimeError> {
         let snapshot_project = scope.project();
         let snapshot = self
@@ -1348,6 +1379,9 @@ impl Runtime {
             .iter()
             .any(|record| record.run == run && record.attempt == attempt);
         if let Some(record) = interrupted.filter(|_| !attempt_already_exists) {
+            if tool_dispatch == ToolDispatchMode::Disabled {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
             let context = &record.context;
             let prior_route = snapshot
                 .attempts
@@ -1392,6 +1426,8 @@ impl Runtime {
             false,
             None,
             None,
+            None,
+            tool_dispatch,
             None,
         )
         .await
@@ -1464,6 +1500,8 @@ impl Runtime {
             Some(routes),
             None,
             None,
+            ToolDispatchMode::Enabled,
+            None,
         )
         .await
     }
@@ -1513,6 +1551,8 @@ impl Runtime {
                     None,
                     None,
                     None,
+                    ToolDispatchMode::Enabled,
+                    None,
                 )
                 .await;
         }
@@ -1543,6 +1583,8 @@ impl Runtime {
             true,
             None,
             None,
+            None,
+            ToolDispatchMode::Enabled,
             None,
         )
         .await
@@ -1858,6 +1900,8 @@ impl Runtime {
                 None,
                 None,
                 Some(wake_admission),
+                ToolDispatchMode::Enabled,
+                None,
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {
@@ -2392,6 +2436,8 @@ impl Runtime {
         route_plan: Option<Vec<(AttemptId, RouteId)>>,
         held_submission: Option<hull_store::HeldGenerateAdmission>,
         wake_admission: Option<hull_store::WakeGenerateAdmission>,
+        tool_dispatch: ToolDispatchMode,
+        rewrite_pin: Option<UserModelRewriteDispatchPin>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let route_plan_hash = route_plan.as_ref().map(|routes| {
             routes
@@ -2399,7 +2445,24 @@ impl Runtime {
                 .map(|(attempt, route)| (attempt.to_string(), route.as_str().to_owned()))
                 .collect::<Vec<_>>()
         });
-        let payload_bytes = if let Some(wake) = wake_admission.as_ref() {
+        let payload_bytes = if tool_dispatch == ToolDispatchMode::Disabled {
+            if wake_admission.is_some() || held_submission.is_some() || route_plan.is_some() {
+                return Err(RuntimeError::InvalidRouteSet);
+            }
+            serde_json::to_vec(&(
+                "generate_text_only_v1",
+                run,
+                attempt,
+                task,
+                &scope,
+                owner,
+                route_id.as_str(),
+                &route_source,
+                &messages,
+                max_output_tokens,
+                effort.map(ProviderEffort::as_str),
+            ))
+        } else if let Some(wake) = wake_admission.as_ref() {
             serde_json::to_vec(&(
                 "dispatch_wake_v1",
                 wake,
@@ -2565,11 +2628,12 @@ impl Runtime {
             .get(&route_id)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        let has_tools = self
-            .inner
-            .tools
-            .keys()
-            .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
+        let has_tools = tool_dispatch == ToolDispatchMode::Enabled
+            && self
+                .inner
+                .tools
+                .keys()
+                .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
         if !route
             .available_capabilities
             .supports(&route.required_capabilities)
@@ -2895,6 +2959,7 @@ impl Runtime {
                 .inner
                 .tools
                 .iter()
+                .filter(|_| tool_dispatch == ToolDispatchMode::Enabled)
                 .filter(|((tool_project, _), _)| {
                     tool_project.is_none() || *tool_project == Some(project)
                 })
@@ -2915,6 +2980,9 @@ impl Runtime {
             let mut committed_turn = false;
             let generation_result: Result<(), RuntimeError> = async {
                 loop {
+                    if let Some(pin) = &rewrite_pin {
+                        self.validate_user_model_rewrite_pin(pin).await?;
+                    }
                     let turn = self
                         .run_provider(
                             run,
@@ -2948,6 +3016,11 @@ impl Runtime {
                     tokens = merge_usage(tokens, turn.tokens);
                     if turn.tool_calls.is_empty() {
                         final_text = turn.text;
+                        break;
+                    }
+                    if tool_dispatch == ToolDispatchMode::Disabled {
+                        final_text = turn.text;
+                        provider_error = Some(RuntimeError::TextOnlyToolCall);
                         break;
                     }
                     if tool_round >= MAX_TOOL_ROUNDS {
