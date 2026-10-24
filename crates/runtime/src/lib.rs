@@ -10,6 +10,7 @@ pub mod cli;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
+mod routines;
 mod seat_view;
 pub mod terminal;
 mod user_model;
@@ -23,6 +24,7 @@ pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, PresenceMode,
     SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
 };
+pub use routines::RoutineNextRunPreview;
 pub use seat_view::{
     ControlLease, SeatControlAcquisition, SubmitHeldDeliveryInput, TranscriptContentPage,
     TranscriptMessageBlock,
@@ -39,12 +41,13 @@ pub use user_model::{
 mod tools;
 pub use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, DecisionHistoryCursor,
-    DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
-    DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
-    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, HeldDeliveryCursor,
-    HeldDeliveryInput, HeldDeliveryPage, ProjectListItem, ProjectListPage, RetireHeldDeliveryInput,
-    WakeIntent, WorkSnapshot,
+    CreateMissionInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
+    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
+    DecisionInboxFilter, DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
+    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
+    EditRoutineInput, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, ProjectListItem,
+    ProjectListPage, RetireHeldDeliveryInput, RoutineListItem, RoutineListPage, RunRoutineNowInput,
+    RunRoutineNowOutcome, SetRoutinePausedInput, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
