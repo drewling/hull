@@ -2,8 +2,8 @@
 //!
 //! Capture-only command:
 //! `cargo run -p hull-runtime --example user_model_capture_seed -- "$HOME/.jcode/scratch/hull-user-model-capture"`
-//! Add `--many` after the path for a 30-belief scroll fixture. Then launch Hull with `--data-dir`
-//! set to that same path. The directory must be fresh and under
+//! Add `--many` for a 30-belief scroll fixture or `--empty` for the first-run, learning-off state.
+//! Then launch Hull with `--data-dir` set to that same path. The directory must be fresh and under
 //! `$HOME/.jcode/scratch` (or `$JCODE_SCRATCH_DIR`). All records are committed through Store and
 //! Runtime APIs, and the project name explicitly labels the sample as capture-only.
 
@@ -33,20 +33,20 @@ use std::{
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let Some(root) = args.next().map(PathBuf::from) else {
-        eprintln!("usage: user_model_capture_seed <fresh-scratch-dir> [--many]");
+        eprintln!("usage: user_model_capture_seed <fresh-scratch-dir> [--many | --empty]");
         return ExitCode::from(2);
     };
-    let many = match args.next().as_deref() {
-        None => false,
-        Some(value) if value == "--many" => true,
-        Some(_) => {
-            eprintln!("usage: user_model_capture_seed <fresh-scratch-dir> [--many]");
-            return ExitCode::from(2);
+    let mut many = false;
+    let mut empty = false;
+    for arg in args {
+        match arg.to_str() {
+            Some("--many") if !many && !empty => many = true,
+            Some("--empty") if !many && !empty => empty = true,
+            _ => {
+                eprintln!("usage: user_model_capture_seed <fresh-scratch-dir> [--many | --empty]");
+                return ExitCode::from(2);
+            }
         }
-    };
-    if args.next().is_some() {
-        eprintln!("usage: user_model_capture_seed <fresh-scratch-dir> [--many]");
-        return ExitCode::from(2);
     }
     if let Err(error) = validate_scratch_target(&root) {
         eprintln!("user_model_capture_seed: {error}");
@@ -63,7 +63,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(seed(&root, many)) {
+    match runtime.block_on(seed(&root, many, empty)) {
         Ok(()) => {
             println!("Seeded capture-only user-model data at {}", root.display());
             ExitCode::SUCCESS
@@ -118,7 +118,7 @@ fn validate_scratch_target(root: &Path) -> Result<(), String> {
 }
 
 #[allow(clippy::too_many_lines)]
-async fn seed(root: &Path, many: bool) -> Result<(), Box<dyn std::error::Error>> {
+async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::error::Error>> {
     let project = ProjectId::new();
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
     let scope = ModelScope::Project(project);
@@ -141,9 +141,13 @@ async fn seed(root: &Path, many: bool) -> Result<(), Box<dyn std::error::Error>>
             model,
             scope.clone(),
             snapshot.state_revision,
-            LearningControls::new(true, true),
+            LearningControls::new(!empty, !empty),
         )
         .await?;
+    if empty {
+        runtime.shutdown(ShutdownMode::Drain).await?;
+        return Ok(());
+    }
 
     let worker = SeatId::new();
     store.create_seat(

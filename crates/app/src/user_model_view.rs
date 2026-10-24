@@ -19,6 +19,16 @@ use crate::{
     },
 };
 
+#[cfg(debug_assertions)]
+fn user_model_error_capture_fixture() -> bool {
+    std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR").is_some_and(|value| value == "1")
+}
+
+#[cfg(not(debug_assertions))]
+fn user_model_error_capture_fixture() -> bool {
+    false
+}
+
 pub(crate) struct UserModelView {
     data: RuntimeProjectData,
     selection: ProjectSelection,
@@ -103,6 +113,13 @@ impl UserModelView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.selection = selection;
+        if user_model_error_capture_fixture() {
+            self.loading = false;
+            self.failed = true;
+            self.bundle = None;
+            cx.notify();
+            return;
+        }
         let scope = self.scope.clone();
         let data = self.data.clone();
         self.loading = true;
@@ -325,6 +342,10 @@ fn dimension_name(dimension: ModelDimension) -> &'static str {
     }
 }
 
+fn belief_element_id(kind: &str, dimension: ModelDimension, index: usize) -> String {
+    format!("{kind}-{}-{index}", dimension_name(dimension))
+}
+
 impl Render for UserModelView {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -406,7 +427,9 @@ impl Render for UserModelView {
                 .filter(|episode| episode.recorded_at().as_utc() > revision.committed_at().as_utc())
                 .count()
         });
-        let choice_summary = if let Some(bundle) = bundle {
+        let choice_summary = if self.failed && bundle.is_none() {
+            "Choices unavailable".to_owned()
+        } else if let Some(bundle) = bundle {
             if bundle.evidence.next.is_some() {
                 format!("{}+ choices", bundle.evidence.episodes.len())
             } else {
@@ -648,7 +671,7 @@ impl Render for UserModelView {
                                     .child("Not enough choices yet. Hull learns this as you answer and correct."),
                             );
                         }
-                        for belief in beliefs {
+                        for (belief_index, belief) in beliefs.into_iter().enumerate() {
                             let belief_text = belief.belief().to_owned();
                             let condition = belief.condition().to_owned();
                             let evidence_ids = belief
@@ -658,35 +681,49 @@ impl Render for UserModelView {
                                 .copied()
                                 .collect::<Vec<_>>();
                             let expanded = evidence_ids.iter().any(|id| self.expanded == Some(*id));
-                            let evidence_details = bundle
-                                .evidence
-                                .episodes
-                                .iter()
-                                .filter(|episode| evidence_ids.contains(&episode.id()))
-                                .map(|episode| {
-                                    let trust = match episode.trust() {
-                                        EvidenceTrust::ExplicitUser => "You said",
-                                        EvidenceTrust::ObservedUserChoice => "You chose",
-                                        EvidenceTrust::ImportedAttributed => "Imported",
-                                        EvidenceTrust::AgentInference => "Hull inferred",
-                                    };
-                                    let date = episode
-                                        .recorded_at()
-                                        .as_utc()
-                                        .with_timezone(&chrono::Local)
-                                        .format("%b %-d")
-                                        .to_string();
-                                    let mut detail = format!(
-                                        "{trust} · {date}: {}\n{}",
-                                        episode.selection_or_correction(),
-                                        episode.situation()
-                                    );
-                                    if let Some(rationale) = episode.rationale() {
-                                        let _ = write!(detail, "\nWhy: {rationale}");
-                                    }
-                                    detail
-                                })
-                                .collect::<Vec<_>>();
+                            let evidence_details = |ids: &[hull_core::EvidenceEpisodeId]| {
+                                let mut episodes = bundle
+                                    .evidence
+                                    .episodes
+                                    .iter()
+                                    .filter(|episode| ids.contains(&episode.id()))
+                                    .collect::<Vec<_>>();
+                                episodes.sort_by_key(|episode| {
+                                    matches!(episode.trust(), EvidenceTrust::AgentInference)
+                                });
+                                episodes
+                                    .into_iter()
+                                    .map(|episode| {
+                                        let inferred = matches!(
+                                            episode.trust(),
+                                            EvidenceTrust::AgentInference
+                                        );
+                                        let trust = match episode.trust() {
+                                            EvidenceTrust::ExplicitUser => "You said",
+                                            EvidenceTrust::ObservedUserChoice => "You chose",
+                                            EvidenceTrust::ImportedAttributed => "Imported",
+                                            EvidenceTrust::AgentInference => "Hull inferred",
+                                        };
+                                        let date = episode
+                                            .recorded_at()
+                                            .as_utc()
+                                            .with_timezone(&chrono::Local)
+                                            .format("%b %-d")
+                                            .to_string();
+                                        let mut detail = format!(
+                                            "{trust} · {date}: {}\n{}",
+                                            episode.selection_or_correction(),
+                                            episode.situation()
+                                        );
+                                        if let Some(rationale) = episode.rationale() {
+                                            let _ = write!(detail, "\nWhy: {rationale}");
+                                        }
+                                        (inferred, detail)
+                                    })
+                                    .collect::<Vec<_>>()
+                            };
+                            let supporting_details = evidence_details(belief.supporting());
+                            let counterexample_details = evidence_details(belief.counterexamples());
                             let first_episode = belief
                                 .supporting()
                                 .first()
@@ -701,13 +738,20 @@ impl Render for UserModelView {
                                     .child(h_flex().items_center().gap(px(spacing::XS)).text_size(px(META_SIZE)).text_color(theme.text_muted)
                                         .child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" })
                                         .child(format!("From {} answers", evidence_ids.len()))
-                                        .child(Button::new(format!("belief-expand-{}", dimension_name(dimension))).label(if expanded { "Hide" } else { "Evidence" }).small().ghost().on_click(move |_, _, cx| { let _ = row_weak.update(cx, |view, cx| { view.expanded = if expanded { None } else { expand_ids.first().copied() }; cx.notify(); }); }))
-                                        .child(Button::new(format!("belief-edit-{}", dimension_name(dimension))).label("Edit").small().ghost().disabled(first_episode.is_none() || self.busy).on_click(move |_, window, cx| { let _ = edit_weak.update(cx, |view, cx| { if let Some(id) = first_episode { view.begin_correction(id, window, cx); } }); }))))
-                                .child(div().id(format!("belief-expansion-{}", dimension_name(dimension))).when(expanded, |this| {
-                                    if evidence_details.is_empty() {
+                                        .child(Button::new(belief_element_id("belief-expand", dimension, belief_index)).label(if expanded { "Hide" } else { "Evidence" }).small().ghost().on_click(move |_, _, cx| { let _ = row_weak.update(cx, |view, cx| { view.expanded = if expanded { None } else { expand_ids.first().copied() }; cx.notify(); }); }))
+                                        .child(Button::new(belief_element_id("belief-edit", dimension, belief_index)).label("Edit").small().ghost().disabled(first_episode.is_none() || self.busy).on_click(move |_, window, cx| { let _ = edit_weak.update(cx, |view, cx| { if let Some(id) = first_episode { view.begin_correction(id, window, cx); } }); }))))
+                                .child(div().id(belief_element_id("belief-expansion", dimension, belief_index)).when(expanded, |this| {
+                                    if supporting_details.is_empty() && counterexample_details.is_empty() {
                                         this.child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child("The referenced choices are outside the loaded evidence page."))
                                     } else {
-                                        this.children(evidence_details.into_iter().map(|detail| div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child(detail)))
+                                        let this = if supporting_details.is_empty() { this } else { this
+                                            .child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).font_weight(FontWeight::SEMIBOLD).child("Evidence"))
+                                            .children(supporting_details.into_iter().map(|(inferred, detail)| div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).when(inferred, |this| this.text_color(theme.text_faint)).child(detail)))
+                                        };
+                                        if counterexample_details.is_empty() { this } else { this
+                                            .child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).font_weight(FontWeight::SEMIBOLD).child("Against"))
+                                            .children(counterexample_details.into_iter().map(|(inferred, detail)| div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).when(inferred, |this| this.text_color(theme.text_faint)).child(detail)))
+                                        }
                                     }
                                 }));
                             section = section.child(row);
@@ -724,14 +768,24 @@ impl Render for UserModelView {
                             .child("Answers and sources"),
                     );
                 }
+                let superseded = bundle
+                    .evidence
+                    .episodes
+                    .iter()
+                    .filter_map(EvidenceEpisode::supersedes)
+                    .collect::<std::collections::HashSet<_>>();
                 for episode in &bundle.evidence.episodes {
                     let id = episode.id();
                     let episode_text = episode.selection_or_correction().to_owned();
-                    let trust = match episode.trust() {
-                        EvidenceTrust::ExplicitUser => "You said",
-                        EvidenceTrust::ObservedUserChoice => "You chose",
-                        EvidenceTrust::ImportedAttributed => "Imported",
-                        EvidenceTrust::AgentInference => "Hull inferred",
+                    let trust = if episode.supersedes().is_some() {
+                        "You corrected"
+                    } else {
+                        match episode.trust() {
+                            EvidenceTrust::ExplicitUser => "You said",
+                            EvidenceTrust::ObservedUserChoice => "You chose",
+                            EvidenceTrust::ImportedAttributed => "Imported",
+                            EvidenceTrust::AgentInference => "Hull inferred",
+                        }
                     };
                     let source = episode.source();
                     let date = episode
@@ -761,18 +815,23 @@ impl Render for UserModelView {
                                 .items_center()
                                 .gap(px(spacing::SM))
                                 .child(
-                                    Button::new(format!("episode-{id}"))
-                                        .label(format!("{trust}: {episode_text}"))
-                                        .small()
-                                        .ghost()
+                                    div()
                                         .flex_1()
-                                        .on_click(move |_, _, cx| {
-                                            let _ = expand_weak.update(cx, |view, cx| {
-                                                view.expanded =
-                                                    if expanded { None } else { Some(id) };
-                                                cx.notify();
-                                            });
-                                        }),
+                                        .when(superseded.contains(&id), gpui::Styled::line_through)
+                                        .child(
+                                            Button::new(format!("episode-{id}"))
+                                                .label(format!("{trust}: {episode_text}"))
+                                                .small()
+                                                .ghost()
+                                                .w_full()
+                                                .on_click(move |_, _, cx| {
+                                                    let _ = expand_weak.update(cx, |view, cx| {
+                                                        view.expanded =
+                                                            if expanded { None } else { Some(id) };
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -908,5 +967,27 @@ impl Render for UserModelView {
         }
         page = page.child(content);
         page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelDimension, belief_element_id};
+    use std::collections::HashSet;
+
+    #[test]
+    fn repeated_beliefs_have_distinct_accessibility_element_ids() {
+        let rows = [
+            (ModelDimension::Priorities, 0),
+            (ModelDimension::Priorities, 1),
+            (ModelDimension::Tradeoffs, 0),
+        ];
+        let mut ids = HashSet::new();
+
+        for (dimension, index) in rows {
+            for kind in ["belief-expand", "belief-edit", "belief-expansion"] {
+                assert!(ids.insert(belief_element_id(kind, dimension, index)));
+            }
+        }
     }
 }
