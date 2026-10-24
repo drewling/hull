@@ -15,7 +15,7 @@ fn open_store(directory: &TempDir) -> Store {
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "follow-up acceptance")
+        .create_project(CommandId::new(), project, "Wake recovery project")
         .unwrap();
     project
 }
