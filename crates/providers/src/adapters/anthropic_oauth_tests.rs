@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::StreamExt;
 use keyring_core::{api::CredentialStore, mock};
 use std::sync::{
     Mutex,
@@ -488,7 +489,7 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
             .unwrap();
         let request = read_blocking_request(&mut stream);
         stream
-            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nanthropic-ratelimit-requests-limit: 50\r\nanthropic-ratelimit-requests-remaining: 10\r\nanthropic-ratelimit-requests-reset: 2026-10-24T10:00:00Z\r\nanthropic-ratelimit-tokens-limit: 1500\r\nanthropic-ratelimit-tokens-remaining: 500\r\nanthropic-ratelimit-input-tokens-limit: 1000\r\nanthropic-ratelimit-input-tokens-remaining: 600\r\nanthropic-ratelimit-output-tokens-limit: 300\r\nanthropic-ratelimit-output-tokens-remaining: 300\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
             .unwrap();
         String::from_utf8(request).unwrap()
     });
@@ -549,14 +550,37 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
         Vec::new(),
         Some(64),
     );
-    let _stream = crate::Provider::stream(
+    let stream = crate::Provider::stream(
         &adapter,
         request,
         tokio_util::sync::CancellationToken::new(),
     )
     .await
     .expect("provider accepts OAuth session");
+    let events = stream.collect::<Vec<_>>().await;
+    assert_rate_limit_event(&events, 0, crate::RateLimitWindowKind::Requests, 0.8);
+    assert_rate_limit_event(&events, 1, crate::RateLimitWindowKind::Tokens, 2.0 / 3.0);
+    assert_rate_limit_event(&events, 2, crate::RateLimitWindowKind::InputTokens, 0.4);
+    assert_rate_limit_event(&events, 3, crate::RateLimitWindowKind::OutputTokens, 0.0);
+    assert!(events.last().is_some_and(Result::is_err));
     let captured = server.join().unwrap();
+    assert_oauth_request(&captured);
+}
+
+fn assert_rate_limit_event(
+    events: &[Result<crate::ProviderEvent, crate::ProviderError>],
+    index: usize,
+    kind: crate::RateLimitWindowKind,
+    used_fraction: f32,
+) {
+    let Some(Ok(crate::ProviderEvent::RateLimitWindow(window))) = events.get(index) else {
+        panic!("expected rate-limit event at index {index}");
+    };
+    assert_eq!(window.kind, kind);
+    assert_eq!(window.used_fraction, Some(used_fraction));
+}
+
+fn assert_oauth_request(captured: &str) {
     let lower = captured.to_ascii_lowercase();
     assert!(lower.starts_with("post /v1/messages?beta=true http/1.1"));
     assert!(lower.contains("authorization: bearer adapter-access-test"));

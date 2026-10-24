@@ -30,6 +30,13 @@ impl From<&str> for ProviderId {
     }
 }
 
+impl ProviderId {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct CredentialRef(String);
 

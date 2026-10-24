@@ -4,7 +4,8 @@ use super::{
 };
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRequest, ProviderStream, SseDecoder,
+    ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
+    SseDecoder,
 };
 use futures_util::{
     StreamExt,
@@ -161,6 +162,49 @@ impl Provider for AnthropicAdapter {
             .collect()
     }
 
+    fn oauth_rate_limit_window_kinds(
+        &self,
+        route: &crate::Route,
+    ) -> Option<Vec<RateLimitWindowKind>> {
+        matches!(&self.credentials, AnthropicCredentials::Subscription(_))
+            .then_some(
+                [
+                    RateLimitWindowKind::Requests,
+                    RateLimitWindowKind::Tokens,
+                    RateLimitWindowKind::InputTokens,
+                    RateLimitWindowKind::OutputTokens,
+                ]
+                .into(),
+            )
+            .filter(|_| {
+                route.provider == self.provider_id
+                    && route.endpoint().trim_end_matches('/') == self.base_url
+                    && route.credential.is_some()
+            })
+    }
+
+    fn oauth_session_expires_at(
+        &self,
+        route: &crate::Route,
+    ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
+        let AnthropicCredentials::Subscription(sessions) = &self.credentials else {
+            return None;
+        };
+        if route.provider != self.provider_id
+            || route.endpoint().trim_end_matches('/') != self.base_url
+        {
+            return None;
+        }
+        let sessions = Arc::clone(sessions);
+        let credential_ref = route.credential.clone()?;
+        Some(Box::pin(async move {
+            sessions
+                .session_expires_at(&credential_ref)
+                .await
+                .map_err(|_| ProviderError::CredentialStateUnavailable)
+        }))
+    }
+
     fn stream(
         &self,
         request: ProviderRequest,
@@ -237,7 +281,18 @@ impl Provider for AnthropicAdapter {
             };
             let response = checked_response(response).await?;
             let http_status = response.status().as_u16();
-            let state = AnthropicStreamState::new(response, cancellation, tool_names, http_status);
+            let rate_limits = if oauth {
+                crate::rate_limit::anthropic_windows(response.headers(), SystemTime::now())
+            } else {
+                Vec::new()
+            };
+            let state = AnthropicStreamState::new(
+                response,
+                cancellation,
+                tool_names,
+                http_status,
+                rate_limits,
+            );
             let stream =
                 futures_util::stream::unfold(
                     state,
@@ -502,7 +557,12 @@ impl AnthropicStreamState {
         cancellation: CancellationToken,
         tool_names: HashMap<String, String>,
         http_status: u16,
+        rate_limits: Vec<ProviderRateLimitWindow>,
     ) -> Self {
+        let pending = rate_limits
+            .into_iter()
+            .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
+            .collect();
         Self {
             body: response
                 .bytes_stream()
@@ -510,7 +570,7 @@ impl AnthropicStreamState {
                 .boxed(),
             cancellation,
             decoder: SseDecoder::default(),
-            pending: VecDeque::new(),
+            pending,
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
             tool_use_state: ToolUseState::NotSeen,
