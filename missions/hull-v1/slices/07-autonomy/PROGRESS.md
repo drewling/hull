@@ -14,5 +14,7 @@ State 2026-10-23: in progress. Design: [docs/architecture/autonomy.md](../../../
 
 ## Next, in order
 
-1. App: away switch in the sidebar footer, away briefing screen per ia.md.
-2. Simulated away period proof: decisions made per the user model, never-list actions held, briefing matches the log.
+1. Store: add the validated automatic-answer transaction, including durable authority/evaluation/policy provenance and atomic event/continuation recording. Freeze the required slice 06 evaluation and W3b continuation-hold contracts first, as specified in [autonomy.md](../../../../docs/architecture/autonomy.md).
+2. Runtime: implement away-answer proposal/admission and trusted, fail-closed effect classification/never-list enforcement at the tool broker, bound to current policy and action revisions.
+3. App: away switch in the sidebar footer and away briefing screen per ia.md.
+4. Simulated away period proof: decisions made per the user model, never-list actions held, briefing matches the log.
