@@ -9,6 +9,7 @@ use hull_core::{
     ModelDimension, ModelScope,
 };
 use hull_store::CorrectUserModelEvidenceInput;
+use std::fmt::Write as _;
 
 use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData, user_model::UserModelBundle},
@@ -177,9 +178,12 @@ impl UserModelView {
     fn save_correction(
         &mut self,
         episode_id: hull_core::EvidenceEpisodeId,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.busy {
+            return;
+        }
         let Some(bundle) = &self.bundle else {
             return;
         };
@@ -209,7 +213,7 @@ impl UserModelView {
         }
         let why = self.why_input.read(cx).value().to_string();
         let now = hull_core::Timestamp::now();
-        let episode = match EvidenceEpisode::new(EvidenceEpisodeInput {
+        let Ok(episode) = EvidenceEpisode::new(EvidenceEpisodeInput {
             id: hull_core::EvidenceEpisodeId::new(),
             source: source.id(),
             source_revision: source.revision().clone(),
@@ -225,13 +229,10 @@ impl UserModelView {
             supersedes: Some(original.id()),
             occurred_at: Some(now),
             recorded_at: now,
-        }) {
-            Ok(episode) => episode,
-            Err(_) => {
-                self.notice = Some("That correction is too long. Shorten it and try again.".into());
-                cx.notify();
-                return;
-            }
+        }) else {
+            self.notice = Some("That correction is too long. Shorten it and try again.".into());
+            cx.notify();
+            return;
         };
         let input = CorrectUserModelEvidenceInput {
             command_id: CommandId::new(),
@@ -244,11 +245,6 @@ impl UserModelView {
         let data = self.data.clone();
         let selection = self.selection;
         self.busy = true;
-        self.correcting = None;
-        self.correction_input
-            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
-        self.why_input
-            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         cx.spawn(async move |this, cx| {
             let outcome = data.correct_user_model(input).await;
             let _ = this.update(cx, |this, cx| {
@@ -258,8 +254,12 @@ impl UserModelView {
                 this.busy = false;
                 if outcome.result.is_ok() {
                     this.notice = Some("Saved. Hull will use it from the next update.".into());
+                    this.correcting = None;
                 } else {
-                    this.notice = Some("Changed elsewhere. Showing the latest.".into());
+                    this.notice = Some(
+                        "Could not save this correction. Your text is still here. Try again."
+                            .into(),
+                    );
                 }
                 this.reload(cx);
             });
@@ -267,7 +267,25 @@ impl UserModelView {
         .detach();
     }
 
+    fn begin_correction(
+        &mut self,
+        episode: hull_core::EvidenceEpisodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.correcting = Some(episode);
+        self.expanded = Some(episode);
+        self.correction_input
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        self.why_input
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        cx.notify();
+    }
+
     fn confirm_forget(&mut self, source: hull_core::ModelSourceId, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(bundle) = &self.bundle else {
             return;
         };
@@ -308,8 +326,12 @@ fn dimension_name(dimension: ModelDimension) -> &'static str {
 }
 
 impl Render for UserModelView {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance(), false);
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
         let bundle = self.bundle.as_ref();
         let weak = cx.entity().downgrade();
         let mut page = div()
@@ -535,7 +557,7 @@ impl Render for UserModelView {
                             .label("Retry")
                             .small()
                             .on_click(move |_, _, cx| {
-                                let _ = retry.update(cx, |view, cx| view.reload(cx));
+                                let _ = retry.update(cx, UserModelView::reload);
                             }),
                     ),
             );
@@ -610,7 +632,7 @@ impl Render for UserModelView {
                                         episode.situation()
                                     );
                                     if let Some(rationale) = episode.rationale() {
-                                        detail.push_str(&format!("\nWhy: {rationale}"));
+                                        let _ = write!(detail, "\nWhy: {rationale}");
                                     }
                                     detail
                                 })
@@ -623,14 +645,14 @@ impl Render for UserModelView {
                             let row_weak = weak.clone();
                             let edit_weak = weak.clone();
                             let expand_ids = evidence_ids.clone();
-                            let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).border_1().border_color(theme.border).rounded(px(CONTROL_RADIUS)).px(px(spacing::SM)).py(px(spacing::SM)).hover(|style| style.bg(theme.hover))
+                            let row = div().w_full().flex().flex_col().gap(px(spacing::XS)).border_1().border_color(theme.border).rounded(px(CONTROL_RADIUS)).px(px(spacing::SM)).py(px(spacing::SM)).hover(|style| style.bg(theme.hover))
                                 .child(h_flex().w_full().items_center().justify_between().gap(px(spacing::SM))
                                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(spacing::XS)).child(div().text_size(px(BODY_SIZE)).child(belief_text)).child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(condition)))
                                     .child(h_flex().items_center().gap(px(spacing::XS)).text_size(px(META_SIZE)).text_color(theme.text_muted)
                                         .child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" })
                                         .child(format!("From {} answers", evidence_ids.len()))
                                         .child(Button::new(format!("belief-expand-{}", dimension_name(dimension))).label(if expanded { "Hide" } else { "Evidence" }).small().ghost().on_click(move |_, _, cx| { let _ = row_weak.update(cx, |view, cx| { view.expanded = if expanded { None } else { expand_ids.first().copied() }; cx.notify(); }); }))
-                                        .child(Button::new(format!("belief-edit-{}", dimension_name(dimension))).label("Edit").small().ghost().disabled(first_episode.is_none()).on_click(move |_, _, cx| { let _ = edit_weak.update(cx, |view, cx| { if let Some(id) = first_episode { view.correcting = Some(id); view.expanded = Some(id); cx.notify(); } }); }))))
+                                        .child(Button::new(format!("belief-edit-{}", dimension_name(dimension))).label("Edit").small().ghost().disabled(first_episode.is_none() || self.busy).on_click(move |_, window, cx| { let _ = edit_weak.update(cx, |view, cx| { if let Some(id) = first_episode { view.begin_correction(id, window, cx); } }); }))))
                                 .child(div().id(format!("belief-expansion-{}", dimension_name(dimension))).when(expanded, |this| {
                                     if evidence_details.is_empty() {
                                         this.child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child("The referenced choices are outside the loaded evidence page."))
@@ -638,60 +660,19 @@ impl Render for UserModelView {
                                         this.children(evidence_details.into_iter().map(|detail| div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child(detail)))
                                     }
                                 }));
-                            if let Some(correction_id) =
-                                self.correcting.filter(|id| evidence_ids.contains(id))
-                            {
-                                let save_weak = weak.clone();
-                                let cancel_weak = weak.clone();
-                                row = row.child(
-                                    div()
-                                        .pl(px(spacing::LG))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(spacing::XS))
-                                        .child(Input::new(&self.correction_input).w_full())
-                                        .child(Input::new(&self.why_input).w_full())
-                                        .child(
-                                            h_flex()
-                                                .justify_end()
-                                                .gap(px(spacing::XS))
-                                                .child(
-                                                    Button::new("cancel-correction")
-                                                        .label("Cancel")
-                                                        .small()
-                                                        .ghost()
-                                                        .on_click(move |_, _, cx| {
-                                                            let _ = cancel_weak.update(
-                                                                cx,
-                                                                |view, cx| {
-                                                                    view.correcting = None;
-                                                                    cx.notify();
-                                                                },
-                                                            );
-                                                        }),
-                                                )
-                                                .child(
-                                                    Button::new("save-correction")
-                                                        .label("Save correction")
-                                                        .small()
-                                                        .on_click(move |_, window, cx| {
-                                                            let _ =
-                                                                save_weak.update(cx, |view, cx| {
-                                                                    view.save_correction(
-                                                                        correction_id,
-                                                                        window,
-                                                                        cx,
-                                                                    )
-                                                                });
-                                                        }),
-                                                ),
-                                        ),
-                                );
-                            }
                             section = section.child(row);
                         }
                         content = content.child(section);
                     }
+                }
+                if !bundle.evidence.episodes.is_empty() {
+                    content = content.child(
+                        div()
+                            .pt(px(spacing::SM))
+                            .text_size(px(LABEL_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Answers and sources"),
+                    );
                 }
                 for episode in &bundle.evidence.episodes {
                     let id = episode.id();
@@ -754,11 +735,10 @@ impl Render for UserModelView {
                                         .label("Correct")
                                         .small()
                                         .ghost()
-                                        .on_click(move |_, _, cx| {
+                                        .disabled(self.busy)
+                                        .on_click(move |_, window, cx| {
                                             let _ = correct_weak.update(cx, |view, cx| {
-                                                view.correcting = Some(id);
-                                                view.expanded = Some(id);
-                                                cx.notify();
+                                                view.begin_correction(id, window, cx);
                                             });
                                         }),
                                 )
@@ -767,6 +747,7 @@ impl Render for UserModelView {
                                         .label("Forget source")
                                         .small()
                                         .ghost()
+                                        .disabled(self.busy)
                                         .on_click(move |_, _, cx| {
                                             let _ = forget_weak.update(cx, |view, cx| {
                                                 view.forgetting = Some(source);
@@ -781,8 +762,10 @@ impl Render for UserModelView {
                             .sources
                             .iter()
                             .find(|item| item.id() == source)
-                            .map(|item| item.revision().path.as_str().to_owned())
-                            .unwrap_or_else(|| "Source unavailable".to_owned());
+                            .map_or_else(
+                                || "Source unavailable".to_owned(),
+                                |item| item.revision().path.as_str().to_owned(),
+                            );
                         evidence_row = evidence_row.child(
                             div()
                                 .pl(px(spacing::LG))
@@ -828,6 +811,7 @@ impl Render for UserModelView {
                                                 .label("Cancel")
                                                 .small()
                                                 .ghost()
+                                                .disabled(self.busy)
                                                 .on_click({
                                                     let weak = weak.clone();
                                                     move |_, _, cx| {
@@ -842,9 +826,18 @@ impl Render for UserModelView {
                                             Button::new("save-correction")
                                                 .label("Save correction")
                                                 .small()
+                                                .disabled(
+                                                    self.busy
+                                                        || self
+                                                            .correction_input
+                                                            .read(cx)
+                                                            .value()
+                                                            .trim()
+                                                            .is_empty(),
+                                                )
                                                 .on_click(move |_, window, cx| {
                                                     let _ = save_weak.update(cx, |view, cx| {
-                                                        view.save_correction(id, window, cx)
+                                                        view.save_correction(id, window, cx);
                                                     });
                                                 }),
                                         ),
@@ -858,8 +851,8 @@ impl Render for UserModelView {
                         .child(div().font_weight(FontWeight::SEMIBOLD).child("Forget this source?"))
                         .child(div().py(px(spacing::XS)).text_color(theme.text_muted).child("Hull removes the choices it learned from this source and rebuilds without them. The original file is not touched."))
                         .child(h_flex().justify_end().gap(px(spacing::XS))
-                            .child(Button::new("cancel-forget-source").label("Cancel").small().ghost().on_click({ let weak = weak.clone(); move |_, _, cx| { let _ = weak.update(cx, |view, cx| { view.forgetting = None; cx.notify(); }); } }))
-                            .child(Button::new("confirm-forget-source").label("Forget").small().on_click({ let weak = weak.clone(); move |_, _, cx| { let _ = weak.update(cx, |view, cx| view.confirm_forget(source, cx)); } }))));
+                            .child(Button::new("cancel-forget-source").label("Cancel").small().ghost().disabled(self.busy).on_click({ let weak = weak.clone(); move |_, _, cx| { let _ = weak.update(cx, |view, cx| { view.forgetting = None; cx.notify(); }); } }))
+                            .child(Button::new("confirm-forget-source").label("Forget").small().disabled(self.busy).on_click({ let weak = weak.clone(); move |_, _, cx| { let _ = weak.update(cx, |view, cx| view.confirm_forget(source, cx)); } }))));
                 }
             }
         }

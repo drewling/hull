@@ -358,6 +358,31 @@ fn detail_tab_shortcut(
     }
 }
 
+fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let next = fixture_increase_contrast(system_increase_contrast_enabled());
+            if this
+                .read_with(cx, |shell, _| shell.ui.increase_contrast)
+                .ok()
+                == Some(next)
+            {
+                continue;
+            }
+            if this
+                .update(cx, |shell, cx| {
+                    shell.ui.increase_contrast = next;
+                    cx.notify();
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+}
+
 impl AppShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         let snapshot = launch
@@ -367,28 +392,7 @@ impl AppShell {
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
-        let contrast_task = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let next = fixture_increase_contrast(system_increase_contrast_enabled());
-                if this
-                    .read_with(cx, |shell, _| shell.ui.increase_contrast)
-                    .ok()
-                    == Some(next)
-                {
-                    continue;
-                }
-                if this
-                    .update(cx, |shell, cx| {
-                        shell.ui.increase_contrast = next;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -1369,9 +1373,7 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
-    inbox_active: bool,
-    routines_active: bool,
-    user_model_active: bool,
+    destination: AppDestination,
 }
 
 fn render_titlebar(
@@ -1741,9 +1743,7 @@ impl AppShell {
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
                     overlay_focus: None,
-                    inbox_active: self.destination == AppDestination::Inbox,
-                    routines_active: self.destination == AppDestination::Routines,
-                    user_model_active: self.destination == AppDestination::UserModel,
+                    destination: self.destination,
                 },
                 cx.entity().downgrade(),
             ));
@@ -1769,9 +1769,7 @@ impl AppShell {
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
-                    inbox_active: self.destination == AppDestination::Inbox,
-                    routines_active: self.destination == AppDestination::Routines,
-                    user_model_active: self.destination == AppDestination::UserModel,
+                    destination: self.destination,
                 },
                 cx.entity().downgrade(),
             ));
@@ -1822,23 +1820,7 @@ impl AppShell {
             return self.render_routines_content(theme);
         }
         if self.destination == AppDestination::UserModel {
-            return self.user_model_view.as_ref().map_or_else(
-                || {
-                    empty_state(
-                        "What Hull has learned unavailable",
-                        "Connect to Runtime to inspect the user model.",
-                        theme,
-                    )
-                    .into_any_element()
-                },
-                |view| {
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .child(view.clone())
-                        .into_any_element()
-                },
-            );
+            return render_user_model_content(self.user_model_view.as_ref(), theme);
         }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
@@ -1917,6 +1899,29 @@ impl AppShell {
             content
         }
     }
+}
+
+fn render_user_model_content(
+    view: Option<&gpui::Entity<UserModelView>>,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    view.map_or_else(
+        || {
+            empty_state(
+                "What Hull has learned unavailable",
+                "Connect to Runtime to inspect the user model.",
+                theme,
+            )
+            .into_any_element()
+        },
+        |view| {
+            div()
+                .flex_1()
+                .h_full()
+                .child(view.clone())
+                .into_any_element()
+        },
+    )
 }
 
 fn project_home_view(
@@ -3090,7 +3095,11 @@ fn sidebar(
 
     if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar
-            .child(inbox_row(theme, selection.inbox_active, inbox_count))
+            .child(inbox_row(
+                theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
             .child(project_list_rows(
                 projects,
                 selected_project,
@@ -3109,7 +3118,11 @@ fn sidebar(
             .child(loading_sidebar(theme));
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
-            .child(inbox_row(theme, selection.inbox_active, inbox_count))
+            .child(inbox_row(
+                theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
             .child(project_list_rows(
                 projects,
                 selected_project,
@@ -3136,7 +3149,11 @@ fn sidebar(
     } else {
         let theme = *theme;
         sidebar = sidebar
-            .child(inbox_row(&theme, selection.inbox_active, inbox_count))
+            .child(inbox_row(
+                &theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
             .child(project_list_rows(
                 projects,
                 selected_project,
@@ -3355,7 +3372,7 @@ fn project_list_rows(
                     .gap_x(px(8.))
                     .rounded(px(CONTROL_RADIUS))
                     .text_size(px(BODY_SIZE))
-                    .selected(selection.routines_active)
+                    .selected(selection.destination == AppDestination::Routines)
                     .focus(|style| style.border_1().border_color(theme.focus))
                     .child(
                         h_flex()
@@ -3388,7 +3405,7 @@ fn project_list_rows(
                     .gap_x(px(8.))
                     .rounded(px(CONTROL_RADIUS))
                     .text_size(px(BODY_SIZE))
-                    .selected(selection.user_model_active)
+                    .selected(selection.destination == AppDestination::UserModel)
                     .focus(|style| style.border_1().border_color(theme.focus))
                     .child(
                         h_flex()
@@ -3575,9 +3592,7 @@ fn sidebar_seat_roster(
         keyboard_navigation_active: selection.keyboard_navigation_active,
         selected_index: selection.selected_index,
         overlay_focus: selection.overlay_focus.clone(),
-        inbox_active: selection.inbox_active,
-        routines_active: selection.routines_active,
-        user_model_active: selection.user_model_active,
+        destination: selection.destination,
     };
     let weak_shell = shell.clone();
     uniform_list("seat-roster", length, move |range, _window, _cx| {
@@ -3600,7 +3615,7 @@ fn sidebar_seat_roster(
                         sidebar_width - 20.0,
                         &theme,
                         RowState {
-                            selected: !selection.inbox_active
+                            selected: selection.destination != AppDestination::Inbox
                                 && selection.selected_index == Some(seat_index),
                             keyboard_focused: keyboard_row_is_focused(
                                 selection.keyboard_navigation_active,
@@ -3782,7 +3797,7 @@ fn narrow_sidebar(
         rail_index,
         keyboard_navigation_active,
         selected_index,
-        inbox_active,
+        destination,
         ..
     } = *selection;
     let theme = *theme;
@@ -3802,13 +3817,17 @@ fn narrow_sidebar(
         .border_r_1()
         .border_color(theme.border)
         .child(rail_project_initial(project_name, &theme))
-        .child(rail_inbox_button(&theme, inbox_active))
+        .child(rail_inbox_button(
+            &theme,
+            destination == AppDestination::Inbox,
+        ))
         .child(
             uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
                 range
                     .map(|index| {
                         let (status, name) = &statuses[index];
-                        let selected = !inbox_active && selected_index == Some(index);
+                        let selected =
+                            destination != AppDestination::Inbox && selected_index == Some(index);
                         let rail_focus =
                             keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
                         let tooltip_name = name.clone();
