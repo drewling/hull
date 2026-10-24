@@ -1586,6 +1586,36 @@ impl AppShell {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "Called by the New Work Schedule control when it is integrated"
+    )]
+    pub(crate) fn open_new_routine_for_project(
+        &mut self,
+        project: ProjectId,
+        target: Option<hull_core::SeatId>,
+        instruction: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self.runtime_data.as_ref() else {
+            self.new_work_notice = Some("Connect to Runtime before scheduling work".to_owned());
+            cx.notify();
+            return;
+        };
+        if data.project() != project {
+            self.new_work_notice = Some("Select the project before scheduling work".to_owned());
+            cx.notify();
+            return;
+        }
+        self.open_routines(window, cx);
+        if let Some(view) = &self.routines_view {
+            view.update(cx, |view, cx| {
+                view.open_new_routine(target, instruction, window, cx);
+            });
+        }
+    }
+
     fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
             self.new_work_notice = Some("Connect to Runtime to view routines".to_owned());

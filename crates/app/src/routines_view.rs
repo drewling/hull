@@ -347,6 +347,31 @@ impl RoutinesView {
         cx.notify();
     }
 
+    #[allow(
+        dead_code,
+        reason = "Called by the New Work Schedule handoff when its control is integrated"
+    )]
+    pub(crate) fn open_new_routine(
+        &mut self,
+        target: Option<SeatId>,
+        instruction: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_editor(None, window, cx);
+        if let Some(target) = target {
+            if self.seat_names.contains_key(&target) {
+                self.selected_target = Some(target);
+                self.editor_error = None;
+            } else {
+                self.editor_error = Some("The selected seat is not available in this project.");
+            }
+        }
+        self.instruction_input
+            .update(cx, |input, cx| input.set_value(instruction, window, cx));
+        cx.notify();
+    }
+
     fn close_editor(&mut self, cx: &mut Context<Self>) {
         self.editor_open = false;
         self.editing = None;
@@ -746,18 +771,16 @@ impl RoutinesView {
             );
         } else if self.state.rows.is_empty() {
             content = content.child(
-                h_flex()
-                    .items_center()
-                    .gap(px(12.))
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
                     .child(div().text_color(theme.text_muted).child("No routines yet"))
                     .child(
-                        Button::new("routines-empty-new")
-                            .label("New routine")
-                            .small()
-                            .ghost()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_editor(None, window, cx);
-                            })),
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_muted)
+                            .child("Schedule work to run on its own, like a daily review."),
                     ),
             );
         } else {
@@ -1068,26 +1091,40 @@ impl Render for RoutinesView {
             .justify_between()
             .gap(px(16.))
             .child(
-                h_flex()
+                div()
                     .min_w_0()
-                    .items_center()
-                    .gap(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
                     .child(
-                        Button::new("routines-back")
-                            .label("Project")
-                            .small()
-                            .ghost()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                let _ = weak_shell.update(cx, AppShell::show_project_home);
-                            })),
+                        h_flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                Button::new("routines-back")
+                                    .label(self.data.project_name())
+                                    .small()
+                                    .ghost()
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        let _ = weak_shell.update(cx, AppShell::show_project_home);
+                                    })),
+                            )
+                            .child(div().text_color(theme.text_muted).child("›"))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(PAGE_TITLE_SIZE))
+                                    .line_height(px(PAGE_TITLE_LINE))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Routines"),
+                            ),
                     )
                     .child(
                         div()
-                            .min_w_0()
-                            .text_size(px(PAGE_TITLE_SIZE))
-                            .line_height(px(PAGE_TITLE_LINE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Routines"),
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Work that runs on a schedule"),
                     ),
             )
             .child(
@@ -1098,14 +1135,6 @@ impl Render for RoutinesView {
                         cx.listener(|this, _, window, cx| this.open_editor(None, window, cx)),
                     ),
             );
-        let subtitle = div()
-            .text_size(px(BODY_SIZE))
-            .text_color(theme.text_muted)
-            .child(format!(
-                "{} · Scheduled work for this project",
-                self.data.project_name()
-            ));
-
         let content = self.render_content(&theme, cx);
         let editor = self.render_editor(&theme, cx);
         let delete_confirmation = self.render_delete_confirmation(&theme, cx);
@@ -1128,13 +1157,7 @@ impl Render for RoutinesView {
                         .flex()
                         .flex_col()
                         .gap(px(24.))
-                        .child(
-                            h_flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .child(header)
-                                .child(subtitle),
-                        )
+                        .child(header)
                         .child(content),
                 ),
             )
@@ -1186,6 +1209,8 @@ fn recurrence_time(recurrence: &Recurrence) -> String {
 }
 
 fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
+    let system_zone = jiff::tz::TimeZone::system();
+    let local_zone = system_zone.iana_name().unwrap_or("Etc/UTC");
     match recurrence {
         hull_core::Recurrence::OneOff { at } => format!(
             "Once · {}",
@@ -1194,11 +1219,8 @@ fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
                 .format("%a %-I:%M %p")
         ),
         hull_core::Recurrence::Daily { at_local, zone } => {
-            format!(
-                "Daily {} · {}",
-                clock_label(at_local.hour(), at_local.minute()),
-                zone.name()
-            )
+            let schedule = format!("Daily {}", clock_label(at_local.hour(), at_local.minute()));
+            append_zone_label(schedule, zone.name(), local_zone)
         }
         hull_core::Recurrence::Weekly {
             weekdays,
@@ -1218,13 +1240,30 @@ fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
                     .collect::<Vec<_>>()
                     .join(", "),
             };
-            format!(
-                "{days} {} · {}",
-                clock_label(at_local.hour(), at_local.minute()),
-                zone.name()
-            )
+            let schedule = format!("{days} {}", clock_label(at_local.hour(), at_local.minute()));
+            append_zone_label(schedule, zone.name(), local_zone)
         }
     }
+}
+
+fn append_zone_label(schedule: String, zone: &str, local_zone: &str) -> String {
+    if zone == local_zone {
+        return schedule;
+    }
+    format!("{schedule} · {}", short_zone_label(zone))
+}
+
+fn short_zone_label(zone: &str) -> String {
+    let label = match zone {
+        "America/Los_Angeles" | "America/Vancouver" | "America/Tijuana" => "PT",
+        "America/Denver" | "America/Edmonton" | "America/Boise" => "MT",
+        "America/Chicago" | "America/Winnipeg" | "America/Mexico_City" => "CT",
+        "America/New_York" | "America/Toronto" | "America/Detroit" => "ET",
+        "America/Phoenix" => "MST",
+        "Etc/UTC" | "UTC" => "UTC",
+        _ => return zone.rsplit('/').next().unwrap_or(zone).replace('_', " "),
+    };
+    label.to_owned()
 }
 
 fn next_run_label(
@@ -1296,8 +1335,7 @@ fn clock_label(hour: i8, minute: i8) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clock_label, parse_clock, recurrence_label, weekday_label};
-    use hull_core::{Recurrence, ValidatedZone};
+    use super::{append_zone_label, clock_label, parse_clock, short_zone_label, weekday_label};
 
     #[test]
     fn clock_input_accepts_only_hours_and_minutes_in_range() {
@@ -1310,22 +1348,28 @@ mod tests {
 
     #[test]
     fn weekday_schedule_uses_a_compact_label() {
-        let Ok(zone) = ValidatedZone::parse("Etc/UTC") else {
-            panic!("Etc/UTC is a valid time zone");
-        };
-        let recurrence = Recurrence::Weekly {
-            weekdays: vec![
-                jiff::civil::Weekday::Monday,
-                jiff::civil::Weekday::Tuesday,
-                jiff::civil::Weekday::Wednesday,
-                jiff::civil::Weekday::Thursday,
-                jiff::civil::Weekday::Friday,
-            ],
-            at_local: jiff::civil::time(9, 0, 0, 0),
-            zone,
-        };
+        assert_eq!(
+            append_zone_label(
+                "Weekdays 9:00 AM".to_owned(),
+                "Etc/UTC",
+                "America/Los_Angeles"
+            ),
+            "Weekdays 9:00 AM · UTC"
+        );
+    }
 
-        assert_eq!(recurrence_label(&recurrence), "Weekdays 9:00 AM · Etc/UTC");
+    #[test]
+    fn local_zone_is_omitted_and_other_zones_use_friendly_labels() {
+        assert_eq!(
+            append_zone_label(
+                "Daily 9:00 AM".to_owned(),
+                "America/Los_Angeles",
+                "America/Los_Angeles"
+            ),
+            "Daily 9:00 AM"
+        );
+        assert_eq!(short_zone_label("America/Los_Angeles"), "PT");
+        assert_eq!(short_zone_label("America/New_York"), "ET");
     }
 
     #[test]
