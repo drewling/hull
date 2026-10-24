@@ -385,6 +385,7 @@ pub struct WakeDispatchInput {
     pub expires_at: Timestamp,
     pub route: RouteId,
     pub route_source: SourceRevision,
+    pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
 }
 
@@ -1849,7 +1850,7 @@ impl Runtime {
                 input.route_source,
                 messages,
                 input.max_output_tokens,
-                None,
+                input.effort,
                 false,
                 None,
                 None,
