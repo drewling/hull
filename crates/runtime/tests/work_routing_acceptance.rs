@@ -1,6 +1,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -24,6 +25,7 @@ use hull_providers::{
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WorkExecutionInputV1,
     cli::{self, CliCommand, parse_args},
+    lifecycle::IdlePolicy,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, CreateDecisionInput, CreateMissionInput, CreateSliceInput,
@@ -37,6 +39,103 @@ const ROUTE_ID: &str = "slice05-acceptance-route";
 const FAKE_REPLY: &str = "Slice 05 fake provider completed the request";
 type CapturedRequestOptions = (Option<ProviderEffort>, Option<u32>);
 type CapturedRequests = Arc<Mutex<Vec<CapturedRequestOptions>>>;
+
+#[tokio::test]
+async fn work_commands_report_queued_creation_and_status_from_binary() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, project) = cli::open_runtime(directory.path()).await.unwrap();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "CLI acceptance seat".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let holder = "work-cli-binary-acceptance".to_owned();
+    let owner = runtime
+        .acquire_owner(
+            seat,
+            holder.clone(),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
+        )
+        .await
+        .unwrap();
+    runtime
+        .reconcile_seat_idle(
+            CommandId::new(),
+            project,
+            seat,
+            owner.fence,
+            SourceRevision::new(
+                ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
+                ContentHash::sha256(b"CLI acceptance seat configuration"),
+            ),
+            now,
+            Some(now),
+            IdlePolicy {
+                enabled: true,
+                idle_after: chrono::Duration::minutes(5),
+            },
+            100,
+        )
+        .await
+        .unwrap();
+    runtime.release_owner(owner.fence, holder).await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let project_text = project.to_string();
+
+    let created = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args([
+            "work",
+            "create",
+            "--project",
+            project_text.as_str(),
+            "A CLI acceptance task",
+            "--json",
+        ])
+        .env("HULL_DATA_DIR", directory.path())
+        .output()
+        .unwrap();
+    assert!(
+        created.status.success(),
+        "work create failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let created_stdout = String::from_utf8(created.stdout).unwrap();
+    let created_json: serde_json::Value = serde_json::from_str(&created_stdout).unwrap();
+    assert_eq!(created_json["status"], "queued");
+    assert_eq!(created_json["seat"], seat.to_string());
+    eprintln!("hull work create output: {}", created_stdout.trim());
+
+    let task = created_json["task"].as_str().unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args([
+            "work",
+            "status",
+            task,
+            "--project",
+            project_text.as_str(),
+            "--json",
+        ])
+        .env("HULL_DATA_DIR", directory.path())
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "work status failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let status_stdout = String::from_utf8(status.stdout).unwrap();
+    let status_json: serde_json::Value = serde_json::from_str(&status_stdout).unwrap();
+    assert_eq!(status_json["task"], task);
+    assert_eq!(status_json["status"], "queued");
+    eprintln!("hull work status output: {}", status_stdout.trim());
+}
 
 struct AcceptanceProvider(Arc<AtomicUsize>, CapturedRequests);
 
@@ -111,9 +210,9 @@ fn persist_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) -> PathBu
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "Exercises the implemented Slice 05 CLI and Runtime paths in one disposable acceptance flow."
+    reason = "Exercises ad-hoc work creation and decision continuation through the Runtime facade in one disposable acceptance flow."
 )]
-async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
+async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     let directory = TempDir::new().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -138,6 +237,40 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
             name: "Acceptance builder".into(),
             role: "implementer".into(),
         })
+        .await
+        .unwrap();
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let lifecycle_holder = "work-routing-acceptance".to_owned();
+    let owner = runtime
+        .acquire_owner(
+            seat,
+            lifecycle_holder.clone(),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
+        )
+        .await
+        .unwrap();
+    runtime
+        .reconcile_seat_idle(
+            CommandId::new(),
+            project,
+            seat,
+            owner.fence,
+            SourceRevision::new(
+                ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
+                ContentHash::sha256(b"acceptance seat configuration"),
+            ),
+            now,
+            Some(now),
+            IdlePolicy {
+                enabled: true,
+                idle_after: chrono::Duration::minutes(5),
+            },
+            100,
+        )
+        .await
+        .unwrap();
+    runtime
+        .release_owner(owner.fence, lifecycle_holder)
         .await
         .unwrap();
 
@@ -191,6 +324,59 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
         )
         .await
         .unwrap();
+
+    let create_work = parse_args(&[
+        "work".into(),
+        "create".into(),
+        "--project".into(),
+        serde_json::to_value(project)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        "A small queued task".into(),
+    ])
+    .unwrap();
+    let queued = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &create_work.command,
+    )
+    .await
+    .unwrap();
+    assert_eq!(queued["status"], "queued");
+    assert_eq!(queued["seat"], serde_json::to_value(seat).unwrap());
+    let task = queued["task"].as_str().unwrap().to_owned();
+    let status = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::WorkStatus {
+            task,
+            project: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(status["status"], "queued");
+    assert_eq!(status["outcome"], "A small queued task");
+    let listed = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::WorkList { project: None },
+    )
+    .await
+    .unwrap();
+    assert!(
+        listed["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|work| { work["task"] == queued["task"] && work["status"] == "queued" })
+    );
+
     let ad_hoc = cli::execute(
         &runtime,
         project,
@@ -221,7 +407,7 @@ async fn slice05_cli_fake_provider_acceptance_and_explicit_api_gaps() {
             .contains(FAKE_REPLY)
     );
 
-    // Runtime currently creates mission-scoped work, but no CLI command creates it.
+    // Mission-scoped work is created through the mission CLI and Runtime command path.
     let mission = MissionId::new();
     let slice = SliceId::new();
     runtime

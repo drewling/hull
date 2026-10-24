@@ -6,12 +6,12 @@ use hull_core::{
     DecisionValue, DeliveryPolicy, DomainEvent, EventCursor, HeldDeliveryId, HeldDeliveryReason,
     HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId,
-    Role, RoutineDefinition, RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability, WakeId,
+    Role, RoutineDefinition, RoutineId, RunId, Scope, SeatAttention, SeatId, SeatLifecycleState,
+    SeatViewSnapshot, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
-    AnswerDecisionInput, CreateMissionInput, CreateRoutineInput, CreateSliceInput,
+    AnswerDecisionInput, CreateMissionInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
     HeldDeliveryInput, RunRoutineNowInput, SetRoutinePausedInput, Store,
 };
 use serde::Deserialize;
@@ -99,6 +99,18 @@ pub enum CliCommand {
         mission: String,
         name: String,
     },
+    WorkCreate {
+        seat: Option<String>,
+        project: Option<String>,
+        prompt: String,
+    },
+    WorkList {
+        project: Option<String>,
+    },
+    WorkStatus {
+        task: String,
+        project: Option<String>,
+    },
     RoutineCreate {
         definition: PathBuf,
     },
@@ -151,6 +163,9 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 mission: (*mission).to_owned(),
                 name: (*name).to_owned(),
             },
+            ["work", "create", rest @ ..] => parse_work_create(rest)?,
+            ["work", "list", rest @ ..] => parse_work_list(rest)?,
+            ["work", "status", rest @ ..] => parse_work_status(rest)?,
             ["routine", "create", definition] => CliCommand::RoutineCreate {
                 definition: PathBuf::from(definition),
             },
@@ -186,6 +201,58 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
         json: json_output,
         command,
     })
+}
+
+fn parse_work_create(args: &[&str]) -> Result<CliCommand, CliError> {
+    let (mut seat, mut project, mut prompt) = (None, None, None);
+    let mut index = 0;
+    while index < args.len() {
+        let option = args[index];
+        if option.starts_with("--") {
+            let value = args
+                .get(index + 1)
+                .ok_or_else(|| CliError(usage().to_owned()))?;
+            let target = match option {
+                "--seat" => &mut seat,
+                "--project" => &mut project,
+                _ => return Err(CliError(usage().to_owned())),
+            };
+            if target.replace((*value).to_owned()).is_some() {
+                return Err(CliError(usage().to_owned()));
+            }
+            index += 2;
+        } else if prompt.replace(option.to_owned()).is_none() {
+            index += 1;
+        } else {
+            return Err(CliError(usage().to_owned()));
+        }
+    }
+    let prompt = prompt
+        .filter(|prompt| !prompt.trim().is_empty())
+        .ok_or_else(|| CliError("work prompt must not be empty".into()))?;
+    Ok(CliCommand::WorkCreate {
+        seat,
+        project,
+        prompt,
+    })
+}
+
+fn parse_work_list(args: &[&str]) -> Result<CliCommand, CliError> {
+    let project = match args {
+        [] => None,
+        ["--project", project] => Some((*project).to_owned()),
+        _ => return Err(CliError(usage().to_owned())),
+    };
+    Ok(CliCommand::WorkList { project })
+}
+
+fn parse_work_status(args: &[&str]) -> Result<CliCommand, CliError> {
+    let (task, project) = match args {
+        [task] => ((*task).to_owned(), None),
+        [task, "--project", project] => ((*task).to_owned(), Some((*project).to_owned())),
+        _ => return Err(CliError(usage().to_owned())),
+    };
+    Ok(CliCommand::WorkStatus { task, project })
 }
 
 fn parse_pipe_args(args: &[&str]) -> Result<CliCommand, CliError> {
@@ -274,7 +341,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
+    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
 }
 
 /// Resolves the same per-user data directory used by the app host.
@@ -428,6 +495,9 @@ pub async fn execute(
                 .await?;
             Ok(json!({"project": project, "mission": mission, "slice": slice, "name": name}))
         }
+        command @ (CliCommand::WorkCreate { .. }
+        | CliCommand::WorkList { .. }
+        | CliCommand::WorkStatus { .. }) => execute_work(runtime, project, command).await,
         command @ (CliCommand::RoutineCreate { .. }
         | CliCommand::RoutineList
         | CliCommand::RoutinePause { .. }
@@ -438,6 +508,36 @@ pub async fn execute(
             option,
             response,
         } => answer_inbox(runtime, project, decision, option, response.as_deref()).await,
+    }
+}
+
+async fn execute_work(
+    runtime: &Runtime,
+    default_project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::WorkCreate {
+            seat,
+            project,
+            prompt,
+        } => {
+            work_create(
+                runtime,
+                default_project,
+                project.as_deref(),
+                seat.as_deref(),
+                prompt,
+            )
+            .await
+        }
+        CliCommand::WorkList { project } => {
+            work_list(runtime, default_project, project.as_deref()).await
+        }
+        CliCommand::WorkStatus { task, project } => {
+            work_status(runtime, default_project, project.as_deref(), task).await
+        }
+        _ => unreachable!("execute_work only receives work commands"),
     }
 }
 
@@ -509,6 +609,197 @@ async fn mission_list(runtime: &Runtime, project: ProjectId) -> Result<Value, Cl
         cursor = page.next_cursor;
     }
     Ok(json!({"project": project, "missions": missions.into_values().collect::<Vec<_>>() }))
+}
+
+async fn selected_project(
+    runtime: &Runtime,
+    default_project: ProjectId,
+    project: Option<&str>,
+) -> Result<ProjectId, CliError> {
+    let project = project
+        .map(|id| parse_id::<ProjectId>(id, "project"))
+        .transpose()?
+        .unwrap_or(default_project);
+    runtime.project_roster(project, 1).await?;
+    Ok(project)
+}
+
+fn select_work_seat(
+    snapshot: &SeatViewSnapshot,
+    requested: Option<&str>,
+) -> Result<SeatId, CliError> {
+    if !matches!(snapshot.availability, ViewAvailability::Available(())) {
+        return Err(CliError(
+            "seat availability is unknown; try again later".into(),
+        ));
+    }
+    let eligible = |seat: &&hull_core::SeatView| {
+        seat.attention == SeatAttention::None
+            && matches!(
+                &seat.lifecycle,
+                ViewAvailability::Available(
+                    SeatLifecycleState::Awake | SeatLifecycleState::IdlePending
+                )
+            )
+            && matches!(&seat.current_run, ViewAvailability::Available(None))
+    };
+    if let Some(requested) = requested {
+        let requested = parse_id::<SeatId>(requested, "seat")?;
+        return snapshot
+            .seats
+            .iter()
+            .filter(eligible)
+            .find(|seat| seat.seat == requested)
+            .map(|seat| seat.seat)
+            .ok_or_else(|| {
+                CliError("that seat is unavailable; choose another seat or Auto".into())
+            });
+    }
+    snapshot
+        .seats
+        .iter()
+        .filter(eligible)
+        .min_by_key(|seat| seat.seat)
+        .map(|seat| seat.seat)
+        .ok_or_else(|| CliError("no available seat; choose a seat or try again later".into()))
+}
+
+async fn work_create(
+    runtime: &Runtime,
+    default_project: ProjectId,
+    project: Option<&str>,
+    seat: Option<&str>,
+    prompt: &str,
+) -> Result<Value, CliError> {
+    let project = selected_project(runtime, default_project, project).await?;
+    let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let seat = select_work_seat(&roster, seat)?;
+    let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return Err(CliError("work prompt must not be empty".into()));
+    }
+    let title = task_title(prompt);
+    let task = TaskId::new();
+    let obligation = QueueItemId::new();
+    runtime
+        .submit(RuntimeCommand::CreateWork {
+            input: CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope,
+                title: title.clone(),
+                outcome: prompt.to_owned(),
+                done_condition: "The requested work is complete and verified.".into(),
+                first_obligation: obligation,
+                owner: seat,
+                source_revision: None,
+            },
+        })
+        .await?;
+    Ok(json!({
+        "project": project,
+        "task": task,
+        "queue_item": obligation,
+        "seat": seat,
+        "title": title,
+        "status": "queued"
+    }))
+}
+
+async fn work_list(
+    runtime: &Runtime,
+    default_project: ProjectId,
+    project: Option<&str>,
+) -> Result<Value, CliError> {
+    let project = selected_project(runtime, default_project, project).await?;
+    let snapshot = runtime.snapshot(project).await?;
+    let works = snapshot
+        .tasks
+        .into_iter()
+        .map(|task| {
+            let status = task_status(task.queue_items.iter().map(|item| item.state.as_str()));
+            json!({
+                "task": task.id,
+                "title": task.title,
+                "status": status,
+                "queue_items": task.queue_items
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"project": project, "works": works}))
+}
+
+async fn work_status(
+    runtime: &Runtime,
+    default_project: ProjectId,
+    project: Option<&str>,
+    task: &str,
+) -> Result<Value, CliError> {
+    let project = selected_project(runtime, default_project, project).await?;
+    let task = parse_id::<TaskId>(task, "task")?;
+    let work = match runtime.work_snapshot(project, task, 500).await {
+        Ok(work) => work,
+        Err(crate::RuntimeError::Store(hull_store::StoreError::WorkNotFound)) => {
+            return Err(CliError("work was not found in this project".into()));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let status = if let Some(pending) = work
+        .obligations
+        .iter()
+        .find(|item| item.state == hull_store::QueueItemState::Pending)
+    {
+        if pending.blocked_reason.is_some() {
+            "blocked"
+        } else {
+            "queued"
+        }
+    } else {
+        task_status(work.obligations.iter().map(|item| match item.state {
+            hull_store::QueueItemState::Completed => "completed",
+            hull_store::QueueItemState::Cancelled => "cancelled",
+            hull_store::QueueItemState::HandedOff => "handed_off",
+            hull_store::QueueItemState::Pending => "pending",
+        }))
+    };
+    Ok(json!({
+        "project": project,
+        "task": work.task,
+        "scope": work.scope,
+        "title": work.title,
+        "outcome": work.outcome,
+        "done_condition": work.done_condition,
+        "revision": work.revision,
+        "status": status,
+        "obligations": work.obligations,
+        "evidence": work.evidence,
+        "acceptance": work.acceptance
+    }))
+}
+
+fn task_title(prompt: &str) -> String {
+    let first_line = prompt.lines().next().unwrap_or(prompt).trim();
+    let mut title = first_line.chars().take(96).collect::<String>();
+    if prompt.lines().count() > 1 || first_line.chars().count() > 96 {
+        title.push('…');
+    }
+    title
+}
+
+fn task_status<'a>(states: impl Iterator<Item = &'a str>) -> &'static str {
+    let states = states.collect::<Vec<_>>();
+    if states.is_empty() {
+        "unknown"
+    } else if states.contains(&"pending") {
+        "queued"
+    } else if states.contains(&"handed_off") {
+        "handed_off"
+    } else if states.contains(&"cancelled") {
+        "cancelled"
+    } else {
+        "completed"
+    }
 }
 
 async fn transcript(
@@ -969,7 +1260,6 @@ pub async fn run_pipe_prompt(
     artifact_root: &Path,
     prompt: &str,
 ) -> Result<Value, CliError> {
-    let _lock = PipeRunLock::acquire(data_dir)?;
     let seat = pipe_seat(runtime, project, data_dir).await?;
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
     let submitted = send(
@@ -1053,10 +1343,17 @@ pub async fn run_pipe_prompt(
     Ok(json!({"run": run, "answer": answer, "usage": usage, "events": events}))
 }
 
-struct PipeRunLock(File);
+/// Process-wide guard for the one-shot `hull -p` command.
+pub struct PipeRunLock(File);
 
 impl PipeRunLock {
-    fn acquire(data_dir: &Path) -> Result<Self, CliError> {
+    /// Acquires the lock before the Store is opened.
+    ///
+    /// # Errors
+    /// Returns a friendly contention error when another `hull -p` process owns the lock.
+    pub fn acquire(data_dir: &Path) -> Result<Self, CliError> {
+        fs::create_dir_all(data_dir)
+            .map_err(|error| CliError(format!("create data directory: {error}")))?;
         let path = data_dir.join("pipe-run.lock");
         let file = fs::OpenOptions::new()
             .write(true)
@@ -1590,6 +1887,44 @@ mod tests {
                 name: "Build CLI".into()
             }
         );
+    }
+
+    #[test]
+    fn parser_accepts_work_commands_with_auto_or_explicit_assignment() {
+        let auto = parse_args(&[
+            "work".into(),
+            "create".into(),
+            "--project".into(),
+            "project-id".into(),
+            "A queued task".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            auto.command,
+            CliCommand::WorkCreate {
+                seat: None,
+                project: Some("project-id".into()),
+                prompt: "A queued task".into(),
+            }
+        );
+        let explicit = parse_args(&[
+            "work".into(),
+            "create".into(),
+            "--seat".into(),
+            "seat-id".into(),
+            "A queued task".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            explicit.command,
+            CliCommand::WorkCreate {
+                seat: Some("seat-id".into()),
+                project: None,
+                prompt: "A queued task".into(),
+            }
+        );
+        assert!(parse_args(&["work".into(), "list".into()]).is_ok());
+        assert!(parse_args(&["work".into(), "status".into(), "task-id".into()]).is_ok());
     }
 
     #[test]
