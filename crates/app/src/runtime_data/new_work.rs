@@ -54,6 +54,17 @@ impl WorkDraft {
         }
         None
     }
+
+    fn visible_validation_reason(
+        &self,
+        projects_loaded: bool,
+        has_project: bool,
+        submit_attempted: bool,
+    ) -> Option<&'static str> {
+        submit_attempted
+            .then(|| self.validation_reason(projects_loaded, has_project))
+            .flatten()
+    }
 }
 
 /// Picks a stable eligible seat when the user leaves assignment on Auto.
@@ -134,6 +145,7 @@ pub(crate) struct NewWorkComposer {
     _editor_subscription: Subscription,
     status: ComposerStatus,
     open: bool,
+    submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
 }
 
@@ -165,6 +177,7 @@ impl NewWorkComposer {
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
             open: false,
+            submit_attempted: false,
             drafts: BTreeMap::new(),
         };
         composer.select_project(
@@ -187,6 +200,7 @@ impl NewWorkComposer {
         let project_name = project_name.into();
         self.select_project(project, project_name, window, cx);
         self.open = true;
+        self.submit_attempted = false;
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
         cx.notify();
     }
@@ -220,6 +234,7 @@ impl NewWorkComposer {
         self.status.seats_loaded = false;
         self.status.error = None;
         self.status.pending = None;
+        self.submit_attempted = false;
         let data = self.data.for_project(project, project_name);
         let selection =
             crate::shell::runtime_data::ProjectSelection::new(project, CommandId::new());
@@ -327,6 +342,7 @@ impl NewWorkComposer {
         if self.status.submitting {
             return;
         }
+        self.submit_attempted = true;
         let Some(project) = self.status.selected_project else {
             self.status.error = Some("Choose a project before starting work.".to_owned());
             cx.notify();
@@ -335,6 +351,14 @@ impl NewWorkComposer {
         let Some(draft) = self.drafts.get(&project).cloned() else {
             return;
         };
+        if draft
+            .validation_reason(self.status.projects_loaded, true)
+            .is_some()
+        {
+            self.status.error = None;
+            cx.notify();
+            return;
+        }
         if !self.status.seats_loaded {
             self.status.error =
                 Some("Available seats are still loading. Try again shortly.".into());
@@ -472,6 +496,11 @@ impl Render for NewWorkComposer {
             .unwrap_or_default();
         let has_project = self.status.selected_project.is_some();
         let validation = draft.validation_reason(self.status.projects_loaded, has_project);
+        let visible_validation = draft.visible_validation_reason(
+            self.status.projects_loaded,
+            has_project,
+            self.submit_attempted,
+        );
         let auto_owner = self.status.selected_project.and_then(|project| {
             auto_seat(&SeatViewSnapshot {
                 project,
@@ -487,7 +516,7 @@ impl Render for NewWorkComposer {
                 .iter()
                 .any(|seat| seat.seat == *selected && seat_is_eligible(seat))
         });
-        let start_reason = if let Some(reason) = validation {
+        let start_reason = if let Some(reason) = visible_validation {
             Some(reason)
         } else if !self.status.seats_loaded {
             Some("Loading available seats")
@@ -526,7 +555,7 @@ impl Render for NewWorkComposer {
                 this.handle_key_down(event, window, cx);
             }))
             .child(Self::render_project_row(&project_name, &theme, cx))
-            .child(Textarea::new(&self.editor).h(px(148.)).w_full())
+            .child(self.render_ask_editor(&theme, window, cx))
             .child(self.render_controls(&seat_label, start_disabled, cx))
             .child(self.render_status(start_reason, &theme, cx));
         div()
@@ -545,6 +574,30 @@ impl Render for NewWorkComposer {
 }
 
 impl NewWorkComposer {
+    fn render_ask_editor(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let border_color = if self.editor.read(cx).focus_handle(cx).is_focused(window) {
+            theme.focus
+        } else {
+            theme.border
+        };
+        div()
+            .w_full()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(border_color)
+            .child(
+                Textarea::new(&self.editor)
+                    .bordered(false)
+                    .h(px(148.))
+                    .w_full(),
+            )
+    }
+
     fn render_project_row(
         project_name: &str,
         theme: &Theme,
@@ -596,13 +649,6 @@ impl NewWorkComposer {
                     .ghost()
                     .disabled(true),
             )
-            .child(
-                Button::new("new-work-schedule")
-                    .label("Schedule")
-                    .small()
-                    .ghost()
-                    .disabled(true),
-            )
             .child(div().flex_1())
             .child(
                 Button::new("new-work-start")
@@ -625,12 +671,7 @@ impl NewWorkComposer {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let mut status = div().flex().flex_col().gap(px(6.)).child(
-            div()
-                .text_size(px(11.))
-                .text_color(theme.text_muted)
-                .child("Schedule is unavailable until routine creation is implemented."),
-        );
+        let mut status = div().flex().flex_col().gap(px(6.));
         if let Some(reason) = start_reason {
             status = status.child(
                 div()
@@ -685,6 +726,11 @@ mod tests {
         draft.project = Some(ProjectId::new());
         assert_eq!(
             draft.validation_reason(true, true),
+            Some("Add a short description of the work")
+        );
+        assert_eq!(draft.visible_validation_reason(true, true, false), None);
+        assert_eq!(
+            draft.visible_validation_reason(true, true, true),
             Some("Add a short description of the work")
         );
         draft.ask = "Ship the feature".into();
