@@ -89,52 +89,66 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let project_text = project.to_string();
 
-    let created = Command::new(env!("CARGO_BIN_EXE_hull"))
-        .args([
+    let (created_stdout, created_json) = run_json_command(
+        directory.path(),
+        &[
             "work",
             "create",
             "--project",
             project_text.as_str(),
             "A CLI acceptance task",
             "--json",
-        ])
-        .env("HULL_DATA_DIR", directory.path())
-        .output()
-        .unwrap();
-    assert!(
-        created.status.success(),
-        "work create failed: {}",
-        String::from_utf8_lossy(&created.stderr)
+        ],
     );
-    let created_stdout = String::from_utf8(created.stdout).unwrap();
-    let created_json: serde_json::Value = serde_json::from_str(&created_stdout).unwrap();
     assert_eq!(created_json["status"], "queued");
     assert_eq!(created_json["seat"], seat.to_string());
     eprintln!("hull work create output: {}", created_stdout.trim());
 
     let task = created_json["task"].as_str().unwrap();
-    let status = Command::new(env!("CARGO_BIN_EXE_hull"))
-        .args([
+    let (list_stdout, list_json) = run_json_command(
+        directory.path(),
+        &["work", "list", "--project", project_text.as_str(), "--json"],
+    );
+    assert!(
+        list_json["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|work| { work["task"] == task && work["status"] == "queued" })
+    );
+    eprintln!("hull work list output: {}", list_stdout.trim());
+
+    let (status_stdout, status_json) = run_json_command(
+        directory.path(),
+        &[
             "work",
             "status",
             task,
             "--project",
             project_text.as_str(),
             "--json",
-        ])
-        .env("HULL_DATA_DIR", directory.path())
-        .output()
-        .unwrap();
-    assert!(
-        status.status.success(),
-        "work status failed: {}",
-        String::from_utf8_lossy(&status.stderr)
+        ],
     );
-    let status_stdout = String::from_utf8(status.stdout).unwrap();
-    let status_json: serde_json::Value = serde_json::from_str(&status_stdout).unwrap();
     assert_eq!(status_json["task"], task);
     assert_eq!(status_json["status"], "queued");
     eprintln!("hull work status output: {}", status_stdout.trim());
+}
+
+fn run_json_command(data_dir: &Path, args: &[&str]) -> (String, serde_json::Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(args)
+        .env("HULL_DATA_DIR", data_dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "hull {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let json = serde_json::from_str(&stdout).unwrap();
+    (stdout, json)
 }
 
 struct AcceptanceProvider(Arc<AtomicUsize>, CapturedRequests);

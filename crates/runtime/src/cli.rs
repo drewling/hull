@@ -6,8 +6,8 @@ use hull_core::{
     DecisionValue, DeliveryPolicy, DomainEvent, EventCursor, HeldDeliveryId, HeldDeliveryReason,
     HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId,
-    Role, RoutineDefinition, RoutineId, RunId, Scope, SeatAttention, SeatId, SeatLifecycleState,
-    SeatViewSnapshot, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
+    Role, RoutineDefinition, RoutineId, RunId, Scope, SeatId, SeatViewSnapshot, SliceId,
+    SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
@@ -26,7 +26,10 @@ use std::{
     time::Duration,
 };
 
-use crate::{DecisionInboxFilter, DecisionReadContext, Runtime, RuntimeCommand, ShutdownMode};
+use crate::{
+    DecisionInboxFilter, DecisionReadContext, Runtime, RuntimeCommand, ShutdownMode,
+    eligible_seat_ids,
+};
 
 const ROSTER_LIMIT: usize = 500;
 const PROJECT_LIST_LIMIT: usize = 500;
@@ -464,40 +467,32 @@ pub async fn execute(
         }
         CliCommand::SeatStop { seat } => stop(runtime, project, seat).await,
         CliCommand::Projects => projects(runtime).await,
-        CliCommand::MissionCreate { name } => {
-            let mission = MissionId::new();
-            runtime
-                .submit(RuntimeCommand::CreateMission {
-                    input: CreateMissionInput {
-                        command_id: CommandId::new(),
-                        project,
-                        mission,
-                        name: name.clone(),
-                    },
-                })
-                .await?;
-            Ok(json!({"project": project, "mission": mission, "name": name}))
-        }
+        CliCommand::MissionCreate { name } => mission_create(runtime, project, name).await,
         CliCommand::MissionList => mission_list(runtime, project).await,
         CliCommand::MissionSlice { mission, name } => {
-            let mission = parse_id::<MissionId>(mission, "mission")?;
-            let slice = SliceId::new();
-            runtime
-                .submit(RuntimeCommand::CreateSlice {
-                    input: CreateSliceInput {
-                        command_id: CommandId::new(),
-                        parent: Scope::new(project, Some(mission), None)
-                            .map_err(|error| CliError(error.to_string()))?,
-                        slice,
-                        name: name.clone(),
-                    },
-                })
-                .await?;
-            Ok(json!({"project": project, "mission": mission, "slice": slice, "name": name}))
+            mission_slice(runtime, project, mission, name).await
         }
-        command @ (CliCommand::WorkCreate { .. }
-        | CliCommand::WorkList { .. }
-        | CliCommand::WorkStatus { .. }) => execute_work(runtime, project, command).await,
+        CliCommand::WorkCreate {
+            seat,
+            project: selected,
+            prompt,
+        } => {
+            work_create(
+                runtime,
+                project,
+                selected.as_deref(),
+                seat.as_deref(),
+                prompt,
+            )
+            .await
+        }
+        CliCommand::WorkList { project: selected } => {
+            work_list(runtime, project, selected.as_deref()).await
+        }
+        CliCommand::WorkStatus {
+            task,
+            project: selected,
+        } => work_status(runtime, project, selected.as_deref(), task).await,
         command @ (CliCommand::RoutineCreate { .. }
         | CliCommand::RoutineList
         | CliCommand::RoutinePause { .. }
@@ -508,36 +503,6 @@ pub async fn execute(
             option,
             response,
         } => answer_inbox(runtime, project, decision, option, response.as_deref()).await,
-    }
-}
-
-async fn execute_work(
-    runtime: &Runtime,
-    default_project: ProjectId,
-    command: &CliCommand,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::WorkCreate {
-            seat,
-            project,
-            prompt,
-        } => {
-            work_create(
-                runtime,
-                default_project,
-                project.as_deref(),
-                seat.as_deref(),
-                prompt,
-            )
-            .await
-        }
-        CliCommand::WorkList { project } => {
-            work_list(runtime, default_project, project.as_deref()).await
-        }
-        CliCommand::WorkStatus { task, project } => {
-            work_status(runtime, default_project, project.as_deref(), task).await
-        }
-        _ => unreachable!("execute_work only receives work commands"),
     }
 }
 
@@ -555,6 +520,47 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "awake_seats": seats.seats.iter().filter(|seat| matches!(seat.lifecycle, ViewAvailability::Available(hull_core::SeatLifecycleState::Awake))).count(),
         "due_wakes": wakes.len(),
     }))
+}
+
+async fn mission_create(
+    runtime: &Runtime,
+    project: ProjectId,
+    name: &str,
+) -> Result<Value, CliError> {
+    let mission = MissionId::new();
+    runtime
+        .submit(RuntimeCommand::CreateMission {
+            input: CreateMissionInput {
+                command_id: CommandId::new(),
+                project,
+                mission,
+                name: name.to_owned(),
+            },
+        })
+        .await?;
+    Ok(json!({"project": project, "mission": mission, "name": name}))
+}
+
+async fn mission_slice(
+    runtime: &Runtime,
+    project: ProjectId,
+    mission: &str,
+    name: &str,
+) -> Result<Value, CliError> {
+    let mission = parse_id::<MissionId>(mission, "mission")?;
+    let slice = SliceId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSlice {
+            input: CreateSliceInput {
+                command_id: CommandId::new(),
+                parent: Scope::new(project, Some(mission), None)
+                    .map_err(|error| CliError(error.to_string()))?,
+                slice,
+                name: name.to_owned(),
+            },
+        })
+        .await?;
+    Ok(json!({"project": project, "mission": mission, "slice": slice, "name": name}))
 }
 
 async fn projects(runtime: &Runtime) -> Result<Value, CliError> {
@@ -633,34 +639,19 @@ fn select_work_seat(
             "seat availability is unknown; try again later".into(),
         ));
     }
-    let eligible = |seat: &&hull_core::SeatView| {
-        seat.attention == SeatAttention::None
-            && matches!(
-                &seat.lifecycle,
-                ViewAvailability::Available(
-                    SeatLifecycleState::Awake | SeatLifecycleState::IdlePending
-                )
-            )
-            && matches!(&seat.current_run, ViewAvailability::Available(None))
-    };
+    let eligible = eligible_seat_ids(snapshot);
     if let Some(requested) = requested {
         let requested = parse_id::<SeatId>(requested, "seat")?;
-        return snapshot
-            .seats
-            .iter()
-            .filter(eligible)
-            .find(|seat| seat.seat == requested)
-            .map(|seat| seat.seat)
+        return eligible
+            .into_iter()
+            .find(|seat| *seat == requested)
             .ok_or_else(|| {
                 CliError("that seat is unavailable; choose another seat or Auto".into())
             });
     }
-    snapshot
-        .seats
-        .iter()
-        .filter(eligible)
-        .min_by_key(|seat| seat.seat)
-        .map(|seat| seat.seat)
+    eligible
+        .first()
+        .copied()
         .ok_or_else(|| CliError("no available seat; choose a seat or try again later".into()))
 }
 
