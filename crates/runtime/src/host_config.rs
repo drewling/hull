@@ -12,8 +12,12 @@ use serde::Deserialize;
 use std::{
     collections::HashSet,
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use thiserror::Error;
 
@@ -23,6 +27,32 @@ use crate::auth::{self, AuthProvider};
 const CONFIG_FILE: &str = "provider-routes.json";
 const MAX_ROUTES: usize = 32;
 const CONFIG_SOURCE: &str = "hull-cli/provider-routes.json";
+static TEMP_CONFIG_ID: AtomicU64 = AtomicU64::new(0);
+const DEFAULT_OAUTH_ROUTES: &str = r#"{
+  "default_route": "openai_siwc",
+  "routes": [
+    {
+      "id": "openai_siwc",
+      "provider_id": "openai-siwc",
+      "provider": "openai",
+      "endpoint": "https://api.openai.com/v1",
+      "model": "gpt-6-luna",
+      "auth": "openai_siwc",
+      "effort": "low",
+      "max_output_tokens": 256
+    },
+    {
+      "id": "anthropic_subscription_oauth",
+      "provider_id": "anthropic-subscription",
+      "provider": "anthropic",
+      "endpoint": "https://api.anthropic.com",
+      "model": "claude-haiku-5-5",
+      "auth": "anthropic_subscription_oauth",
+      "effort": "low",
+      "max_output_tokens": 256
+    }
+  ]
+}"#;
 
 /// Configured host provider routes, adapters, and their default selection.
 ///
@@ -363,9 +393,63 @@ pub fn host_provider_routes_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CONFIG_FILE)
 }
 
+/// Creates the default OAuth routes for a new Hull data directory without replacing user config.
+/// The CLI calls this before `hull auth login`; other commands continue to treat a missing file as
+/// an unconfigured runtime.
+///
+/// # Errors
+/// Returns an error if the data directory cannot be created or the default config cannot be
+/// written atomically.
+pub fn initialize_host_provider_routes(data_dir: &Path) -> Result<(), HostProviderConfigError> {
+    fs::create_dir_all(data_dir).map_err(HostProviderConfigError::Read)?;
+    let destination = host_provider_routes_path(data_dir);
+    if destination.exists() {
+        return Ok(());
+    }
+
+    let temporary = loop {
+        let id = TEMP_CONFIG_ID.fetch_add(1, Ordering::Relaxed);
+        let path = data_dir.join(format!(".{CONFIG_FILE}.{}.{id}.tmp", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                if let Err(error) = file
+                    .write_all(DEFAULT_OAUTH_ROUTES.as_bytes())
+                    .and_then(|()| file.sync_all())
+                {
+                    let _ = fs::remove_file(&path);
+                    return Err(HostProviderConfigError::Read(error));
+                }
+                break path;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(HostProviderConfigError::Read(error)),
+        }
+    };
+
+    let install = fs::hard_link(&temporary, &destination);
+    let cleanup = fs::remove_file(temporary);
+    match install {
+        Ok(()) => cleanup.map_err(HostProviderConfigError::Read),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            cleanup.map_err(HostProviderConfigError::Read)
+        }
+        Err(error) => {
+            let _ = cleanup;
+            Err(HostProviderConfigError::Read(error))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{HostProviderConfigError, host_provider_routes_path, load_host_provider_routes};
+    use super::{
+        HostProviderConfigError, configured_oauth_profiles, host_provider_routes_path,
+        initialize_host_provider_routes, load_host_provider_routes,
+    };
     use hull_providers::ProviderEffort;
     use std::fs;
 
@@ -377,6 +461,34 @@ mod tests {
         assert_eq!(routes.providers.len(), 0);
         assert!(routes.default_route.is_none());
         assert!(routes.route_source.is_none());
+    }
+
+    #[test]
+    fn initializes_default_oauth_routes_and_never_overwrites_existing_config() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("new-data");
+        initialize_host_provider_routes(&data_dir).unwrap();
+        let path = host_provider_routes_path(&data_dir);
+        let contents = fs::read(&path).unwrap();
+        let config: serde_json::Value = serde_json::from_slice(&contents).unwrap();
+        assert_eq!(config["default_route"], "openai_siwc");
+        assert_eq!(config["routes"].as_array().unwrap().len(), 2);
+        assert_eq!(config["routes"][0]["endpoint"], "https://api.openai.com/v1");
+        assert_eq!(config["routes"][0]["model"], "gpt-6-luna");
+        assert_eq!(config["routes"][0]["auth"], "openai_siwc");
+        assert_eq!(config["routes"][0]["effort"], "low");
+        assert_eq!(config["routes"][0]["max_output_tokens"], 256);
+        assert_eq!(config["routes"][1]["endpoint"], "https://api.anthropic.com");
+        assert_eq!(config["routes"][1]["model"], "claude-haiku-5-5");
+        assert_eq!(config["routes"][1]["auth"], "anthropic_subscription_oauth");
+        assert_eq!(config["routes"][1]["effort"], "low");
+        assert_eq!(config["routes"][1]["max_output_tokens"], 256);
+        let profiles = configured_oauth_profiles(&data_dir).unwrap();
+        assert_eq!(profiles.len(), 2);
+
+        fs::write(&path, b"operator-owned config").unwrap();
+        initialize_host_provider_routes(&data_dir).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"operator-owned config");
     }
 
     #[test]
