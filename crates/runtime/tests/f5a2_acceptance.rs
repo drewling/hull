@@ -418,7 +418,7 @@ async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, r
     };
     let proposal = position(&|event| {
         matches!(event,
-        hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 0, .. }
+        hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
             if *event_run == run)
     });
     let effect_intent = position(&|event| {
@@ -447,7 +447,7 @@ async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, r
     });
     let tool_result_commit = position(&|event| {
         matches!(event,
-        hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
+        hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. }
             if *event_run == run)
     });
     assert!(proposal < effect_intent);

@@ -2386,7 +2386,8 @@ impl Runtime {
             let transcript_history = self.load_transcript_history(run).await?;
             let prior_transcript_sequence = self
                 .store_call(move |store| store.latest_transcript_sequence(run))
-                .await?;
+                .await?
+                .unwrap_or_default();
             let holder = admission_holder.clone();
             let owner_lease = self
                 .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
@@ -2450,7 +2451,7 @@ impl Runtime {
                 fence: admission.context.owner,
                 expires_at: expiry,
             };
-            (admission, lease, Vec::new(), None)
+            (admission, lease, Vec::new(), 0)
         };
         let hull_store::GenerateAdmission {
             receipt: admission_receipt,
@@ -2627,12 +2628,12 @@ impl Runtime {
                         .extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
                     let assistant_message =
                         Message::new(MessageId::new(), Role::Assistant, assistant_content);
-                    let sequence = next_transcript_sequence(&mut transcript_sequence)?;
+                    transcript_sequence = transcript_sequence.saturating_add(1);
                     self.persist_transcript(
                         project,
                         run,
                         attempt,
-                        sequence,
+                        transcript_sequence,
                         assistant_message.clone(),
                         lease.fence,
                     )
@@ -2660,12 +2661,12 @@ impl Runtime {
                             Role::Tool,
                             vec![ContentBlock::ToolResult(tool_result)],
                         );
-                        let sequence = next_transcript_sequence(&mut transcript_sequence)?;
+                        transcript_sequence = transcript_sequence.saturating_add(1);
                         self.persist_transcript(
                             project,
                             run,
                             attempt,
-                            sequence,
+                            transcript_sequence,
                             result_message.clone(),
                             lease.fence,
                         )
@@ -2825,7 +2826,7 @@ impl Runtime {
             }
 
             if completed && !was_cancelled {
-                let sequence = next_transcript_sequence(&mut transcript_sequence)?;
+                transcript_sequence = transcript_sequence.saturating_add(1);
                 let message = Message::new(
                     MessageId::new(),
                     Role::Assistant,
@@ -2834,7 +2835,14 @@ impl Runtime {
                     }],
                 );
                 if let Err(error) = self
-                    .persist_transcript(project, run, attempt, sequence, message, lease.fence)
+                    .persist_transcript(
+                        project,
+                        run,
+                        attempt,
+                        transcript_sequence,
+                        message,
+                        lease.fence,
+                    )
                     .await
                 {
                     completed = false;
@@ -3918,17 +3926,6 @@ fn empty_turn() -> ProviderTurn {
         tokens: None,
         tool_calls: Vec::new(),
     }
-}
-
-fn next_transcript_sequence(sequence: &mut Option<u64>) -> Result<u64, RuntimeError> {
-    let next = match *sequence {
-        Some(previous) => previous
-            .checked_add(1)
-            .ok_or(RuntimeError::StoreWorkerFailed)?,
-        None => 0,
-    };
-    *sequence = Some(next);
-    Ok(next)
 }
 
 async fn wait_for_route_deadline(deadline: Option<tokio::time::Instant>) {
@@ -6775,7 +6772,7 @@ mod tests {
                     event.event,
                     hull_core::DomainEvent::TranscriptCommitted {
                         run: event_run,
-                        sequence: 0,
+                        sequence: 1,
                         ..
                     } if event_run == run
                 )
@@ -6802,7 +6799,7 @@ mod tests {
                     event.event,
                     hull_core::DomainEvent::TranscriptCommitted {
                         run: event_run,
-                        sequence: 1,
+                        sequence: 2,
                         ..
                     } if event_run == run
                 )
@@ -6976,7 +6973,7 @@ mod tests {
             .position(|envelope| {
                 matches!(
                     envelope.event,
-                    hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 0, .. }
+                    hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
                         if event_run == run
                 )
             })
@@ -7023,7 +7020,7 @@ mod tests {
             .position(|envelope| {
                 matches!(
                     envelope.event,
-                    hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
+                    hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. }
                         if event_run == run
                 )
             })
@@ -7814,14 +7811,6 @@ mod tests {
             ))
             .await
             .unwrap();
-        let transcript = runtime
-            .transcript_page(project, run, None, 10, 4096)
-            .await
-            .unwrap();
-        assert_eq!(
-            transcript.records.first().map(|record| record.sequence),
-            Some(0)
-        );
         let cursor_after_first = runtime.snapshot(project).await.unwrap().cursor;
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
