@@ -30,7 +30,7 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
             command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
-            title: "Away-period acceptance work".to_owned(),
+            title: "Work during owner absence".to_owned(),
             outcome: "Durable event appears in briefing".to_owned(),
             done_condition: "Completion and evidence are committed".to_owned(),
             first_obligation: item,
@@ -43,7 +43,13 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
 
 fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {
     store
-        .create_seat(CommandId::new(), project, seat, "Away acceptance", "worker")
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Away-period worker",
+            "worker",
+        )
         .expect("public Store seat creation succeeds");
 }
 
@@ -51,7 +57,7 @@ fn acquire_fence(store: &Store, owner: SeatId) -> OwnerFence {
     store
         .acquire_owner(
             owner,
-            "slice07-away-acceptance",
+            "away-period-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
         )
         .unwrap()
@@ -116,7 +122,7 @@ fn start_run(
             run,
             attempt,
             AttemptRouteSnapshot {
-                provider: "acceptance-fixture".to_owned(),
+                provider: "test-provider".to_owned(),
                 route: "local-store-test".to_owned(),
                 model: "no-provider-called".to_owned(),
                 source_revision: source,
