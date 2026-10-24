@@ -1067,9 +1067,11 @@ async fn execute_routine(
                 ));
             }
             let routine = definition.id;
+            let scheduled_at = Timestamp::now();
             runtime
                 .create_routine(CreateRoutineInput {
                     command_id: CommandId::new(),
+                    scheduled_at,
                     definition,
                 })
                 .await?;
@@ -1559,6 +1561,7 @@ pub async fn run_foreground(
     let host_routes = crate::load_host_provider_routes(data_dir)
         .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
+    runtime.start_routine_scheduler()?;
     let holder = format!("hull-cli-{}", std::process::id());
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("hull-cli/lifecycle")
@@ -1580,7 +1583,7 @@ pub async fn run_foreground(
                 break Ok(());
             }
             () = tokio::time::sleep(Duration::from_secs(5)) => {
-                let now = Timestamp::now();
+                let now = runtime.scheduler_now()?;
                 let snapshot = match runtime.startup_snapshot(project, STARTUP_LIMIT).await {
                     Ok(snapshot) => snapshot,
                     Err(error) => break Err(error.into()),
@@ -2051,8 +2054,8 @@ mod tests {
                     media_type: Some("application/json".into()),
                 },
                 source_revision: SourceRevision::new(
-                    ProjectRelativePath::new("source.md").unwrap(),
-                    ContentHash::sha256(b"source"),
+                    payload_path.clone(),
+                    ContentHash::sha256(payload),
                 ),
             },
             recurrence: Recurrence::OneOff {
