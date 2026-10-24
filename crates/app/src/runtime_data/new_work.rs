@@ -231,18 +231,24 @@ impl NewWorkComposer {
         let selected_owner = draft
             .seat
             .filter(|selected| available_seats.contains(selected));
+        let default_route = self.data.default_route_presentation();
         let seat_label = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let model_label = selected_owner
-            .or(auto_owner)
-            .and_then(|owner| self.status.seats.iter().find(|seat| seat.seat == owner))
-            .and_then(|seat| match &seat.route_label {
-                ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
-                    Some(label.clone())
-                }
-                _ => None,
+        let model_label = default_route
+            .model
+            .clone()
+            .or_else(|| {
+                selected_owner
+                    .or(auto_owner)
+                    .and_then(|owner| self.status.seats.iter().find(|seat| seat.seat == owner))
+                    .and_then(|seat| match &seat.route_label {
+                        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
+                            Some(label.clone())
+                        }
+                        _ => None,
+                    })
             })
             .unwrap_or_else(|| "Model unavailable".to_owned());
         let send_disabled_reason = if !self.status.seats_loaded {
@@ -251,8 +257,10 @@ impl NewWorkComposer {
             Some("No available seat. Add an idle seat to start work.".to_owned())
         } else if draft.seat.is_some() && selected_owner.is_none() {
             Some("That seat is unavailable. Choose Auto or another seat.".to_owned())
+        } else if draft.ask.trim().is_empty() {
+            Some("Write a task to start.".to_owned())
         } else {
-            None
+            default_route.disabled_reason
         };
         let error = self
             .submit_attempted
@@ -750,6 +758,7 @@ impl Render for NewWorkComposer {
                 this.handle_key_down(event, window, cx);
             }))),
         };
+        let voice_controls = self.sample_voice_controls(&theme, cx);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),
@@ -762,7 +771,8 @@ impl Render for NewWorkComposer {
             model_picker_enabled: false,
             theme,
         })
-        .handlers(handlers);
+        .handlers(handlers)
+        .footer(voice_controls);
         div()
             .absolute()
             .top(px(0.))
@@ -774,15 +784,7 @@ impl Render for NewWorkComposer {
             .pt(px(56.))
             .bg(gpui::rgba(0x3300_0000))
             .occlude()
-            .child(
-                div()
-                    .w(px(640.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(pill)
-                    .child(self.sample_voice_controls(&theme, cx)),
-            )
+            .child(div().w(px(640.)).flex().flex_col().child(pill))
             .into_any_element()
     }
 }

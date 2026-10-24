@@ -18,10 +18,10 @@ mod user_model;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use host_config::{
-    HostProviderConfigError, HostProviderRouteSettings, HostProviderRoutes, OAuthRouteProfile,
-    OpenHostRuntime, OpenHostRuntimeError, ProviderRequestDefaults, configured_oauth_profiles,
-    host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
-    open_host_runtime,
+    ConfiguredRouteSummary, HostProviderConfigError, HostProviderRouteSettings, HostProviderRoutes,
+    OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError, ProviderRequestDefaults,
+    configured_oauth_profiles, host_provider_routes_path, initialize_host_provider_routes,
+    load_host_provider_routes, open_host_runtime,
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,

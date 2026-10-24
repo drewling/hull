@@ -48,6 +48,7 @@ pub(crate) struct ComposerPillHandlers {
 pub(crate) struct ComposerPill {
     props: ComposerPillProps,
     handlers: ComposerPillHandlers,
+    footer: Option<gpui::AnyElement>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -77,16 +78,18 @@ fn presentation(
     } else if let Some(reason) = disabled_reason {
         format!("Send work unavailable: {reason}")
     } else if ask_is_empty {
-        "Send work, describe the work first".to_owned()
+        "Send work unavailable: Write a task to start".to_owned()
     } else if !has_send_handler {
         "Send work unavailable".to_owned()
     } else {
         "Send work".to_owned()
     };
-    let send_hint = if !ask_is_empty && !sending {
-        disabled_reason.map(str::to_owned)
-    } else {
+    let send_hint = if sending {
         None
+    } else {
+        disabled_reason
+            .map(str::to_owned)
+            .or_else(|| ask_is_empty.then(|| "Write a task to start.".to_owned()))
     };
 
     ComposerPillPresentation {
@@ -102,11 +105,17 @@ impl ComposerPill {
         Self {
             props,
             handlers: ComposerPillHandlers::default(),
+            footer: None,
         }
     }
 
     pub(crate) fn handlers(mut self, handlers: ComposerPillHandlers) -> Self {
         self.handlers = handlers;
+        self
+    }
+
+    pub(crate) fn footer(mut self, footer: impl IntoElement) -> Self {
+        self.footer = Some(footer.into_any_element());
         self
     }
 
@@ -268,6 +277,10 @@ impl RenderOnce for ComposerPill {
             )
             .child(toolbar);
 
+        if let Some(footer) = self.footer {
+            pill = pill.child(footer);
+        }
+
         if let Some(hint) = presentation.send_hint {
             pill = pill.child(
                 div()
@@ -329,9 +342,9 @@ mod tests {
         assert!(empty.send_disabled);
         assert_eq!(
             empty.send_accessibility_label,
-            "Send work, describe the work first"
+            "Send work unavailable: Write a task to start"
         );
-        assert!(empty.send_hint.is_none());
+        assert_eq!(empty.send_hint.as_deref(), Some("Write a task to start."));
 
         let filled = presentation("Ship the feature", false, true, None);
         assert!(!filled.send_disabled);
