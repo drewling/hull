@@ -11,11 +11,16 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
 };
 use hull_core::{
-    CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, PinnedRoutineWork, Recurrence,
-    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
+    CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
+    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, QueueItemId, Recurrence,
+    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
+    WakeId,
 };
 use hull_runtime::RoutineNextRunPreview;
-use hull_store::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRoutinePausedInput};
+use hull_store::{
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
+    SetRoutinePausedInput,
+};
 
 use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
 use crate::{
@@ -55,6 +60,7 @@ pub(crate) struct RoutinesView {
 enum PendingCommand {
     Pause(SetRoutinePausedInput),
     Delete(DeleteRoutineInput),
+    RunNow(RunRoutineNowInput),
     Create(CreateRoutineInput),
     Edit(EditRoutineInput),
 }
@@ -76,6 +82,7 @@ impl PendingCommand {
         match self {
             Self::Pause(input) => input.command_id,
             Self::Delete(input) => input.command_id,
+            Self::RunNow(input) => input.command_id,
             Self::Create(input) => input.command_id,
             Self::Edit(input) => input.command_id,
         }
@@ -257,6 +264,41 @@ impl RoutinesView {
             deleted_at: Timestamp::now(),
         };
         self.submit_command(PendingCommand::Delete(input), cx);
+    }
+
+    fn run_now(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
+        let command_id = CommandId::new();
+        let requested_at = Timestamp::now();
+        let occurrence = Occurrence {
+            id: OccurrenceId::new(),
+            key: OccurrenceKey::RunNow {
+                command: command_id,
+            },
+            routine: routine.id,
+            routine_revision: routine.revision,
+            timing: OccurrenceTiming::RunNow { requested_at },
+            disposition: OccurrenceDisposition::Pending,
+            task: Some(TaskId::new()),
+            obligation: Some(QueueItemId::new()),
+            wake: Some(WakeId::new()),
+            run: None,
+            created_at: requested_at,
+            delivered_at: None,
+            started_at: None,
+            finished_at: None,
+            result: None,
+        };
+        self.submit_command(
+            PendingCommand::RunNow(RunRoutineNowInput {
+                command_id,
+                routine: routine.id,
+                expected_revision: routine.revision,
+                requested_at,
+                occurrence,
+                title: routine.work.outcome.clone(),
+            }),
+            cx,
+        );
     }
 
     fn confirm_delete(&mut self, cx: &mut Context<Self>) {
@@ -492,6 +534,11 @@ impl RoutinesView {
                     let outcome = data.delete_routine(selection, input).await;
                     (command_id, outcome.result.map(|_| ()))
                 }
+                PendingCommand::RunNow(input) => {
+                    let command_id = input.command_id;
+                    let outcome = data.run_routine_now(selection, input).await;
+                    (command_id, outcome.result.map(|_| ()))
+                }
                 PendingCommand::Create(input) => {
                     let command_id = input.command_id;
                     let outcome = data.create_routine(selection, input).await;
@@ -619,6 +666,7 @@ impl RoutinesView {
         let routine_for_pause = routine.clone();
         let routine_for_delete = routine.clone();
         let routine_for_edit = routine.clone();
+        let routine_for_run = routine.clone();
         let pause_handler = Rc::new(
             cx.listener(move |this, _, _, cx| this.pause_or_resume(&routine_for_pause, cx)),
         );
@@ -638,8 +686,9 @@ impl RoutinesView {
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
                     .small()
-                    .disabled(true)
-                    .tooltip("Run now is unavailable until routine firing is enabled."),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_now(&routine_for_run, cx);
+                    })),
             )
             .child(
                 Button::new(format!("routine-actions-{}", routine.id))
