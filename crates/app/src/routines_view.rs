@@ -1155,11 +1155,19 @@ fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
             at_local,
             zone,
         } => {
-            let days = weekdays
+            let weekday_values = weekdays
                 .iter()
-                .map(|weekday| weekday_label(weekday.to_monday_one_offset()))
-                .collect::<Vec<_>>()
-                .join(", ");
+                .map(|weekday| weekday.to_monday_one_offset())
+                .collect::<Vec<_>>();
+            let days = match weekday_values.as_slice() {
+                [1, 2, 3, 4, 5] => "Weekdays".to_owned(),
+                [1, 2, 3, 4, 5, 6, 7] => "Daily".to_owned(),
+                _ => weekdays
+                    .iter()
+                    .map(|weekday| weekday_label(weekday.to_monday_one_offset()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
             format!(
                 "{days} {} · {}",
                 clock_label(at_local.hour(), at_local.minute()),
@@ -1238,7 +1246,8 @@ fn clock_label(hour: i8, minute: i8) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clock_label, parse_clock, weekday_label};
+    use super::{clock_label, parse_clock, recurrence_label, weekday_label};
+    use hull_core::{Recurrence, ValidatedZone};
 
     #[test]
     fn clock_input_accepts_only_hours_and_minutes_in_range() {
@@ -1247,6 +1256,26 @@ mod tests {
         assert_eq!(parse_clock("24:00"), None);
         assert_eq!(parse_clock("12:60"), None);
         assert_eq!(parse_clock("noon"), None);
+    }
+
+    #[test]
+    fn weekday_schedule_uses_a_compact_label() {
+        let Ok(zone) = ValidatedZone::parse("Etc/UTC") else {
+            panic!("Etc/UTC is a valid time zone");
+        };
+        let recurrence = Recurrence::Weekly {
+            weekdays: vec![
+                jiff::civil::Weekday::Monday,
+                jiff::civil::Weekday::Tuesday,
+                jiff::civil::Weekday::Wednesday,
+                jiff::civil::Weekday::Thursday,
+                jiff::civil::Weekday::Friday,
+            ],
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone,
+        };
+
+        assert_eq!(recurrence_label(&recurrence), "Weekdays 9:00 AM · Etc/UTC");
     }
 
     #[test]
