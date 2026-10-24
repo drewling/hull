@@ -73,4 +73,5 @@ pub use workflows::{
     OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
     OccurrenceTiming, PausedRange, PinnedAction, PinnedProposal, PinnedRoutineWork, Recurrence,
     RoutineDefinition, RoutineError, RoutineRevision, SkipReason, ValidatedZone,
+    WorkExecutionInputPin, WorkExecutionInputV1,
 };

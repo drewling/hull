@@ -1,4 +1,4 @@
-use crate::{Runtime, RuntimeCommand, RuntimeError};
+use crate::{Runtime, RuntimeCommand, RuntimeError, WorkExecutionInputV1};
 use hull_core::{ArtifactRef, CommandId, ContentHash, OwnerFence, ProjectId, QueueItemId, TaskId};
 use hull_store::{CommitReceipt, WorkSnapshot};
 use std::{
@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-const WORK_SNAPSHOT_LIMIT: usize = 500;
+pub(super) const WORK_SNAPSHOT_LIMIT: usize = 500;
 
 impl Runtime {
     pub(super) async fn submit_workflow_command(
@@ -278,6 +278,36 @@ impl Runtime {
 }
 
 fn verify_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<(), RuntimeError> {
+    read_artifact_file(root, artifact).map(|_| ())
+}
+
+pub(super) fn read_work_execution_input(
+    root: &Path,
+    project: ProjectId,
+    artifact: &ArtifactRef,
+) -> Result<WorkExecutionInputV1, RuntimeError> {
+    if artifact
+        .path
+        .as_str()
+        .split_once('/')
+        .is_none_or(|(namespace, _)| namespace != project.to_string())
+        || artifact
+            .media_type
+            .as_deref()
+            .is_some_and(|media_type| media_type != "application/json")
+    {
+        return Err(RuntimeError::InvalidWorkExecutionInput);
+    }
+    let bytes = read_artifact_file(root, artifact)?;
+    let input: WorkExecutionInputV1 =
+        serde_json::from_slice(&bytes).map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
+    if input.version != 1 || input.messages.is_empty() || input.messages.len() > 128 {
+        return Err(RuntimeError::InvalidWorkExecutionInput);
+    }
+    Ok(input)
+}
+
+fn read_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<Vec<u8>, RuntimeError> {
     let root = fs::canonicalize(root).map_err(|_| RuntimeError::ArtifactWrite)?;
     let mut candidate = root.clone();
     for component in artifact.path.as_str().split('/') {
@@ -308,5 +338,5 @@ fn verify_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<(), Runti
     {
         return Err(RuntimeError::ArtifactWrite);
     }
-    Ok(())
+    Ok(bytes)
 }
