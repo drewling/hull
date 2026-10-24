@@ -36,11 +36,12 @@ impl crate::Runtime {
         .await
     }
 
-    /// Ingests one bounded page of committed, manually answered text choices from the project journal.
+    /// Ingests at most one new committed, manually answered text choice from the project journal.
     ///
-    /// Non-manual answers, non-text responses, and unrelated events are skipped. The returned
-    /// journal cursor lets callers continue without treating generated or automatic answers as
-    /// owner evidence. Replaying a page is deduplicated by its originating event identity.
+    /// Non-manual answers, non-text responses, and unrelated events are skipped. To keep each
+    /// evidence write independently bounded and replayable, a page containing multiple eligible
+    /// answers advances only through the first one; call again with the returned cursor to continue.
+    /// Replaying a page is deduplicated by its originating event identity.
     ///
     /// # Errors
     /// Returns a Store error for invalid scope, source, cursor or stale model state, a value error

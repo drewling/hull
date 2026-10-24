@@ -1,6 +1,16 @@
-use hull_core::{CommandId, LearningControls, ModelScope, ModelStateRevision, UserModelId};
-use hull_runtime::{ImportCandidateState, Runtime, RuntimeError};
-use hull_store::{Store, StoreError};
+use hull_core::{
+    Actor, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
+    DecisionState, DecisionUrgency, DecisionValue, LearningControls, ModelScope, ModelSource,
+    ModelSourceId, ModelStateRevision, ProjectId, ProjectRelativePath, QueueItemId, Scope, SeatId,
+    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId,
+};
+use hull_runtime::{ImportCandidateState, Runtime, RuntimeCommand, RuntimeError};
+use hull_store::{
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
+    StoreError,
+};
 
 #[tokio::test]
 async fn user_model_facade_reads_persisted_state_and_cas_updates_controls() {
@@ -107,4 +117,289 @@ async fn runtime_import_preview_is_local_and_leaves_candidates_pending() {
         std::fs::read_to_string(directory.path().join("preferences.md")).unwrap(),
         "Prefer reversible changes.\n\nAsk before deleting data."
     );
+}
+
+#[tokio::test]
+async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evidence() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = ingestion_fixture(&directory).await;
+
+    let automatic_answer = answer_payload(
+        &fixture.automatic,
+        Actor::System,
+        hull_core::AnswerOrigin::Automatic {
+            delegating_authority: Actor::User,
+        },
+    );
+    assert!(
+        fixture
+            .runtime
+            .submit(RuntimeCommand::AnswerDecision(automatic_answer))
+            .await
+            .is_err()
+    );
+    fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer_payload(
+            &fixture.manual,
+            Actor::User,
+            hull_core::AnswerOrigin::Manual,
+        )))
+        .await
+        .unwrap();
+
+    let first = fixture
+        .runtime
+        .ingest_user_behavior(
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.source.clone(),
+            fixture.before_answers.event_cursor,
+            fixture.before_answers.state_revision,
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.recorded, 1);
+    assert!(first.next_cursor > fixture.before_answers.event_cursor);
+
+    let after_first = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    let replay = fixture
+        .runtime
+        .ingest_user_behavior(
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.source,
+            fixture.before_answers.event_cursor,
+            after_first.state_revision,
+            100,
+        )
+        .await
+        .unwrap();
+    assert!(replay.next_cursor > fixture.before_answers.event_cursor);
+    let evidence = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope, None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(evidence.episodes.len(), 1);
+    assert_eq!(evidence.episodes[0].selection_or_correction(), "keep");
+    assert_eq!(
+        evidence.episodes[0].trust(),
+        hull_core::EvidenceTrust::ObservedUserChoice
+    );
+}
+
+struct IngestionFixture {
+    runtime: Runtime,
+    model: UserModelId,
+    scope: ModelScope,
+    source: ModelSource,
+    before_answers: hull_store::UserModelSnapshot,
+    automatic: DecisionRequest,
+    manual: DecisionRequest,
+}
+
+async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
+    let store = Store::open(directory.path().join("user-model.sqlite3")).unwrap();
+    let runtime = Runtime::new(
+        store.clone(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "User model ingestion acceptance".into(),
+            root: Some(directory.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: requester,
+            name: "Requester".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
+
+    let automatic = create_routed_decision(&runtime, &store, project, requester).await;
+    let manual = create_routed_decision(&runtime, &store, project, requester).await;
+    let model = UserModelId::new();
+    let scope = ModelScope::Project(project);
+    runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            model,
+            scope.clone(),
+            ModelStateRevision::new(0),
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
+    let before_answers = runtime
+        .user_model_snapshot(model, scope.clone())
+        .await
+        .unwrap();
+    let source = ModelSource::new(
+        ModelSourceId::new(),
+        scope.clone(),
+        SourceRevision::new(
+            ProjectRelativePath::new("decision-journal.jsonl").unwrap(),
+            hull_core::ContentHash::sha256(b"local decision journal"),
+        ),
+        "decision-journal-v1".into(),
+        SourcePermissions::new(true, true, Vec::new()).unwrap(),
+        SourceStatus::Active,
+        Timestamp::from_utc(chrono::Utc::now()),
+    )
+    .unwrap();
+    IngestionFixture {
+        runtime,
+        model,
+        scope,
+        source,
+        before_answers,
+        automatic,
+        manual,
+    }
+}
+
+async fn create_routed_decision(
+    runtime: &Runtime,
+    store: &Store,
+    project: ProjectId,
+    requester: SeatId,
+) -> DecisionRequest {
+    let task = TaskId::new();
+    let item = QueueItemId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Answer the test decision".into(),
+            outcome: "The decision is recorded".into(),
+            done_condition: "The decision is answered".into(),
+            first_obligation: item,
+            owner: requester,
+            source_revision: None,
+        })
+        .unwrap();
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let fence = store
+        .acquire_owner(
+            requester,
+            "user-model-ingestion-test",
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
+        )
+        .unwrap()
+        .fence;
+    let request = DecisionRequest {
+        id: DecisionId::new(),
+        revision: DecisionRevision::FIRST,
+        scope: Scope::new(project, None, None).unwrap(),
+        created_at: now,
+        origin: DecisionOrigin {
+            task: Some(task),
+            obligation: Some(item),
+            requester,
+            requester_generation: fence.generation,
+        },
+        route: vec![
+            DecisionRouteHop {
+                holder: Actor::Seat(requester),
+                entered_at: now,
+                state: DecisionHopState::Current,
+            },
+            DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: now,
+                state: DecisionHopState::Waiting,
+            },
+        ],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            count: 0,
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: "Which option should be kept?".into(),
+        response_options: vec![DecisionOption {
+            id: DecisionOptionId::new(),
+            response: DecisionResponseKind::Choose,
+            label: "Keep the current choice".into(),
+            constraints: Vec::new(),
+            action: None,
+        }],
+        evidence: Vec::new(),
+        proposal: None,
+    };
+    runtime
+        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            fence,
+            request: request.clone(),
+        }))
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::AdvanceDecisionRoute(
+            AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision: request.id,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(requester),
+                fence: Some(fence),
+                user_override_reason: None,
+            },
+        ))
+        .await
+        .unwrap();
+    store
+        .release_owner(fence, "user-model-ingestion-test")
+        .unwrap();
+    request
+}
+
+fn answer_payload(
+    request: &DecisionRequest,
+    actor: Actor,
+    origin: hull_core::AnswerOrigin,
+) -> AnswerDecisionInput {
+    AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision: request.id,
+            expected_revision: DecisionRevision::new(2).unwrap(),
+            command: CommandId::new(),
+            actor,
+            origin,
+            selected_option: request.response_options[0].id,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("keep".into()),
+            },
+            proposal: None,
+            note: None,
+        },
+        fence: None,
+        continuation_wake: None,
+    }
 }
