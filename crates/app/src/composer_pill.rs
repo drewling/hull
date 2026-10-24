@@ -7,7 +7,7 @@ use gpui_component::{
     input::{Textarea, TextareaState},
 };
 
-use crate::theme::Theme;
+use crate::theme::{META_SIZE, Theme};
 
 const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
@@ -322,7 +322,7 @@ impl RenderOnce for ComposerPill {
         if let Some(status) = self.voice_status {
             pill = pill.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(status),
             );

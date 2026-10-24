@@ -109,7 +109,7 @@ impl CaptureSession {
             .ok_or(CaptureError::NoInputDevice)?;
         let supported = device
             .default_input_config()
-            .map_err(CaptureError::from_cpal)?;
+            .map_err(|error| CaptureError::from_cpal(&error))?;
         let sample_rate_hz = supported.sample_rate();
         let channels = supported.channels();
         if sample_rate_hz == 0
@@ -124,111 +124,18 @@ impl CaptureSession {
         let (producer, consumer) = HeapRb::<f32>::new(capacity).split();
         let limit_reached = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
-        let stream_config = supported.config();
         let error_flag = Arc::clone(&failed);
         let error_callback = move |_error: cpal::Error| {
             error_flag.store(true, Ordering::Release);
         };
-
-        let stream = match supported.sample_format() {
-            SampleFormat::I8 => build_input_stream::<i8>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::I16 => build_input_stream::<i16>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::I24 => build_input_stream::<I24>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::I32 => build_input_stream::<i32>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::I64 => build_input_stream::<i64>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::U8 => build_input_stream::<u8>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::U16 => build_input_stream::<u16>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::U24 => build_input_stream::<U24>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::U32 => build_input_stream::<u32>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::U64 => build_input_stream::<u64>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::F32 => build_input_stream::<f32>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            SampleFormat::F64 => build_input_stream::<f64>(
-                &device,
-                stream_config,
-                channels,
-                producer,
-                Arc::clone(&limit_reached),
-                error_callback,
-            ),
-            format => return Err(CaptureError::unsupported_sample_format(format)),
-        }?;
+        let stream = build_default_input_stream(
+            &device,
+            supported,
+            channels,
+            producer,
+            Arc::clone(&limit_reached),
+            error_callback,
+        )?;
         Self::with_stream(stream, consumer, sample_rate_hz, limit_reached, failed)
     }
 
@@ -358,11 +265,11 @@ impl Drop for SetAtomicOnDrop {
 
 impl CaptureStreamControl for cpal::Stream {
     fn start(&self) -> Result<(), CaptureError> {
-        StreamTrait::play(self).map_err(CaptureError::from_cpal)
+        StreamTrait::play(self).map_err(|error| CaptureError::from_cpal(&error))
     }
 
     fn pause(&self) -> Result<(), CaptureError> {
-        StreamTrait::pause(self).map_err(CaptureError::from_cpal)
+        StreamTrait::pause(self).map_err(|error| CaptureError::from_cpal(&error))
     }
 }
 
@@ -378,34 +285,71 @@ where
     T: Sample + SizedSample + Send + 'static,
     f32: FromSample<T>,
 {
-    let channel_count = usize::from(channels);
     device
         .build_input_stream::<T, _, _>(
             config,
             move |input, _| {
-                push_mono_frames(input, channel_count, &mut producer, &limit_reached);
+                push_mono_frames(input, channels, &mut producer, &limit_reached);
             },
             error_callback,
             Some(Duration::from_secs(1)),
         )
-        .map_err(CaptureError::from_cpal)
+        .map_err(|error| CaptureError::from_cpal(&error))
+}
+
+fn build_default_input_stream(
+    device: &cpal::Device,
+    supported: cpal::SupportedStreamConfig,
+    channels: u16,
+    producer: HeapProd<f32>,
+    limit_reached: Arc<AtomicBool>,
+    error_callback: impl FnMut(cpal::Error) + Send + 'static,
+) -> Result<cpal::Stream, CaptureError> {
+    macro_rules! build {
+        ($sample:ty) => {
+            build_input_stream::<$sample>(
+                device,
+                supported.config(),
+                channels,
+                producer,
+                limit_reached,
+                error_callback,
+            )
+        };
+    }
+
+    match supported.sample_format() {
+        SampleFormat::I8 => build!(i8),
+        SampleFormat::I16 => build!(i16),
+        SampleFormat::I24 => build!(I24),
+        SampleFormat::I32 => build!(i32),
+        SampleFormat::I64 => build!(i64),
+        SampleFormat::U8 => build!(u8),
+        SampleFormat::U16 => build!(u16),
+        SampleFormat::U24 => build!(U24),
+        SampleFormat::U32 => build!(u32),
+        SampleFormat::U64 => build!(u64),
+        SampleFormat::F32 => build!(f32),
+        SampleFormat::F64 => build!(f64),
+        format => Err(CaptureError::unsupported_sample_format(format)),
+    }
 }
 
 fn push_mono_frames<T>(
     input: &[T],
-    channel_count: usize,
+    channel_count: u16,
     producer: &mut HeapProd<f32>,
     limit_reached: &AtomicBool,
 ) where
     T: Sample,
     f32: FromSample<T>,
 {
-    for frame in input.chunks_exact(channel_count) {
+    for frame in input.chunks_exact(usize::from(channel_count)) {
         let mono = frame
             .iter()
             .map(|sample| f32::from_sample(*sample))
             .sum::<f32>()
-            / channel_count as f32;
+            / f32::from(channel_count);
         if producer.try_push(mono).is_err() {
             limit_reached.store(true, Ordering::Release);
             break;
@@ -482,7 +426,7 @@ fn resample_linear(
 }
 
 impl CaptureError {
-    fn from_cpal(error: cpal::Error) -> Self {
+    fn from_cpal(error: &cpal::Error) -> Self {
         match error.kind() {
             cpal::ErrorKind::PermissionDenied => Self::PermissionDenied,
             cpal::ErrorKind::DeviceNotAvailable => Self::DeviceUnavailable,
@@ -673,6 +617,9 @@ mod tests {
             resample_linear(&[0.1], 0, 16_000),
             Err(CaptureError::UnsupportedFormat)
         );
-        assert!(resample_linear(&[], 48_000, 16_000).unwrap().is_empty());
+        assert_eq!(
+            resample_linear(&[], 48_000, 16_000).unwrap(),
+            Vec::<f32>::new()
+        );
     }
 }
