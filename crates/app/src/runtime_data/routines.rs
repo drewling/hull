@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) const ROUTINE_PAGE_SIZE: usize = 50;
 
-#[allow(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutinePageLoadOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
@@ -20,7 +19,6 @@ pub(crate) struct RoutinePageLoadOutcome {
     pub result: Result<RoutineListPage, ProjectLoadError>,
 }
 
-#[allow(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutinePreviewLoadOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
@@ -29,7 +27,6 @@ pub(crate) struct RoutinePreviewLoadOutcome {
 }
 
 /// A completed routine command, correlated to both the project selection and immutable command ID.
-#[allow(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutineCommandOutcome<T> {
     pub selection: ProjectSelection,
     pub command_id: CommandId,
@@ -37,7 +34,6 @@ pub(crate) struct RoutineCommandOutcome<T> {
 }
 
 /// Result of creating the immutable artifact pins for a routine's authored instruction.
-#[allow(dead_code, reason = "Consumed by the Routines screen view model")]
 pub(crate) struct RoutineArtifactOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
@@ -50,7 +46,6 @@ impl RuntimeProjectData {
     /// # Errors
     /// Returns an error if Runtime is stopped, the project selection does not match this adapter,
     /// or the instruction cannot be written as a pinned artifact.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn author_routine_input(
         &self,
         selection: ProjectSelection,
@@ -84,7 +79,6 @@ impl RuntimeProjectData {
     ///
     /// # Errors
     /// Returns an error if the project scope is wrong, Runtime is stopped, or Store rejects the command.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn create_routine(
         &self,
         selection: ProjectSelection,
@@ -114,7 +108,6 @@ impl RuntimeProjectData {
     ///
     /// # Errors
     /// Returns an error if the project scope is wrong, Runtime is stopped, or Store rejects the revision.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn edit_routine(
         &self,
         selection: ProjectSelection,
@@ -145,7 +138,6 @@ impl RuntimeProjectData {
     /// # Errors
     /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
     /// stopped, or Store rejects the revision transition.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn set_routine_paused(
         &self,
         selection: ProjectSelection,
@@ -181,7 +173,6 @@ impl RuntimeProjectData {
     /// # Errors
     /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
     /// stopped, or Store rejects the revision transition.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn delete_routine(
         &self,
         selection: ProjectSelection,
@@ -217,7 +208,6 @@ impl RuntimeProjectData {
     /// # Errors
     /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
     /// stopped, or Store rejects the revision or immutable command payload.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn run_routine_now(
         &self,
         selection: ProjectSelection,
@@ -249,7 +239,6 @@ impl RuntimeProjectData {
     }
 
     /// Loads one bounded page through Runtime, never through Store on the UI thread.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn load_routines(
         &self,
         selection: ProjectSelection,
@@ -296,7 +285,6 @@ impl RuntimeProjectData {
     }
 
     /// Loads the persisted, revision-pinned next-run projection for one routine.
-    #[allow(dead_code, reason = "Consumed by the Routines screen view model")]
     pub async fn load_routine_preview(
         &self,
         selection: ProjectSelection,
@@ -364,7 +352,6 @@ async fn ensure_routine_project(
 
 /// Screen state keeps pagination global to the selected project and distinguishes load failures
 /// from an empty result. Late pages are ignored unless both project selection and request match.
-#[allow(dead_code, reason = "Consumed by the Routines screen view model")]
 #[derive(Default)]
 pub(crate) struct RoutinesViewState {
     selection: Option<ProjectSelection>,
@@ -377,7 +364,6 @@ pub(crate) struct RoutinesViewState {
     pub error: bool,
 }
 
-#[allow(dead_code, reason = "Consumed by the Routines screen view model")]
 impl RoutinesViewState {
     pub fn begin(&mut self, selection: ProjectSelection, request: CommandId) {
         self.begin_page(selection, request, 0);
@@ -462,11 +448,11 @@ mod tests {
     fn project_switch_discards_a_late_routine_page() {
         let mut state = RoutinesViewState::default();
         let current = ProjectSelection::new(ProjectId::new(), CommandId::new());
-        let outdated_selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let old_selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
         let request = CommandId::new();
         state.begin(current, request);
         let outcome = RoutinePageLoadOutcome {
-            selection: outdated_selection,
+            selection: old_selection,
             request,
             offset: 0,
             result: Err(ProjectLoadError::Runtime),

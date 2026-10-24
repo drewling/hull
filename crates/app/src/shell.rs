@@ -38,6 +38,7 @@ use crate::{
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
+use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
 use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
@@ -58,11 +59,13 @@ enum AppDestination {
     Seats,
     Inbox,
     ProjectHome,
+    Routines,
 }
 
 #[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
+    routines_view: Option<gpui::Entity<RoutinesView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
@@ -354,7 +357,6 @@ fn detail_tab_shortcut(
 
 impl AppShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
-        let capture_mode = launch.fixture.is_some();
         let snapshot = launch
             .fixture
             .clone()
@@ -397,12 +399,13 @@ impl AppShell {
         });
         let mut shell = Self {
             inbox: None,
+            routines_view: None,
             new_work: None,
             new_work_subscription: None,
             new_work_notice: None,
             destination: initial_destination(&launch),
             snapshot,
-            capture_mode,
+            capture_mode: launch.fixture.is_some(),
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
@@ -947,6 +950,10 @@ impl AppShell {
                     self.close_palette(window, cx);
                     self.destination = AppDestination::Inbox;
                 }
+                PaletteResultId::Command(PaletteCommandId::OpenRoutines) => {
+                    self.close_palette(window, cx);
+                    self.open_routines(window, cx);
+                }
                 PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
                     self.close_palette(window, cx);
                     self.open_new_work(window, cx);
@@ -1355,6 +1362,7 @@ struct SidebarSelection {
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
     inbox_active: bool,
+    routines_active: bool,
 }
 
 fn render_titlebar(
@@ -1588,6 +1596,35 @@ impl AppShell {
         }
     }
 
+    fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            self.new_work_notice = Some("Connect to Runtime to view routines".to_owned());
+            cx.notify();
+            return;
+        };
+        let seat_names = self
+            .runtime_seats
+            .iter()
+            .map(|seat| (seat.seat, seat.display_name.clone()))
+            .collect();
+        let shell = cx.entity().downgrade();
+        if let Some(view) = &self.routines_view {
+            view.update(cx, |view, cx| view.set_target(data, seat_names, cx));
+        } else {
+            self.routines_view =
+                Some(cx.new(|cx| RoutinesView::new(data, seat_names, shell, window, cx)));
+        }
+        self.destination = AppDestination::Routines;
+        self.selected_index = None;
+        self.seat_view_target = None;
+        cx.notify();
+    }
+
+    pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
+        self.destination = AppDestination::ProjectHome;
+        cx.notify();
+    }
+
     fn open_new_work_for_seat(
         &mut self,
         seat: hull_core::SeatId,
@@ -1678,6 +1715,7 @@ impl AppShell {
                     selected_index: self.selected_index,
                     overlay_focus: None,
                     inbox_active: self.destination == AppDestination::Inbox,
+                    routines_active: self.destination == AppDestination::Routines,
                 },
                 cx.entity().downgrade(),
             ));
@@ -1704,11 +1742,28 @@ impl AppShell {
                     selected_index: self.selected_index,
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     inbox_active: self.destination == AppDestination::Inbox,
+                    routines_active: self.destination == AppDestination::Routines,
                 },
                 cx.entity().downgrade(),
             ));
         }
         body
+    }
+
+    fn render_routines_content(&self, theme: &Theme) -> gpui::AnyElement {
+        if let Some(routines) = &self.routines_view {
+            return div()
+                .flex_1()
+                .h_full()
+                .child(routines.clone())
+                .into_any_element();
+        }
+        empty_state(
+            "Routines unavailable",
+            "Connect to Runtime to view project routines.",
+            theme,
+        )
+        .into_any_element()
     }
 
     fn render_main_content(
@@ -1733,6 +1788,9 @@ impl AppShell {
         }
         if self.destination == AppDestination::ProjectHome {
             return project_home_view(self.project_home.as_ref(), theme, &cx.entity().downgrade());
+        }
+        if self.destination == AppDestination::Routines {
+            return self.render_routines_content(theme);
         }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
@@ -1847,12 +1905,7 @@ fn project_home_view(
         .into_any_element()
 }
 
-fn project_home_header(
-    project_name: &str,
-    model: Option<&ProjectHomeModel>,
-    theme: &Theme,
-    shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> impl IntoElement {
     let mut metadata = h_flex()
         .gap(px(spacing::MD))
         .flex_wrap()
@@ -1910,6 +1963,16 @@ fn project_home_header(
             );
         }
     }
+    metadata
+}
+
+fn project_home_header(
+    project_name: &str,
+    model: Option<&ProjectHomeModel>,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let metadata = project_home_metadata(model, theme);
     let weak = shell.clone();
     div()
         .flex()
@@ -1932,15 +1995,38 @@ fn project_home_header(
                         .child(project_name.to_owned()),
                 )
                 .child(
-                    Button::new("project-home-new-work")
-                        .label("New work")
-                        .outline()
-                        .h(px(28.))
-                        .rounded(px(CONTROL_RADIUS))
-                        .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| shell.open_new_work(window, cx));
-                        }),
+                    h_flex()
+                        .tab_group()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .child(
+                            Button::new("project-home-routines")
+                                .label("Routines")
+                                .ghost()
+                                .tab_stop(true)
+                                .h(px(28.))
+                                .rounded(px(CONTROL_RADIUS))
+                                .on_click({
+                                    let weak = weak.clone();
+                                    move |_, window, cx| {
+                                        let _ = weak.update(cx, |shell, cx| {
+                                            shell.open_routines(window, cx);
+                                        });
+                                    }
+                                }),
+                        )
+                        .child(
+                            Button::new("project-home-new-work")
+                                .label("New work")
+                                .outline()
+                                .h(px(28.))
+                                .rounded(px(CONTROL_RADIUS))
+                                .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
+                                .on_click(move |_, window, cx| {
+                                    let _ = weak
+                                        .update(cx, |shell, cx| shell.open_new_work(window, cx));
+                                }),
+                        ),
                 ),
         )
         .child(metadata)
@@ -3209,6 +3295,41 @@ fn project_list_rows(
                 shell,
             ));
         }
+        if selected {
+            let weak_routines = shell.clone();
+            rows = rows.child(
+                ListItem::new("project-routines")
+                    .h(px(SEAT_ROW_HEIGHT))
+                    .w_full()
+                    .mx(px(crate::sidebar::ROW_INSET_X))
+                    .px(px(crate::sidebar::ROW_PAD_X))
+                    .py_0()
+                    .gap_x(px(8.))
+                    .rounded(px(CONTROL_RADIUS))
+                    .text_size(px(BODY_SIZE))
+                    .selected(selection.routines_active)
+                    .focus(|style| style.border_1().border_color(theme.focus))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(crate::sidebar::STATUS_GAP))
+                            .child(
+                                div()
+                                    .w(px(crate::sidebar::STATUS_SLOT))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .justify_center()
+                                    .child(Icon::new(IconName::Calendar).size(px(16.))),
+                            )
+                            .child(div().min_w_0().truncate().child("Routines")),
+                    )
+                    .on_click(move |_, window, cx| {
+                        let _ =
+                            weak_routines.update(cx, |shell, cx| shell.open_routines(window, cx));
+                    }),
+            );
+        }
         if menu_is_open {
             let weak = shell.clone();
             let rename = Button::new(format!("rename-project-{index}"))
@@ -3374,6 +3495,7 @@ fn sidebar_seat_roster(
         selected_index: selection.selected_index,
         overlay_focus: selection.overlay_focus.clone(),
         inbox_active: selection.inbox_active,
+        routines_active: selection.routines_active,
     };
     let weak_shell = shell.clone();
     uniform_list("seat-roster", length, move |range, _window, _cx| {

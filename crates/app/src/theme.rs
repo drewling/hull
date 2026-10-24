@@ -1,4 +1,4 @@
-use gpui::{Rgba, WindowAppearance, rgb};
+use gpui::{Rgba, WindowAppearance, rgb, rgba};
 
 use crate::fixtures::AppSeatStatus;
 
@@ -23,6 +23,7 @@ pub struct Theme {
     pub status_waiting: Rgba,
     pub status_error: Rgba,
     pub status_human: Rgba,
+    pub overlay_scrim: Rgba,
 }
 
 impl Theme {
@@ -61,6 +62,7 @@ impl Theme {
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
                 status_human: rgb(0x00c4_a5ff),
+                overlay_scrim: rgba(0x0000_0033),
             }
         } else {
             Self {
@@ -91,6 +93,7 @@ impl Theme {
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
                 status_human: rgb(0x007a_3fd1),
+                overlay_scrim: rgba(0x0000_0033),
             }
         }
     }
