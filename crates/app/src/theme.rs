@@ -200,7 +200,8 @@ pub const POPOVER_RADIUS: f32 = 8.0;
 
 static CAPTURE_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-/// Marks this process as a `--capture-fixture` run. Call once at launch.
+/// Marks this process as a capture run (`--capture-fixture` or a scratch `--data-dir`).
+/// Call once at launch.
 pub fn set_capture_mode(enabled: bool) {
     let _ = CAPTURE_MODE.set(enabled);
 }
