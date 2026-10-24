@@ -11,7 +11,6 @@ mod transcript;
 pub(crate) use decisions::AnswerSubmissionError;
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub(crate) use seat_control::SeatControlRequest;
-pub(crate) use terminal::TerminalReadAvailability;
 
 use hull_core::{CommandId, ProjectId, SeatViewSnapshot};
 use hull_runtime::{

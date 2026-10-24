@@ -8,11 +8,6 @@ use hull_runtime::{TerminalCursor, TerminalOutputPage, TerminalSessionInfo};
 use super::{ProjectLoadError, RuntimeProjectData};
 use crate::seat_view::SeatViewTarget;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TerminalReadAvailability {
-    Unavailable,
-}
-
 pub(crate) struct TerminalViewLoadOutcome {
     pub target: SeatViewTarget,
     pub session: Result<Option<TerminalSessionInfo>, ProjectLoadError>,
@@ -94,11 +89,5 @@ impl RuntimeProjectData {
                 output: Err(ProjectLoadError::ExecutorStopped),
             },
         }
-    }
-
-    /// Kept until the retained SeatView consumes the async terminal snapshot.
-    pub(crate) fn terminal_read_availability(&self) -> TerminalReadAvailability {
-        let _ = self.project;
-        TerminalReadAvailability::Unavailable
     }
 }
