@@ -107,15 +107,25 @@ class DevelopmentSigning(unittest.TestCase):
     @unittest.skipUnless(os.uname().sysname == "Darwin", "macOS signing hook")
     def test_only_a_link_invocation_signs_the_compiler_output(self):
         (self.root / "hull-deadbeef").touch()
-        args = [str(SCRIPTS / "dev-rustc"), "/usr/bin/true", "--crate-name", "hull",
-                "--out-dir", str(self.root), "-C", "extra-filename=-deadbeef"]
-        result = subprocess.run(args + ["--emit=dep-info,link"], env=self.env, check=False)
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("hull-deadbeef", self.log.read_text())
-        self.log.unlink()
-        result = subprocess.run(args + ["--emit=dep-info,metadata"], env=self.env, check=False)
-        self.assertEqual(result.returncode, 0)
-        self.assertFalse(self.log.exists())
+        self.command("rustc", 'exit "${COMPILE_STATUS:-0}"')
+        for compiler in [["/usr/bin/true"], []]:
+            with self.subTest(compiler=compiler):
+                env = dict(self.env)
+                env.pop("RUSTC", None)
+                args = [str(SCRIPTS / "dev-rustc"), *compiler, "--crate-name", "hull",
+                        "--out-dir", str(self.root), "-C", "extra-filename=-deadbeef"]
+                result = subprocess.run(args + ["--emit=dep-info,link"], env=env, check=False)
+                self.assertEqual(result.returncode, 0)
+                self.assertIn("hull-deadbeef", self.log.read_text())
+                self.log.unlink()
+                result = subprocess.run(args + ["--emit=dep-info,metadata"], env=env, check=False)
+                self.assertEqual(result.returncode, 0)
+                self.assertFalse(self.log.exists())
+                if not compiler:
+                    env["COMPILE_STATUS"] = "23"
+                    result = subprocess.run(args + ["--emit=dep-info,link"], env=env, check=False)
+                    self.assertEqual(result.returncode, 23)
+                    self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":
