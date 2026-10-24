@@ -698,7 +698,7 @@ impl Store {
         })
     }
 
-    /// Checks whether a RunNow command already committed, returning its exact durable result.
+    /// Checks whether a `RunNow` command already committed, returning its exact durable result.
     ///
     /// Runtime uses this before filesystem verification so an exact retry remains replayable even
     /// if the authored file has since changed or disappeared.
