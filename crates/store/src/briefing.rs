@@ -746,6 +746,7 @@ mod tests {
                 value: DecisionValue::Text("pinned".to_owned()),
             },
             proposal: None,
+            model_proposal: None,
             note: None,
         };
         store
