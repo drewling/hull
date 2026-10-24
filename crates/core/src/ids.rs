@@ -60,6 +60,7 @@ opaque_id!(
     OccurrenceId,
     ModelSourceId,
     EvidenceEpisodeId,
+    UserModelProposalId,
     UserModelId,
     UserModelRevisionId,
     AwayIntervalId,

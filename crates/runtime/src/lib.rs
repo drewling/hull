@@ -57,9 +57,9 @@ pub use hull_store::{
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
     EditRoutineInput, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor,
     HeldDeliveryInput, HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem,
-    ProjectListPage, RetireHeldDeliveryInput, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
-    UserModelSnapshot, WakeIntent, WorkSnapshot,
+    ProjectListPage, RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
+    SetRoutinePausedInput, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
