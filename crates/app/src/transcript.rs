@@ -156,32 +156,18 @@ impl TranscriptView {
         cx.notify();
     }
 
-    fn page_label(&self) -> String {
+    fn page_label(&self) -> Option<String> {
         if !self.first_page_loaded {
-            return if self.run.is_some() {
+            return Some(if self.run.is_some() {
                 "Loading transcript".to_owned()
             } else {
                 "No current run".to_owned()
-            };
+            });
         }
         if self.blocks.is_empty() {
-            return "No transcript entries yet".to_owned();
+            return Some("No transcript entries yet".to_owned());
         }
-        if self.blocks.first().is_some_and(|block| block.sequence == 0) {
-            format!(
-                "Showing the beginning of this transcript through entry {}",
-                self.blocks
-                    .last()
-                    .map_or(0, |block| block.sequence.saturating_add(1))
-            )
-        } else {
-            format!(
-                "Showing entries through {} in this transcript snapshot",
-                self.blocks
-                    .last()
-                    .map_or(0, |block| block.sequence.saturating_add(1))
-            )
-        }
+        transcript_truncation_notice(self.next_cursor.is_some()).map(str::to_owned)
     }
 
     fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -194,13 +180,15 @@ impl TranscriptView {
             .py_2()
             .border_b_1()
             .border_color(theme.border)
-            .child(
+            .child(div().flex_1());
+        if let Some(label) = self.page_label() {
+            toolbar = toolbar.child(
                 div()
-                    .flex_1()
                     .text_size(px(12.))
                     .text_color(theme.text_muted)
-                    .child(self.page_label()),
+                    .child(label),
             );
+        }
 
         if !self.list.is_following_tail() && !self.blocks.is_empty() {
             toolbar = toolbar.child(
@@ -291,16 +279,24 @@ impl TranscriptView {
 
         let blocks = self.blocks.clone();
         let row_theme = *theme;
-        div().flex_1().min_h_0().child(
-            list(self.list.clone(), move |index, _, _| {
-                blocks.get(index).map_or_else(
-                    || div().into_any(),
-                    |block| render_block(block, &row_theme).into_any(),
-                )
-            })
+        div()
+            .flex_1()
+            .min_h_0()
             .w_full()
-            .h_full(),
-        )
+            .flex()
+            .justify_start()
+            .child(
+                div().w(px(720.)).max_w_full().h_full().child(
+                    list(self.list.clone(), move |index, _, _| {
+                        blocks.get(index).map_or_else(
+                            || div().into_any(),
+                            |block| render_block(block, &row_theme).into_any(),
+                        )
+                    })
+                    .w_full()
+                    .h_full(),
+                ),
+            )
     }
 }
 
@@ -366,7 +362,7 @@ fn render_block(block: &TranscriptMessageBlock, theme: &Theme) -> gpui::Div {
                 .text_size(px(12.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child(format!("{role} · {}", block.sequence.saturating_add(1))),
+                .child(role),
         )
         .child(
             div()
@@ -384,6 +380,10 @@ fn role_label(role: Role) -> &'static str {
         Role::Assistant => "Assistant",
         Role::Tool => "Tool",
     }
+}
+
+fn transcript_truncation_notice(has_more: bool) -> Option<&'static str> {
+    has_more.then_some("More transcript entries are available.")
 }
 
 fn message_text(message: &Message) -> String {
@@ -421,7 +421,7 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{message_text, role_label};
+    use super::{message_text, role_label, transcript_truncation_notice};
     use hull_core::{ContentBlock, Message, MessageId, Role};
 
     #[test]
@@ -453,5 +453,14 @@ mod tests {
     fn transcript_role_labels_are_plain_and_user_facing() {
         assert_eq!(role_label(Role::User), "You");
         assert_eq!(role_label(Role::Assistant), "Assistant");
+    }
+
+    #[test]
+    fn transcript_truncation_notice_only_appears_when_more_entries_exist() {
+        assert_eq!(transcript_truncation_notice(false), None);
+        assert_eq!(
+            transcript_truncation_notice(true),
+            Some("More transcript entries are available.")
+        );
     }
 }
