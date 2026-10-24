@@ -6,6 +6,7 @@
 
 use futures_util::StreamExt;
 pub mod auth;
+mod auto_seat;
 pub mod cli;
 pub mod host_config;
 pub mod lifecycle;
@@ -15,6 +16,7 @@ mod seat_view;
 pub mod terminal;
 mod user_model;
 mod workflows;
+pub use auto_seat::eligible_seat_ids;
 pub use host_config::{
     HostProviderConfigError, HostProviderRoutes, OAuthRouteProfile, ProviderRequestDefaults,
     configured_oauth_profiles, host_provider_routes_path, initialize_host_provider_routes,

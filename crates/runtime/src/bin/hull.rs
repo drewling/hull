@@ -115,8 +115,10 @@ async fn run_pipe(
     output_format: cli::PipeOutputFormat,
 ) -> Result<(), (String, bool)> {
     let json_output = false;
+    let _lock =
+        cli::PipeRunLock::acquire(data_dir).map_err(|error| (error.to_string(), json_output))?;
     let mut stdin = String::new();
-    if !std::io::stdin().is_terminal() {
+    if prompt.is_none() && !std::io::stdin().is_terminal() {
         std::io::stdin()
             .read_to_string(&mut stdin)
             .map_err(|error| (format!("read pipe input: {error}"), json_output))?;
