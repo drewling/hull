@@ -1373,6 +1373,7 @@ impl Render for AppShell {
                 .unwrap_or("No project"),
             focus,
             self.selected_index
+                .filter(|_| self.destination == AppDestination::Seats)
                 .and_then(|index| self.snapshot.seats.get(index))
                 .filter(|seat| {
                     self.destination != AppDestination::Seats
@@ -2232,7 +2233,7 @@ fn sidebar(
                 project_menu,
                 project_notice,
                 theme,
-                shell.clone(),
+                &shell,
             ))
             .child(loading_sidebar(theme));
     } else if snapshot.screen == AppScreen::NoSeats {
@@ -2248,7 +2249,7 @@ fn sidebar(
                 project_menu,
                 project_notice,
                 theme,
-                shell.clone(),
+                &shell,
             ))
             .child(
                 div()
@@ -2283,7 +2284,7 @@ fn sidebar(
                 project_menu,
                 project_notice,
                 &theme,
-                shell.clone(),
+                &shell,
             ))
             .child(
                 uniform_list("seat-roster", length, move |range, _window, _cx| {
@@ -2331,7 +2332,8 @@ fn sidebar(
                 })
                 .flex_1()
                 .w_full()
-                .px(px(crate::sidebar::LIST_INSET_X)),
+                .px(px(crate::sidebar::LIST_INSET_X))
+                .pl(px(20.)),
             );
     }
     sidebar
@@ -2348,22 +2350,50 @@ fn project_list_rows(
     open_menu: Option<ProjectId>,
     notice: Option<&str>,
     theme: &Theme,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let theme = *theme;
     let mut rows = div().w_full().flex().flex_col().child(
-        div()
+        h_flex()
+            .w_full()
             .h(px(GROUP_LABEL_HEIGHT))
             .px(px(crate::sidebar::GROUP_PAD_X))
             .flex()
             .items_center()
+            .justify_between()
             .text_size(px(META_SIZE))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_muted)
-            .child("Projects"),
+            .child("Projects")
+            .when(!loading, |this| {
+                let weak = shell.clone();
+                this.child(
+                    Button::new("new-project")
+                        .icon(IconName::Plus)
+                        .small()
+                        .ghost()
+                        .disabled(command_busy)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, AppShell::create_project_from_picker);
+                        }),
+                )
+            }),
     );
     if loading && projects.is_empty() {
-        rows = rows.child(projects_status("Loading projects…", &theme));
+        rows = rows.children((0..3).map(|index| {
+            div()
+                .h(px(SEAT_ROW_HEIGHT))
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(if index == 0 { 108. } else { 146. }))
+                        .h(px(10.))
+                        .rounded(px(5.))
+                        .bg(theme.hover),
+                )
+        }));
     } else if error && projects.is_empty() {
         let weak = shell.clone();
         rows = rows.child(
@@ -2581,18 +2611,7 @@ fn project_list_rows(
                 }),
         );
     }
-    let weak = shell;
-    rows.child(
-        Button::new("new-project")
-            .label("New project")
-            .icon(IconName::Plus)
-            .small()
-            .ghost()
-            .disabled(command_busy)
-            .on_click(move |_, _, cx| {
-                let _ = weak.update(cx, AppShell::create_project_from_picker);
-            }),
-    )
+    rows
 }
 
 fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
@@ -2951,10 +2970,7 @@ fn seat_row(
     } else {
         crate::sidebar::AGE_COLUMN
     };
-    let display_title = current_task.map_or_else(
-        || format!("{name} · No current task"),
-        |task| format!("{task} · {name}"),
-    );
+    let display_title = current_task.unwrap_or(name);
     let held = held.filter(|count| *count > 0);
     let muted = theme.text_muted;
     let faint = theme.text_faint;
