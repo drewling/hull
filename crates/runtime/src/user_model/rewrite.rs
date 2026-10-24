@@ -351,7 +351,7 @@ impl Runtime {
         Ok((episodes, high_water))
     }
 
-    async fn read_generated_text(
+    pub(crate) async fn read_generated_text(
         &self,
         project: hull_core::ProjectId,
         run: RunId,
