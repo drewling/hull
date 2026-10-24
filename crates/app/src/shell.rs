@@ -1007,7 +1007,8 @@ impl AppShell {
                     self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
                 }
                 PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
-                    self.close_palette(window, cx);
+                    self.palette.close();
+                    self.palette_return_focus = None;
                     self.ui.switcher_open = true;
                 }
                 PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
@@ -4047,13 +4048,21 @@ fn project_switcher_header(
                 menu = menu.item(
                     PopupMenuItem::element({
                         let display_name = name.clone();
+                        let tooltip_name = name.clone();
+                        let label_width = (menu_width - 64.0).max(0.0);
                         move |_, _| {
+                            let tooltip_name = tooltip_name.clone();
                             h_flex().w_full().min_w_0().child(
                                 div()
+                                    .id(format!("project-switcher-label-{project}"))
                                     .flex_1()
                                     .min_w_0()
+                                    .max_w(px(label_width))
                                     .truncate()
-                                    .child(display_name.clone()),
+                                    .child(display_name.clone())
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(tooltip_name.clone()).build(window, cx)
+                                    }),
                             )
                         }
                     })
@@ -4164,7 +4173,17 @@ fn project_switcher_header(
             let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
                 builder(menu, window, cx)
             });
-            menu.focus_handle(cx).focus(window, cx);
+            let focus_menu = menu.clone();
+            window.on_next_frame(move |window, cx| {
+                let focus_handle = focus_menu.focus_handle(cx);
+                focus_handle.focus(window, cx);
+                // PopupMenu's first Down selects the non-interactive identity row.
+                // Advance twice so the open menu visibly highlights the first project.
+                if let Ok(down) = Keystroke::parse("down") {
+                    window.dispatch_keystroke(down.clone(), cx);
+                    window.dispatch_keystroke(down, cx);
+                }
+            });
             let popover = cx.entity().downgrade();
             window
                 .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
