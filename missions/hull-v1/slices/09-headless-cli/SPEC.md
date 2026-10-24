@@ -25,6 +25,7 @@ The harness already lives in `hull-runtime`. Today only `hull-app` (GPUI) can st
 4. Same persistence and resume as the app: kill -9 `hull run`, restart, seats resume.
 5. At least one end-to-end test drives a seat through the CLI against the fake provider, and the app and CLI share the facade tests.
 6. Later slices add their CLI surface in the same PR as the feature (routines, away mode). No separate CLI PRs.
+7. Pipe mode: `hull -p "<prompt>"` runs one task and exits. Stdin: with a prompt arg, piped stdin is context (`git diff | hull -p "review this"`), with no prompt stdin is the prompt. stdout gets only the final answer, progress and tool calls go to stderr. `--output-format stream-json` emits one JSON event per line (`turn.started`, `tool_call`, `message`, `turn.completed`, `error`) with usage and cost on the last. Headless: nothing prompts, anything needing approval is denied, the 20 turn cap applies (slice 10). Exit codes `0` success, `1` failure, `3` turn limit hit. Reference: `codex exec`, `claude -p`, `opencode run`.
 
 ## Proof contract
 
