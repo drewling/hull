@@ -14,10 +14,11 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 - `AppSeat::current_task` carries the available runtime task title into seat rows, ahead of the role, with a `No current task` fallback.
 - Bounded transcript adapter and virtualized variable-height view with explicit snapshot position, paged continuation, and GPUI tail-follow scroll state.
 - Durable project-list Runtime API with root-aware create, rename, archive/restore, reorder, and bounded active-first pagination. App adapter supports selected-project rebinding without a second Runtime host.
+- Sidebar project list loads bounded pages and supports selecting, creating from a native folder picker, renaming, archiving/restoring, and reordering projects. The Inbox row shows an unanswered count only after the full active-project list and count are loaded, with loading and failure kept distinct from zero. The default project label comes from the actual data directory.
 - Capture runs (`--capture-fixture`) honor `HULL_APPEARANCE` and `HULL_INCREASE_CONTRAST` in release builds, across the shell, Inbox, transcript and About, so grades cover dark mode on the release binary.
 
 ## Next, in order
 
-1. Projects-first sidebar: Inbox on top, projects that expand to Needs you, Active work, Seats. Add, inline rename, hover menu, drag, keyboard, empty/loading/error states.
+1. Complete projects-first sidebar navigation: show per-project Needs you, Active work and Seats sections, plus drag and keyboard reordering. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built.
 2. Project home per the "Project home layout" section of ia.md: compose the available model into a centered single-column view with header, Needs you and Seats first. Active work and Recently done wait for a per-project mission and thread projection.
-3. Regrade after #374 (seeded Runtime via `cargo run -p hull-runtime --example capture_seed -- <dir>`, then `--data-dir <dir>`). Seat header status now follows the active run and omits unknown status; terminal empty state offers a gated Start terminal action. Still open: sidebar copy and group shape, Inbox count and Cmd-K reachability, focus ring weight (ui-impl). Transcript truncation banner, role ordinals and line measure (core-impl-2).
+3. Regrade the sidebar copy, Inbox count and Cmd-K reachability, and focus ring fixes after the populated light/dark captures land. Transcript truncation banner, role ordinals and line measure (core-impl-2). Regrade after they land.

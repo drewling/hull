@@ -3235,6 +3235,7 @@ dependencies = [
  "hull-core",
  "hull-runtime",
  "hull-store",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "tokio",
  "uuid",
