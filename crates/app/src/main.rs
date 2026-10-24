@@ -7,6 +7,8 @@ mod fixtures;
 mod launch;
 mod notices;
 mod palette;
+#[allow(dead_code, reason = "Consumed by project-home view wiring")]
+mod project_home;
 mod seat_view;
 mod shell;
 mod sidebar;

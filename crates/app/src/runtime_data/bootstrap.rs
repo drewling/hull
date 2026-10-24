@@ -1,5 +1,7 @@
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "project_home.rs"]
+mod project_home;
 #[path = "seat_control.rs"]
 mod seat_control;
 #[path = "terminal.rs"]
@@ -7,6 +9,7 @@ pub(crate) mod terminal;
 #[path = "transcript.rs"]
 mod transcript;
 pub(crate) use decisions::AnswerSubmissionError;
+pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use terminal::TerminalReadAvailability;
 

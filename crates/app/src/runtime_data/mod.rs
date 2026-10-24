@@ -1,5 +1,6 @@
 mod bootstrap;
 pub(crate) use bootstrap::AnswerSubmissionError;
+pub(crate) use bootstrap::ProjectHomeLoadOutcome;
 #[expect(
     unused_imports,
     reason = "Consumed by the retained SeatView terminal read integration"
