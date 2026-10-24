@@ -101,8 +101,11 @@ enum ProviderKind {
 ///
 /// The file format is `{"default_route":"route-id","routes":[{"id":"route-id",
 /// "provider_id":"openai-primary","provider":"openai","endpoint":
-/// "https://api.openai.com/v1","model":"model-name"}]}`. API keys remain in the provider's
-/// credential source, not in this file. A missing file means routes are not yet configured.
+/// "https://api.openai.com/v1","model":"model-name","auth":"api_key"}]}`. The optional
+/// `auth` is `api_key` (the legacy default), `openai_siwc`, or
+/// `anthropic_subscription_oauth`. OAuth modes are provider-specific and require a Hull-managed
+/// Keychain profile bound to the route. API keys remain in the provider's credential source, not
+/// in this file. A missing file means routes are not yet configured.
 ///
 /// # Errors
 /// Returns an error for unreadable or invalid configuration. Error text intentionally omits
@@ -265,15 +268,39 @@ pub fn configured_oauth_profiles(
     };
     let file: RouteFile =
         serde_json::from_slice(&contents).map_err(|_| HostProviderConfigError::Invalid)?;
+    if file.routes.is_empty() || file.routes.len() > MAX_ROUTES {
+        return Err(HostProviderConfigError::Invalid);
+    }
     let mut profiles = Vec::new();
+    let mut route_ids = HashSet::new();
+    let mut provider_ids = HashSet::new();
+    let mut has_default = false;
     for route in file.routes {
+        if !valid_token(&route.id)
+            || !valid_token(&route.provider_id)
+            || !valid_token(&route.model)
+            || !valid_endpoint(&route.endpoint)
+            || !route_ids.insert(route.id.clone())
+            || !provider_ids.insert(route.provider_id.clone())
+            || route.max_output_tokens == Some(0)
+        {
+            return Err(HostProviderConfigError::Invalid);
+        }
+        has_default |= route.id == file.default_route;
         let auth = route.auth.unwrap_or(RouteAuth::ApiKey);
         match (route.provider, auth) {
-            (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => profiles.push(OAuthRouteProfile {
-                provider: AuthProvider::OpenAi,
-                route_id: route.id,
-            }),
+            (ProviderKind::Openai, RouteAuth::OpenaiSiwc)
+                if is_openai_endpoint(&route.endpoint) =>
+            {
+                profiles.push(OAuthRouteProfile {
+                    provider: AuthProvider::OpenAi,
+                    route_id: route.id,
+                });
+            }
             (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
+                if !is_anthropic_endpoint(&route.endpoint) {
+                    return Err(HostProviderConfigError::Invalid);
+                }
                 profiles.push(OAuthRouteProfile {
                     provider: AuthProvider::Anthropic,
                     route_id: route.id,
@@ -283,6 +310,9 @@ pub fn configured_oauth_profiles(
             | (ProviderKind::Anthropic, RouteAuth::ApiKey) => {}
             _ => return Err(HostProviderConfigError::Invalid),
         }
+    }
+    if !has_default {
+        return Err(HostProviderConfigError::Invalid);
     }
     Ok(profiles)
 }

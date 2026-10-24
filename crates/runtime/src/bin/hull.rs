@@ -96,17 +96,34 @@ async fn execute_auth(
         .map_err(|_| "provider route configuration is invalid".to_owned())?;
     match command {
         AuthCommand::Status => {
-            let mut statuses = Vec::with_capacity(profiles.len());
-            for profile in profiles {
-                let status = auth::status(data_dir, profile.provider, &profile.route_id)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                statuses.push(json!({
-                    "provider": provider_name(status.provider),
-                    "route": profile.route_id,
-                    "signed_in": status.signed_in,
-                    "expires_at_unix_seconds": status.expires_at_unix_seconds,
-                }));
+            let mut statuses = Vec::with_capacity(profiles.len().max(2));
+            for provider in [AuthProvider::OpenAi, AuthProvider::Anthropic] {
+                let provider_profiles = profiles
+                    .iter()
+                    .filter(|profile| profile.provider == provider)
+                    .collect::<Vec<_>>();
+                if provider_profiles.is_empty() {
+                    statuses.push(json!({
+                        "provider": provider_name(provider),
+                        "route": null,
+                        "configured": false,
+                        "signed_in": false,
+                        "expires_at_unix_seconds": null,
+                    }));
+                    continue;
+                }
+                for profile in provider_profiles {
+                    let status = auth::status(data_dir, profile.provider, &profile.route_id)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    statuses.push(json!({
+                        "provider": provider_name(status.provider),
+                        "route": profile.route_id,
+                        "configured": true,
+                        "signed_in": status.signed_in,
+                        "expires_at_unix_seconds": status.expires_at_unix_seconds,
+                    }));
+                }
             }
             Ok(json!({"providers": statuses}))
         }
