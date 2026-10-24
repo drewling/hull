@@ -10,7 +10,7 @@
 - Fake-provider acceptance coverage verifies held delivery, automatic send, project listing, transcript content after Runtime reopen, and no provider redispatch after reopen.
 - Added a Runtime host provider-route loader for `provider-routes.json`, with default route selection, OpenAI/Anthropic adapters, validated endpoints, and provider-specific credential lookup outside the config file. CLI host wiring is in progress.
 - Added explicit, user-authorized task execution-input pins backed by versioned, hash-verified JSON message artifacts. Wake dispatch validates input and route capabilities before claiming, then reuses the claimed owner fence for normal Generate admission and persists the wake/run atomically.
-- Fake-provider wake acceptance verifies missing input stays unclaimed and authored input reaches the provider through one persisted run under the target seat.
+- Fake-provider wake acceptance verifies missing input stays unclaimed and authored input reaches the provider, producing a persisted assistant transcript under one run owned by the target seat.
 
 ## Known API follow-ups
 

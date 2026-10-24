@@ -296,6 +296,17 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
     assert_eq!(startup.runs.len(), 1);
     assert_eq!(startup.runs[0].context.task, h.task);
     assert_eq!(startup.runs[0].context.owner.seat, h.target);
+    let transcript = h
+        .runtime
+        .transcript_content_page(h.project, startup.runs[0].context.run, None, 8, 4096)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|block| {
+        block.message.role() == Role::Assistant
+            && block.message.content().iter().any(|content| {
+                matches!(content, ContentBlock::Text { text } if text == "wake executor result")
+            })
+    }));
     h.runtime
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
