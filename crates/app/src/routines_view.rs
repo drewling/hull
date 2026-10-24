@@ -709,9 +709,6 @@ impl RoutinesView {
             .get(&routine.target)
             .map_or("Seat removed", String::as_str);
         let next = next_run_label(routine, self.state.previews.get(&routine.id));
-        let failed =
-            last_run.is_some_and(|run| run.state == hull_store::RoutineLastRunState::Failed);
-        let last_run = last_run_label(last_run);
         h_flex()
             .w_full()
             .min_w_0()
@@ -795,31 +792,7 @@ impl RoutinesView {
                             } else {
                                 div().w(px(125.)).flex_shrink_0()
                             })
-                            .child(
-                                div()
-                                    .w(px(145.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .text_size(px(META_SIZE))
-                                            .text_color(theme.text_faint)
-                                            .child("Last run"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(META_SIZE))
-                                            .text_color(if failed {
-                                                theme.status_error
-                                            } else {
-                                                theme.text_muted
-                                            })
-                                            .truncate()
-                                            .child(last_run),
-                                    ),
-                            ),
+                            .child(render_last_run(last_run, theme)),
                     )
                     .child(Self::render_routine_actions(routine, cx)),
             )
@@ -1522,6 +1495,37 @@ fn last_run_label(last_run: Option<hull_store::RoutineLastRun>) -> String {
         .with_timezone(&chrono::Local)
         .format("%b %-d, %-I:%M %p");
     format!("{state} · {at}")
+}
+
+fn render_last_run(
+    last_run: Option<hull_store::RoutineLastRun>,
+    theme: &Theme,
+) -> impl IntoElement {
+    let failed = last_run.is_some_and(|run| run.state == hull_store::RoutineLastRunState::Failed);
+    let label = last_run_label(last_run);
+    div()
+        .w(px(145.))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .child("Last run"),
+        )
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(if failed {
+                    theme.status_error
+                } else {
+                    theme.text_muted
+                })
+                .truncate()
+                .child(label),
+        )
 }
 
 fn weekday_label(monday_one_offset: i8) -> &'static str {
