@@ -4,12 +4,15 @@ use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
     DecisionValue, DeliveryPolicy, DomainEvent, EventCursor, HeldDeliveryId, HeldDeliveryReason,
-    HeldDeliverySource, Message, MessageId, MissionId, ProjectId, ProjectRelativePath, Role, RunId,
-    Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
+    HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
+    OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId,
+    Role, RoutineDefinition, RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
+    Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
-    AnswerDecisionInput, CreateMissionInput, CreateSliceInput, HeldDeliveryInput, Store,
+    AnswerDecisionInput, CreateMissionInput, CreateRoutineInput, CreateSliceInput,
+    HeldDeliveryInput, RunRoutineNowInput, SetRoutinePausedInput, Store,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -84,6 +87,16 @@ pub enum CliCommand {
         mission: String,
         name: String,
     },
+    RoutineCreate {
+        definition: PathBuf,
+    },
+    RoutineList,
+    RoutinePause {
+        routine: String,
+    },
+    RoutineRunNow {
+        routine: String,
+    },
     Inbox,
     InboxAnswer {
         decision: String,
@@ -117,6 +130,16 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
         ["mission", "slice", mission, name] => CliCommand::MissionSlice {
             mission: (*mission).to_owned(),
             name: (*name).to_owned(),
+        },
+        ["routine", "create", definition] => CliCommand::RoutineCreate {
+            definition: PathBuf::from(definition),
+        },
+        ["routine", "list"] => CliCommand::RoutineList,
+        ["routine", "pause", routine] => CliCommand::RoutinePause {
+            routine: (*routine).to_owned(),
+        },
+        ["routine", "run-now", routine] => CliCommand::RoutineRunNow {
+            routine: (*routine).to_owned(),
         },
         ["inbox"] => CliCommand::Inbox,
         ["inbox", "answer", decision, option] => CliCommand::InboxAnswer {
@@ -203,7 +226,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | inbox [answer DECISION OPTION [RESPONSE]]"
+    "Usage: hull [--json] run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
 }
 
 /// Resolves the same per-user data directory used by the app host.
@@ -351,6 +374,10 @@ pub async fn execute(
                 .await?;
             Ok(json!({"project": project, "mission": mission, "slice": slice, "name": name}))
         }
+        command @ (CliCommand::RoutineCreate { .. }
+        | CliCommand::RoutineList
+        | CliCommand::RoutinePause { .. }
+        | CliCommand::RoutineRunNow { .. }) => execute_routine(runtime, project, command).await,
         CliCommand::Inbox => inbox(runtime, project).await,
         CliCommand::InboxAnswer {
             decision,
@@ -682,6 +709,105 @@ async fn send(
         })
         .await?;
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
+}
+
+async fn execute_routine(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::RoutineCreate { definition } => {
+            let bytes = fs::read(definition).map_err(|error| {
+                CliError(format!(
+                    "read routine definition {}: {error}",
+                    definition.display()
+                ))
+            })?;
+            let definition: RoutineDefinition = serde_json::from_slice(&bytes)
+                .map_err(|error| CliError(format!("parse routine definition: {error}")))?;
+            if definition.scope.project() != project {
+                return Err(CliError(
+                    "routine definition belongs to a different project".into(),
+                ));
+            }
+            let routine = definition.id;
+            runtime
+                .create_routine(CreateRoutineInput {
+                    command_id: CommandId::new(),
+                    definition,
+                })
+                .await?;
+            Ok(json!({"project": project, "routine": routine, "created": true}))
+        }
+        CliCommand::RoutineList => {
+            let page = runtime.list_routines(project, 0, 200).await?;
+            serde_json::to_value(page).map_err(json_error)
+        }
+        CliCommand::RoutinePause { routine } => {
+            let routine = parse_id::<RoutineId>(routine, "routine")?;
+            let item = runtime
+                .routine(project, routine)
+                .await?
+                .ok_or_else(|| CliError("routine was not found in this project".into()))?;
+            if item.deleted_at.is_some() {
+                return Err(CliError("routine was deleted".into()));
+            }
+            runtime
+                .set_routine_paused(SetRoutinePausedInput {
+                    command_id: CommandId::new(),
+                    routine,
+                    expected_revision: item.definition.revision,
+                    paused_at: Timestamp::now(),
+                    paused: true,
+                })
+                .await?;
+            Ok(json!({"project": project, "routine": routine, "paused": true}))
+        }
+        CliCommand::RoutineRunNow { routine } => {
+            let routine = parse_id::<RoutineId>(routine, "routine")?;
+            let item = runtime
+                .routine(project, routine)
+                .await?
+                .ok_or_else(|| CliError("routine was not found in this project".into()))?;
+            if item.deleted_at.is_some() {
+                return Err(CliError("routine was deleted".into()));
+            }
+            let command_id = CommandId::new();
+            let requested_at = Timestamp::now();
+            let occurrence = Occurrence {
+                id: OccurrenceId::new(),
+                key: OccurrenceKey::RunNow {
+                    command: command_id,
+                },
+                routine,
+                routine_revision: item.definition.revision,
+                timing: OccurrenceTiming::RunNow { requested_at },
+                disposition: OccurrenceDisposition::Pending,
+                task: Some(TaskId::new()),
+                obligation: Some(QueueItemId::new()),
+                wake: Some(WakeId::new()),
+                run: None,
+                created_at: requested_at,
+                delivered_at: None,
+                started_at: None,
+                finished_at: None,
+                result: None,
+            };
+            let outcome = runtime
+                .run_routine_now(RunRoutineNowInput {
+                    command_id,
+                    routine,
+                    expected_revision: item.definition.revision,
+                    requested_at,
+                    occurrence,
+                    title: item.definition.work.outcome,
+                })
+                .await?;
+            serde_json::to_value(outcome).map_err(json_error)
+        }
+        _ => unreachable!("execute_routine only receives routine commands"),
+    }
 }
 
 async fn inbox(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
@@ -1022,6 +1148,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn parser_accepts_routine_create_list_pause_and_run_now_commands() {
+        let cases = [
+            (
+                vec!["routine", "create", "routine.json"],
+                CliCommand::RoutineCreate {
+                    definition: PathBuf::from("routine.json"),
+                },
+            ),
+            (vec!["routine", "list"], CliCommand::RoutineList),
+            (
+                vec!["routine", "pause", "routine-id"],
+                CliCommand::RoutinePause {
+                    routine: "routine-id".into(),
+                },
+            ),
+            (
+                vec!["routine", "run-now", "routine-id"],
+                CliCommand::RoutineRunNow {
+                    routine: "routine-id".into(),
+                },
+            ),
+        ];
+        for (args, expected) in cases {
+            let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            assert_eq!(parse_args(&args).unwrap().command, expected);
+        }
+    }
+
     #[tokio::test]
     async fn mission_commands_create_slice_and_list_from_runtime_events() {
         let directory = tempfile::tempdir().unwrap();
@@ -1063,6 +1218,109 @@ mod tests {
             created_slice["slice"]
         );
         assert_eq!(listed["missions"][0]["slices"][0]["name"], "CLI commands");
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn routine_commands_create_list_run_now_and_pause() {
+        use hull_core::{MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineRevision};
+
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            crate::host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
+        )
+        .unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Routine target".into(),
+                role: "assistant".into(),
+            })
+            .await
+            .unwrap();
+
+        let artifact_root = directory.path().join("artifacts");
+        let payload_path =
+            ProjectRelativePath::new(format!("{project}/routine-work.json")).unwrap();
+        let payload = br#"{"version":1,"messages":[{"role":"user","content":"hi"}]}"#;
+        let payload_file = artifact_root.join(payload_path.as_str());
+        fs::create_dir_all(payload_file.parent().unwrap()).unwrap();
+        fs::write(&payload_file, payload).unwrap();
+        let definition_path = directory.path().join("routine-definition.json");
+        let definition = RoutineDefinition {
+            id: RoutineId::new(),
+            revision: RoutineRevision::FIRST,
+            scope: Scope::new(project, None, None).unwrap(),
+            target: seat,
+            work: PinnedRoutineWork {
+                outcome: "Check the project".into(),
+                done_condition: "Project is checked".into(),
+                payload: ArtifactRef {
+                    path: payload_path.clone(),
+                    content_hash: ContentHash::sha256(payload),
+                    media_type: Some("application/json".into()),
+                },
+                source_revision: SourceRevision::new(
+                    ProjectRelativePath::new("source.md").unwrap(),
+                    ContentHash::sha256(b"source"),
+                ),
+            },
+            recurrence: Recurrence::OneOff {
+                at: Timestamp::now(),
+            },
+            enabled: true,
+            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+            paused_ranges: Vec::new(),
+            next_due: None,
+        };
+        fs::write(&definition_path, serde_json::to_vec(&definition).unwrap()).unwrap();
+
+        let created = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutineCreate {
+                definition: definition_path,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(created["routine"], definition.id.to_string());
+        let routine_id = definition.id.to_string();
+        let listed = execute(&runtime, project, &artifact_root, &CliCommand::RoutineList)
+            .await
+            .unwrap();
+        assert_eq!(listed["routines"][0]["definition"]["id"], routine_id);
+
+        let ran = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutineRunNow {
+                routine: routine_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ran["newly_created"], true);
+        assert_eq!(ran["occurrence"]["routine"], routine_id);
+
+        let paused = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutinePause {
+                routine: definition.id.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(paused["paused"], true);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
