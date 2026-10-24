@@ -35,6 +35,7 @@ pub enum PaletteCommandId {
     OpenInbox,
     OpenRoutines,
     NewWork,
+    ScheduleWork,
     StartWork,
     PreviewSampleVoiceDraft,
 }
@@ -143,6 +144,20 @@ fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
             &["new", "work", "task", "composer"],
             Some("cmd-n".to_owned()),
             Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ScheduleWork),
+            "Actions",
+            "Schedule work as a routine".to_owned(),
+            start_work_reason.map_or_else(
+                || "Create a routine from this ask".to_owned(),
+                str::to_owned,
+            ),
+            &["schedule", "routine", "automation", "recurring"],
+            Some("⌘⇧S".to_owned()),
+            start_work_reason.map_or(Availability::Available, |reason| {
+                Availability::Unavailable(reason.to_owned())
+            }),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::StartWork),
@@ -1054,6 +1069,7 @@ mod tests {
                         PaletteCommandId::ToggleSidebar
                             | PaletteCommandId::OpenProjectSwitcher
                             | PaletteCommandId::NewWork
+                            | PaletteCommandId::ScheduleWork
                             | PaletteCommandId::StartWork
                             | PaletteCommandId::PreviewSampleVoiceDraft
                     )
@@ -1077,6 +1093,29 @@ mod tests {
         assert_eq!(routine.detail, "Open this project's routines");
         assert_eq!(routine.availability, Availability::Available);
         assert_eq!(rank_results(&results, "routines")[0].id, routine.id);
+    }
+
+    #[test]
+    fn schedule_work_palette_action_is_gated_by_new_work_readiness() {
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let ready = app_palette_results(&snapshot, None, None);
+        let schedule = ready
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::ScheduleWork))
+            .expect("Schedule work command should be registered");
+        assert_eq!(schedule.shortcut.as_deref(), Some("⌘⇧S"));
+        assert_eq!(schedule.availability, Availability::Available);
+
+        let blocked =
+            app_palette_results(&snapshot, None, Some("Add a short description of the work"));
+        let schedule = blocked
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::ScheduleWork))
+            .expect("Schedule work command should remain discoverable");
+        assert_eq!(
+            schedule.availability,
+            Availability::Unavailable("Add a short description of the work".to_owned())
+        );
     }
 
     #[test]

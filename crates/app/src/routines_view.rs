@@ -11,10 +11,10 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
 };
 use hull_core::{
-    CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
-    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, QueueItemId, Recurrence,
-    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
-    WakeId,
+    ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NominalScheduledOccurrenceKey,
+    Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceTiming,
+    PinnedRoutineWork, ProjectRelativePath, QueueItemId, Recurrence, RoutineDefinition, RoutineId,
+    RoutineRevision, Scope, SeatId, SourceRevision, TaskId, Timestamp, ValidatedZone, WakeId,
 };
 use hull_runtime::RoutineNextRunPreview;
 use hull_store::{
@@ -30,26 +30,27 @@ use crate::{
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
 
-// Debug-only fixture for deterministic list-load error captures.
+// Debug-only fixtures for deterministic Routines review captures.
 #[cfg(debug_assertions)]
-fn routines_error_capture_fixture() -> bool {
-    std::env::var_os("HULL_ROUTINES_CAPTURE_ERROR").is_some_and(|value| value == "1")
+fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
+    match std::env::var("HULL_ROUTINES_CAPTURE").as_deref() {
+        Ok("error") => Some(RoutinesCaptureFixture::LoadError),
+        Ok("last-runs") => Some(RoutinesCaptureFixture::LastRuns),
+        Ok("prefilled-editor") => Some(RoutinesCaptureFixture::PrefilledEditor),
+        _ => None,
+    }
 }
 
 #[cfg(not(debug_assertions))]
-fn routines_error_capture_fixture() -> bool {
-    false
+fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
+    None
 }
 
 #[derive(Clone, Copy)]
 enum RoutinesCaptureFixture {
     LoadError,
-}
-
-impl RoutinesCaptureFixture {
-    fn from_environment() -> Option<Self> {
-        routines_error_capture_fixture().then_some(Self::LoadError)
-    }
+    LastRuns,
+    PrefilledEditor,
 }
 
 pub(crate) struct RoutinesView {
@@ -141,7 +142,7 @@ impl RoutinesView {
             }
         });
         let selection = ProjectSelection::new(data.project(), CommandId::new());
-        let capture_fixture = RoutinesCaptureFixture::from_environment();
+        let capture_fixture = routines_capture_fixture();
         let mut view = Self {
             data,
             selection,
@@ -168,12 +169,114 @@ impl RoutinesView {
             weekly: None,
             capture_fixture,
         };
-        if capture_fixture.is_some() {
-            view.state.error = true;
-        } else {
-            view.reload(cx);
+        match capture_fixture {
+            Some(RoutinesCaptureFixture::LoadError) => view.state.error = true,
+            Some(RoutinesCaptureFixture::LastRuns) => {
+                if !view.load_last_runs_capture() {
+                    view.state.error = true;
+                }
+            }
+            Some(RoutinesCaptureFixture::PrefilledEditor) => {
+                let target = view
+                    .seat_names
+                    .keys()
+                    .copied()
+                    .min()
+                    .unwrap_or_else(SeatId::new);
+                view.seat_names
+                    .entry(target)
+                    .or_insert_with(|| "Builder".to_owned());
+                view.open_new_routine(
+                    target,
+                    "Review the latest customer feedback".to_owned(),
+                    window,
+                    cx,
+                );
+            }
+            None => view.reload(cx),
         }
         view
+    }
+
+    fn load_last_runs_capture(&mut self) -> bool {
+        let Some(zone) = ValidatedZone::parse("America/Los_Angeles").ok() else {
+            return false;
+        };
+        let project = self.data.project();
+        let mut rows = Vec::new();
+        let now = Timestamp::now();
+        for (name, seat_name, last_run) in [
+            (
+                "Review overnight support tickets",
+                "Builder",
+                Some(hull_store::RoutineLastRunState::Ok),
+            ),
+            (
+                "Summarize customer feedback",
+                "Reviewer",
+                Some(hull_store::RoutineLastRunState::Failed),
+            ),
+            ("Check new product signals", "Researcher", None),
+        ] {
+            let seat = self
+                .seat_names
+                .iter()
+                .find_map(|(id, existing_name)| (existing_name == seat_name).then_some(*id))
+                .unwrap_or_else(SeatId::new);
+            self.seat_names
+                .entry(seat)
+                .or_insert_with(|| seat_name.to_owned());
+            let id = RoutineId::new();
+            let Some(scope) = Scope::new(project, None, None).ok() else {
+                return false;
+            };
+            let Some(payload_path) =
+                ProjectRelativePath::new(".hull/work-inputs/capture.json").ok()
+            else {
+                return false;
+            };
+            let Some(source_path) = ProjectRelativePath::new("plans/capture.md").ok() else {
+                return false;
+            };
+            rows.push(RoutineDefinition {
+                id,
+                revision: RoutineRevision::FIRST,
+                scope,
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: name.to_owned(),
+                    done_condition: "The review is recorded".to_owned(),
+                    payload: ArtifactRef {
+                        path: payload_path,
+                        content_hash: ContentHash::sha256(b"capture work input"),
+                        media_type: Some("application/json".to_owned()),
+                    },
+                    source_revision: SourceRevision::new(
+                        source_path,
+                        ContentHash::sha256(b"capture source"),
+                    ),
+                },
+                recurrence: Recurrence::Daily {
+                    at_local: jiff::civil::time(9, 0, 0, 0),
+                    zone: zone.clone(),
+                },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            });
+            self.state.last_runs.insert(
+                id,
+                last_run.map(|state| hull_store::RoutineLastRun { state, at: now }),
+            );
+            self.state
+                .previews
+                .insert(id, Ok(RoutineNextRunPreview::Unavailable));
+        }
+        self.state.rows = rows;
+        self.state.loading = false;
+        self.state.error = false;
+        true
     }
 
     pub(crate) fn set_target(
@@ -193,10 +296,15 @@ impl RoutinesView {
             self.confirm_delete = None;
             self.mutation_busy = false;
             self.mutation_error = None;
-            if self.capture_fixture.is_some() {
-                self.state.error = true;
-            } else {
-                self.reload(cx);
+            match self.capture_fixture {
+                Some(RoutinesCaptureFixture::LoadError) => self.state.error = true,
+                Some(RoutinesCaptureFixture::LastRuns) => {
+                    if !self.load_last_runs_capture() {
+                        self.state.error = true;
+                    }
+                }
+                Some(RoutinesCaptureFixture::PrefilledEditor) => {}
+                None => self.reload(cx),
             }
         } else {
             cx.notify();
@@ -673,7 +781,7 @@ impl RoutinesView {
         cx.notify();
     }
 
-    fn render_rows(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_rows(&self, compact: bool, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut rows = div()
             .flex()
             .flex_col()
@@ -688,11 +796,12 @@ impl RoutinesView {
                 routine,
                 self.state.last_runs.get(&routine.id).copied().flatten(),
                 index + 1 < row_count,
+                compact,
                 theme,
                 cx,
             ));
         }
-        rows
+        rows.mr(px(8.))
     }
 
     fn render_row(
@@ -700,6 +809,7 @@ impl RoutinesView {
         routine: &RoutineDefinition,
         last_run: Option<hull_store::RoutineLastRun>,
         has_bottom_border: bool,
+        compact: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -709,12 +819,17 @@ impl RoutinesView {
             .get(&routine.target)
             .map_or("Seat removed", String::as_str);
         let next = next_run_label(routine, self.state.previews.get(&routine.id));
+        let next = if compact && next == "Next run unavailable" {
+            "Next unavailable".to_owned()
+        } else {
+            next
+        };
         h_flex()
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(px(12.))
-            .px(px(16.))
+            .gap(px(if compact { 8. } else { 12. }))
+            .px(px(if compact { 12. } else { 16. }))
             .py(px(12.))
             .id(format!("routine-row-{}", routine.id))
             .focusable()
@@ -734,7 +849,7 @@ impl RoutinesView {
             )
             .child(
                 div()
-                    .max_w(px(190.))
+                    .max_w(px(if compact { 140. } else { 190. }))
                     .min_w_0()
                     .flex_1()
                     .truncate()
@@ -749,13 +864,13 @@ impl RoutinesView {
                     .gap(px(8.))
                     .child(
                         h_flex()
-                            .w(px(390.))
+                            .w(px(if compact { 370. } else { 390. }))
                             .flex_shrink_0()
                             .items_center()
-                            .gap(px(10.))
+                            .gap(px(if compact { 6. } else { 10. }))
                             .child(
                                 h_flex()
-                                    .w(px(54.))
+                                    .w(px(if compact { 48. } else { 54. }))
                                     .flex_shrink_0()
                                     .items_center()
                                     .gap(px(6.))
@@ -779,7 +894,7 @@ impl RoutinesView {
                             )
                             .child(if routine.enabled {
                                 div()
-                                    .w(px(125.))
+                                    .w(px(if compact { 116. } else { 125. }))
                                     .flex_shrink_0()
                                     .px(px(8.))
                                     .py(px(4.))
@@ -790,7 +905,9 @@ impl RoutinesView {
                                     .truncate()
                                     .child(next)
                             } else {
-                                div().w(px(125.)).flex_shrink_0()
+                                div()
+                                    .w(px(if compact { 116. } else { 125. }))
+                                    .flex_shrink_0()
                             })
                             .child(render_last_run(last_run, theme)),
                     )
@@ -855,7 +972,12 @@ impl RoutinesView {
             )
     }
 
-    fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_content(
+        &self,
+        compact: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let mut content = div().flex().flex_col().w_full().gap(px(16.));
         if self.state.loading && self.state.rows.is_empty() {
             content = content.child(
@@ -884,7 +1006,7 @@ impl RoutinesView {
         } else if self.state.rows.is_empty() {
             content = content.child(empty_routines_state(theme));
         } else {
-            content = content.child(self.render_rows(theme, cx));
+            content = content.child(self.render_rows(compact, theme, cx));
             if self.state.error {
                 content = content.child(
                     h_flex()
@@ -1272,7 +1394,8 @@ impl Render for RoutinesView {
                     .text_color(theme.text_muted)
                     .child("Work that runs on a schedule"),
             );
-        let content = self.render_content(&theme, cx);
+        let compact = window.bounds().size.width < px(1_000.);
+        let content = self.render_content(compact, &theme, cx);
         let editor = self.render_editor(&theme, cx);
         let delete_confirmation = self.render_delete_confirmation(&theme, cx);
 
@@ -1377,18 +1500,17 @@ fn unchanged_one_off(recurrence: &Recurrence, hour: i8, minute: i8) -> Option<Re
 }
 
 fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
-    let system_zone = jiff::tz::TimeZone::system();
-    let local_zone = system_zone.iana_name().unwrap_or("Etc/UTC");
     match recurrence {
         hull_core::Recurrence::OneOff { at } => format!(
-            "Once · {}",
+            "Once · {} {}",
             at.as_utc()
                 .with_timezone(&chrono::Local)
-                .format("%a %-I:%M %p")
+                .format("%a %-I:%M %p"),
+            local_zone_label()
         ),
         hull_core::Recurrence::Daily { at_local, zone } => {
             let schedule = format!("Daily {}", clock_label(at_local.hour(), at_local.minute()));
-            append_zone_label(schedule, zone.name(), local_zone)
+            append_zone_label(&schedule, zone.name())
         }
         hull_core::Recurrence::Weekly {
             weekdays,
@@ -1409,16 +1531,21 @@ fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
                     .join(", "),
             };
             let schedule = format!("{days} {}", clock_label(at_local.hour(), at_local.minute()));
-            append_zone_label(schedule, zone.name(), local_zone)
+            append_zone_label(&schedule, zone.name())
         }
     }
 }
 
-fn append_zone_label(schedule: String, zone: &str, local_zone: &str) -> String {
-    if zone == local_zone {
-        return schedule;
-    }
+fn append_zone_label(schedule: &str, zone: &str) -> String {
     format!("{schedule} · {}", short_zone_label(zone))
+}
+
+fn local_zone_label() -> String {
+    short_zone_label(
+        jiff::tz::TimeZone::system()
+            .iana_name()
+            .unwrap_or("Etc/UTC"),
+    )
 }
 
 fn short_zone_label(zone: &str) -> String {
@@ -1462,20 +1589,24 @@ fn next_run_label(
                 return "Next run unavailable".to_owned();
             };
             format!(
-                "Next: {}",
+                "Next: {} {}",
                 resolved_at
                     .as_utc()
                     .with_timezone(&chrono::Local)
-                    .format("%a %-I:%M %p")
+                    .format("%a %-I:%M %p"),
+                local_zone_label()
             )
         }
-        NominalScheduledOccurrenceKey::Recurring { local, .. } => {
+        NominalScheduledOccurrenceKey::Recurring {
+            local, zone_name, ..
+        } => {
             let weekday = weekday_label(local.date().weekday().to_monday_one_offset());
             let time = local.time();
             format!(
-                "Next: {} {}",
+                "Next: {} {} {}",
                 weekday,
                 clock_label(time.hour(), time.minute()),
+                short_zone_label(zone_name),
             )
         }
     }
@@ -1494,7 +1625,7 @@ fn last_run_label(last_run: Option<hull_store::RoutineLastRun>) -> String {
         .as_utc()
         .with_timezone(&chrono::Local)
         .format("%b %-d, %-I:%M %p");
-    format!("{state} · {at}")
+    format!("{state} · {at} {}", local_zone_label())
 }
 
 fn render_last_run(
@@ -1594,24 +1725,16 @@ mod tests {
     #[test]
     fn weekday_schedule_uses_a_compact_label() {
         assert_eq!(
-            append_zone_label(
-                "Weekdays 9:00 AM".to_owned(),
-                "Etc/UTC",
-                "America/Los_Angeles"
-            ),
+            append_zone_label("Weekdays 9:00 AM", "Etc/UTC"),
             "Weekdays 9:00 AM · UTC"
         );
     }
 
     #[test]
-    fn local_zone_is_omitted_and_other_zones_use_friendly_labels() {
+    fn schedule_labels_always_identify_their_time_zone() {
         assert_eq!(
-            append_zone_label(
-                "Daily 9:00 AM".to_owned(),
-                "America/Los_Angeles",
-                "America/Los_Angeles"
-            ),
-            "Daily 9:00 AM"
+            append_zone_label("Daily 9:00 AM", "America/Los_Angeles"),
+            "Daily 9:00 AM · PT"
         );
         assert_eq!(short_zone_label("America/Los_Angeles"), "PT");
         assert_eq!(short_zone_label("America/New_York"), "ET");

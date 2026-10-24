@@ -833,6 +833,14 @@ impl NewWorkComposer {
     }
 }
 
+impl NewWorkComposer {
+    pub(crate) fn schedule_from_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            self.schedule(window, cx);
+        }
+    }
+}
+
 impl Render for NewWorkComposer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {

@@ -189,7 +189,7 @@ impl ComposerPill {
         }
     }
 
-    fn schedule_button(id: String, handler: Option<Listener>) -> impl IntoElement {
+    fn schedule_button(id: String, handler: Option<Listener>, theme: &Theme) -> impl IntoElement {
         Button::new(id.clone())
             .accessibility_id(id)
             .accessibility_label("Schedule this work")
@@ -197,6 +197,7 @@ impl ComposerPill {
             .size(px(COMPOSER_ACTION_SIZE))
             .ghost()
             .rounded_full()
+            .focus(|style| style.border_1().border_color(theme.focus))
             .tooltip("Create a routine from this work (⌘⇧S)")
             .disabled(handler.is_none())
             .when_some(handler, |button, handler| {
@@ -251,6 +252,7 @@ impl ComposerPill {
             .child(Self::schedule_button(
                 id("schedule"),
                 self.handlers.schedule.clone(),
+                theme,
             ))
             .when(self.voice_enabled, |this| {
                 let (icon, label, tooltip) = if self.voice_draft {
