@@ -25,7 +25,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Seat view: Tab from the sidebar shows no focus ring on the Work plan header, Refresh or the tab buttons (frames identical across Tab and Enter, same before #514). Give the seat view a visible keyboard path. Found reviewing #514, UI.
 - Seat control drain watch: a failing snapshot load retries forever with no user feedback, and the 100ms full `load_project` poll should back off. #513, ui-impl, not UI (logic).
 - Update now (learned screen): style the update error as an error with a next step, and drop the "project seat" wording in "A project seat could not be prepared for the update." #500, core-impl, UI.
-- Learned screen: the "Show all 5" label starts 8pt right of the evidence text (ghost button x padding). When the Saved notice clears, the list jumps up one line, so reserve the line or fade in place. #511, ui-impl-2, UI.
 - Seat control from the palette: Cmd-Shift-T on project home gives no feedback because `palette_notice` renders only inside the palette. "Enable runtime actions" is jargon, "Confirm takeover" reads like an error, and the "Open selected seat" detail line repeats itself. Check that "Taking control..." settles to the controlling state or an error. Also prove a successful Hand back. #506, ui-impl, UI.
 
 Not on the list: #439 left no open nits (its last-run display shipped in #459).

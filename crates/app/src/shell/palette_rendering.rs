@@ -51,7 +51,7 @@ fn command_palette_overlay(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(10.0))
+        .rounded(px(SURFACE_RADIUS))
         .border_1()
         .border_color(theme.border)
         .bg(theme.raised)

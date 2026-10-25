@@ -1377,26 +1377,28 @@ impl Render for UserModelView {
                     ),
             );
         content = content.child(control_bar);
-        if let Some(notice) = &self.notice {
-            let notice_element = div()
-                .w_full()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(notice.clone());
-            content = content.child(
-                if self.notice_fading_revision == Some(self.notice_revision) {
-                    notice_element
-                        .with_animation(
-                            format!("user-model-saved-notice-{}", self.notice_revision),
-                            Animation::new(Duration::from_millis(240)),
-                            |element, delta| element.opacity(1.0 - delta),
-                        )
-                        .into_any_element()
-                } else {
-                    notice_element.into_any_element()
-                },
-            );
-        }
+        let notice_element = div()
+            .w_full()
+            .min_h(px(META_SIZE + spacing::XS))
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted);
+        let notice_element = if let Some(notice) = &self.notice {
+            let notice_element = notice_element.child(notice.clone());
+            if self.notice_fading_revision == Some(self.notice_revision) {
+                notice_element
+                    .with_animation(
+                        format!("user-model-saved-notice-{}", self.notice_revision),
+                        Animation::new(Duration::from_millis(240)),
+                        |element, delta| element.opacity(1.0 - delta),
+                    )
+                    .into_any_element()
+            } else {
+                notice_element.into_any_element()
+            }
+        } else {
+            notice_element.into_any_element()
+        };
+        content = content.child(notice_element);
         if snapshot.is_some_and(|snapshot| !snapshot.controls.learn_enabled()) {
             content = content.child(
                 div()
@@ -1724,7 +1726,9 @@ impl Render for UserModelView {
                                                 h_flex().w_full().justify_start().child(
                                                 Button::new(belief_element_id("belief-show-all", dimension, belief_index))
                                                     .label(format!("Show all {detail_count}"))
-                                                    .small().ghost().text_color(theme.text_muted).on_click(move |_, _, cx| {
+                                                    .small()
+                                                    .text()
+                                                    .text_color(theme.text_muted).on_click(move |_, _, cx| {
                                                         let _ = handler.update(cx, |view, cx| {
                                                             view.show_all_evidence = Some(row_id.clone());
                                                             cx.notify();
