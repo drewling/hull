@@ -313,6 +313,16 @@ use crate::{
 };
 
 #[cfg(debug_assertions)]
+fn user_model_update_error_capture_fixture() -> bool {
+    std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR").is_some_and(|value| value == "1")
+}
+
+#[cfg(not(debug_assertions))]
+fn user_model_update_error_capture_fixture() -> bool {
+    false
+}
+
+#[cfg(debug_assertions)]
 fn user_model_error_capture_fixture() -> bool {
     std::env::var_os("HULL_USER_MODEL_CAPTURE_ERROR").is_some_and(|value| value == "1")
 }
@@ -564,21 +574,25 @@ impl UserModelView {
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
             return false;
         };
-        snapshot.controls.learn_enabled()
-            && snapshot.controls.use_enabled()
+        if !user_model_update_error_capture_fixture()
             && self
                 .data
                 .default_route_presentation()
                 .disabled_reason
-                .is_none()
+                .is_some()
+        {
+            return false;
+        }
+        snapshot.controls.learn_enabled() && snapshot.controls.use_enabled()
     }
 
     fn update_reason(&self) -> Option<&'static str> {
-        let has_route = self
-            .data
-            .default_route_presentation()
-            .disabled_reason
-            .is_none();
+        let has_route = user_model_update_error_capture_fixture()
+            || self
+                .data
+                .default_route_presentation()
+                .disabled_reason
+                .is_none();
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
             return update_disabled_reason(
                 self.activity,
@@ -636,6 +650,16 @@ impl UserModelView {
         self.notice = None;
         self.notice_is_error = false;
         cx.notify();
+        if user_model_update_error_capture_fixture() {
+            self.activity = UserModelActivity::Idle;
+            self.notice_is_error = true;
+            self.notice = Some(
+                "The rebuild task could not finish. Check the project, then try Update now again."
+                    .to_owned(),
+            );
+            cx.notify();
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let outcome = data.update_user_model(model, scope, expected_state).await;
             let _ = this.update(cx, |this, cx| {

@@ -221,23 +221,31 @@ impl SeatTodoView {
                     .focusable()
                     .tab_stop(true)
                     .overflow_y_scrollbar()
-                    .on_scroll_wheel(cx.listener(|_this, _, _, cx| cx.notify()))
-                    .on_key_down(cx.listener(|_this, event: &gpui::KeyDownEvent, _, cx| {
-                        if matches!(
-                            event.keystroke.key.as_str(),
-                            "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "space"
-                        ) {
-                            cx.notify();
-                        }
+                    .on_scroll_wheel(cx.listener(|_this, _, window, cx| {
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
                     }))
-                    .on_mouse_move(cx.listener(|_this, event: &gpui::MouseMoveEvent, _, cx| {
-                        if event.dragging() {
-                            cx.notify();
-                        }
-                    }))
+                    .on_key_down(
+                        cx.listener(|_this, event: &gpui::KeyDownEvent, window, cx| {
+                            if matches!(
+                                event.keystroke.key.as_str(),
+                                "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "space"
+                            ) {
+                                cx.on_next_frame(window, |_, _, cx| cx.notify());
+                            }
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(
+                        |_this, event: &gpui::MouseMoveEvent, window, cx| {
+                            if event.dragging() {
+                                cx.on_next_frame(window, |_, _, cx| cx.notify());
+                            }
+                        },
+                    ))
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(|_this, _, _, cx| cx.notify()),
+                        cx.listener(|_this, _, window, cx| {
+                            cx.on_next_frame(window, |_, _, cx| cx.notify());
+                        }),
                     )
                     .child(render_plan(plan, None, &self.theme))
                     .into_any_element(),
@@ -286,8 +294,8 @@ impl Render for SeatTodoView {
             && !self.cue_measure_scheduled
         {
             self.cue_measure_scheduled = true;
-            cx.on_next_frame(window, |_, _, cx| {
-                cx.notify();
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
             });
         }
         let mut panel = div()
