@@ -351,7 +351,6 @@ mod tests {
             "scripted-model",
             None,
             crate::RouteCapabilities::default(),
-            crate::DisclosureApprovals::default(),
         );
         let request = ProviderRequest::new(
             RunId::new(),

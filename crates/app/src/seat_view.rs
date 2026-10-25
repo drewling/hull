@@ -720,9 +720,9 @@ mod tests {
         ProjectRelativePath, QueueItemId, Role, Scope, SourceRevision, ViewAvailability,
     };
     use hull_providers::{
-        Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-        DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-        ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+        Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
+        ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
+        RouteCapabilities, RouteId,
     };
     use hull_runtime::{
         DeliverSeatMessageInput, ProviderRegistration, Runtime, RuntimeCommand,
@@ -784,7 +784,6 @@ mod tests {
                 required: CapabilityRequirements::from_iter([Capability::Streaming]),
                 available: CapabilityAvailability::from_iter([Capability::Streaming]),
             },
-            DisclosureApprovals::from_iter([DisclosureCategory::Project]),
         )
     }
 

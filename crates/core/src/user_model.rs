@@ -1,7 +1,7 @@
 //! Validated Core values for the owner-controlled user model.
 //!
-//! This module contains value validation only. Persistence, source authorization,
-//! provenance verification, and provider disclosure belong to later Store/Runtime seams.
+//! This module contains value validation only. Persistence, source authorization, and
+//! provenance verification belong to later Store/Runtime seams.
 
 use crate::{
     Actor, AttemptId, CommandId, DecisionId, DecisionOptionId, DecisionResponsePayload,
@@ -13,8 +13,6 @@ use std::{collections::BTreeSet, fmt};
 
 const MAX_EPISODE_BYTES: usize = 64 * 1024;
 const MAX_MODEL_BYTES: usize = 16 * 1024;
-const MAX_DISCLOSURE_ROUTES: usize = 16;
-const MAX_ROUTE_ID_BYTES: usize = 128;
 const MAX_OPTIONS: usize = 16;
 const MAX_OPTION_BYTES: usize = 1024;
 const MAX_EPISODE_TEXT_BYTES: usize = 4096;
@@ -66,37 +64,21 @@ pub enum UserModelValueError {
     TooLarge,
 }
 
-/// Learning and use permission for one local source.
-#[derive(Clone, Eq, PartialEq, Serialize)]
+/// Learning and model-use switches for one local source.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SourcePermissions {
     learn: bool,
     use_for_model: bool,
-    disclose_to: Vec<String>,
 }
 
 impl SourcePermissions {
-    /// Creates permissions with sorted, unique, bounded configured route IDs.
-    ///
-    /// # Errors
-    /// Returns an error for empty/oversized IDs, unsorted or duplicate routes, or more than 16 routes.
-    pub fn new(
-        learn: bool,
-        use_for_model: bool,
-        disclose_to: Vec<String>,
-    ) -> Result<Self, UserModelValueError> {
-        if disclose_to.len() > MAX_DISCLOSURE_ROUTES
-            || disclose_to
-                .iter()
-                .any(|route| route.is_empty() || route.len() > MAX_ROUTE_ID_BYTES)
-            || disclose_to.windows(2).any(|pair| pair[0] >= pair[1])
-        {
-            return Err(UserModelValueError::InvalidCollection);
-        }
-        Ok(Self {
+    /// Creates source-level learning and model-use switches.
+    #[must_use]
+    pub const fn new(learn: bool, use_for_model: bool) -> Self {
+        Self {
             learn,
             use_for_model,
-            disclose_to,
-        })
+        }
     }
 
     /// Returns whether learning from this source is enabled.
@@ -109,40 +91,6 @@ impl SourcePermissions {
     #[must_use]
     pub const fn use_for_model(&self) -> bool {
         self.use_for_model
-    }
-
-    /// Returns configured route identities, never credentials.
-    #[must_use]
-    pub fn disclose_to(&self) -> &[String] {
-        &self.disclose_to
-    }
-}
-
-impl fmt::Debug for SourcePermissions {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("SourcePermissions")
-            .field("learn", &self.learn)
-            .field("use_for_model", &self.use_for_model)
-            .field("disclose_to", &"[REDACTED]")
-            .finish()
-    }
-}
-
-impl<'de> Deserialize<'de> for SourcePermissions {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Repr {
-            learn: bool,
-            use_for_model: bool,
-            disclose_to: Vec<String>,
-        }
-        let repr = Repr::deserialize(deserializer)?;
-        Self::new(repr.learn, repr.use_for_model, repr.disclose_to)
-            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -1450,7 +1398,7 @@ mod tests {
     use crate::{Actor, AttemptId, EventId, RunId, SourceRevision, Timestamp};
 
     fn permissions() -> SourcePermissions {
-        SourcePermissions::new(true, true, vec!["route-a".to_owned()]).unwrap()
+        SourcePermissions::new(true, true)
     }
 
     fn episode_input() -> EvidenceEpisodeInput {
@@ -1541,20 +1489,19 @@ mod tests {
     }
 
     #[test]
-    fn source_permissions_require_sorted_unique_bounded_route_ids() {
-        assert!(SourcePermissions::new(true, true, vec!["z".to_owned(), "a".to_owned()]).is_err());
-        assert!(SourcePermissions::new(true, true, vec!["a".to_owned(), "a".to_owned()]).is_err());
-        assert!(SourcePermissions::new(true, true, vec![String::new()]).is_err());
-        assert!(SourcePermissions::new(true, true, vec!["x".repeat(129)]).is_err());
-        assert!(SourcePermissions::new(true, true, vec!["x".repeat(128)]).is_ok());
-        let sixteen = (0..16).map(|i| format!("route-{i:02}")).collect();
-        assert!(SourcePermissions::new(true, true, sixteen).is_ok());
-        let seventeen = (0..17).map(|i| format!("route-{i:02}")).collect();
-        assert!(SourcePermissions::new(true, true, seventeen).is_err());
-
-        let mut encoded = serde_json::to_value(permissions()).unwrap();
-        encoded["disclose_to"] = serde_json::json!(["route-z", "route-a"]);
-        assert!(serde_json::from_value::<SourcePermissions>(encoded).is_err());
+    fn source_permissions_ignore_legacy_route_disclosure_allowlists() {
+        let legacy = serde_json::json!({
+            "learn": true,
+            "use_for_model": false,
+            "disclose_to": ["route-a"]
+        });
+        let permissions = serde_json::from_value::<SourcePermissions>(legacy).unwrap();
+        assert!(permissions.learn());
+        assert!(!permissions.use_for_model());
+        assert_eq!(
+            serde_json::to_value(permissions).unwrap(),
+            serde_json::json!({ "learn": true, "use_for_model": false })
+        );
     }
 
     #[test]

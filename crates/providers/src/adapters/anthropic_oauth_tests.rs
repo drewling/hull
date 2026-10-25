@@ -525,7 +525,6 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
                 .into_iter()
                 .collect(),
         },
-        [crate::DisclosureCategory::Project].into_iter().collect(),
     );
     let request = crate::ProviderRequest::new(
         hull_core::RunId::new(),
