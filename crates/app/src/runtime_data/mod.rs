@@ -10,7 +10,7 @@ pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
 )]
 pub(crate) use bootstrap::{
     InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, SeatControlRequest, StartedRun,
-    WorkStartPlan, routines,
+    WorkStartPlan, routines, user_model,
 };
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,

@@ -4,7 +4,7 @@
 
 ## Commands and reads
 
-Extend existing RuntimeCommand with tuple variants `CreateDecision(CreateDecisionInput)`, `AdvanceDecisionRoute(AdvanceDecisionRouteInput)`, `AnswerDecision(AnswerDecisionInput)`, `CancelDecision(CancelDecisionInput)`. Submit remains the existing async `submit(RuntimeCommand) -> Result<CommandReceipt, RuntimeError>`. Preserve Store hash tuples and receipt-first behavior. No wrapper receipts. Actor fields identify the real application-resolved User or fenced Seat, never an unauthenticated label. Automatic origin is rejected until the separate evaluated-answer admission exists.
+Extend existing RuntimeCommand with tuple variants `CreateDecision(CreateDecisionInput)`, `AdvanceDecisionRoute(AdvanceDecisionRouteInput)`, `AnswerDecision(AnswerDecisionInput)`, `CancelDecision(CancelDecisionInput)`. Submit remains the existing async `submit(RuntimeCommand) -> Result<CommandReceipt, RuntimeError>`. Preserve Store hash tuples and receipt-first behavior. No wrapper receipts. Actor fields identify the real application-resolved User or fenced Seat, never an unauthenticated label. The current manual command rejects Automatic origin; the planned automatic path shares its answer/continuation writer under the one-switch [autonomy contract](autonomy.md), without a separate evaluation unlock.
 
 Runtime read signatures reuse Store page types, but derive actor and authorized projects from a host-owned context that cannot be constructed by provider/tool arguments:
 
