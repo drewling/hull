@@ -3,6 +3,7 @@
 ## Built
 
 - The Runtime now defaults unattended generations to 20 tool rounds and supports explicit per-seat limited or unlimited settings persisted in Store. Interactive user-to-seat messages remain unlimited. At the cap, Runtime makes one bounded tools-off landing call and then stops with `ToolRoundLimit`. UI/CLI configuration, the two-turn soft reminder, repeated-failure detection, and stuck-inbox integration remain follow-up work.
+- The host Runtime registers `project.apply_patch`. It validates every V4A file change before writing, stages all outputs, and restores earlier installs if a later install fails. Project-root and symlink checks apply, patches are size-bounded, and mutations refuse files whose before-images exceed 8 MiB rather than writing without an undo snapshot. This covers the patch tool path, not the real-model/app acceptance proof.
 
 ## Acceptance gaps
 
@@ -11,7 +12,7 @@
 
 ## Next
 1. Loop protection and the stuck item in the inbox, then demonstrate the cap through the app and `hull` acceptance paths.
-2. Atomic editing (`edit`, read-before-edit, `apply_patch`, undo snapshots).
+2. Read-before-edit and remaining edit-tool integration with undo snapshots.
 3. `grep`, `glob`, `list_dir`.
 4. Layered system prompt and `/context`.
 5. Context compaction, then prompt caching with per-seat hit rate.
@@ -19,7 +20,7 @@
 ## Undo snapshot design
 
 - Store before-images for Runtime-managed `edit` and `write` changes, grouped by seat and tool round. `/undo` checks the project root and current hashes before restoring. If some paths changed since the snapshot, report them and let the user choose which unchanged paths to restore. Keep at most the latest 50 rounds per seat or 256 MiB, whichever limit is reached first. Shell side effects are not undoable.
-- Shared Store capture and Runtime staged-write integration now persist the first before-image for `project.write_file`, keyed by seat, run, and one-based tool round. Retention is enforced per seat across projects; evicted history is recorded, and an oversized current round remains writable but is marked unavailable. `/undo` and edit-tool integration are not implemented yet. Add user-facing copy that clearly limits `/undo` to `edit` and `write` tools.
+- Shared Store capture and Runtime staged-write integration now persist the first before-image for `project.write_file`, keyed by seat, run, and one-based tool round. Retention is enforced per seat across projects, evicted history is recorded, and mutations that exceed the 8 MiB per-file before-image limit are refused. `/undo` and edit-tool integration are not implemented yet. Add user-facing copy that clearly limits `/undo` to `edit` and `write` tools.
 
 ## Follow-ups
 
