@@ -53,7 +53,6 @@ use runtime_data::{
 gpui::actions!(
     hull_global,
     [
-        OpenCommandPalette,
         OpenNewWork,
         ToggleProjectSwitcher,
         ScheduleWork,
@@ -65,7 +64,6 @@ pub(crate) fn global_shortcut_bindings() -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
 
     vec![
-        KeyBinding::new("cmd-k", OpenCommandPalette, None),
         KeyBinding::new("cmd-n", OpenNewWork, None),
         KeyBinding::new("cmd-shift-o", ToggleProjectSwitcher, None),
         KeyBinding::new("cmd-shift-s", ScheduleWork, None),
@@ -79,6 +77,10 @@ fn schedule_composer_on_next_frame(composer: Entity<NewWorkComposer>, window: &m
             composer.schedule_from_shortcut(window, cx);
         });
     });
+}
+
+fn is_command_palette_shortcut(event: &gpui::KeyDownEvent) -> bool {
+    event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("k")
 }
 
 fn initial_destination(launch: &AppLaunch) -> AppDestination {
@@ -1626,33 +1628,7 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
             ));
         }
-        root.capture_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
-            if this.palette.is_open() {
-                this.close_palette(window, cx);
-            } else {
-                this.palette_notice = None;
-                this.remember_palette_focus();
-                let selected_id = this
-                    .selected_index
-                    .and_then(|index| this.snapshot.seats.get(index))
-                    .map(|seat| seat.id.as_str());
-                let start_work_reason = this
-                    .new_work
-                    .as_ref()
-                    .map_or(Some("Open New work first"), |composer| {
-                        composer.read(cx).palette_start_reason()
-                    });
-                this.palette.replace_items(app_palette_results(
-                    &this.snapshot,
-                    selected_id,
-                    start_work_reason,
-                ));
-                this.palette.open();
-                this.focus_handle.focus(window, cx);
-            }
-            cx.notify();
-        }))
-        .capture_action(cx.listener(|this, _: &OpenNewWork, window, cx| {
+        root.capture_action(cx.listener(|this, _: &OpenNewWork, window, cx| {
             this.open_new_work(window, cx);
         }))
         .capture_action(cx.listener(|this, _: &ToggleProjectSwitcher, window, cx| {
@@ -1695,10 +1671,10 @@ impl Render for AppShell {
             this.clear_keyboard_navigation(cx);
         }))
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-            let key = event.keystroke.key.as_str();
-            let palette_shortcut =
-                event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k");
-            if this.palette.is_open() || palette_shortcut {
+            if is_command_palette_shortcut(event) {
+                this.toggle_command_palette(window, cx);
+                cx.stop_propagation();
+            } else if this.palette.is_open() {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
             }
@@ -1713,6 +1689,33 @@ impl Render for AppShell {
 }
 
 impl AppShell {
+    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_open() {
+            self.close_palette(window, cx);
+        } else {
+            self.palette_notice = None;
+            self.remember_palette_focus();
+            let selected_id = self
+                .selected_index
+                .and_then(|index| self.snapshot.seats.get(index))
+                .map(|seat| seat.id.as_str());
+            let start_work_reason = self
+                .new_work
+                .as_ref()
+                .map_or(Some("Open New work first"), |composer| {
+                    composer.read(cx).palette_start_reason()
+                });
+            self.palette.replace_items(app_palette_results(
+                &self.snapshot,
+                selected_id,
+                start_work_reason,
+            ));
+            self.palette.open();
+            self.focus_handle.focus(window, cx);
+        }
+        cx.notify();
+    }
+
     fn initialize_new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_work.is_some() {
             return;
@@ -4928,6 +4931,7 @@ mod tests {
         running: bool,
         palette_open: bool,
         new_work_open: bool,
+        shortcut_key_was_captured: bool,
         focus: gpui::FocusHandle,
     }
 
@@ -4938,14 +4942,16 @@ mod tests {
             cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             gpui::div()
-                .capture_action(cx.listener(|this, _: &super::OpenCommandPalette, _, _| {
-                    if this.running {
-                        this.palette_open = true;
-                    }
-                }))
                 .capture_action(cx.listener(|this, _: &super::OpenNewWork, _, _| {
                     if this.running {
                         this.new_work_open = true;
+                    }
+                }))
+                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                    if super::is_command_palette_shortcut(event) {
+                        this.palette_open = !this.palette_open;
+                        this.shortcut_key_was_captured = true;
+                        cx.stop_propagation();
                     }
                 }))
                 .child(
@@ -4965,6 +4971,7 @@ mod tests {
             running: true,
             palette_open: false,
             new_work_open: false,
+            shortcut_key_was_captured: false,
             focus: cx.focus_handle(),
         });
         window.update(|window, cx| {
@@ -4973,7 +4980,13 @@ mod tests {
         });
 
         window.simulate_keystrokes("cmd-k");
-        window.update(|_, cx| assert!(harness.read(cx).palette_open));
+        window.update(|_, cx| {
+            assert!(harness.read(cx).palette_open);
+            assert!(harness.read(cx).shortcut_key_was_captured);
+        });
+
+        window.simulate_keystrokes("cmd-k");
+        window.update(|_, cx| assert!(!harness.read(cx).palette_open));
 
         window.simulate_keystrokes("cmd-n");
         window.update(|_, cx| assert!(harness.read(cx).new_work_open));
