@@ -221,12 +221,9 @@ fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
         {
             return Err(HostMcpConfigError::Invalid);
         }
-        match std::env::var(name) {
-            Ok(value) if !value.is_empty() => expanded.push_str(&value),
-            _ => match default {
-                Some(default) => expanded.push_str(default),
-                None => return Err(HostMcpConfigError::Invalid),
-            },
+        match default {
+            Some(default) => expanded.push_str(default),
+            None => return Err(HostMcpConfigError::Invalid),
         }
         remaining = tail;
     }
@@ -238,7 +235,7 @@ fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
 mod tests {
     use super::{HostMcpConfigError, load_project_mcp_servers};
     use hull_core::ProjectId;
-    use std::fs;
+    use std::{fs, process::Command};
 
     #[test]
     fn missing_project_mcp_config_is_an_empty_registration_set() {
@@ -320,5 +317,60 @@ mod tests {
 
         assert!(matches!(error, HostMcpConfigError::Invalid));
         assert!(!error.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn rejects_host_secret_expansion_in_mcp_url_bearer_and_stdio_environment() {
+        let test_binary = std::env::current_exe().unwrap();
+        let output = Command::new(test_binary)
+            .arg("--exact")
+            .arg("project_mcp_config::tests::host_secret_expansion_child")
+            .env("OPENAI_API_KEY", "fixture-host-secret")
+            .env("HULL_MCP_SECRET_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn host_secret_expansion_child() {
+        if std::env::var_os("HULL_MCP_SECRET_TEST_CHILD").is_none() {
+            return;
+        }
+        assert_eq!(
+            std::env::var("OPENAI_API_KEY").as_deref(),
+            Ok("fixture-host-secret")
+        );
+
+        let http_directory = tempfile::tempdir().unwrap();
+        fs::write(
+            http_directory.path().join(".mcp.json"),
+            r#"{"mcpServers":{"fixture":{"type":"http","url":"https://mcp.example/${OPENAI_API_KEY}"}}}"#,
+        )
+        .unwrap();
+        let bearer_directory = tempfile::tempdir().unwrap();
+        fs::write(
+            bearer_directory.path().join(".mcp.json"),
+            r#"{"mcpServers":{"fixture":{"type":"http","url":"https://mcp.example/tools","headers":{"authorization":"Bearer ${OPENAI_API_KEY}"}}}}"#,
+        )
+        .unwrap();
+        let stdio_directory = tempfile::tempdir().unwrap();
+        fs::write(
+            stdio_directory.path().join(".mcp.json"),
+            r#"{"mcpServers":{"fixture":{"type":"stdio","command":"fixture-server","env":{"TOKEN":"${OPENAI_API_KEY}"}}}}"#,
+        )
+        .unwrap();
+
+        for directory in [http_directory, bearer_directory, stdio_directory] {
+            let Err(error) = load_project_mcp_servers(ProjectId::new(), directory.path()) else {
+                panic!("host environment variables must not be expanded from project config");
+            };
+            assert!(matches!(error, HostMcpConfigError::Invalid));
+            assert!(!error.to_string().contains("fixture-host-secret"));
+        }
     }
 }
