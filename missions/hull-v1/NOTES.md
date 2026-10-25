@@ -24,7 +24,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Project shell passes the host HOME through to commands. Decide whether a seat shell should get a project-scoped HOME. #521, core-impl-3, not UI.
 - The seat skill tool is registered only when HOME is set, so a missing HOME silently removes skills. Return an honest unavailable reason instead. #518, core-impl, not UI.
 - Unattended turn cap: no app screen or CLI command sets it yet (docs say so), and a landing call that still returns tool calls is ignored without a note to the seat. #525, core-impl-3, not UI.
-- Palette ranking: description-only matches on user skills rank noisily for short queries like "review". Consider a minimum score or a cap per section. #527, core-impl, UI.
 - Before-image capture reads an existing file whole before any size cap. Treat an over-cap file as snapshot unavailable when `project_edit` is wired to it. #534, core-impl-3, not UI.
 
 Not on the list: #439 left no open nits (its last-run display shipped in #459).
