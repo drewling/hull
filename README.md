@@ -1,80 +1,86 @@
 <p align="center">
-  <img src="assets/icon/about.png" width="96" alt="Hull app icon">
+  <img src="assets/icon/about.png" width="88" alt="Hull app icon">
 </p>
 
 <h1 align="center">Hull</h1>
 
 <p align="center">
-  A team of AI agents on your own Mac, in one small, fast Rust app.<br>
-  You talk to one lead. The team does the work. Questions come back to one inbox.
+  <strong>Run a team of AI agents on your Mac, from one fast native app.</strong><br>
+  Talk to one lead. Watch every seat work. Answer the team's questions in one inbox.
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.webp" width="100%" alt="A wooden boat hull half built on trestles in a quiet workshop, with its lines plans pinned to the wall behind it">
-</p>
-
-## Why it exists
-
-In Tayo's words:
-
-> As Dots, Grokbot, Claude Duet, and even the original voice mode in the ChatGPT app all start to be made, I started to explore OpenRig and then jcode together. I realized the real power is having:
->
-> 1. A very structured approach to work, which I really liked about missions, slices, and OpenRig.
-> 2. A team approach, where you've got an orchestrator you can talk to and talk about ideas, then figure out whether that idea is even good enough to pass on to the team.
-> 3. Making sure teams are comprised of the people that make sense to be working on a certain project or set of tasks.
->
-> Funnily enough, I think everyone's figuring this out at the same time. All the options I see out there are built in TypeScript or Node or something that feels inefficient to me. They also rely on harnesses that are inefficient and bloated. It seems pretty clear now that there's not a huge necessary benefit to any particular harness.
->
-> Through proper team orchestration, there's a good chance you can get close enough. I feel like I've managed to achieve a lot with jcode, even though it's such a basic harness, just because it's in such an organized way.
-
-So Hull is that idea built properly, as one app. It is written fully in Rust, including the agent harness, and it should cost very little to add one more seat to a team. It aims for the UI quality of Zed and Zeron, keyboard first, with a command palette from the start.
-
-The parts that matter most, from [GOAL.md](GOAL.md):
-
-- **Seats you can see.** Every agent in a project is a seat. You can watch what each one is doing, open its transcript or terminal, take over, and hand it back.
-- **One decision inbox.** Questions from anywhere in the team land in one place, with who is asking, what is blocked, and the answer Hull thinks you would give.
-- **A model of you that gets deeper, not longer.** Hull learns from the choices you make and the times you correct it. It rewrites a compact picture of how you decide instead of piling up rules.
-- **Away mode.** Tell it you are away and it keeps things moving within limits you set, then gives you a short briefing when you are back.
-- **Nothing lost.** Quitting, a crash or a sleeping laptop loses nothing. Idle seats shut down and come back with their state.
-
-## What it looks like
-
-<p align="center">
-  <img src="assets/readme/home-light.webp" width="100%" alt="Hull project home in light mode: the sidebar lists the inbox, the Hull project and its four seats, and the main area shows two questions waiting for an answer and the seat roster">
+  <img src="assets/readme/hero.webp" width="100%" alt="The Hull app window over a soft teal, blue and violet gradient. The sidebar lists the inbox, the Hull project and its four seats. The project home shows two questions waiting for you and the seat roster.">
 </p>
 
 <p align="center">
-  <img src="assets/readme/home-dark.webp" width="100%" alt="The same project home in dark mode">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#where-it-is-today">Status</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#contributing">Contributing</a>
 </p>
 
-These are screenshots of the current release build, taken with `scripts/ui-capture` against a scratch data folder.
+Hull is for people who already hand real work to AI agents and want to run several of them as a team instead of juggling terminals. It is written fully in Rust with [GPUI](https://www.gpui.rs), the framework behind Zed, so it starts fast and stays light with many agents running.
+
+> [!NOTE]
+> Hull is pre-alpha and macOS only. It builds and runs, but it is not ready for daily use yet. See [Where it is today](#where-it-is-today).
+
+## What you get
+
+### Seats you can watch
+
+Every agent in a project is a seat. Open one to read its transcript or its terminal, live, while it works. Seats are read-only until you take control.
+
+<img src="assets/readme/seat.webp" width="100%" alt="A seat view in dark mode: the Builder seat's transcript, with Transcript and Terminal tabs and an Observing, read-only bar with a Take control button">
+
+### One inbox for every question
+
+When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
+
+<img src="assets/readme/inbox.webp" width="100%" alt="The decision inbox: two questions on the left, and on the right the selected question, who asked it, an answer field and two answer choices">
+
+### Start work in a sentence
+
+Press ⌘N, say what you want, and choose the project and seat, or leave the seat on Auto. No mission or setup needed for small jobs.
+
+<img src="assets/readme/composer.webp" width="100%" alt="The New work composer open over the project home, with a typed request">
+
+### A model of how you decide
+
+Hull learns from the choices you make and the times you correct it, and keeps a short picture of your preferences instead of a growing pile of rules. You can read it, correct any line, or make it forget where a belief came from.
+
+<img src="assets/readme/learned.webp" width="100%" alt="The What Hull has learned page, listing beliefs with their confidence and sources">
+
+### Keyboard first
+
+Press ⌘K to search your seats and run actions such as switching project or hiding the sidebar, each with its shortcut shown.
+
+<img src="assets/readme/palette.webp" width="100%" alt="The command palette open over the project home, with a search field and actions listed with their shortcuts">
+
+There is also a `hull` command line that shares the app's data, so you can check status or run a one-off task from scripts.
 
 ## Where it is today
 
-Hull is pre-alpha and macOS only for now. It is not ready for daily use. The work is split into slices under [`missions/hull-v1`](missions/hull-v1/NOTES.md), and each slice's `PROGRESS.md` is the honest record.
+Hull is built in slices under [`missions/hull-v1`](missions/hull-v1/NOTES.md). Each slice's `PROGRESS.md` is the honest record of what works.
 
-Working now:
+**Working now**
 
-- The foundation: the runtime, storage that survives restarts, OpenAI and Anthropic providers with fallback, and MCP.
-- The app shell in light and dark, with the command palette, the project sidebar, project home, and the seat view with its transcript and terminal tabs.
-- Ad hoc work from the New work composer, without needing a mission.
-- The decision inbox, with keyboard navigation and one-key accept.
-- Routines, with next-run previews, pause, Run now and delete.
-- "What Hull has learned", where you can inspect the user model, correct it and make it forget a source.
-- The `hull` command line, including `hull -p` pipe mode for scripts.
+- Runtime, storage that survives quitting and crashes, OpenAI and Anthropic providers with fallback, and MCP tools.
+- The app in light and dark: sidebar, project home, seat view with transcript and terminal, and the command palette.
+- New work from the composer, the decision inbox, routines (with next-run preview, pause, Run now and delete), and the "What Hull has learned" page.
+- The `hull` command line, including `hull -p` pipe mode.
 
-In progress or not started:
+**Not there yet**
 
-- Taking over a seat and handing it back still needs its final proof in the release app.
+- Taking control of a seat and handing it back still needs its final check in the release app.
+- Suggested answers in the inbox, away mode and the return briefing.
 - Catching up on routine runs missed while the Mac was asleep.
-- Suggested answers in the inbox and letting the lead answer on its own.
-- Away mode and the return briefing.
-- Voice input. The microphone and model plumbing exist, but real speech recognition does not yet.
-- The seat harness tools: editing, search, loop protection, context compaction and prompt caching.
+- Voice input. The plumbing exists, real speech recognition does not.
+- Seat tools for editing, search, loop protection, context compaction and prompt caching.
 
-## Build and run
+## Quick start
 
-You need macOS and Rust. The toolchain is pinned in `rust-toolchain.toml`, so `rustup` will fetch the right version.
+You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.99.1) is pinned in `rust-toolchain.toml` and installs itself on first build.
 
 ```sh
 git clone https://github.com/tayoonabule/hull.git
@@ -82,48 +88,98 @@ cd hull
 cargo run --release -p hull-app
 ```
 
-Build output goes to the shared target folder set in `.cargo/config.toml`. Change that path if you are not on the main development machine.
+> [!IMPORTANT]
+> `.cargo/config.toml` points the build folder at the main development machine (`/Users/light/.hull-target`). On your own machine, edit `target-dir` there or run with `CARGO_TARGET_DIR=target`.
 
-Hull keeps its data in `~/Library/Application Support/Hull`. To try it without touching that, pass a scratch folder:
+Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 
 ```sh
-cargo run --release -p hull-app -- --data-dir /path/to/scratch
+cargo run --release -p hull-app -- --data-dir ~/hull-scratch
 ```
 
-Sign in to a provider with the `hull` command line:
+Then sign in to a model provider. Hull uses your existing ChatGPT or Claude sign-in and keeps the session in the macOS Keychain:
 
 ```sh
-cargo run --release -p hull-runtime --bin hull -- auth login openai
-cargo run --release -p hull-runtime --bin hull -- auth status
+cargo build --release -p hull-runtime --bin hull
+export HULL_DATA_DIR=~/hull-scratch      # same folder as the app
+hull auth login openai                   # or: hull auth login anthropic
+hull auth status
 ```
 
-The app and the command line share the same data, so once `hull` is built (it lands next to `hull-app` in the target folder) you can use it headless:
+`hull` is in your Cargo target folder under `release/`. Once you are signed in:
 
 ```sh
-hull status
+hull status        # projects, seats and open questions
 hull seats
-hull -p "hi"
+hull -p "hi"       # one task, printed to stdout
 ```
 
-To package a `.app`, see `scripts/macos/package-app.sh`.
+On first launch Hull opens an empty project. Press ⌘N, type a first job and send it. Hull creates a seat for it.
 
-## Working on Hull
+## How it works
 
-Start with [GOAL.md](GOAL.md) for what we are building and [PRODUCT.md](PRODUCT.md) for its shape. [docs/design/ia.md](docs/design/ia.md) describes every screen. [AGENTS.md](AGENTS.md) is how work gets done here, and [DECISIONS.md](DECISIONS.md) records the calls already made.
+You talk to a lead about an idea. When it is worth doing, the lead hands it to the seats on that project's team. Seats work on their own, and anything that needs a person comes back to your inbox. Every answer you give also teaches the user model, which Hull will use to suggest answers (not built yet).
+
+```mermaid
+flowchart LR
+    You((You)) <-->|ideas and answers| Lead
+    Lead -->|work| S1[Seat: builder]
+    Lead -->|work| S2[Seat: reviewer]
+    Lead -->|work| S3[Seat: designer]
+    S1 & S2 & S3 -->|questions| Inbox
+    Inbox -->|you decide| You
+    Inbox -->|your choices| Model[User model]
+    Model -->|suggested answers| Inbox
+```
+
+Bigger work is planned as a mission split into slices, each with a written spec of what done means. The autonomy design, still being built, lets seats read, edit and run commands inside their project without asking. They stop and ask only before spending money, sending anything client-facing, or doing irreversible harm outside the project.
+
+## Why Hull
+
+Agent teams work best with a clear structure: missions and slices, a lead you can think out loud with before anything reaches the team, and a team picked for each project. Good orchestration matters more than a heavy harness, so Hull puts that structure in one small Rust app instead of another TypeScript and Node stack.
+
+## Contributing
+
+Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and PRs. [GOAL.md](GOAL.md) is the source of truth, [PRODUCT.md](PRODUCT.md) is the product shape, and [docs/design/ia.md](docs/design/ia.md) describes every screen.
+
+### Repo map
+
+| Crate | What lives there |
+| --- | --- |
+| [`crates/app`](crates/app) | The GPUI desktop app (`hull-app`): shell, sidebar, project home, seat view, inbox, composer, palette, theme tokens |
+| [`crates/runtime`](crates/runtime) | The headless runtime every surface talks to, plus the `hull` command line |
+| [`crates/core`](crates/core) | Shared domain types: ids, events, messages, user model, usage |
+| [`crates/store`](crates/store) | SQLite storage for decisions, runs, routines, presence and the user model |
+| [`crates/providers`](crates/providers) | OpenAI and Anthropic adapters, sign-in and routing |
+| [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
+| [`crates/voice`](crates/voice) | Local voice transcription adapter |
+
+Other folders: [`missions/hull-v1`](missions/hull-v1/NOTES.md) holds the slices (each has a `SPEC.md` and a `PROGRESS.md`), [`docs/architecture`](docs/architecture) the runtime contracts, [`DECISIONS.md`](DECISIONS.md) the calls already made, and [`scripts`](scripts) the build gate, signing and UI capture tools.
+
+### Workflow
+
+1. Take the next step from a slice's `PROGRESS.md`.
+2. Check while you work with `cargo check -p <crate>`.
+3. Before a PR, run clippy and tests for the crates you touched:
+   ```sh
+   scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings
+   scripts/cargo-gate cargo test -p <crate>
+   cargo fmt
+   ```
+4. Open one PR per working piece of the app. The title says what a person can now do, for example `feat(app): Projects now show their seats in the sidebar`. UI PRs attach light and dark screenshots from `scripts/ui-capture`.
+5. Update the slice's `PROGRESS.md` in the same PR. One review, then merge.
+
+## Docs
+
+- [Architecture](docs/architecture/README.md): runtime, durability, terminal, user model, autonomy, voice
+- [Decisions](DECISIONS.md) and [ADRs](docs/adr)
+- [Conventions](docs/CONVENTIONS.md)
+- [Third-party sources and licences](docs/PROVENANCE.md)
 
 ## Credits
 
-Hull is new code, not a fork, but it learns a lot from other people's work:
-
-- [Zed](https://zed.dev) and [Zeron](https://github.com/zeronsh/zeron) set the bar for the UI.
-- [GPUI](https://www.gpui.rs) is the UI framework, with [gpui-component](https://github.com/longbridge/gpui-component) on top.
-- OpenRig for missions, slices, seats, pods and how a team works.
-- [jcode](https://github.com/1jehuang/jcode) for showing how light a Rust agent harness can be.
-- Omnigel, Crews and Instant-SME for coordination and seat generation ideas.
-- [Lucide](https://lucide.dev) for icons.
-
-Third-party sources and licences are tracked in [docs/PROVENANCE.md](docs/PROVENANCE.md).
+Hull is new code, not a fork. It learns from [Zed](https://zed.dev) and [Zeron](https://github.com/zeronsh/zeron) for the UI, [GPUI](https://www.gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-component) for the framework, OpenRig for missions, slices and seats, [jcode](https://github.com/1jehuang/jcode) for a light Rust harness, Omnigel, Crews and Instant-SME for coordination ideas, and [Lucide](https://lucide.dev) for icons.
 
 ## Licence
 
-There is no licence yet. The repository is private, and nothing here is licensed for reuse until that changes.
+No licence yet. The repository is private and nothing here is licensed for reuse until that changes.
