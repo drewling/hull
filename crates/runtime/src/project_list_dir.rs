@@ -198,7 +198,7 @@ fn render_children(
         let suffix = if child.directory { "/" } else { "" };
         let collapsed = if child.collapsed { " [ignored]" } else { "" };
         lines.push(format!("{}{name}{suffix}{collapsed}", "  ".repeat(indent)));
-        if child.directory && !child.collapsed && indent + 1 <= max_depth {
+        if child.directory && !child.collapsed && indent + 1 < max_depth {
             render_children(
                 child,
                 indent + 1,
@@ -269,7 +269,7 @@ mod tests {
         let output = list_dir_sync(temp.path(), None, 2, 500).unwrap();
         assert!(output.find("src/").unwrap() < output.find("z.txt").unwrap());
         assert!(output.contains("node_modules/ [ignored]"));
-        assert!(output.contains("src/a.rs"));
+        assert!(output.contains("src/\n  a.rs"));
     }
 
     #[test]
