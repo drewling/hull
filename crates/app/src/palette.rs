@@ -3,6 +3,7 @@ use crate::seat_view::{ControlActionState, ControlPresentation};
 use std::{collections::HashMap, ops::Range};
 
 const MAX_VISIBLE_SEATS: usize = 50;
+const MIN_PROMPT_COMMAND_MATCH_SCORE: i32 = 200;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PaletteShortcut {
@@ -609,6 +610,11 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
                     Some(total + label_tier * 100)
                 })
             })?;
+            if matches!(&item.id, PaletteResultId::PromptCommand(_))
+                && score < MIN_PROMPT_COMMAND_MATCH_SCORE
+            {
+                return None;
+            }
             Some((
                 !item.availability.is_available(),
                 order,
@@ -1226,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_command_name_match_ranks_before_unrelated_skill_and_skill_name_stays_searchable() {
+    fn prompt_command_name_match_beats_short_description_only_matches() {
         let mut commands = Vec::new();
         append_prompt_commands(
             &mut commands,
@@ -1260,18 +1266,18 @@ mod tests {
 
         let ranked = rank_results(&commands, "review");
 
-        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked.len(), 1);
         assert_eq!(
             ranked[0].id,
             PaletteResultId::PromptCommand("review-diff".to_owned())
         );
         assert_eq!(
-            ranked[1].id,
-            PaletteResultId::PromptCommand("polish".to_owned())
-        );
-        assert_eq!(
             rank_results(&commands, "impeccable")[0].id,
             PaletteResultId::PromptCommand("impeccable".to_owned())
+        );
+        assert_eq!(
+            rank_results(&commands, "visual design")[0].id,
+            PaletteResultId::PromptCommand("polish".to_owned())
         );
         assert_eq!(
             commands[0].detail,

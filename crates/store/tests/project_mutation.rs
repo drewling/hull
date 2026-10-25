@@ -283,3 +283,66 @@ fn completed_delete_snapshot_records_a_missing_after_image() {
     assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Installed);
     assert_eq!(snapshots[0].after_hash, None);
 }
+
+#[test]
+fn undo_history_lists_newest_installed_rounds_and_reads_completed_runs() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("notes.txt"), b"before").unwrap();
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run) = create_project_and_run(&store, owner, project);
+
+    for (tool_round, after) in [(1, b"first".as_slice()), (2, b"second".as_slice())] {
+        let path = ProjectRelativePath::new("notes.txt").unwrap();
+        store
+            .capture_project_mutation_before(
+                &project_root,
+                project,
+                run.run,
+                owner,
+                tool_round,
+                &path,
+                fence,
+            )
+            .unwrap();
+        store
+            .complete_project_mutation_snapshot(
+                project,
+                run.run,
+                owner,
+                tool_round,
+                &path,
+                &ContentHash::sha256(after),
+                fence,
+            )
+            .unwrap();
+        std::fs::write(project_root.join("notes.txt"), after).unwrap();
+    }
+    store
+        .transition_run(CommandId::new(), run.run, RunState::Completed, fence)
+        .unwrap();
+
+    let rounds = store
+        .project_mutation_rounds_for_undo(project, owner)
+        .unwrap();
+    assert_eq!(
+        rounds
+            .iter()
+            .map(|round| round.tool_round)
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
+    let snapshots = store
+        .project_mutation_snapshots_for_undo(&rounds[0])
+        .unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].before_bytes.as_deref(), Some(&b"first"[..]));
+    assert_eq!(
+        snapshots[0].after_hash,
+        Some(ContentHash::sha256(b"second"))
+    );
+}

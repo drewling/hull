@@ -19,6 +19,7 @@ mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
 mod project_search;
+mod project_undo;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -45,6 +46,7 @@ pub use hull_core::{
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::RouteId;
+pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use routines::RoutineNextRunPreview;
@@ -393,6 +395,8 @@ pub enum RuntimeError {
     InvalidProjectRoot,
     #[error("command is not a project-list mutation")]
     InvalidProjectCommand,
+    #[error("project file undo failed: {0}")]
+    ProjectUndoFailed(String),
     #[error("terminal operation was rejected")]
     TerminalRejected,
     #[error("task execution input artifact is invalid or unsupported")]

@@ -94,6 +94,9 @@ pub enum CliCommand {
     SeatStop {
         seat: String,
     },
+    SeatUndo {
+        seat: String,
+    },
     Projects,
     MissionCreate {
         name: String,
@@ -195,6 +198,9 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 seat: (*seat).to_owned(),
             },
             ["seat", seat, "stop"] => CliCommand::SeatStop {
+                seat: (*seat).to_owned(),
+            },
+            ["seat", seat, "undo"] => CliCommand::SeatUndo {
                 seat: (*seat).to_owned(),
             },
             ["seat", seat, "send", rest @ ..] => parse_seat_send(seat, rest)?,
@@ -345,7 +351,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
+    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | seat ID undo | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
 }
 
 /// Resolves the same per-user data directory used by the app host.
@@ -461,6 +467,7 @@ pub async fn execute(
             .await
         }
         CliCommand::SeatStop { seat } => stop(runtime, project, seat).await,
+        CliCommand::SeatUndo { seat } => undo(runtime, project, artifact_root, seat).await,
         CliCommand::Projects => projects(runtime).await,
         CliCommand::MissionCreate { name } => mission_create(runtime, project, name).await,
         CliCommand::MissionList => mission_list(runtime, project).await,
@@ -1000,6 +1007,19 @@ async fn transcript(
     Ok(
         json!({ "project": project, "seat": seat_id, "run": run, "messages": pages, "next_cursor": next_cursor }),
     )
+}
+
+async fn undo(
+    runtime: &Runtime,
+    project: ProjectId,
+    fallback_root: &Path,
+    seat: &str,
+) -> Result<Value, CliError> {
+    let seat = parse_id::<SeatId>(seat, "seat")?;
+    let result = runtime
+        .undo_latest_project_turn(project, seat, fallback_root.to_path_buf())
+        .await?;
+    serde_json::to_value(result).map_err(json_error)
 }
 
 async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Value, CliError> {
@@ -2020,6 +2040,18 @@ mod tests {
         );
 
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[test]
+    fn parser_accepts_seat_undo_command() {
+        assert_eq!(
+            parse_args(&["seat".into(), "seat-id".into(), "undo".into()])
+                .unwrap()
+                .command,
+            CliCommand::SeatUndo {
+                seat: "seat-id".into()
+            }
+        );
     }
 
     #[test]
