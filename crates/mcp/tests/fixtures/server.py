@@ -35,7 +35,7 @@ def dispatch(message):
         if cursor == "page-2":
             tools = [{"name": "second", "description": "second page", "inputSchema": {"type": "object", "properties": {}}}]
             return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
-        properties = {"text": {"type": "string"}}
+        properties = {"text": {"type": "string", "pattern": "^fixture.*$"}}
         if os.path.exists(os.environ.get("MCP_SCHEMA_CHANGE", "")):
             properties["changed"] = {"type": "boolean"}
         tools = [{"name": "echo", "description": "echo text", "inputSchema": {
