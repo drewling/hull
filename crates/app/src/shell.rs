@@ -40,9 +40,11 @@ use crate::{
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
+use palette_rendering::app_shell_palette_overlay;
 use project_home_rendering::project_home_view;
 
 mod palette_interactions;
+mod palette_rendering;
 mod project_home_rendering;
 use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
@@ -1976,31 +1978,6 @@ fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     }
 }
 
-fn app_shell_palette_overlay(
-    palette: &PaletteState,
-    notice: Option<&str>,
-    window: &Window,
-    theme: &Theme,
-    shell: gpui::WeakEntity<AppShell>,
-    scroll_handle: &ScrollHandle,
-) -> impl IntoElement {
-    command_palette_overlay(
-        palette,
-        notice,
-        (
-            window.bounds().size.width / px(1.0),
-            window.bounds().size.height / px(1.0),
-        ),
-        theme,
-        matches!(
-            fixture_appearance(window.appearance()),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ),
-        shell,
-        scroll_handle,
-    )
-}
-
 fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoElement {
     div()
         .absolute()
@@ -2062,60 +2039,6 @@ fn sidebar_overlay(
             provider_usage,
             switcher,
         ))
-}
-
-fn command_palette_overlay(
-    palette: &PaletteState,
-    notice: Option<&str>,
-    window_size: (f32, f32),
-    theme: &Theme,
-    dark_appearance: bool,
-    shell: gpui::WeakEntity<AppShell>,
-    scroll_handle: &ScrollHandle,
-) -> impl IntoElement {
-    let (window_width, window_height) = window_size;
-    let width = 560.0_f32.min((window_width - 32.0).max(0.0));
-    let top = window_height * 0.18;
-    let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
-    let left = (window_width - width) / 2.0;
-    let rows = palette_results_rows(palette, theme, &shell, max_height, scroll_handle);
-    let mut palette_panel = div()
-        .absolute()
-        .top(px(top))
-        .left(px(left))
-        .w(px(width))
-        .max_h(px(max_height))
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.raised)
-        .child(palette_search_header(palette, theme))
-        .child(rows)
-        .child(palette_footer(palette, notice, theme));
-    if dark_appearance {
-        palette_panel = palette_panel.shadow_lg();
-    }
-    let outside_shell = shell;
-    div()
-        .absolute()
-        .top(px(0.0))
-        .left(px(0.0))
-        .size_full()
-        .occlude()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            let _ = outside_shell.update(cx, |shell, cx| {
-                shell.close_palette(window, cx);
-                shell.palette_notice = None;
-                cx.notify();
-            });
-            cx.stop_propagation();
-        })
-        .child(palette_panel.on_mouse_down(MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        }))
 }
 
 fn palette_search_header(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
