@@ -2,6 +2,10 @@
 
 State 2026-10-23: in progress. Design: [docs/architecture/user-model.md](../../../../docs/architecture/user-model.md).
 
+## Current state
+
+Next: grow and score the holdout from Hull's journal only. Proposal Inbox regrade and remaining slice acceptance evidence are still pending.
+
 ## Built
 
 - Core values and Store persistence for episodes, model revisions and proposals.
