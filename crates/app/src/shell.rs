@@ -1036,6 +1036,10 @@ impl AppShell {
                 PaletteResultId::Command(PaletteCommandId::OpenInbox) => {
                     self.close_palette(window, cx);
                     self.destination = AppDestination::Inbox;
+                    self.initialize_inbox(window, cx);
+                    if let Some(inbox) = &self.inbox {
+                        inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+                    }
                 }
                 PaletteResultId::Command(PaletteCommandId::OpenRoutines) => {
                     self.close_palette(window, cx);
@@ -1629,8 +1633,12 @@ impl Render for AppShell {
             ));
         }
         root.on_action(
-            cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
+            cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
                 this.destination = AppDestination::Inbox;
+                this.initialize_inbox(window, cx);
+                if let Some(inbox) = &this.inbox {
+                    inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+                }
                 cx.notify();
             }),
         )
@@ -1800,7 +1808,10 @@ impl AppShell {
         self.destination = AppDestination::Inbox;
         self.initialize_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
-            inbox.update(cx, |inbox, cx| inbox.open_decision(id, cx));
+            inbox.update(cx, |inbox, cx| {
+                inbox.open_decision(id, cx);
+                inbox.focus(window, cx);
+            });
         }
         cx.notify();
     }

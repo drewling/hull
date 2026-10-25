@@ -17,15 +17,10 @@ pub(super) fn render_model_proposal(
             12.,
         ));
     }
-    if let Some(message) = terminal_message(&proposal.status) {
-        return detail.child(proposal_note(message, theme, 11.));
-    }
     let ModelProposalContent::Suggested(answer) = &proposal.content else {
         return detail;
     };
 
-    let current = matches!(&proposal.status, ModelProposalStatus::Proposed)
-        && proposal.request_revision == snapshot.request.revision;
     let option_label = snapshot
         .request
         .response_options
@@ -35,6 +30,11 @@ pub(super) fn render_model_proposal(
             || "Option no longer available".to_owned(),
             |option| option.label.clone(),
         );
+    if let Some(message) = terminal_message(&proposal.status, &option_label) {
+        return detail.child(proposal_note(message, theme, 11.));
+    }
+    let current = matches!(&proposal.status, ModelProposalStatus::Proposed)
+        && proposal.request_revision == snapshot.request.revision;
     let evidence_key = (snapshot.request.id, proposal.id);
     let card = render_proposal_card(
         answer,
@@ -68,16 +68,16 @@ fn proposal_note(text: String, theme: &Theme, size: f32) -> gpui::Div {
         .child(text)
 }
 
-fn terminal_message(status: &ModelProposalStatus) -> Option<String> {
+fn terminal_message(status: &ModelProposalStatus, option_label: &str) -> Option<String> {
     match status {
         ModelProposalStatus::Accepted { at } => Some(format!(
-            "You accepted Hull’s suggestion · {}",
+            "You accepted Hull’s suggestion · {option_label} · {}",
             at.as_utc()
                 .with_timezone(&chrono::Local)
                 .format("%-I:%M %p")
         )),
         ModelProposalStatus::Rejected { at } => Some(format!(
-            "You rejected Hull’s suggestion · {}",
+            "You rejected Hull’s suggestion · {option_label} · {}",
             at.as_utc()
                 .with_timezone(&chrono::Local)
                 .format("%-I:%M %p")
@@ -128,7 +128,7 @@ fn proposal_actions(
         )
         .child(
             Button::new("reject-model-proposal")
-                .label("Reject X")
+                .label("Reject")
                 .small()
                 .ghost()
                 .h(px(28.))
@@ -138,6 +138,16 @@ fn proposal_actions(
                 .text_color(theme.text)
                 .disabled(this.state.answer_in_flight || this.proposal_transition_in_flight)
                 .on_click(cx.listener(|this, _, _, cx| this.reject_model_proposal(cx))),
+        )
+        .child(
+            div()
+                .px_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(9.))
+                .text_color(theme.text_muted)
+                .child("X"),
         )
 }
 
@@ -228,19 +238,17 @@ fn proposal_heading(current: bool, theme: &Theme) -> gpui::Div {
     );
     if current {
         heading = heading.child(
-            Button::new("proposal-confidence")
-                .label("Unevaluated")
-                .small()
-                .ghost()
+            div()
+                .h(px(18.))
+                .flex()
+                .items_center()
+                .px_1()
+                .rounded_sm()
                 .border_1()
-                .border_dashed()
-                .border_color(theme.border_strong)
-                .text_size(px(11.))
-                .px(px(6.))
-                .py(px(1.))
-                .tooltip(
-                    "Confidence has not been checked against past answers. No score is available.",
-                ),
+                .border_color(theme.border)
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child("Unevaluated"),
         );
     }
     heading

@@ -6,7 +6,8 @@ use std::{
 };
 
 use gpui::{
-    Context, Entity, Focusable, Render, Subscription, Task, Window, actions, div, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, actions, div,
+    prelude::*, px,
 };
 use gpui_component::{
     Disableable, Sizable,
@@ -35,6 +36,7 @@ use crate::{
 actions!(hull_inbox, [ShowInbox]);
 
 pub(crate) struct DecisionsView {
+    focus_handle: FocusHandle,
     state: InboxState,
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
@@ -64,6 +66,7 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus_handle = cx.focus_handle();
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -95,6 +98,7 @@ impl DecisionsView {
             }
         });
         let mut view = Self {
+            focus_handle,
             state: InboxState::default(),
             data,
             editor,
@@ -118,7 +122,12 @@ impl DecisionsView {
         };
         view.state.filter = initial_filter;
         view.reload(false, cx);
+        view.focus_handle.focus(window, cx);
         view
+    }
+
+    pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle.focus(window, cx);
     }
 
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
@@ -267,46 +276,52 @@ impl DecisionsView {
         event: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.editor.read(cx).focus_handle(cx).is_focused(window)
             || event.is_held
             || event.keystroke.modifiers.platform
             || event.keystroke.modifiers.control
             || event.keystroke.modifiers.alt
         {
-            return;
+            return false;
         }
         match event.keystroke.key.to_ascii_lowercase().as_str() {
             "escape" if self.detail_open => {
                 self.detail_open = false;
                 cx.notify();
                 window.prevent_default();
+                true
             }
             "j" | "down" => {
                 if let Some(id) = self.state.move_selection(1) {
                     self.select(id, window, cx);
                 }
                 window.prevent_default();
+                true
             }
             "k" | "up" => {
                 if let Some(id) = self.state.move_selection(-1) {
                     self.select(id, window, cx);
                 }
                 window.prevent_default();
+                true
             }
             "h" if self.state.can_answer() => {
                 self.snooze_selected(cx);
                 window.prevent_default();
+                true
             }
             "enter" if self.current_proposal_is_actionable() => {
                 self.accept_selected(cx);
                 window.prevent_default();
+                true
             }
             "x" if self.current_proposal_is_actionable() => {
                 self.reject_model_proposal(cx);
                 window.prevent_default();
+                true
             }
-            _ => {}
+            _ => false,
         }
     }
 
@@ -355,6 +370,12 @@ impl DecisionsView {
         };
         let id = selected.request.id;
         let project = selected.request.scope.project();
+        let has_terminal_proposal = selected.model_proposal.as_ref().is_some_and(|proposal| {
+            matches!(
+                &proposal.status,
+                ModelProposalStatus::Accepted { .. } | ModelProposalStatus::Rejected { .. }
+            )
+        });
         self.history_for = Some(id);
         let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
@@ -385,6 +406,9 @@ impl DecisionsView {
                                         snapshot,
                                         answer,
                                     } => {
+                                        if has_terminal_proposal {
+                                            return None;
+                                        }
                                         let option = snapshot
                                             .request
                                             .response_options
@@ -397,7 +421,7 @@ impl DecisionsView {
                                                 .occurred_at
                                                 .as_utc()
                                                 .with_timezone(&chrono::Local)
-                                                .format("%b %e, %-I:%M %p %Z")
+                                                .format("%b %e, %-I:%M %p")
                                         ));
                                     }
                                     hull_core::DomainEvent::DecisionCancelled { .. } => {
@@ -411,7 +435,7 @@ impl DecisionsView {
                                         .occurred_at
                                         .as_utc()
                                         .with_timezone(&chrono::Local)
-                                        .format("%b %e, %-I:%M %p %Z")
+                                        .format("%b %e, %-I:%M %p")
                                 ))
                             })
                             .collect();
@@ -1285,12 +1309,13 @@ impl Render for DecisionsView {
                 .min_h_0()
                 .flex()
                 .flex_col()
+                .items_start()
                 .child(
                     Button::new("inbox-back")
                         .label("‹ Questions")
                         .small()
                         .ghost()
-                        .justify_start()
+                        .ml(px(16.))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.detail_open = false;
                             cx.notify();
@@ -1345,9 +1370,12 @@ impl Render for DecisionsView {
             }
             root = root.child(toast_view);
         }
-        root.on_key_down(cx.listener(|this, event, window, cx| {
-            this.handle_inbox_key(event, window, cx);
-        }))
+        root.track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.handle_inbox_key(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
     }
 }
 
