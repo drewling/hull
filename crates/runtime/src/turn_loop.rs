@@ -41,6 +41,12 @@ impl TurnLoop {
     pub(super) fn record_tool_round(&mut self) {
         self.completed_tool_rounds = self.completed_tool_rounds.saturating_add(1);
     }
+
+    pub(super) fn current_tool_round(&self) -> u64 {
+        u64::try_from(self.completed_tool_rounds)
+            .unwrap_or(u64::MAX)
+            .saturating_add(1)
+    }
 }
 
 #[cfg(test)]
@@ -71,10 +77,12 @@ mod tests {
     fn per_seat_limit_controls_rounds_without_counting_the_landing_call() {
         let limit = Some(2);
         let mut loop_state = TurnLoop::new(limit);
+        assert_eq!(loop_state.current_tool_round(), 1);
         for _ in 0..2 {
             assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
             loop_state.record_tool_round();
         }
+        assert_eq!(loop_state.current_tool_round(), 3);
         assert_eq!(loop_state.next_call(), CallKind::Landing);
         assert_eq!(loop_state.next_call(), CallKind::Stop);
     }

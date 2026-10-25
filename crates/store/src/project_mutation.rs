@@ -1,0 +1,533 @@
+use hull_core::{ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunId, SeatId};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use std::fs;
+
+use crate::{Store, StoreError, staged_write};
+
+const MAX_ROUNDS_PER_SEAT: i64 = 50;
+const MAX_BEFORE_IMAGE_BYTES_PER_SEAT: i64 = 256 * 1024 * 1024;
+
+/// Snapshot lifecycle. Undo must ignore `Pending` rows because their file installation was not
+/// confirmed. Retention is per seat across all projects in this Store.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectMutationSnapshotState {
+    Pending,
+    Installed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectMutationCapture {
+    pub observed_hash: Option<ContentHash>,
+    pub newly_captured: bool,
+    pub snapshot_available: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectMutationSnapshot {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub run: RunId,
+    pub tool_round: u64,
+    pub root_identity: String,
+    pub path: ProjectRelativePath,
+    pub before_exists: bool,
+    pub before_bytes: Option<Vec<u8>>,
+    pub before_hash: Option<ContentHash>,
+    pub after_hash: Option<ContentHash>,
+    pub state: ProjectMutationSnapshotState,
+}
+
+pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= 25 {
+        return Ok(());
+    }
+    if version != 24 {
+        return Err(StoreError::MalformedRecord);
+    }
+
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS project_mutation_history(
+             seat_id TEXT PRIMARY KEY,
+             has_evicted_history INTEGER NOT NULL CHECK(has_evicted_history IN (0,1))
+         );
+         CREATE TABLE IF NOT EXISTS project_mutation_rounds(
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+             seat_id TEXT NOT NULL,
+             run_id TEXT NOT NULL,
+             tool_round INTEGER NOT NULL CHECK(tool_round > 0),
+             root_identity TEXT NOT NULL,
+             state TEXT NOT NULL CHECK(state IN ('available','unavailable')) DEFAULT 'available',
+             UNIQUE(project_id,run_id,tool_round),
+             FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id)
+         );
+         CREATE INDEX IF NOT EXISTS project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);
+         CREATE TABLE IF NOT EXISTS project_mutation_snapshots(
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             round_id INTEGER NOT NULL REFERENCES project_mutation_rounds(id) ON DELETE CASCADE,
+             path TEXT NOT NULL,
+             before_exists INTEGER NOT NULL CHECK(before_exists IN (0,1)),
+             before_bytes BLOB,
+             before_hash TEXT,
+             after_hash TEXT,
+             state TEXT NOT NULL CHECK(state IN ('pending','installed')) DEFAULT 'pending',
+             UNIQUE(round_id,path),
+             CHECK((before_exists=1 AND before_bytes IS NOT NULL AND before_hash IS NOT NULL)
+                   OR (before_exists=0 AND before_bytes IS NULL AND before_hash IS NULL))
+         );
+         CREATE INDEX IF NOT EXISTS project_mutation_snapshots_by_round ON project_mutation_snapshots(round_id,id);
+         PRAGMA user_version=25;",
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+impl Store {
+    /// Reads the captured before-images for one project turn in deterministic path order.
+    ///
+    /// # Errors
+    /// Returns an error if the run was not authored by the supplied fenced seat or stored rows
+    /// are malformed. The run may be terminal so a later undo command can inspect its history.
+    pub fn project_mutation_snapshots(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        fence: OwnerFence,
+    ) -> Result<Vec<ProjectMutationSnapshot>, StoreError> {
+        let round = checked_round(tool_round)?;
+        validate_seat(seat, fence)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            crate::validate_fence(&transaction, fence)?;
+            let owner: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT project_id,owner_seat FROM runs WHERE id=?1",
+                    [run.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((run_project, run_owner)) = owner else {
+                return Err(StoreError::RunNotFound);
+            };
+            if run_project != project.to_string() {
+                return Err(StoreError::ProjectNotFound);
+            }
+            if run_owner != seat.to_string() {
+                return Err(StoreError::WrongOwner);
+            }
+            let snapshots = read_project_mutation_snapshots(
+                &transaction,
+                project,
+                run,
+                seat,
+                tool_round,
+                round,
+            )?;
+            transaction.commit()?;
+            Ok(snapshots)
+        })
+    }
+
+    /// Reports whether this seat has lost any older snapshot to the bounded retention policy.
+    /// This marker is per seat across all projects and remains bounded to one row.
+    ///
+    /// # Errors
+    /// Returns an error if the supplied owner fence is stale or the database cannot be read.
+    pub fn project_mutation_history_evicted(
+        &self,
+        seat: SeatId,
+        fence: OwnerFence,
+    ) -> Result<bool, StoreError> {
+        validate_seat(seat, fence)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            crate::validate_fence(&transaction, fence)?;
+            let evicted = transaction
+                .query_row(
+                    "SELECT has_evicted_history FROM project_mutation_history WHERE seat_id=?1",
+                    [seat.to_string()],
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            transaction.commit()?;
+            Ok(evicted)
+        })
+    }
+
+    /// Saves the first before-image for this path in a one-based tool round.
+    ///
+    /// The file is read only after canonical root and symlink-safe relative-path validation. The
+    /// returned observed hash can be used as the staged write's expected hash. If retention cannot
+    /// keep the current round, the round is marked unavailable and the mutation may still proceed.
+    ///
+    /// # Errors
+    /// Returns an error if the owner/run is invalid, the root or path is unsafe, or persistence fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture_project_mutation_before(
+        &self,
+        project_root: impl AsRef<std::path::Path>,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        path: &ProjectRelativePath,
+        fence: OwnerFence,
+    ) -> Result<ProjectMutationCapture, StoreError> {
+        validate_seat(seat, fence)?;
+        let root = staged_write::canonical_project_root(project_root.as_ref())?;
+        let root_identity = root.to_string_lossy().into_owned();
+        let target = staged_write::checked_target_path(&root, path, false)?;
+        let (before_exists, before_bytes) = match fs::symlink_metadata(&target) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err(StoreError::InvalidStagedWritePath);
+            }
+            Ok(_) => (true, Some(fs::read(&target)?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, None),
+            Err(error) => return Err(error.into()),
+        };
+        let observed_hash = before_bytes.as_deref().map(ContentHash::sha256);
+        let round = checked_round(tool_round)?;
+        let (newly_captured, snapshot_available) = self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::validate_fence(&transaction, fence)?;
+            crate::validate_run_owner(&transaction, run, project, fence)?;
+
+            let existing_round: Option<(i64, String, String)> = transaction
+                .query_row(
+                    "SELECT id,root_identity,state FROM project_mutation_rounds
+                      WHERE project_id=?1 AND run_id=?2 AND tool_round=?3",
+                    params![project.to_string(), run.to_string(), round],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let round_id = match existing_round {
+                Some((_id, existing_root, state)) if state == "unavailable" => {
+                    if existing_root != root_identity {
+                        return Err(StoreError::InvalidProjectMutation);
+                    }
+                    transaction.commit()?;
+                    return Ok((false, false));
+                }
+                Some((id, existing_root, _state)) => {
+                    if existing_root != root_identity {
+                        return Err(StoreError::InvalidProjectMutation);
+                    }
+                    id
+                }
+                None => {
+                    transaction.execute(
+                        "INSERT INTO project_mutation_rounds
+                             (project_id,seat_id,run_id,tool_round,root_identity)
+                         VALUES(?1,?2,?3,?4,?5)",
+                        params![
+                            project.to_string(),
+                            seat.to_string(),
+                            run.to_string(),
+                            round,
+                            root_identity
+                        ],
+                    )?;
+                    transaction.last_insert_rowid()
+                }
+            };
+
+            let existing_path: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_mutation_snapshots
+                                WHERE round_id=?1 AND path=?2)",
+                params![round_id, path.as_str()],
+                |row| row.get(0),
+            )?;
+            if existing_path {
+                transaction.commit()?;
+                return Ok((false, true));
+            }
+            transaction.execute(
+                "INSERT INTO project_mutation_snapshots
+                     (round_id,path,before_exists,before_bytes,before_hash)
+                 VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    round_id,
+                    path.as_str(),
+                    before_exists,
+                    before_bytes,
+                    observed_hash.as_ref().map(ContentHash::as_str),
+                ],
+            )?;
+
+            prune_old_mutation_snapshots(&transaction, seat, round_id)?;
+            let state: String = transaction.query_row(
+                "SELECT state FROM project_mutation_rounds WHERE id=?1",
+                [round_id],
+                |row| row.get(0),
+            )?;
+            transaction.commit()?;
+            Ok((true, state == "available"))
+        })?;
+        Ok(ProjectMutationCapture {
+            observed_hash,
+            newly_captured,
+            snapshot_available,
+        })
+    }
+
+    /// Marks a captured before-image as installed after the staged write settles successfully.
+    ///
+    /// # Errors
+    /// Returns an error if the owner/run is invalid, the snapshot does not exist, or persistence fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_project_mutation_snapshot(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        path: &ProjectRelativePath,
+        after_hash: &ContentHash,
+        fence: OwnerFence,
+    ) -> Result<(), StoreError> {
+        let round = checked_round(tool_round)?;
+        validate_seat(seat, fence)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::validate_fence(&transaction, fence)?;
+            crate::validate_run_owner(&transaction, run, project, fence)?;
+            let changed = transaction.execute(
+                "UPDATE project_mutation_snapshots SET after_hash=?1,state='installed'
+                   WHERE round_id=(SELECT id FROM project_mutation_rounds
+                                    WHERE project_id=?2 AND seat_id=?3 AND run_id=?4 AND tool_round=?5)
+                     AND path=?6",
+                params![
+                    after_hash.as_str(),
+                    project.to_string(),
+                    seat.to_string(),
+                    run.to_string(),
+                    round,
+                    path.as_str(),
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::InvalidProjectMutation);
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Removes a newly-created pending before-image if its staged write did not install.
+    ///
+    /// # Errors
+    /// Returns an error if the owner/run is invalid or persistence fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn discard_project_mutation_capture(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        path: &ProjectRelativePath,
+        fence: OwnerFence,
+    ) -> Result<(), StoreError> {
+        let round = checked_round(tool_round)?;
+        validate_seat(seat, fence)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::validate_fence(&transaction, fence)?;
+            crate::validate_run_owner(&transaction, run, project, fence)?;
+            let round_id: Option<i64> = transaction
+                .query_row(
+                    "SELECT id FROM project_mutation_rounds
+                      WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4
+                        AND state='available'",
+                    params![
+                        project.to_string(),
+                        seat.to_string(),
+                        run.to_string(),
+                        round
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(round_id) = round_id {
+                transaction.execute(
+                    "DELETE FROM project_mutation_snapshots
+                      WHERE round_id=?1 AND path=?2 AND state='pending'",
+                    params![round_id, path.as_str()],
+                )?;
+                let has_paths: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM project_mutation_snapshots WHERE round_id=?1)",
+                    [round_id],
+                    |row| row.get(0),
+                )?;
+                if !has_paths {
+                    transaction.execute(
+                        "DELETE FROM project_mutation_rounds WHERE id=?1",
+                        [round_id],
+                    )?;
+                }
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+}
+
+fn prune_old_mutation_snapshots(
+    transaction: &rusqlite::Transaction<'_>,
+    seat: SeatId,
+    current_round_id: i64,
+) -> Result<(), StoreError> {
+    loop {
+        let round_count: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM project_mutation_rounds WHERE seat_id=?1",
+            [seat.to_string()],
+            |row| row.get(0),
+        )?;
+        let byte_count: i64 = transaction.query_row(
+            "SELECT COALESCE(SUM(length(s.before_bytes)),0)
+               FROM project_mutation_snapshots s
+               JOIN project_mutation_rounds r ON r.id=s.round_id
+              WHERE r.seat_id=?1",
+            [seat.to_string()],
+            |row| row.get(0),
+        )?;
+        if round_count <= MAX_ROUNDS_PER_SEAT && byte_count <= MAX_BEFORE_IMAGE_BYTES_PER_SEAT {
+            return Ok(());
+        }
+
+        let oldest: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM project_mutation_rounds
+                  WHERE seat_id=?1 AND id<>?2 ORDER BY id LIMIT 1",
+                params![seat.to_string(), current_round_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(oldest) = oldest {
+            transaction.execute("DELETE FROM project_mutation_rounds WHERE id=?1", [oldest])?;
+            mark_history_evicted(transaction, seat)?;
+            continue;
+        }
+
+        // The current round alone exceeds retention. Keep the write usable, but make its missing
+        // undo history explicit and suppress any later partial snapshots in this same round.
+        transaction.execute(
+            "DELETE FROM project_mutation_snapshots WHERE round_id=?1",
+            [current_round_id],
+        )?;
+        transaction.execute(
+            "UPDATE project_mutation_rounds SET state='unavailable' WHERE id=?1",
+            [current_round_id],
+        )?;
+        mark_history_evicted(transaction, seat)?;
+        return Ok(());
+    }
+}
+
+fn read_project_mutation_snapshots(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    run: RunId,
+    seat: SeatId,
+    tool_round: u64,
+    round: i64,
+) -> Result<Vec<ProjectMutationSnapshot>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT r.root_identity,s.path,s.before_exists,s.before_bytes,s.before_hash,
+                s.after_hash,s.state
+           FROM project_mutation_rounds r
+           JOIN project_mutation_snapshots s ON s.round_id=r.id
+          WHERE r.project_id=?1 AND r.seat_id=?2 AND r.run_id=?3 AND r.tool_round=?4
+          ORDER BY s.path",
+    )?;
+    let rows = statement.query_map(
+        params![
+            project.to_string(),
+            seat.to_string(),
+            run.to_string(),
+            round
+        ],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, Option<Vec<u8>>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        },
+    )?;
+    let mut snapshots = Vec::new();
+    for row in rows {
+        let (root_identity, raw_path, before_exists, before_bytes, before_hash, after_hash, state) =
+            row?;
+        let path = ProjectRelativePath::new(raw_path).map_err(|_| StoreError::MalformedRecord)?;
+        let before_hash = before_hash
+            .map(ContentHash::new)
+            .transpose()
+            .map_err(|_| StoreError::MalformedRecord)?;
+        let after_hash = after_hash
+            .map(ContentHash::new)
+            .transpose()
+            .map_err(|_| StoreError::MalformedRecord)?;
+        let state = match state.as_str() {
+            "pending" => ProjectMutationSnapshotState::Pending,
+            "installed" if after_hash.is_some() => ProjectMutationSnapshotState::Installed,
+            _ => return Err(StoreError::MalformedRecord),
+        };
+        if before_exists != before_bytes.is_some() || before_exists != before_hash.is_some() {
+            return Err(StoreError::MalformedRecord);
+        }
+        snapshots.push(ProjectMutationSnapshot {
+            project,
+            seat,
+            run,
+            tool_round,
+            root_identity,
+            path,
+            before_exists,
+            before_bytes,
+            before_hash,
+            after_hash,
+            state,
+        });
+    }
+    Ok(snapshots)
+}
+
+fn mark_history_evicted(
+    transaction: &rusqlite::Transaction<'_>,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "INSERT INTO project_mutation_history(seat_id,has_evicted_history) VALUES(?1,1)
+         ON CONFLICT(seat_id) DO UPDATE SET has_evicted_history=1",
+        [seat.to_string()],
+    )?;
+    Ok(())
+}
+
+fn checked_round(tool_round: u64) -> Result<i64, StoreError> {
+    if tool_round == 0 {
+        return Err(StoreError::InvalidProjectMutation);
+    }
+    i64::try_from(tool_round).map_err(|_| StoreError::InvalidProjectMutation)
+}
+
+fn validate_seat(seat: SeatId, fence: OwnerFence) -> Result<(), StoreError> {
+    if fence.seat != seat {
+        return Err(StoreError::InvalidProjectMutation);
+    }
+    Ok(())
+}

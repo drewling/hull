@@ -24,6 +24,7 @@ mod decision;
 mod execution;
 mod lifecycle;
 mod persistence;
+mod project_mutation;
 mod project_work;
 mod routine;
 mod seat_turn;
@@ -40,6 +41,9 @@ pub use decision::{
     RecordDecisionModelProposalInput, TransitionDecisionModelProposalInput,
 };
 pub use lifecycle::OwnerLease;
+pub use project_mutation::{
+    ProjectMutationCapture, ProjectMutationSnapshot, ProjectMutationSnapshotState,
+};
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, ProjectListItem, ProjectListPage,
@@ -81,7 +85,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 24;
+pub const CURRENT_SCHEMA_VERSION: i64 = 25;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -208,6 +212,8 @@ pub enum StoreError {
     InvalidStagedWritePath,
     #[error("staging file conflicts with an existing file")]
     StageFileConflict,
+    #[error("project mutation snapshot context is invalid")]
+    InvalidProjectMutation,
     #[error("wake intent does not exist or is not eligible")]
     WakeNotEligible,
     #[error("wake is already claimed by another live owner")]
@@ -5381,6 +5387,7 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     routine::migrate(connection)?;
     todo::migrate(connection)?;
     seat_turn::migrate(connection)?;
+    project_mutation::migrate(connection)?;
     Ok(())
 }
 
