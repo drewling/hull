@@ -1062,6 +1062,11 @@ async fn test_runtime_with_hooks_and_tools(
     let store = Store::open(root.join("store.sqlite")).unwrap();
     let route_id = RouteId::from("scripted-route");
     let provider_id = ProviderId::from("scripted");
+    let available = if tools.is_empty() {
+        BTreeSet::from([Capability::Streaming])
+    } else {
+        BTreeSet::from([Capability::Streaming, Capability::ToolCalls])
+    };
     let route = Route::new(
         route_id,
         provider_id.clone(),
@@ -1070,7 +1075,7 @@ async fn test_runtime_with_hooks_and_tools(
         None,
         RouteCapabilities {
             required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming]).into(),
+            available: available.into(),
         },
     );
     Runtime::new_with_mcp_servers_and_hooks(
