@@ -28,6 +28,7 @@ mod project_work;
 mod routine;
 mod seat_view;
 mod staged_write;
+mod todo;
 mod user_model;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -67,6 +68,7 @@ use staged_write::{
     load_staged_write_record, parse_file_write_conflict_reason, parse_file_write_status,
     preserve_original, stage_directory, stage_path, staged_write_record,
 };
+pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use user_model::{
     AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
     EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor,
@@ -77,7 +79,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 22;
+pub const CURRENT_SCHEMA_VERSION: i64 = 23;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -254,6 +256,10 @@ pub enum StoreError {
     UserModelScopeConflict,
     #[error("user-model page cursor is invalid for this model, scope, or pinned boundary")]
     InvalidUserModelCursor,
+    #[error("todo plan is invalid")]
+    InvalidTodoPlan,
+    #[error("todo plan access is not authorized for this actor")]
+    TodoNotAuthorized,
 }
 
 #[derive(Clone)]
@@ -5367,6 +5373,7 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     migrate_project_list(connection)?;
     migrate_work_execution_inputs(connection)?;
     routine::migrate(connection)?;
+    todo::migrate(connection)?;
     Ok(())
 }
 
