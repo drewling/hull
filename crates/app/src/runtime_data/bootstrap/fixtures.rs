@@ -47,14 +47,18 @@ impl Provider for StartProofProvider {
         let started = self.started.clone();
         let release = self.release.clone();
         Box::pin(async move {
-            *requested.lock().unwrap() =
-                request.messages()[0]
-                    .content()
+            *requested.lock().unwrap() = Some(
+                request
+                    .messages()
                     .iter()
-                    .find_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.clone()),
+                    .flat_map(|message| message.content().iter())
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
                         _ => None,
-                    });
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
             started.notify_one();
             let tail = stream::once(async move {
                 release.notified().await;
