@@ -1,5 +1,7 @@
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn project_list_rows(
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
