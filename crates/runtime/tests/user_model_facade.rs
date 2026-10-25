@@ -635,13 +635,13 @@ async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evi
             delegating_authority: Actor::User,
         },
     );
-    assert!(
+    assert!(matches!(
         fixture
             .runtime
-            .submit(RuntimeCommand::AnswerDecision(automatic_answer))
-            .await
-            .is_err()
-    );
+            .submit(RuntimeCommand::AnswerDecision(automatic_answer.clone()))
+            .await,
+        Err(RuntimeError::Store(StoreError::AutonomyNotEnabled))
+    ));
     fixture
         .runtime
         .submit(RuntimeCommand::AnswerDecision(answer_payload(
@@ -649,6 +649,23 @@ async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evi
             Actor::User,
             hull_core::AnswerOrigin::Manual,
         )))
+        .await
+        .unwrap();
+    let policy = fixture.runtime.away_policy().await.unwrap();
+    fixture
+        .runtime
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(automatic_answer))
         .await
         .unwrap();
 

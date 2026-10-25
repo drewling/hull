@@ -242,6 +242,8 @@ pub enum StoreError {
     AwayPolicyConflict,
     #[error("presence changes require the user actor")]
     PresenceNotAuthorized,
+    #[error("automatic decision answers require the user to be away")]
+    AutonomyNotEnabled,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
     #[error("briefing cursor is invalid for this interval and authorization")]
