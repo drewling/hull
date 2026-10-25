@@ -66,6 +66,46 @@ fn forget_confirmation_key_action(key: &str) -> ForgetConfirmationKeyAction {
     }
 }
 
+fn choice_count_label(count: usize) -> String {
+    format!("{count} {}", choice_word(count))
+}
+
+fn choice_word(count: usize) -> &'static str {
+    if count == 1 { "choice" } else { "choices" }
+}
+
+fn forget_scope_copy(
+    bundle: Option<&crate::shell::runtime_data::user_model::UserModelBundle>,
+    source: hull_core::ModelSourceId,
+) -> String {
+    let Some(bundle) = bundle else {
+        return "Hull removes the choices it learned from this source. The original file stays unchanged.".to_owned();
+    };
+    let source_record = bundle
+        .sources
+        .sources
+        .iter()
+        .find(|item| item.id() == source);
+    let Some(source_record) = source_record else {
+        return "Hull removes the choices it learned from this source. The original file stays unchanged.".to_owned();
+    };
+    let path = source_record.revision().path.as_str();
+    if bundle.evidence.next.is_some() {
+        format!("Hull removes the choices learned from {path}. The original file stays unchanged.")
+    } else {
+        let count = bundle
+            .evidence
+            .episodes
+            .iter()
+            .filter(|episode| episode.source() == source)
+            .count();
+        format!(
+            "Removes {} from {path}. The original file stays unchanged.",
+            choice_count_label(count)
+        )
+    }
+}
+
 fn belief_escape_target(correcting: bool, forgetting: bool) -> BeliefEscapeTarget {
     if correcting {
         BeliefEscapeTarget::Correction
@@ -641,6 +681,34 @@ impl UserModelView {
         window.prevent_default();
         cx.notify();
     }
+
+    fn handle_correction_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.is_held
+            || event.keystroke.key != "enter"
+            || event.keystroke.modifiers.shift
+            || event.keystroke.modifiers.control
+            || event.keystroke.modifiers.alt
+            || !(self
+                .correction_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+                || self.why_input.read(cx).focus_handle(cx).is_focused(window))
+        {
+            return;
+        }
+        let Some(episode_id) = self.correcting else {
+            return;
+        };
+        window.prevent_default();
+        cx.stop_propagation();
+        self.save_correction(episode_id, window, cx);
+    }
 }
 
 fn dimension_name(dimension: ModelDimension) -> &'static str {
@@ -797,9 +865,13 @@ impl Render for UserModelView {
             "Choices unavailable".to_owned()
         } else if let Some(bundle) = bundle {
             if bundle.evidence.next.is_some() {
-                format!("{}+ choices", bundle.evidence.episodes.len())
+                format!(
+                    "{}+ {}",
+                    bundle.evidence.episodes.len(),
+                    choice_word(bundle.evidence.episodes.len())
+                )
             } else {
-                format!("{} choices", bundle.evidence.episodes.len())
+                choice_count_label(bundle.evidence.episodes.len())
             }
         } else {
             "Loading choices".to_owned()
@@ -972,7 +1044,7 @@ impl Render for UserModelView {
                                     .outline()
                                     .tab_stop(false)
                                     .disabled(true)
-                                    .tooltip("Rewriting the model is not available yet."),
+                                    .tooltip("Available when model updates ship."),
                             ),
                     ),
             );
@@ -1036,7 +1108,7 @@ impl Render for UserModelView {
                         div()
                             .py(px(spacing::XS))
                             .text_color(theme.text_muted)
-                            .child("Hull removes the choices it learned from this source and rebuilds without them. The original file is not touched."),
+                            .child(forget_scope_copy(bundle, source)),
                     )
                     .child(
                         h_flex()
@@ -1132,6 +1204,11 @@ impl Render for UserModelView {
                         .gap(px(spacing::LG))
                         .track_focus(&self.list_focus)
                         .tab_stop(true)
+                        .capture_key_down(cx.listener(
+                            |this, event: &gpui::KeyDownEvent, window, cx| {
+                                this.handle_correction_key(event, window, cx);
+                            },
+                        ))
                         .on_key_down(cx.listener(
                             |this, event: &gpui::KeyDownEvent, window, cx| {
                                 this.handle_belief_key(event, window, cx);
@@ -1282,7 +1359,7 @@ impl Render for UserModelView {
                                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(spacing::XS)).child(div().text_size(px(BODY_SIZE)).child(belief_text)).child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(condition)))
                                     .child(h_flex().items_center().gap(px(spacing::XS)).text_size(px(META_SIZE)).text_color(theme.text_muted)
                                         .child(div().px(px(spacing::XS)).py(px(2.)).rounded(px(CONTROL_RADIUS)).bg(theme.raised).child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" }))
-                                        .child(format!("{} choices", evidence_ids.len()))
+                                        .child(choice_count_label(evidence_ids.len()))
                                         .child(Button::new(belief_element_id("belief-actions", dimension, belief_index)).icon(IconName::Ellipsis).small().ghost().tooltip("Belief actions").accessibility_label("Belief actions").tab_stop(false).dropdown_menu(move |menu, _, _| {
                                             menu.item(PopupMenuItem::new(if expanded { "Hide evidence" } else { "Show evidence" }).on_click({ let row_id = menu_row_id.clone(); let handler = row_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { view.expanded_belief = if view.expanded_belief.as_ref() == Some(&row_id) { None } else { Some(row_id.clone()) }; view.show_all_evidence = None; cx.notify(); }); } }))
                                                 .item(PopupMenuItem::new("Correct belief").disabled(first_episode.is_none() || busy).on_click({ let row_id = menu_row_id.clone(); let handler = edit_weak.clone(); move |_, window, cx| { let _ = handler.update(cx, |view, cx| { let id = view.bundle.as_ref().and_then(|bundle| bundle.snapshot.active_revision.as_ref()).and_then(|revision| primary_evidence_for_row(revision.beliefs(), &row_id)); if let Some(id) = id { view.begin_correction(id, window, cx); } }); } }))
@@ -1330,6 +1407,12 @@ impl Render for UserModelView {
                                         .flex_col()
                                         .gap(px(spacing::XS))
                                         .child(Input::new(&self.correction_input).w_full())
+                                        .child(
+                                            div()
+                                                .text_size(px(META_SIZE))
+                                                .text_color(theme.text_muted)
+                                                .child("Press Enter or ⌘+Enter to save."),
+                                        )
                                         .child(Input::new(&self.why_input).w_full())
                                         .child(
                                             h_flex()
@@ -1555,6 +1638,12 @@ impl Render for UserModelView {
                                 .flex_col()
                                 .gap(px(spacing::XS))
                                 .child(Input::new(&self.correction_input).w_full())
+                                .child(
+                                    div()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_muted)
+                                        .child("Press Enter or ⌘+Enter to save."),
+                                )
                                 .child(Input::new(&self.why_input).w_full())
                                 .child(
                                     h_flex()
@@ -1611,9 +1700,9 @@ impl Render for UserModelView {
 mod tests {
     use super::{
         BeliefEscapeTarget, BeliefRowId, ForgetConfirmationKeyAction, ModelDimension,
-        UserModelTabStop, belief_element_id, belief_escape_target, forget_confirmation_key_action,
-        move_belief_selection, next_user_model_tab_stop, selected_belief_action,
-        selected_belief_forget_evidence, toggle_selected_belief_expansion,
+        UserModelTabStop, belief_element_id, belief_escape_target, choice_count_label,
+        forget_confirmation_key_action, move_belief_selection, next_user_model_tab_stop,
+        selected_belief_action, selected_belief_forget_evidence, toggle_selected_belief_expansion,
     };
     use std::collections::HashSet;
 
@@ -1631,6 +1720,13 @@ mod tests {
                 assert!(ids.insert(belief_element_id(kind, dimension, index)));
             }
         }
+    }
+
+    #[test]
+    fn choice_count_labels_use_singular_for_one_and_plural_otherwise() {
+        assert_eq!(choice_count_label(1), "1 choice");
+        assert_eq!(choice_count_label(0), "0 choices");
+        assert_eq!(choice_count_label(2), "2 choices");
     }
 
     #[test]
