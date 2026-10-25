@@ -13,8 +13,8 @@ use hull_core::{
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
     LearningControls, Message, MessageId, ModelProposalReplayKey, ModelScope, ModelSource,
     ModelSourceId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope,
-    SeatId, SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp,
-    UserModelProposalId, UserModelRevisionId,
+    SeatId, SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem,
+    TodoItemId, TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -26,7 +26,7 @@ use hull_runtime::{
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput,
-    ProposalTerminalTransition, Store,
+    ProposalTerminalTransition, ReplaceSeatTodoPlanInput, Store,
 };
 use std::{
     fs,
@@ -385,6 +385,43 @@ fn seed_transcript(
             fence,
         )?;
     }
+    store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+        command_id: CommandId::new(),
+        project,
+        seat,
+        run,
+        actor: Actor::Seat(seat),
+        fence,
+        expected_revision: 0,
+        content: TodoPlanContent {
+            items: vec![
+                TodoItem {
+                    id: TodoItemId::new(),
+                    title: "Define the terminal handoff contract".into(),
+                    status: TodoStatus::Completed,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: TodoItemId::new(),
+                    title: "Connect the terminal tab to the project PTY".into(),
+                    status: TodoStatus::InProgress,
+                    blocked_reason: Some("Waiting for the PTY session to reconnect".into()),
+                },
+                TodoItem {
+                    id: TodoItemId::new(),
+                    title: "Verify input stays read-only before control".into(),
+                    status: TodoStatus::Pending,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: TodoItemId::new(),
+                    title: "Capture terminal reconnect behavior".into(),
+                    status: TodoStatus::Pending,
+                    blocked_reason: None,
+                },
+            ],
+        },
+    })?;
     Ok(())
 }
 

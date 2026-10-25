@@ -58,6 +58,7 @@ pub(crate) struct SeatView {
     handback_command: Option<CommandId>,
     control_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
+    todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
     terminal: crate::terminal::TerminalPanel,
     terminal_task: Option<Task<()>>,
     terminal_start_task: Option<Task<()>>,
@@ -87,6 +88,8 @@ impl SeatView {
                 cx,
             )
         });
+        let todo_view =
+            cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, *theme, cx));
         Self {
             data,
             target,
@@ -98,6 +101,7 @@ impl SeatView {
             handback_command: None,
             control_task: None,
             transcript,
+            todo_view,
             terminal: crate::terminal::TerminalPanel::default(),
             terminal_task: None,
             terminal_start_task: None,
@@ -120,6 +124,9 @@ impl SeatView {
         let transcript_seat = seat.clone();
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_target(transcript_data, target, transcript_seat, window, cx);
+        });
+        self.todo_view.update(cx, |todo_view, cx| {
+            todo_view.set_target(data.clone(), target, cx);
         });
         if self.target != target {
             self.target = target;
@@ -178,6 +185,9 @@ impl SeatView {
 
     pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
         self.theme = *theme;
+        self.todo_view.update(cx, |todo_view, cx| {
+            todo_view.set_theme(*theme, cx);
+        });
         cx.notify();
     }
 
@@ -626,6 +636,7 @@ impl Render for SeatView {
             .flex_col()
             .bg(self.theme.bg)
             .child(header)
+            .child(self.todo_view.clone())
             .child(self.render_tabs(cx))
             .child(if self.tab == SeatViewTab::Terminal {
                 crate::terminal::render(
