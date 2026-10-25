@@ -179,13 +179,11 @@ pub(crate) fn append_prompt_commands(
             (CommandKind::Skill, Some(hull_runtime::commands::CommandScope::User)) => "User skill",
             _ => "Prompt command",
         };
-        let shadowed = if entry.shadowed_sources.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " · {} lower-priority definition(s)",
-                entry.shadowed_sources.len()
-            )
+        let shadowed_count = entry.shadowed_sources.len();
+        let shadowed = match shadowed_count {
+            0 => String::new(),
+            1 => " · Also defined in 1 other place".to_owned(),
+            count => format!(" · Also defined in {count} other places"),
         };
         let detail = if entry.description.trim().is_empty() {
             source.to_owned()
@@ -1223,7 +1221,7 @@ mod tests {
         assert_eq!(results[0].group, "Commands and skills");
         assert!(results[0].detail.contains("Project command"));
         assert!(results[0].detail.contains("Review the current change"));
-        assert!(results[0].detail.contains("lower-priority"));
+        assert!(results[0].detail.contains("Also defined in 1 other place"));
         assert_eq!(rank_results(&results, "/review current diff").len(), 1);
     }
 
