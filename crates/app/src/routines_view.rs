@@ -33,7 +33,7 @@ use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
         BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
+        ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -889,7 +889,7 @@ impl RoutinesView {
             .w_full()
             .border_1()
             .border_color(theme.border)
-            .rounded(px(SURFACE_RADIUS));
+            .rounded_none();
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
             rows = rows.child(self.render_row(
@@ -952,7 +952,7 @@ impl RoutinesView {
         let next = if routine.enabled {
             let next_element = div()
                 .id(format!("routine-next-{}", routine.id))
-                .w(px(116.))
+                .w(px(ROUTINE_NEXT_RUN_WIDTH))
                 .flex_shrink_0()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
@@ -974,7 +974,10 @@ impl RoutinesView {
                 next_element.child(next).into_any_element()
             }
         } else {
-            div().w(px(116.)).flex_shrink_0().into_any_element()
+            div()
+                .w(px(ROUTINE_NEXT_RUN_WIDTH))
+                .flex_shrink_0()
+                .into_any_element()
         };
         let last_run = render_last_run(last_run, routine.id, compact, theme).into_any_element();
         let actions = Self::render_routine_actions(routine, cx).into_any_element();
@@ -1435,6 +1438,13 @@ impl RoutinesView {
                             .flex_shrink_0()
                             .text_color(theme.text_muted)
                             .child("›"),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme.text_muted)
+                            .text_size(px(META_SIZE))
+                            .child("Routines"),
                     ),
             )
             .child(
@@ -1651,8 +1661,8 @@ fn render_schedule_and_seat(
         .gap(px(spacing::XS))
         .child(
             div()
-                .min_w_0()
-                .truncate()
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(schedule),
@@ -1666,7 +1676,7 @@ fn render_schedule_and_seat(
         .child(
             div()
                 .id(format!("routine-seat-{routine_id}"))
-                .flex_shrink_0()
+                .flex_1()
                 .max_w(px(ROUTINE_SEAT_MAX_WIDTH))
                 .min_w_0()
                 .truncate()
@@ -1779,23 +1789,22 @@ fn next_run_label(
     routine: &RoutineDefinition,
     preview: Option<&Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>>,
 ) -> String {
-    let Some(Ok(RoutineNextRunPreview::Stored {
+    let Some(preview) = preview else {
+        return "Loading next run…".to_owned();
+    };
+    let Ok(RoutineNextRunPreview::Stored {
         routine: preview_id,
         revision,
         due,
-    })) = preview
+    }) = preview
     else {
-        return if preview.is_none() {
-            "Loading next run…".to_owned()
-        } else {
-            "No next run".to_owned()
-        };
+        return next_run_fallback_label(preview).to_owned();
     };
     if *preview_id != routine.id || *revision != routine.revision {
-        return "No next run".to_owned();
+        return "Refreshing next run…".to_owned();
     }
     if due.resolved_at.is_none() {
-        return "No next run".to_owned();
+        return "Time unresolved".to_owned();
     }
     match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff { .. } => {
@@ -1823,6 +1832,22 @@ fn next_run_label(
                 short_zone_label(zone_name),
             )
         }
+    }
+}
+
+fn next_run_fallback_label(
+    preview: &Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>,
+) -> &'static str {
+    match preview {
+        Err(crate::shell::runtime_data::ProjectLoadError::Busy) => "Refreshing next run…",
+        Err(_) => "Next run unavailable",
+        Ok(RoutineNextRunPreview::Missing) => "Routine unavailable",
+        Ok(RoutineNextRunPreview::Disabled) => "Paused",
+        Ok(RoutineNextRunPreview::Unavailable) => "Schedule unavailable",
+        Ok(RoutineNextRunPreview::Stored { due, .. }) if due.resolved_at.is_none() => {
+            "Time unresolved"
+        }
+        Ok(RoutineNextRunPreview::Stored { .. }) => "Refreshing next run…",
     }
 }
 
@@ -1977,7 +2002,7 @@ fn clock_label(hour: i8, minute: i8) -> String {
 mod tests {
     use super::{
         EditorKeyAction, append_zone_label, clock_label, editor_key_action, last_run_display,
-        parse_clock, short_zone_label, unchanged_one_off, weekday_label,
+        next_run_fallback_label, parse_clock, short_zone_label, unchanged_one_off, weekday_label,
     };
     use chrono::{DateTime, FixedOffset};
     use gpui::{
@@ -2226,5 +2251,13 @@ mod tests {
             &time_zone,
         );
         assert_eq!(older, "Succeeded · Oct 24");
+    }
+
+    #[test]
+    fn unavailable_active_schedule_is_not_mislabeled_as_having_no_next_run() {
+        assert_eq!(
+            next_run_fallback_label(&Ok(hull_runtime::RoutineNextRunPreview::Unavailable)),
+            "Schedule unavailable"
+        );
     }
 }

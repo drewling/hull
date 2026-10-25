@@ -431,7 +431,7 @@ fn discover_directory(
             });
             continue;
         }
-        let description = command_description(&path, name, diagnostics);
+        let description = command_description(&path, diagnostics);
         candidates.push(Candidate {
             entry: CommandEntry {
                 name: name.to_owned(),
@@ -446,12 +446,8 @@ fn discover_directory(
     }
 }
 
-fn command_description(
-    path: &Path,
-    name: &str,
-    diagnostics: &mut Vec<CommandDiagnostic>,
-) -> String {
-    let fallback = format!("/{name} prompt command");
+fn command_description(path: &Path, diagnostics: &mut Vec<CommandDiagnostic>) -> String {
+    let fallback = String::new();
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return fallback;
     };
@@ -867,5 +863,27 @@ mod tests {
             registry.expand(&invocation, Some(&project)),
             Err(CommandError::TooLarge)
         );
+    }
+
+    #[test]
+    fn command_without_description_has_no_redundant_name_fallback() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let user = temp.path().join("user");
+        write(
+            &project,
+            ".agents/commands/review-diff.md",
+            "Review the current diff.",
+        );
+
+        let registry =
+            CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
+        let entry = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.name == "review-diff")
+            .unwrap();
+
+        assert_eq!(entry.description, "");
     }
 }

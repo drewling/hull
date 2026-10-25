@@ -133,7 +133,7 @@ fn palette_no_matches(query: &str, theme: &Theme) -> impl IntoElement {
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child("Try a seat name, a pod, a status or an action."),
+                .child("Try a seat, command, skill or action name."),
         )
 }
 
@@ -273,6 +273,9 @@ fn palette_result_label(
     div()
         .flex_1()
         .min_w(px(0.0))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
         .text_color(if available {
             theme.text
         } else {

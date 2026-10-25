@@ -1,6 +1,17 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+fn prompt_command_arguments(query: &str, name: &str) -> String {
+    query
+        .trim()
+        .strip_prefix('/')
+        .and_then(|query| query.strip_prefix(name))
+        .filter(|suffix| suffix.is_empty() || suffix.starts_with(char::is_whitespace))
+        .map(str::trim_start)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 impl AppShell {
     pub(super) fn selected_control_action_state(
         &self,
@@ -167,6 +178,9 @@ impl AppShell {
         keyboard_navigation: bool,
     ) {
         match id {
+            PaletteResultId::PromptCommand(name) => {
+                self.execute_prompt_command(&name, window, cx);
+            }
             PaletteResultId::Seat(seat_id) => {
                 self.palette.remember_seat(&seat_id);
                 self.started_seat_to_select = None;
@@ -265,6 +279,30 @@ impl AppShell {
         }
     }
 
+    fn execute_prompt_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let arguments = prompt_command_arguments(self.palette.query(), name);
+        self.close_palette(window, cx);
+        self.initialize_new_work(window, cx);
+        if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
+            let project = data.project();
+            let project_name = data.project_name().to_owned();
+            composer.update(cx, |composer, cx| {
+                composer.open_for_prompt_command(
+                    project,
+                    project_name,
+                    name,
+                    &arguments,
+                    window,
+                    cx,
+                );
+            });
+        } else {
+            self.new_work_notice =
+                Some("Connect to Runtime before using project commands".to_owned());
+            cx.notify();
+        }
+    }
+
     fn open_selected_seat_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_palette(window, cx);
         if self
@@ -274,5 +312,22 @@ impl AppShell {
             self.destination = AppDestination::Seats;
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_command_arguments;
+
+    #[test]
+    fn prompt_command_keeps_arguments_typed_after_palette_selection() {
+        assert_eq!(
+            prompt_command_arguments("/review-diff src/main.rs --base main", "review-diff"),
+            "src/main.rs --base main"
+        );
+        assert_eq!(
+            prompt_command_arguments("/review-diffish", "review-diff"),
+            ""
+        );
     }
 }
