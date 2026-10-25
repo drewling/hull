@@ -307,82 +307,74 @@ pub(super) fn seat_row(
         String::new()
     };
     let name = name.clone();
-    let mut row = theme.list_row(
-        h_flex()
-            .id(("seat-row", index))
-            .h(px(if has_task { 44.0 } else { 28.0 }))
-            .w_full()
-            .pl(px(48.0))
-            .pr(px(8.0))
-            .py_0()
-            .text_size(px(13.0))
-            .focus(|style| style.border_1().border_color(theme.focus))
-            .aria_label(tooltip_text.clone())
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .gap(px(if has_task { 2.0 } else { 0.0 }))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .w(px(16.0))
-                                    .flex_none()
-                                    .flex()
-                                    .justify_center()
-                                    .child(status_dot(status, theme)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(if selected {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .child(name),
-                            )
-                            .when(!age.is_empty(), |this| {
-                                this.child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_faint)
-                                        .child(age),
-                                )
-                            }),
-                    )
-                    .when_some(task, |this, task| {
-                        this.child(
+    let mut row = crate::hull_row::HullRow::new(("seat-row", index), theme)
+        .selected(selected)
+        .accessibility_label(tooltip_text.clone())
+        .tooltip(tooltip_text.clone())
+        .h(px(if has_task { 44.0 } else { 28.0 }))
+        .pl(px(48.0))
+        .pr(px(8.0))
+        .py_0()
+        .text_size(px(13.0))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(if has_task { 2.0 } else { 0.0 }))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
                             div()
-                                .pl(px(24.0))
-                                .w_full()
+                                .w(px(16.0))
+                                .flex_none()
+                                .flex()
+                                .justify_center()
+                                .child(status_dot(status, theme)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.0))
-                                .text_color(theme.text_muted)
-                                .child(task),
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .child(name),
                         )
-                    }),
-            )
-            .on_click(on_click)
-            .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx)),
-        selected,
-    );
-    if keyboard_focused {
-        row = row.border_1().border_color(theme.focus).rounded_none();
-    }
-    if let Some(focus_handle) = focus_handle {
+                        .when(!age.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_faint)
+                                    .child(age),
+                            )
+                        }),
+                )
+                .when_some(task, |this, task| {
+                    this.child(
+                        div()
+                            .pl(px(24.0))
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(task),
+                    )
+                }),
+        )
+        .on_click(on_click);
+    if keyboard_focused && let Some(focus_handle) = focus_handle {
         row = row.track_focus(focus_handle);
     }
     row
