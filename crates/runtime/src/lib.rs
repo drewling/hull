@@ -2625,24 +2625,24 @@ impl Runtime {
         let run = execution.run;
         let result = self
             .generate_inner(
-            input.command_id,
-            execution.run,
-            execution.attempt,
-            execution.task,
-            execution.scope,
-            input.seat,
-            execution.route,
-            execution.route_source,
-            vec![input.message],
-            execution.max_output_tokens,
-            None,
-            false,
-            None,
-            None,
-            None,
-            ToolDispatchMode::Enabled,
-            None,
-            Some(seat_message),
+                input.command_id,
+                execution.run,
+                execution.attempt,
+                execution.task,
+                execution.scope,
+                input.seat,
+                execution.route,
+                execution.route_source,
+                vec![input.message],
+                execution.max_output_tokens,
+                None,
+                false,
+                None,
+                None,
+                None,
+                ToolDispatchMode::Enabled,
+                None,
+                Some(seat_message),
             )
             .await;
         self.inner.shell_tasks.finish_run(run).await;
@@ -4176,6 +4176,10 @@ impl Runtime {
         Ok(hull_core::ToolResult::new(call_id, effect, outcome))
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The run, start, read and cancel actions share one tool-dispatch boundary and reuse the same run-scoped access context."
+    )]
     async fn execute_project_shell(
         &self,
         root: Option<PathBuf>,
@@ -4248,14 +4252,11 @@ impl Runtime {
                         .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
                 );
                 let manager = self.inner.shell_tasks.clone();
-                let handle = match manager.start(project, context.owner, context.run) {
-                    Ok(handle) => handle,
-                    Err(()) => {
-                        return ToolOutcome::Error {
-                            code: "shell_task_capacity".into(),
-                            message: "background task capacity is full".into(),
-                        };
-                    }
+                let Ok(handle) = manager.start(project, context.owner, context.run) else {
+                    return ToolOutcome::Error {
+                        code: "shell_task_capacity".into(),
+                        message: "background task capacity is full".into(),
+                    };
                 };
                 let id = handle.id.clone();
                 let output = handle.output.clone();
@@ -4366,7 +4367,9 @@ impl Runtime {
                         arguments
                             .get("max_bytes")
                             .and_then(serde_json::Value::as_u64)
-                            .map_or(shell::MAX_READ_BYTES, |bytes| bytes as usize),
+                            .map_or(shell::MAX_READ_BYTES, |bytes| {
+                                usize::try_from(bytes).unwrap_or(shell::MAX_READ_BYTES)
+                            }),
                     )
                 };
                 shell_task_outcome(result)
@@ -4974,55 +4977,7 @@ fn validate_tool_backend(
         };
     }
     if matches!(backend, ToolBackend::ProjectShell) {
-        let arguments = call.arguments();
-        let action = arguments
-            .get("action")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("run");
-        let timeout_is_valid = !arguments
-            .as_object()
-            .is_some_and(|object| object.contains_key("timeout_seconds"))
-            || project_shell_timeout_seconds(arguments).is_some();
-        let action_valid = match action {
-            "run" | "start" => {
-                arguments
-                    .get("command")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some()
-                    && timeout_is_valid
-                    && !arguments.get("task_id").is_some()
-            }
-            "read" => {
-                arguments
-                    .get("task_id")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some()
-                    && arguments.get("timeout_seconds").is_none()
-                    && arguments
-                        .get("after_offset")
-                        .is_none_or(|value| value.as_u64().is_some())
-                    && arguments.get("max_bytes").is_none_or(|value| {
-                        value.as_u64().is_some_and(|bytes| {
-                            (1..=shell::MAX_READ_BYTES as u64).contains(&bytes)
-                        })
-                    })
-            }
-            "cancel" => {
-                arguments
-                    .get("task_id")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some()
-                    && arguments.get("timeout_seconds").is_none()
-                    && arguments.get("after_offset").is_none()
-                    && arguments.get("max_bytes").is_none()
-            }
-            _ => false,
-        };
-        return if action_valid {
-            Ok(())
-        } else {
-            Err(RuntimeError::InvalidToolArguments)
-        };
+        return validate_project_shell_arguments(call.arguments());
     }
     let (project, is_write) = match backend {
         ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
@@ -5067,6 +5022,57 @@ fn validate_tool_backend(
         }
     }
     Ok(())
+}
+
+fn validate_project_shell_arguments(arguments: &serde_json::Value) -> Result<(), RuntimeError> {
+    let action = arguments
+        .get("action")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("run");
+    let timeout_is_valid = !arguments
+        .as_object()
+        .is_some_and(|object| object.contains_key("timeout_seconds"))
+        || project_shell_timeout_seconds(arguments).is_some();
+    let action_valid = match action {
+        "run" | "start" => {
+            arguments
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                && timeout_is_valid
+                && arguments.get("task_id").is_none()
+        }
+        "read" => {
+            arguments
+                .get("task_id")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                && arguments.get("timeout_seconds").is_none()
+                && arguments
+                    .get("after_offset")
+                    .is_none_or(|value| value.as_u64().is_some())
+                && arguments.get("max_bytes").is_none_or(|value| {
+                    value
+                        .as_u64()
+                        .is_some_and(|bytes| (1..=shell::MAX_READ_BYTES as u64).contains(&bytes))
+                })
+        }
+        "cancel" => {
+            arguments
+                .get("task_id")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                && arguments.get("timeout_seconds").is_none()
+                && arguments.get("after_offset").is_none()
+                && arguments.get("max_bytes").is_none()
+        }
+        _ => false,
+    };
+    if action_valid {
+        Ok(())
+    } else {
+        Err(RuntimeError::InvalidToolArguments)
+    }
 }
 
 fn project_shell_environment(
@@ -5162,6 +5168,10 @@ async fn run_bounded_process(
     run_bounded_process_with_output(config, context, cancellation, None).await
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "The streaming variant shares the process-safety state machine and adds bounded output drainage."
+)]
 async fn run_bounded_process_with_output(
     config: ProcessRunConfig,
     context: &RunContext,
@@ -5436,13 +5446,13 @@ async fn terminate_process_group(child: &mut tokio::process::Child, process_grou
 #[cfg(unix)]
 fn signal_process_group(process_group: u32, signal: i32) -> bool {
     // SAFETY: negative pid addresses only the process group created for this child.
-    unsafe { libc::kill(-(process_group as i32), signal) == 0 }
+    unsafe { libc::kill(-process_group.cast_signed(), signal) == 0 }
 }
 
 #[cfg(unix)]
 fn process_group_exists(process_group: u32) -> bool {
     // SAFETY: signal zero probes existence without delivering a signal.
-    if unsafe { libc::kill(-(process_group as i32), 0) } == 0 {
+    if unsafe { libc::kill(-process_group.cast_signed(), 0) } == 0 {
         return true;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)

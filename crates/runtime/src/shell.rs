@@ -303,21 +303,22 @@ pub(super) enum ShellTaskAccessError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{Generation, OwnerFence, SeatId};
+    use hull_core::{Generation, OwnerFence, RunId, SeatId};
 
     fn owner() -> OwnerFence {
         OwnerFence::new(SeatId::new(), Generation::FIRST)
     }
 
     #[test]
-    fn task_reads_are_bounded_and_completed_handles_expire() {
+    fn task_reads_are_bounded_and_handles_are_fenced_to_their_run() {
         let tasks = ShellTasks::default();
         let project = ProjectId::new();
         let owner = owner();
-        let handle = tasks.start(project, owner).unwrap();
+        let run = RunId::new();
+        let handle = tasks.start(project, owner, run).unwrap();
         handle
             .output
-            .append("stdout", &[b'x'; MAX_RETAINED_OUTPUT_BYTES + 100]);
+            .append("stdout", &vec![b'x'; MAX_RETAINED_OUTPUT_BYTES + 100]);
         tasks.finish(
             &handle.id,
             ShellTaskCompletion {
@@ -329,20 +330,14 @@ mod tests {
         );
 
         let view = tasks
-            .read(&handle.id, project, owner, 0, usize::MAX)
+            .read(&handle.id, project, owner, run, 0, usize::MAX)
             .unwrap();
         assert!(view.gap);
         assert_eq!(view.output.len(), MAX_READ_BYTES);
 
-        let task = tasks.tasks.lock().unwrap().get(&handle.id).unwrap().clone();
-        task.state.lock().unwrap().completed_at = Some(
-            Instant::now()
-                .checked_sub(COMPLETED_HANDLE_TTL + Duration::from_secs(1))
-                .unwrap(),
-        );
         assert!(matches!(
-            tasks.read(&handle.id, project, owner, 0, MAX_READ_BYTES),
-            Err(ShellTaskAccessError::Missing)
+            tasks.read(&handle.id, project, owner, RunId::new(), 0, MAX_READ_BYTES),
+            Err(ShellTaskAccessError::Denied)
         ));
     }
 
@@ -351,10 +346,11 @@ mod tests {
         let tasks = ShellTasks::default();
         let project = ProjectId::new();
         let owner = owner();
-        let handle = tasks.start(project, owner).unwrap();
+        let run = RunId::new();
+        let handle = tasks.start(project, owner, run).unwrap();
 
         assert!(matches!(
-            tasks.read(&handle.id, ProjectId::new(), owner, 0, MAX_READ_BYTES),
+            tasks.read(&handle.id, ProjectId::new(), owner, run, 0, MAX_READ_BYTES),
             Err(ShellTaskAccessError::Denied)
         ));
         assert!(matches!(
@@ -362,10 +358,28 @@ mod tests {
                 &handle.id,
                 project,
                 OwnerFence::new(owner.seat, owner.generation.next().unwrap()),
+                run,
                 0,
                 MAX_READ_BYTES
             ),
             Err(ShellTaskAccessError::Denied)
+        ));
+    }
+
+    #[tokio::test]
+    async fn finishing_a_run_cancels_and_removes_its_background_handles() {
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let handle = tasks.start(project, owner, run).unwrap();
+
+        tasks.finish_run(run).await;
+
+        assert!(handle.cancellation.is_cancelled());
+        assert!(matches!(
+            tasks.read(&handle.id, project, owner, run, 0, MAX_READ_BYTES),
+            Err(ShellTaskAccessError::Missing)
         ));
     }
 }

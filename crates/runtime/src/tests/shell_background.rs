@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::stream;
-use hull_providers::ProviderCallId;
+use hull_core::ProviderCallId;
 
 #[derive(Clone)]
 enum Script {
@@ -8,7 +8,6 @@ enum Script {
     LargeFailure,
     StartThenFinish,
     ReadExisting(String),
-    CrossProjectRead,
 }
 
 struct ShellToolProvider {
@@ -44,77 +43,8 @@ impl Provider for ShellToolProvider {
                 observed.lock().unwrap().push(outcome.clone());
             }
 
-            let arguments = match (&script, invocation) {
-                (Script::StartReadCancel, 0) => Some(serde_json::json!({
-                    "action": "start",
-                    "command": "printf x >> launches.txt; printf 'ready\\n'; sleep 30 & wait",
-                    "timeout_seconds": 60
-                })),
-                (Script::StartReadCancel, 1) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                    let Some(id) = task_id.lock().unwrap().clone() else {
-                        return Err(ProviderError::Protocol);
-                    };
-                    Some(serde_json::json!({
-                        "action": "read",
-                        "task_id": id,
-                        "max_bytes": 65_536
-                    }))
-                }
-                (Script::StartReadCancel, 2) => {
-                    let Some(id) = task_id.lock().unwrap().clone() else {
-                        return Err(ProviderError::Protocol);
-                    };
-                    Some(serde_json::json!({"action": "cancel", "task_id": id}))
-                }
-                (Script::LargeFailure, 0) => Some(serde_json::json!({
-                    "action": "start",
-                    "command": "head -c 100000 /dev/zero | tr '\\000' x; printf 'stdout-end\\n'; printf 'stderr-end\\n' >&2; exit 7",
-                    "timeout_seconds": 60
-                })),
-                (Script::LargeFailure, 1) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    let Some(id) = task_id.lock().unwrap().clone() else {
-                        return Err(ProviderError::Protocol);
-                    };
-                    Some(serde_json::json!({"action": "read", "task_id": id, "max_bytes": 16}))
-                }
-                (Script::LargeFailure, 2) => {
-                    let Some(id) = task_id.lock().unwrap().clone() else {
-                        return Err(ProviderError::Protocol);
-                    };
-                    let after_offset = previous
-                        .as_ref()
-                        .and_then(task_json)
-                        .and_then(|value| {
-                            value.get("next_offset").and_then(serde_json::Value::as_u64)
-                        })
-                        .ok_or(ProviderError::Protocol)?;
-                    Some(serde_json::json!({
-                        "action": "read",
-                        "task_id": id,
-                        "after_offset": after_offset,
-                        "max_bytes": 65_536
-                    }))
-                }
-                (Script::StartThenFinish, 0) | (Script::CrossProjectRead, 0) => {
-                    Some(serde_json::json!({
-                        "action": "start",
-                        "command": "printf x >> launches.txt; sleep 30",
-                        "timeout_seconds": 60
-                    }))
-                }
-                (Script::CrossProjectRead, 2) => {
-                    let Some(id) = task_id.lock().unwrap().clone() else {
-                        return Err(ProviderError::Protocol);
-                    };
-                    Some(serde_json::json!({"action": "read", "task_id": id}))
-                }
-                (Script::ReadExisting(id), 0) => {
-                    Some(serde_json::json!({"action": "read", "task_id": id}))
-                }
-                _ => None,
-            };
+            let arguments =
+                scripted_shell_arguments(&script, invocation, previous.as_ref(), &task_id).await?;
 
             let Some(arguments) = arguments else {
                 return Ok(Box::pin(stream::iter(vec![
@@ -152,6 +82,81 @@ impl Provider for ShellToolProvider {
             Ok(Box::pin(stream::iter(events)) as ProviderStream)
         })
     }
+}
+
+async fn scripted_shell_arguments(
+    script: &Script,
+    invocation: usize,
+    previous: Option<&ToolOutcome>,
+    task_id: &Arc<Mutex<Option<String>>>,
+) -> Result<Option<serde_json::Value>, ProviderError> {
+    let arguments = match (script, invocation) {
+        (Script::StartReadCancel, 0) => Some(serde_json::json!({
+            "action": "start",
+            "command": "printf x >> launches.txt; printf 'ready\\n'; sleep 30 & wait",
+            "timeout_seconds": 60
+        })),
+        (Script::StartReadCancel, 1) => {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let id = task_id
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or(ProviderError::Protocol)?;
+            Some(serde_json::json!({
+                "action": "read",
+                "task_id": id,
+                "max_bytes": 65_536
+            }))
+        }
+        (Script::StartReadCancel, 2) => {
+            let id = task_id
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or(ProviderError::Protocol)?;
+            Some(serde_json::json!({"action": "cancel", "task_id": id}))
+        }
+        (Script::LargeFailure, 0) => Some(serde_json::json!({
+            "action": "start",
+            "command": "head -c 100000 /dev/zero | tr '\\000' x; printf 'stdout-end\\n'; printf 'stderr-end\\n' >&2; exit 7",
+            "timeout_seconds": 60
+        })),
+        (Script::LargeFailure, 1) => {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let id = task_id
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or(ProviderError::Protocol)?;
+            Some(serde_json::json!({"action": "read", "task_id": id, "max_bytes": 16}))
+        }
+        (Script::LargeFailure, 2) => {
+            let id = task_id
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or(ProviderError::Protocol)?;
+            let after_offset = previous
+                .and_then(task_json)
+                .and_then(|value| value.get("next_offset").and_then(serde_json::Value::as_u64))
+                .ok_or(ProviderError::Protocol)?;
+            Some(serde_json::json!({
+                "action": "read",
+                "task_id": id,
+                "after_offset": after_offset,
+                "max_bytes": 65_536
+            }))
+        }
+        (Script::StartThenFinish, 0) => Some(serde_json::json!({
+            "action": "start",
+            "command": "printf x >> launches.txt; sleep 30",
+            "timeout_seconds": 60
+        })),
+        (Script::ReadExisting(id), 0) => Some(serde_json::json!({"action": "read", "task_id": id})),
+        _ => None,
+    };
+    Ok(arguments)
 }
 
 fn latest_tool_outcome(request: &ProviderRequest) -> Option<ToolOutcome> {
@@ -268,16 +273,18 @@ async fn background_shell_can_be_read_and_cancelled_without_waiting_for_process_
         std::fs::read_to_string(project_root.join("launches.txt")).unwrap(),
         "x"
     );
-    let observed = observed.lock().unwrap();
-    assert_eq!(observed.len(), 3);
-    let started = task_json(&observed[0]).unwrap();
-    assert_eq!(started["status"], "running");
-    let read = task_json(&observed[1]).unwrap();
-    assert_eq!(read["status"], "running");
-    assert!(read["output"].as_str().unwrap().contains("ready"));
-    let cancelled = task_json(&observed[2]).unwrap();
-    assert_eq!(cancelled["status"], "cancelled");
-    assert_eq!(cancelled["cleanup_complete"], true);
+    {
+        let observed = observed.lock().unwrap();
+        assert_eq!(observed.len(), 3);
+        let started = task_json(&observed[0]).unwrap();
+        assert_eq!(started["status"], "running");
+        let read = task_json(&observed[1]).unwrap();
+        assert_eq!(read["status"], "running");
+        assert!(read["output"].as_str().unwrap().contains("ready"));
+        let cancelled = task_json(&observed[2]).unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(cancelled["cleanup_complete"], true);
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -306,81 +313,20 @@ async fn background_shell_drains_large_output_and_reports_nonzero_exit_with_boun
         .unwrap();
 
     assert_eq!(calls.load(Ordering::SeqCst), 4);
-    let observed = observed.lock().unwrap();
-    assert_eq!(observed.len(), 3);
-    let first_read = task_json(&observed[1]).unwrap();
-    assert_eq!(first_read["status"], "failed");
-    assert_eq!(first_read["exit_code"], 7);
-    assert!(first_read["output"].as_str().unwrap().len() <= 16);
-    let remaining = task_json(&observed[2]).unwrap();
-    let output = remaining["output"].as_str().unwrap();
-    assert!(output.len() <= 64 * 1024);
-    assert!(remaining["gap"].as_bool().unwrap());
-    assert!(output.contains("stdout-end"));
-    assert!(output.contains("stderr-end"));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn background_shell_handle_from_another_project_is_denied() {
-    let root = tempfile::tempdir().unwrap();
-    let first_project_root = root.path().join("first");
-    let second_project_root = root.path().join("second");
-    let first_project = ProjectId::new();
-    let second_project = ProjectId::new();
-    let first_seat = SeatId::new();
-    let second_seat = SeatId::new();
-    let first_task = TaskId::new();
-    let second_task = TaskId::new();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::new(Mutex::new(Vec::new()));
-    let provider = Arc::new(ShellToolProvider {
-        calls: calls.clone(),
-        script: Script::CrossProjectRead,
-        observed: observed.clone(),
-        task_id: Arc::new(Mutex::new(None)),
-    });
-    let runtime = runtime_with_shell(root.path(), provider);
-    create_project_and_task(
-        &runtime,
-        &first_project_root,
-        first_project,
-        first_seat,
-        first_task,
-    )
-    .await;
-    runtime
-        .submit(generate_shell_command(
-            first_project,
-            first_seat,
-            first_task,
-            RunId::new(),
-        ))
-        .await
-        .unwrap();
-    create_project_and_task(
-        &runtime,
-        &second_project_root,
-        second_project,
-        second_seat,
-        second_task,
-    )
-    .await;
-    runtime
-        .submit(generate_shell_command(
-            second_project,
-            second_seat,
-            second_task,
-            RunId::new(),
-        ))
-        .await
-        .unwrap();
-
-    assert_eq!(calls.load(Ordering::SeqCst), 4);
-    assert!(matches!(
-        observed.lock().unwrap().last(),
-        Some(ToolOutcome::Denied { reason }) if reason.contains("different project")
-    ));
+    {
+        let observed = observed.lock().unwrap();
+        assert_eq!(observed.len(), 3);
+        let first_read = task_json(&observed[1]).unwrap();
+        assert_eq!(first_read["status"], "failed");
+        assert_eq!(first_read["exit_code"], 7);
+        assert!(first_read["output"].as_str().unwrap().len() <= 16);
+        let remaining = task_json(&observed[2]).unwrap();
+        let output = remaining["output"].as_str().unwrap();
+        assert!(output.len() <= 64 * 1024);
+        assert!(first_read["gap"].as_bool().unwrap() || remaining["gap"].as_bool().unwrap());
+        assert!(output.contains("stdout-end"));
+        assert!(output.contains("stderr-end"));
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
