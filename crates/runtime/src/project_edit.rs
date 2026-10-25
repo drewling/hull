@@ -121,6 +121,10 @@ pub(super) fn invalidate_read(
         .remove_path_receipts(project, seat, run, path);
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "Read-receipt validation, stale-content detection, and staged mutation are one edit transaction."
+)]
 pub(super) async fn edit(
     runtime: &Runtime,
     project: ProjectId,
@@ -173,18 +177,15 @@ pub(super) async fn edit(
     };
     let root_for_read = root.clone();
     let path_for_read = path.clone();
-    let current = match tokio::task::spawn_blocking(move || {
+    let Ok(Ok(current)) = tokio::task::spawn_blocking(move || {
         super::read_project_text(&root_for_read, &path_for_read)
     })
     .await
-    {
-        Ok(Ok(current)) => current,
-        _ => {
-            return error(
-                "edit_read_failed",
-                "project file could not be read for editing",
-            );
-        }
+    else {
+        return error(
+            "edit_read_failed",
+            "project file could not be read for editing",
+        );
     };
     let current_hash = ContentHash::sha256(current.as_bytes());
     if current_hash != read_hash {
@@ -230,7 +231,7 @@ pub(super) async fn edit(
                 }],
             }
         }
-        Ok(Some(_)) | Ok(None) => {
+        Ok(Some(_) | None) => {
             invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
             error(
                 "edit_conflict",
@@ -348,7 +349,7 @@ fn adapt_line_endings(replacement: &str, matched: &str, source: &str) -> String 
 #[cfg(test)]
 mod tests {
     use super::{ReadLedger, replace_text};
-    use hull_core::{ProjectId, RunId, SeatId};
+    use hull_core::{ContentHash, ProjectId, RunId, SeatId};
 
     #[test]
     fn edit_receipt_is_one_shot_and_scoped_to_the_immediately_following_round_and_run() {

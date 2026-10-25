@@ -13,9 +13,9 @@ mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
+mod project_apply_patch;
 mod project_edit;
 mod project_list_dir;
-mod project_apply_patch;
 mod project_mcp_config;
 mod project_mutation;
 mod project_search;
@@ -5884,6 +5884,10 @@ async fn wait_for_route_deadline(deadline: Option<tokio::time::Instant>) {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "Backend-specific argument validation is kept in one exhaustive guard before tool dispatch."
+)]
 fn validate_tool_backend(
     backend: &ToolBackend,
     context: &RunContext,
@@ -5983,8 +5987,8 @@ fn validate_tool_backend(
             };
         }
         ToolBackend::ProjectFileRead { project, .. } => (*project, false),
-        ToolBackend::ProjectFileWrite { project, .. } => (*project, true),
-        ToolBackend::ProjectEdit { project, .. } => (*project, true),
+        ToolBackend::ProjectFileWrite { project, .. }
+        | ToolBackend::ProjectEdit { project, .. } => (*project, true),
         ToolBackend::ProjectGrep { .. }
         | ToolBackend::ProjectGlob { .. }
         | ToolBackend::ProjectListDir { .. } => unreachable!("handled above"),

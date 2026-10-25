@@ -41,16 +41,8 @@ pub(super) async fn list_dir(
         .get("path")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
-    let depth = args
-        .get("depth")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(2)
-        .min(MAX_DEPTH as u64) as usize;
-    let limit = args
-        .get("max_entries")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(MAX_ENTRIES as u64)
-        .min(MAX_ENTRIES as u64) as usize;
+    let depth = bounded_limit(args.get("depth"), 2, MAX_DEPTH);
+    let limit = bounded_limit(args.get("max_entries"), MAX_ENTRIES, MAX_ENTRIES);
     match tokio::task::spawn_blocking(move || list_dir_sync(&root, path.as_deref(), depth, limit))
         .await
     {
@@ -252,6 +244,14 @@ fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf
 
 fn is_confined(root: &Path, path: &Path) -> bool {
     fs::canonicalize(path).is_ok_and(|resolved| resolved.starts_with(root))
+}
+
+fn bounded_limit(value: Option<&serde_json::Value>, default: usize, maximum: usize) -> usize {
+    value
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|number| usize::try_from(number).ok())
+        .unwrap_or(default)
+        .min(maximum)
 }
 
 #[cfg(test)]

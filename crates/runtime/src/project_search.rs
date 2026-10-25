@@ -56,12 +56,9 @@ pub(super) async fn grep(
     let mode = args
         .get("output_mode")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or("files_with_matches");
-    let limit = args
-        .get("head_limit")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(MAX_RESULTS as u64)
-        .min(MAX_RESULTS as u64) as usize;
+        .unwrap_or("files_with_matches")
+        .to_owned();
+    let limit = bounded_limit(args.get("head_limit"), MAX_RESULTS);
     let result = tokio::task::spawn_blocking(move || {
         grep_sync(
             &root,
@@ -70,15 +67,16 @@ pub(super) async fn grep(
             glob_pattern.as_deref(),
             case_insensitive,
             context_lines,
-            mode,
+            &mode,
             limit,
         )
     })
     .await;
     match result {
         Ok(Ok(text)) => success(text),
-        Ok(Err(())) => tool_error("search_failed", "project search could not be completed"),
-        Err(_) => tool_error("search_failed", "project search could not be completed"),
+        Ok(Err(())) | Err(_) => {
+            tool_error("search_failed", "project search could not be completed")
+        }
     }
 }
 
@@ -107,11 +105,7 @@ pub(super) async fn glob(
         .get("path")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
-    let limit = args
-        .get("head_limit")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(MAX_RESULTS as u64)
-        .min(MAX_RESULTS as u64) as usize;
+    let limit = bounded_limit(args.get("head_limit"), MAX_RESULTS);
     match tokio::task::spawn_blocking(move || {
         glob_sync(&root, path_arg.as_deref(), &pattern, limit)
     })
@@ -122,6 +116,11 @@ pub(super) async fn glob(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The walk, filtering, and bounded result rendering share one iterator state and error boundary."
+)]
 fn grep_sync(
     root: &Path,
     path: Option<&str>,
@@ -137,10 +136,7 @@ fn grep_sync(
         .case_insensitive(case_insensitive)
         .build(pattern)
         .map_err(|_| ())?;
-    let glob_matcher = glob_pattern
-        .map(compile_relative_glob)
-        .transpose()
-        .map_err(|_| ())?;
+    let glob_matcher = glob_pattern.map(compile_relative_glob).transpose()?;
     let mut searcher = SearcherBuilder::new()
         .line_number(true)
         .binary_detection(BinaryDetection::quit(b'\0'))
@@ -150,7 +146,7 @@ fn grep_sync(
     let mut omitted = 0usize;
     let mut visited = 0usize;
     let mut truncated_walk = false;
-    let mut walker = walker(&base);
+    let walker = walker(&base);
     for entry in walker.build() {
         let Ok(entry) = entry else { continue };
         visited += 1;
@@ -177,7 +173,9 @@ fn grep_sync(
         }
         let mut line_numbers = BTreeSet::new();
         let mut sink = sinks::UTF8(|line_number, _line: &str| {
-            line_numbers.insert(line_number as usize);
+            if let Ok(line_number) = usize::try_from(line_number) {
+                line_numbers.insert(line_number);
+            }
             Ok(line_numbers.len() < 10_000)
         });
         if searcher
@@ -196,9 +194,8 @@ fn grep_sync(
                 &mut omitted,
             ),
             "content" => {
-                let text = match fs::read_to_string(entry.path()) {
-                    Ok(text) => text,
-                    Err(_) => continue,
+                let Ok(text) = fs::read_to_string(entry.path()) else {
+                    continue;
                 };
                 let lines: Vec<_> = text.lines().collect();
                 let mut selected = BTreeSet::new();
@@ -248,8 +245,8 @@ fn grep_sync(
 
 fn glob_sync(root: &Path, path: Option<&str>, pattern: &str, limit: usize) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, path)?;
-    let matcher = compile_relative_glob(pattern).map_err(|_| ())?;
-    let mut matches = Vec::new();
+    let matcher = compile_relative_glob(pattern)?;
+    let mut matched_files = Vec::new();
     let mut visited = 0usize;
     let mut truncated_walk = false;
     for entry in walker(&base).build() {
@@ -274,11 +271,11 @@ fn glob_sync(root: &Path, path: Option<&str>, pattern: &str, limit: usize) -> Re
             .metadata()
             .ok()
             .and_then(|metadata| metadata.modified().ok());
-        matches.push((modified, relative));
+        matched_files.push((modified, relative));
     }
-    matches.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    let omitted = matches.len().saturating_sub(limit);
-    let mut output: Vec<_> = matches
+    matched_files.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    let omitted = matched_files.len().saturating_sub(limit);
+    let mut output: Vec<_> = matched_files
         .into_iter()
         .take(limit)
         .map(|(_, path)| path)
@@ -335,6 +332,14 @@ fn compile_relative_glob(pattern: &str) -> Result<GlobMatcher, ()> {
         .build()
         .map(|glob| glob.compile_matcher())
         .map_err(|_| ())
+}
+
+fn bounded_limit(value: Option<&serde_json::Value>, maximum: usize) -> usize {
+    value
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|number| usize::try_from(number).ok())
+        .unwrap_or(maximum)
+        .min(maximum)
 }
 
 fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
