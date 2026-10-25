@@ -2,7 +2,7 @@
 
 ## Current state
 
-Shared UI tokens are defined: `SURFACE_RADIUS` replaces `POPOVER_RADIUS` and the project-home/rail-specific aliases, and `Theme::list_row` applies square full-width interaction fills. Routines and learned/user-model surfaces now use the shared radius tokens; this is still not Slice 11 completion.
+Shared UI tokens are defined: `SURFACE_RADIUS` replaces `POPOVER_RADIUS` and the project-home/rail-specific aliases, and `Theme::list_row` applies square full-width interaction fills. Routines and learned/user-model surfaces now use the shared radius tokens. This is the token baseline only, not Slice 11 completion.
 
 ## Next
 
