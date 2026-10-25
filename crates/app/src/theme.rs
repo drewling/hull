@@ -55,7 +55,7 @@ impl Theme {
                 surface: rgb(0x0016_1618),
                 raised: rgb(0x001c_1c1f),
                 hover: rgb(0x0023_2327),
-                selected: rgb(0x002a_2a30),
+                selected: rgb(0x0033_333a),
                 border: if increase_contrast {
                     rgb(0x0076_767f)
                 } else {
@@ -376,6 +376,16 @@ mod tests {
 
         assert!(contrast_ratio(dark.text, dark.bg) >= 4.5);
         assert!(contrast_ratio(dark.text, dark.surface) >= 4.5);
+    }
+
+    #[test]
+    fn dark_selected_row_is_visibly_distinct_from_hover() {
+        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
+        let difference = (dark.selected.r - dark.hover.r).abs()
+            + (dark.selected.g - dark.hover.g).abs()
+            + (dark.selected.b - dark.hover.b).abs();
+
+        assert!(difference >= 0.18, "selected/hover delta was {difference}");
     }
 
     #[test]
