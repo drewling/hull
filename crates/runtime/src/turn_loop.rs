@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn stop_continuation_reserves_only_a_tool_enabled_round_before_landing() {
-        let mut one_round = TurnLoop::new(Some(1));
+        let one_round = TurnLoop::new(Some(1));
         assert!(!one_round.can_reserve_continuation_round());
 
         let mut two_rounds = TurnLoop::new(Some(2));
