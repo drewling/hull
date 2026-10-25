@@ -2024,6 +2024,18 @@ mod tests {
         }
     }
 
+    fn routine_editor_focus_stops(harness: &FocusHarness) -> [(&'static str, FocusHandle); 7] {
+        [
+            ("Name", harness.name.clone()),
+            ("Instruction", harness.instruction_focus.clone()),
+            ("Frequency", harness.frequency.clone()),
+            ("Time", harness.time.clone()),
+            ("Seat", harness.seat.clone()),
+            ("Cancel", harness.cancel.clone()),
+            ("Save", harness.save.clone()),
+        ]
+    }
+
     #[test]
     fn clock_input_accepts_only_hours_and_minutes_in_range() {
         assert_eq!(parse_clock("09:05"), Some((9, 5)));
@@ -2130,27 +2142,16 @@ mod tests {
                 handled_tabs: 0,
             }
         });
-        window.update(|window, cx| {
-            assert!(harness.read(cx).instruction_focus.is_focused(window));
+        let stops = window.update(|_, cx| {
+            let harness = harness.read(cx);
+            routine_editor_focus_stops(harness)
         });
-
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            assert_eq!(harness.read(cx).handled_tabs, 1);
+        crate::focus_test_support::assert_tab_cycle(window, &stops, 1);
+        window.update(|_, cx| {
+            assert_eq!(harness.read(cx).handled_tabs, 14);
             let instruction = harness.read(cx).instruction.clone();
             assert_eq!(instruction.read(cx).value(), "Work instruction");
-            assert!(harness.read(cx).frequency.is_focused(window));
         });
-
-        window.simulate_keystrokes("shift-tab");
-        window.update(|window, cx| {
-            assert!(harness.read(cx).instruction_focus.is_focused(window));
-        });
-
-        window.simulate_keystrokes("tab tab tab tab tab");
-        window.update(|window, cx| assert!(harness.read(cx).save.is_focused(window)));
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| assert!(harness.read(cx).name.is_focused(window)));
     }
 
     #[test]

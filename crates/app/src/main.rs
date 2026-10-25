@@ -5,6 +5,8 @@ mod control_bar;
 mod decisions;
 mod decisions_view;
 mod fixtures;
+#[cfg(test)]
+mod focus_test_support;
 mod launch;
 mod notices;
 mod palette;
