@@ -192,9 +192,13 @@ fn host_tool_registrations(
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
-        ToolRegistration::project_apply_patch(project, project_root),
         crate::web_search::registration(data_dir),
         crate::web_fetch::registration(),
+        ToolRegistration::project_edit(project, project_root),
+        ToolRegistration::project_grep(project, project_root),
+        ToolRegistration::project_glob(project, project_root),
+        ToolRegistration::project_list_dir(project, project_root),
+        ToolRegistration::project_apply_patch(project, project_root),
     ];
     if let Some(user_root) = std::env::var_os("HOME") {
         tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
@@ -651,10 +655,14 @@ mod tests {
         assert_eq!(tools[0].schema().name, "shell");
         assert_eq!(tools[1].schema().name, "project.read_file");
         assert_eq!(tools[2].schema().name, "project.write_file");
-        assert_eq!(tools[3].schema().name, "project.apply_patch");
-        assert_eq!(tools[4].schema().name, "web_search");
+        assert_eq!(tools[3].schema().name, "web_search");
+        assert_eq!(tools[4].schema().name, "project.edit");
+        assert_eq!(tools[5].schema().name, "project.grep");
+        assert_eq!(tools[6].schema().name, "project.glob");
+        assert_eq!(tools[7].schema().name, "project.list_dir");
+        assert_eq!(tools[8].schema().name, "project.apply_patch");
         if std::env::var_os("HOME").is_some() {
-            assert_eq!(tools[5].schema().name, "skill");
+            assert_eq!(tools[9].schema().name, "skill");
         }
     }
 

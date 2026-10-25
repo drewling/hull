@@ -1,6 +1,25 @@
-use gpui::{Rgba, Styled, WindowAppearance, rgb, rgba};
+use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
 use crate::fixtures::AppSeatStatus;
+
+pub(crate) fn focus_ring(
+    child: impl IntoElement,
+    focus: &FocusHandle,
+    window: &Window,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .track_focus(focus)
+        .tab_stop(true)
+        .rounded(px(CONTROL_RADIUS))
+        .border_1()
+        .border_color(if focus.is_focused(window) {
+            theme.focus
+        } else {
+            rgba(0x0000_0000)
+        })
+        .child(child)
+}
 
 #[derive(Clone, Copy)]
 pub struct Theme {

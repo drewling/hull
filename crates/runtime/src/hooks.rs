@@ -535,7 +535,9 @@ pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
 }
 
 pub(crate) fn redact_sensitive_text(text: &str) -> String {
-    text.lines()
+    let has_trailing_newline = text.ends_with('\n');
+    let mut redacted = text
+        .lines()
         .map(|line| {
             let lower = line.to_ascii_lowercase();
             if [
@@ -555,7 +557,11 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
             }
         })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    if has_trailing_newline {
+        redacted.push('\n');
+    }
+    redacted
 }
 
 #[cfg(test)]
@@ -683,6 +689,8 @@ mod tests {
             redact_sensitive_text("safe output\nOPENAI_API_KEY=secret-value"),
             "safe output\n[redacted sensitive hook output]"
         );
+        let framed_output = "stdout:\n{}\nstderr:\n";
+        assert_eq!(redact_sensitive_text(framed_output), framed_output);
     }
 
     #[test]

@@ -411,6 +411,40 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
 }
 
 #[tokio::test]
+async fn public_runtime_returns_explicit_setup_error_when_stdio_server_cannot_start() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let project = ProjectId::new();
+    let registration = McpServerRegistration::stdio(
+        project,
+        &project_root,
+        StdioServer {
+            program: root.path().join("missing-mcp-server"),
+            arguments: Vec::new(),
+            working_directory: project_root.clone(),
+            environment: Vec::new(),
+        },
+        auth_hash(b"qa missing-server credential ref"),
+        auth_hash(b"qa missing-server credential revision"),
+        auth_hash(b"qa missing-server auth context"),
+    )
+    .unwrap();
+
+    let result = Runtime::new_with_mcp_servers(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        vec![registration],
+    )
+    .await;
+
+    assert!(matches!(result, Err(RuntimeError::McpSetup)));
+}
+
+#[tokio::test]
 async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_invocation() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
