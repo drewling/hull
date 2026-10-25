@@ -40,6 +40,26 @@ const FAKE_REPLY: &str = "Slice 05 fake provider completed the request";
 type CapturedRequestOptions = (Option<ProviderEffort>, Option<u32>);
 type CapturedRequests = Arc<Mutex<Vec<CapturedRequestOptions>>>;
 
+#[test]
+fn work_create_reports_when_the_app_holds_the_project_store() {
+    let directory = TempDir::new().unwrap();
+    let _app_store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["work", "create", "A task that must not start"])
+        .env("HULL_DATA_DIR", directory.path())
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert_eq!(output.stdout.as_slice(), b"");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("work not started: the app holds this project; start it from the app"),
+        "unexpected CLI error: {stderr}"
+    );
+}
+
 #[tokio::test]
 async fn work_commands_report_queued_creation_and_status_from_binary() {
     let directory = TempDir::new().unwrap();
