@@ -22,6 +22,7 @@ pub(crate) struct HullRow {
     on_mouse_move: Option<Box<RowMouseMoveHandler>>,
     focus_handle: Option<FocusHandle>,
     focusable: bool,
+    keyboard_focused: bool,
     group: Option<SharedString>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
@@ -39,6 +40,7 @@ impl HullRow {
             on_mouse_move: None,
             focus_handle: None,
             focusable: false,
+            keyboard_focused: false,
             group: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
@@ -86,6 +88,11 @@ impl HullRow {
         self
     }
 
+    pub(crate) fn keyboard_focused(mut self, keyboard_focused: bool) -> Self {
+        self.keyboard_focused = keyboard_focused;
+        self
+    }
+
     pub(crate) fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.group = Some(group.into());
         self
@@ -115,17 +122,16 @@ impl RenderOnce for HullRow {
         if let Some(on_mouse_move) = self.on_mouse_move {
             row = row.on_mouse_move(move |event, window, cx| on_mouse_move(event, window, cx));
         }
+        if let Some(focus_ring) = keyboard_focus_ring(&theme, self.keyboard_focused) {
+            row = row.shadow(vec![focus_ring]);
+        }
         if self.focusable || self.focus_handle.is_some() {
             row = row.focusable().tab_stop(true);
             if let Some(focus_handle) = self.focus_handle {
                 row = row.track_focus(&focus_handle);
             }
             row = row.focus_visible(|style| {
-                style.shadow(vec![
-                    BoxShadow::new(px(0.), px(0.), theme.focus.into())
-                        .spread_radius(px(1.))
-                        .inset(),
-                ])
+                style.shadow(vec![keyboard_focus_ring(&theme, true).expect("focus ring")])
             });
         }
         if let Some(label) = self.accessibility_label {
@@ -142,11 +148,19 @@ impl RenderOnce for HullRow {
     }
 }
 
+fn keyboard_focus_ring(theme: &Theme, keyboard_focused: bool) -> Option<BoxShadow> {
+    keyboard_focused.then(|| {
+        BoxShadow::new(px(0.), px(0.), theme.focus.into())
+            .spread_radius(px(1.))
+            .inset()
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::HullRow;
+    use super::{HullRow, keyboard_focus_ring};
     use crate::theme::Theme;
-    use gpui::{FocusHandle, IntoElement, Render, WindowAppearance, div, prelude::*};
+    use gpui::{FocusHandle, IntoElement, Render, WindowAppearance, div, prelude::*, px};
     use std::{cell::RefCell, rc::Rc};
 
     struct HullRowFocusHarness {
@@ -199,5 +213,17 @@ mod tests {
         window.update(|window, cx| stops[0].1.focus(window, cx));
 
         crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+    }
+
+    #[test]
+    fn keyboard_focused_row_uses_inset_ring_without_focus_handle() {
+        let theme = Theme::for_appearance(WindowAppearance::Light, false);
+        assert!(keyboard_focus_ring(&theme, false).is_none());
+        let ring = keyboard_focus_ring(&theme, true)
+            .expect("keyboard-focused rows need a ring even without a FocusHandle");
+
+        assert!(ring.inset);
+        assert_eq!(ring.spread_radius, px(1.));
+        assert_eq!(ring.color, theme.focus.into());
     }
 }

@@ -1401,7 +1401,7 @@ impl AppShell {
         if !self.ui.roster.sidebar_overlay || !wide_mode {
             self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
         }
-        if self.ui.roster.sidebar_overlay {
+        if self.ui.roster.sidebar_overlay || wide_mode {
             self.overlay_focus_handle.focus(window, cx);
         }
         cx.notify();
@@ -1455,7 +1455,7 @@ impl AppShell {
             }
             "tab" if wide_mode => {
                 self.ui.roster.narrow_detail_focus_active = false;
-                self.ui.roster.wide_focus_target = Some(step_wide_focus_target(
+                let target = step_wide_focus_target(
                     self.ui.roster.wide_focus_target,
                     event.keystroke.modifiers.shift,
                     sidebar_is_visible(
@@ -1465,9 +1465,14 @@ impl AppShell {
                     ),
                     !self.snapshot.seats.is_empty()
                         && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible,
-                ));
+                );
+                self.ui.roster.wide_focus_target = Some(target);
                 set_keyboard_navigation_active(&mut self.ui.roster, true);
-                self.focus_handle.focus(window, cx);
+                if target == WideFocusTarget::Roster {
+                    self.overlay_focus_handle.focus(window, cx);
+                } else {
+                    self.focus_handle.focus(window, cx);
+                }
                 cx.notify();
             }
             "enter" if !self.snapshot.seats.is_empty() => {
@@ -1964,7 +1969,9 @@ impl AppShell {
                     rail_index: self.rail_index,
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
-                    overlay_focus: None,
+                    overlay_focus: focus
+                        .roster
+                        .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
                     destination: self.destination,
                 },
                 cx.entity().downgrade(),
