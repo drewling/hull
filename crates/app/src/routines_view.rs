@@ -32,7 +32,8 @@ use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, TITLE_SIZE, Theme,
+        BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
+        ROUTINE_SEAT_MAX_WIDTH, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -254,7 +255,11 @@ impl RoutinesView {
                 "Reviewer",
                 Some(hull_store::RoutineLastRunState::Failed),
             ),
-            ("Check new product signals", "Researcher", None),
+            (
+                "Check new product signals",
+                "Research and competitive customer signals",
+                None,
+            ),
         ] {
             let seat = self
                 .seat_names
@@ -903,11 +908,12 @@ impl RoutinesView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let schedule = recurrence_label(&routine.recurrence);
+        let schedule_label = recurrence_label(&routine.recurrence);
         let seat = self
             .seat_names
             .get(&routine.target)
-            .map_or("Seat removed", String::as_str);
+            .cloned()
+            .unwrap_or_else(|| "Seat removed".to_owned());
         let preview = self.state.previews.get(&routine.id);
         let next = next_run_label(routine, preview);
         let next_tooltip = next_run_tooltip(routine, preview);
@@ -919,14 +925,7 @@ impl RoutinesView {
             .when(!routine.enabled, |title| title.text_color(theme.text_muted))
             .child(routine.work.outcome.clone())
             .into_any_element();
-        let schedule = div()
-            .min_w_0()
-            .when(compact, gpui::Styled::w_full)
-            .when(!compact, |label| label.max_w(px(190.)).flex_1().truncate())
-            .text_size(px(12.))
-            .text_color(theme.text_muted)
-            .child(format!("{schedule} {seat}"))
-            .into_any_element();
+        let schedule = render_schedule_and_seat(schedule_label, seat, theme).into_any_element();
         let status = h_flex()
             .w(px(54.))
             .flex_shrink_0()
@@ -953,7 +952,7 @@ impl RoutinesView {
                 .py(px(4.))
                 .rounded(px(CONTROL_RADIUS))
                 .bg(theme.surface)
-                .text_size(px(12.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .truncate()
                 .child(next)
@@ -1610,20 +1609,53 @@ fn compact_routine_row_content(
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(spacing::XS))
                 .child(title)
                 .child(actions),
         )
-        .child(schedule)
         .child(
             h_flex()
+                .w_full()
+                .min_w_0()
                 .items_center()
                 .gap(px(8.))
+                .child(schedule)
                 .child(status)
                 .child(next),
         )
         .child(last_run)
         .into_any_element()
+}
+
+fn render_schedule_and_seat(schedule: String, seat: String, theme: &Theme) -> gpui::Div {
+    h_flex()
+        .min_w_0()
+        .flex_1()
+        .gap(px(spacing::XS))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(schedule),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(theme.text_faint)
+                .child("·"),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .max_w(px(ROUTINE_SEAT_MAX_WIDTH))
+                .min_w_0()
+                .truncate()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(seat),
+        )
 }
 
 fn wide_routine_row_content(
@@ -1881,10 +1913,10 @@ where
         hull_store::RoutineLastRunState::Ok => "Succeeded",
         hull_store::RoutineLastRunState::Failed => "Failed",
     };
-    let timestamp = format_local_timestamp(last_run.at, now, timezone);
+    let formatted = format_local_timestamp(last_run.at, now, timezone);
     (
-        format!("{state} · {}", timestamp.compact),
-        Some(format!("{state} · {}", timestamp.full)),
+        format!("{state} · {}", formatted.compact),
+        Some(format!("{state} · {}", formatted.full)),
     )
 }
 
@@ -1902,13 +1934,15 @@ fn render_last_run(
         .when(!compact, |element| element.w(px(190.)))
         .flex_shrink_0()
         .flex()
-        .flex_col()
-        .gap(px(2.))
+        .when(compact, |element| {
+            element.items_center().gap(px(spacing::XS))
+        })
+        .when(!compact, |element| element.flex_col().gap(px(2.)))
         .child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_faint)
-                .child("Last run"),
+                .child(if compact { "Last run ·" } else { "Last run" }),
         )
         .child(
             div()
@@ -2180,7 +2214,7 @@ mod tests {
             now,
             &time_zone,
         );
-        assert_eq!(failed, "Failed · 1:15 AM +02:00");
+        assert_eq!(failed, "Failed · 1:15 AM");
         assert_eq!(
             tooltip.as_deref(),
             Some("Failed · October 25, 2026 at 1:15:00 AM +02:00")
@@ -2198,6 +2232,6 @@ mod tests {
             now,
             &time_zone,
         );
-        assert_eq!(older, "Succeeded · Oct 24 +02:00");
+        assert_eq!(older, "Succeeded · Oct 24");
     }
 }
