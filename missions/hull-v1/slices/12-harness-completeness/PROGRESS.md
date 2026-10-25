@@ -27,6 +27,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
    - Files: reuse `crates/runtime/src/tools.rs` process registration and limits; extract shell/task-handle execution into a focused Runtime module if needed, wired from `crates/runtime/src/lib.rs`. Shared shutdown/cancellation owns child cleanup. Inspect the ordinary-tool PR landing before this step and only fill its remaining gaps.
    - Build: model-authored commands from the checked project working directory, honest stdout/stderr/exit status, stable background handles, bounded output/status reads and cancellation. Keep existing root/run/control checks and three ask-first limits, without per-action approval for ordinary work. Never blindly relaunch an uncertain process after restart.
    - Done check: a command succeeds and one fails with actual exit/output; start a long command once, read its status/output, cancel it and observe owned-process cleanup. Restart shows an honest interrupted/uncertain result rather than success or duplicate execution. Reuse the merged ordinary-tool evidence where it proves these paths.
+   - Step 4 evidence: #494 covers project-root command execution and long-running foreground shell behavior. This change adds stable run-scoped background handles, bounded reads, observed completion/exit status, cancellation with confirmed cleanup, run-end cleanup, and honest unavailable-handle behavior after restart. Public Runtime provider-loop tests cover cancellation, large stdout/stderr with nonzero exit, and restart without relaunch; `ShellTasks` tests cover run/project/owner fencing.
 5. **Shared app/CLI reachability and whole-flow proof.**
    - Files: `crates/runtime/src/host_config.rs`, `crates/runtime/src/cli.rs`, `crates/app/src/runtime_data/bootstrap.rs`, and Runtime native/MCP registration in `crates/runtime/src/tools.rs` / `lib.rs`.
    - Build: app and CLI expose the same project read, slice 10 edit/undo/search/list, shell, todo and configured MCP capabilities through Runtime. Finish missing registration or execution, not a second implementation. Slice 10 keeps its own unfinished obligations and receives links to shared evidence.
@@ -35,8 +36,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
 ## Acceptance gaps
 
 - Durable seat todo plans and the Runtime seat-scoped read/replace tool are implemented and tested. The trusted host-scoped Runtime read is implemented; this UI change presents the saved projection in seat and project views, with populated, empty and failed-read captures. Designer review remains before the UI PR is accepted. Open-todos nudge is still pending.
-- Ordinary shell/background status, cancellation and restart behavior still need public-path evidence. Existing and in-flight implementations must be checked before assigning duplicate work.
-- Shared app/CLI reachability for the essential built-ins and a configured MCP tool has not been shown as a complete flow.
+- Ordinary shell execution evidence is in #494. Background lifecycle evidence is added here: public Runtime tests cover bounded reads, stdout/stderr and exit status, cancellation and process cleanup, and restart without duplicate execution. Shared app/CLI reachability for the essential built-ins and a configured MCP tool has not been shown as a complete flow.
 - Every SPEC proof box remains unchecked until its running behavior is evidenced.
 
 ## Deferred
