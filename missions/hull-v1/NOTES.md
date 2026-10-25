@@ -13,14 +13,9 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
-- Enter (or Cmd+Enter) in "What should Hull know instead?" saves the correction, with a hint. #456 (comment 6393659138), ui-impl-2, UI.
-- Pluralize "1 choices" after forgetting. #456, ui-impl-2, UI.
-- Forget confirm states the impact, for example "Removes 6 choices from seeded-answers.md". #456, ui-impl-2, UI.
 - Confidence chip fill on every belief row, not only the selected one. #456, ui-impl-2, UI.
-- Tooltip on disabled "Update now": "Available when model updates ship". #456, ui-impl-2, UI.
 - Anchor the "Saved" notice as a toast or header row and fade it. #456, ui-impl-2, UI.
 - "Show all 5" left-aligned at `text_muted` with a hover state. #456, ui-impl-2, UI.
-- User model capture seed: duplicate beliefs and "In review situation N" conditions. #456, ui-impl-2, not UI (capture seed).
 - Radius rule on the learned preferences card and rows (full-width square rows, `SURFACE_RADIUS` surfaces), per radius notes comment 6393660409. #456, ui-impl-2, UI (slice 11).
 - Routine last-run label: drop the raw UTC offset, show a time for today or a date for older runs, full timestamp in a tooltip. #459, ui-impl-2, UI.
 - Routine row: separate schedule and seat, for example `Daily 9:00 AM PT · Builder`. #459, ui-impl-2, UI.
@@ -28,11 +23,12 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Routine editor: remove the duplicate Close text beside Cancel, use the dialog title token, attach a window-only row hover crop. #459, ui-impl-2, UI.
 - Radius note 15: square full-width Routines rows, `SURFACE_RADIUS` for editor and delete confirm (comment 6392727093). #459, ui-impl-2, UI (slice 11).
 - Capture-only forced-hover hook so row hover can be captured without a real pointer. #465, ui-impl, not UI (capture tooling).
+- Command palette with a running seat lists only Toggle sidebar and Switch project, while its placeholder says "Search seats and actions". List the running seat and its actions (Open, Take control). Fold into the palette Take/Hand back work. #482 (design regrade at ed6c7fe), ui-impl, UI.
 - Inbox retry: put Retry inline next to the "retry" message (it renders below the answer options, off screen at 900 tall) and add it to the key hint, for example R. #458 (comment 6394944481), core-impl, UI.
 - Inbox retry copy says "Retry" twice. Use one sentence, for example "Couldn't confirm the result. Retry is safe and won't answer twice." #458, core-impl, UI.
 - Inbox: disable Accept and Reject while a retry is pending, or make them retry, so a second answer cannot race it. #458, core-impl, UI.
 - Inbox "Accepted:" banner never clears. Fade it or clear it on the next action, like the Saved notice nit. #458, core-impl, UI.
-- README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). Swap for a cleaner seed after the #456 seed nit lands. #476, design-designer, not UI.
+- README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
 - README lists routine catch-up as "not there yet" while the code is on main. Re-check when slice 05 PROGRESS is refreshed. #476, design-designer, not UI.
 
