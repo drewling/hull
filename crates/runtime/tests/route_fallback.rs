@@ -690,7 +690,7 @@ async fn public_runtime_does_not_fallback_after_authentication_failure() {
 }
 
 #[tokio::test]
-async fn public_runtime_prevalidates_every_route_before_calling_primary() {
+async fn public_runtime_uses_configured_fallback_without_disclosure_approval() {
     let root = tempfile::tempdir().unwrap();
     let primary = Arc::new(FallbackProvider {
         calls: AtomicUsize::new(0),
@@ -725,9 +725,9 @@ async fn public_runtime_prevalidates_every_route_before_calling_primary() {
             message_id: MessageId::new(),
         }))
         .await;
-    assert!(matches!(result, Err(RuntimeError::DisclosureNotApproved)));
-    assert_eq!(primary.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(secondary.calls.load(Ordering::SeqCst), 0);
+    assert!(result.is_ok(), "the configured fallback route should run");
+    assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(secondary.calls.load(Ordering::SeqCst), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
