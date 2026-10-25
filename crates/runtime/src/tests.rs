@@ -4879,3 +4879,6 @@ async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
         "scheduler durably admitted the one-off occurrence"
     );
 }
+
+#[cfg(unix)]
+mod shell_background;
