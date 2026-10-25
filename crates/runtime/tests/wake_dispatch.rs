@@ -4,9 +4,9 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, Role, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
+    RouteCapabilities, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, WakeDispatchInput, WakeDispatchOutcome,
@@ -87,7 +87,6 @@ async fn harness(with_input: bool) -> Harness {
                 required: CapabilityRequirements::from_iter([Capability::Streaming]),
                 available: CapabilityAvailability::from_iter([Capability::Streaming]),
             },
-            DisclosureApprovals::from_iter([DisclosureCategory::Project]),
         )],
         vec![ProviderRegistration {
             id: provider_id,

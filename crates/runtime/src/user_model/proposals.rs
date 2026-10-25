@@ -5,7 +5,7 @@ use hull_core::{
     ModelProposalAnswer, ModelProposalConfidence, ModelProposalContent, ModelProposalInput,
     ModelProposalReplayKey, Role, Scope, SeatId, Timestamp, UserModelProposal, UserModelRevision,
 };
-use hull_providers::{DisclosureCategory, ProviderEffort, ProviderError, ProviderRequest, RouteId};
+use hull_providers::{ProviderEffort, ProviderError, ProviderRequest, RouteId};
 use hull_store::{
     DecisionModelProposalReceipt, RecordDecisionModelProposalInput,
     TransitionDecisionModelProposalInput as StoreTransitionProposalInput, UserModelSnapshot,
@@ -168,7 +168,7 @@ impl Runtime {
             .await?;
         validate_generation_snapshot(&snapshot, &key)?;
         let sources = self
-            .load_proposal_sources(key.model, &key.scope, &key.sources, &key.route)
+            .load_proposal_sources(key.model, &key.scope, &key.sources)
             .await?;
         let episodes = self
             .load_proposal_evidence(key.model, &key.scope, &key.evidence, &snapshot)
@@ -177,7 +177,7 @@ impl Runtime {
             .iter()
             .any(|episode| !key.sources.contains(&episode.source()))
         {
-            return Err(RuntimeError::DisclosureNotApproved);
+            return Err(RuntimeError::UserModelRewriteStale);
         }
         let evidence_json = encode_proposal_evidence(&episodes)?;
         if evidence_json.len() > MAX_PROPOSAL_INPUT_BYTES {
@@ -190,12 +190,6 @@ impl Runtime {
             .get(&route_id)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        if !route
-            .allowed_disclosures
-            .contains(DisclosureCategory::Project)
-        {
-            return Err(RuntimeError::DisclosureNotApproved);
-        }
         let provider = self
             .inner
             .providers
@@ -236,7 +230,6 @@ impl Runtime {
             state_revision: key.model_state,
             evidence_cursor: key.evidence_cursor,
             source_set_revision: key.source_set_revision,
-            route: route_id.clone(),
             sources: sources.clone(),
         };
         self.validate_user_model_rewrite_pin(&pin).await?;
@@ -303,7 +296,6 @@ impl Runtime {
             state_revision: key.model_state,
             evidence_cursor: key.evidence_cursor,
             source_set_revision: key.source_set_revision,
-            route: RouteId::from(key.route.as_str()),
             sources,
         })
         .await?;
@@ -323,7 +315,6 @@ impl Runtime {
         model: UserModelId,
         scope: &ModelScope,
         source_ids: &[hull_core::ModelSourceId],
-        route: &str,
     ) -> Result<Vec<hull_core::ModelSource>, RuntimeError> {
         let page = self
             .user_model_sources_page(model, scope.clone(), None, 100)
@@ -344,13 +335,8 @@ impl Runtime {
                 || source.status() != hull_core::SourceStatus::Active
                 || !source.permissions().learn()
                 || !source.permissions().use_for_model()
-                || !source
-                    .permissions()
-                    .disclose_to()
-                    .iter()
-                    .any(|approved| approved == route)
             {
-                return Err(RuntimeError::DisclosureNotApproved);
+                return Err(RuntimeError::UserModelRewriteStale);
             }
             selected.push(source);
         }

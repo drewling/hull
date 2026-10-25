@@ -10,9 +10,8 @@ use hull_core::{
     SourceStatus, TaskId, Timestamp, UserModelId, UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, DisclosureCategory, Provider, ProviderEffort,
-    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
-    Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, Provider, ProviderEffort, ProviderError, ProviderEvent,
+    ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
     DecisionReadContext, GenerateDecisionProposalInput, ImportCandidateState, ProviderRegistration,
@@ -297,7 +296,7 @@ async fn prepare_import_fixture() -> ImportFixture {
         .preview_user_model_import(vec![source_path.clone()])
         .await
         .unwrap();
-    let permission = SourcePermissions::new(true, false, Vec::new()).unwrap();
+    let permission = SourcePermissions::new(true, false);
     let selection =
         hull_runtime::ImportAdoptionSelection::new(0, vec!["keep-choice".to_owned()], permission);
     ImportFixture {
@@ -418,7 +417,7 @@ async fn import_command_replay_is_idempotent_and_pins_its_selection() {
             vec![hull_runtime::ImportAdoptionSelection::new(
                 0,
                 vec!["ask-first".to_owned()],
-                SourcePermissions::new(true, false, Vec::new()).unwrap(),
+                SourcePermissions::new(true, false),
             )],
         )
         .await;
@@ -440,7 +439,7 @@ async fn changed_and_plain_text_sources_are_rejected_before_adoption() {
     .unwrap();
     let model = UserModelId::new();
     let scope = ModelScope::OwnerGlobal;
-    let permissions = SourcePermissions::new(true, false, Vec::new()).unwrap();
+    let permissions = SourcePermissions::new(true, false);
     let text_path = directory.path().join("notes.md");
     fs::write(&text_path, "Prefer reversible changes.").unwrap();
     let text_preview = runtime
@@ -595,7 +594,7 @@ fn imported_batch(
         scope.clone(),
         source_revision.clone(),
         "decision-jsonl-v1".to_owned(),
-        SourcePermissions::new(true, false, Vec::new()).unwrap(),
+        SourcePermissions::new(true, false),
         SourceStatus::Active,
         Timestamp::now(),
     )
@@ -627,7 +626,7 @@ fn imported_batch(
 #[tokio::test]
 async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evidence() {
     let directory = tempfile::tempdir().unwrap();
-    let fixture = ingestion_fixture(&directory).await;
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
 
     let automatic_answer = answer_payload(
         &fixture.automatic,
@@ -704,7 +703,7 @@ async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evi
 #[tokio::test]
 async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observed_choice() {
     let directory = tempfile::tempdir().unwrap();
-    let fixture = ingestion_fixture(&directory).await;
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
     fixture
         .runtime
         .submit(RuntimeCommand::AnswerDecision(answer_payload(
@@ -867,9 +866,9 @@ fn assert_correction_event(
 }
 
 #[tokio::test]
-async fn bounded_rewrite_uses_approved_evidence_and_text_only_generation() {
+async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() {
     let directory = tempfile::tempdir().unwrap();
-    let fixture = ingestion_fixture(&directory).await;
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
     let (project, task, expected_state) = prepare_rewrite(&fixture).await;
     let outcome = fixture
         .runtime
@@ -893,9 +892,9 @@ async fn bounded_rewrite_uses_approved_evidence_and_text_only_generation() {
     clippy::too_many_lines,
     reason = "This acceptance journey verifies generation, bounded Inbox projection, replay, and exact manual acceptance together."
 )]
-async fn proposal_replay_is_provider_free_and_manual_acceptance_answers_inbox_item() {
+async fn proposal_uses_configured_route_without_disclosure_approval() {
     let directory = tempfile::tempdir().unwrap();
-    let fixture = ingestion_fixture(&directory).await;
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
     let (project, task, _) = prepare_rewrite(&fixture).await;
     let rewrite = fixture
         .runtime
@@ -938,9 +937,7 @@ async fn proposal_replay_is_provider_free_and_manual_acceptance_answers_inbox_it
         owner: fixture.requester,
     };
     let before_streams = fixture.streams.load(Ordering::SeqCst);
-    let receipt = fixture
-        .runtime
-        .generate_decision_proposal(input.clone())
+    let receipt = Box::pin(fixture.runtime.generate_decision_proposal(input.clone()))
         .await
         .unwrap();
     let after_generation = fixture.streams.load(Ordering::SeqCst);
@@ -976,9 +973,7 @@ async fn proposal_replay_is_provider_free_and_manual_acceptance_answers_inbox_it
         receipt.proposal.pin()
     );
 
-    let replay = fixture
-        .runtime
-        .generate_decision_proposal(input)
+    let replay = Box::pin(fixture.runtime.generate_decision_proposal(input))
         .await
         .unwrap();
     assert_eq!(replay.proposal.id, receipt.proposal.id);
@@ -1027,7 +1022,7 @@ async fn proposal_replay_is_provider_free_and_manual_acceptance_answers_inbox_it
 #[tokio::test]
 async fn stale_proposal_remains_visible_and_free_form_answer_does_not_need_model() {
     let directory = tempfile::tempdir().unwrap();
-    let fixture = ingestion_fixture(&directory).await;
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
     let (project, task, _) = prepare_rewrite(&fixture).await;
     let current = fixture
         .runtime
@@ -1056,16 +1051,18 @@ async fn stale_proposal_remains_visible_and_free_form_answer_does_not_need_model
         .unwrap();
     let key = proposal_replay_key(&fixture, project, &current, evidence.episodes[0].id());
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    fixture
-        .runtime
-        .generate_decision_proposal(GenerateDecisionProposalInput {
-            context: context.clone(),
-            replay_key: key,
-            task,
-            owner: fixture.requester,
-        })
-        .await
-        .unwrap();
+    Box::pin(
+        fixture
+            .runtime
+            .generate_decision_proposal(GenerateDecisionProposalInput {
+                context: context.clone(),
+                replay_key: key,
+                task,
+                owner: fixture.requester,
+            }),
+    )
+    .await
+    .unwrap();
     let before = fixture
         .runtime
         .user_model_snapshot(fixture.model, fixture.scope.clone())
@@ -1118,7 +1115,7 @@ async fn stale_proposal_remains_visible_and_free_form_answer_does_not_need_model
 #[tokio::test]
 async fn rejected_proposal_stays_terminal_when_transition_is_replayed() {
     let directory = tempfile::tempdir().unwrap();
-    let fixture = ingestion_fixture(&directory).await;
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
     let (project, task, expected_state) = prepare_rewrite(&fixture).await;
     fixture
         .runtime
@@ -1136,9 +1133,8 @@ async fn rejected_proposal_stays_terminal_when_transition_is_replayed() {
         .await
         .unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let generated = fixture
-        .runtime
-        .generate_decision_proposal(GenerateDecisionProposalInput {
+    let generated = Box::pin(fixture.runtime.generate_decision_proposal(
+        GenerateDecisionProposalInput {
             context,
             replay_key: proposal_replay_key(
                 &fixture,
@@ -1148,9 +1144,10 @@ async fn rejected_proposal_stays_terminal_when_transition_is_replayed() {
             ),
             task,
             owner: fixture.requester,
-        })
-        .await
-        .unwrap();
+        },
+    ))
+    .await
+    .unwrap();
     let transition = TransitionDecisionProposalInput {
         command_id: CommandId::new(),
         decision: fixture.automatic.id,
@@ -1181,7 +1178,7 @@ async fn rejected_proposal_stays_terminal_when_transition_is_replayed() {
 async fn runtime_forget_source_purges_model_content_and_survives_restart() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("user-model.sqlite3");
-    let fixture = ingestion_fixture(&directory).await;
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
     let (project, task, expected_state) = prepare_rewrite(&fixture).await;
     fixture
         .runtime
@@ -1423,7 +1420,6 @@ async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
                 required: [Capability::Streaming].into_iter().collect(),
                 available: [Capability::Streaming].into_iter().collect(),
             },
-            [DisclosureCategory::Project].into_iter().collect(),
         )],
         vec![ProviderRegistration {
             id: ProviderId::from("rewrite-provider"),
@@ -1437,7 +1433,7 @@ async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
         }],
     )
     .unwrap();
-    seeded_ingestion_fixture(
+    Box::pin(seeded_ingestion_fixture(
         directory,
         store,
         runtime,
@@ -1445,7 +1441,7 @@ async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
         route_source,
         saw_text_only_low_effort,
         streams,
-    )
+    ))
     .await
 }
 
@@ -1506,7 +1502,7 @@ async fn seeded_ingestion_fixture(
             hull_core::ContentHash::sha256(b"local decision journal"),
         ),
         "decision-journal-v1".into(),
-        SourcePermissions::new(true, true, vec![route.as_str().into()]).unwrap(),
+        SourcePermissions::new(true, true),
         SourceStatus::Active,
         Timestamp::from_utc(chrono::Utc::now()),
     )

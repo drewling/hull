@@ -18,9 +18,9 @@ use hull_core::{
     SourceRevision, TaskId, Timestamp, ViewAvailability,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderEffort,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
+    Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WorkExecutionInputV1,
@@ -188,7 +188,6 @@ fn route() -> Route {
             required: CapabilityRequirements::from_iter([Capability::Streaming]),
             available: CapabilityAvailability::from_iter([Capability::Streaming]),
         },
-        DisclosureApprovals::from_iter([DisclosureCategory::Project]),
     )
 }
 

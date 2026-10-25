@@ -5,9 +5,9 @@ use hull_core::{
     TaskId, TokenUsage, ToolOutcome,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
+    RouteCapabilities, RouteId,
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ToolRegistration};
 use hull_store::Store;
@@ -154,7 +154,6 @@ fn route() -> Route {
                 Capability::ToolCalls,
             ]),
         },
-        DisclosureApprovals::from_iter([DisclosureCategory::Project]),
     )
 }
 

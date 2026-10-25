@@ -1,8 +1,7 @@
 use super::{AnthropicAdapter, AuthError, CredentialSource, OpenAiAdapter, Secret};
 use crate::{
-    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderId,
-    ProviderRequest, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderEffort,
+    ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteCapabilities, RouteId,
 };
 use futures_util::StreamExt;
 use hull_core::{
@@ -50,9 +49,6 @@ fn route_for_provider(endpoint: String, provider: &str) -> Route {
                 .into_iter()
                 .collect::<CapabilityAvailability>(),
         },
-        [DisclosureCategory::Project]
-            .into_iter()
-            .collect::<DisclosureApprovals>(),
     )
 }
 

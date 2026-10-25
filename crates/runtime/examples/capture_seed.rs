@@ -17,8 +17,8 @@ use hull_core::{
     UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, DisclosureCategory, Provider, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
     DecisionReadContext, GenerateDecisionProposalInput, ProviderRegistration,
@@ -284,7 +284,6 @@ fn create_capture_runtime(
             required: [Capability::Streaming].into_iter().collect(),
             available: [Capability::Streaming].into_iter().collect(),
         },
-        [DisclosureCategory::Project].into_iter().collect(),
     );
     Ok(Runtime::new(
         store.clone(),
@@ -456,7 +455,7 @@ async fn prepare_proposal_fixture(
             ContentHash::sha256(b"explicit capture fixture journal source"),
         ),
         "decision-journal-v1".into(),
-        SourcePermissions::new(true, true, vec![CAPTURE_ROUTE.into()])?,
+        SourcePermissions::new(true, true),
         SourceStatus::Active,
         Timestamp::now(),
     )?;
@@ -634,14 +633,15 @@ async fn create_fixture_proposals(
             created_at: Timestamp::now(),
             expires_at,
         };
-        let receipt = runtime
-            .generate_decision_proposal(GenerateDecisionProposalInput {
+        let receipt = Box::pin(
+            runtime.generate_decision_proposal(GenerateDecisionProposalInput {
                 context: context.clone(),
                 replay_key: key,
                 task: *task,
                 owner: *seat,
-            })
-            .await?;
+            }),
+        )
+        .await?;
         proposals.push((request.clone(), receipt.proposal));
         if index == 0 {
             // A real control revision change leaves the suggestion visible but non-actionable.
