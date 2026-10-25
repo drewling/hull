@@ -4,7 +4,7 @@ State 2026-10-25: in progress. Tayo's one-switch direction replaces the old A2 p
 
 ## Current state
 
-The real-model automatic-answer acceptance proof is blocked. Main-lead reports that the shared `OPENAI_API_KEY` returns 401 and no Anthropic key is available. Do not retry until Tayo provides a valid environment-key route. No Keychain or default Hull data should be used for the eventual proof.
+The scoped real-model automatic-answer continuation proof passes using the signed Hull CLI, saved OAuth, and isolated scratch data. The broader away-period and real-app proof contract remains open. No Keychain or system dialog appeared during the proof.
 
 ## Built
 
@@ -12,6 +12,7 @@ The real-model automatic-answer acceptance proof is blocked. Main-lead reports t
 - Store: automatic decision answers are admitted only while Away, checked in the same transaction that records the answer. Manual answers remain available in either mode.
 - Runtime: presence and briefing facade. No complete one-switch autonomous-answer flow or enforcement of the three remaining never-without-asking consequences is evidenced here.
 - Runtime: automatic ResolveBlock answers use the existing atomic answer transaction and wake path. A deterministic integration test proves an Away-mode automatic answer records its receipt and history, clears the blocker, then dispatches exactly one continuation that records the provider response.
+- Runtime: a signed Hull CLI integration proof seeds an Away-mode automatic ResolveBlock answer and queued continuation in isolated scratch data, then verifies a saved-OAuth Luna low response in the persisted transcript. Captured response: “Hi! What can I help you with?” This proves the continuation path only, not the full away-period or real-app contract.
 - Runtime: configured MCP tools pass their server-declared schemas through without the host-tool schema subset gate. Runtime retains project and catalog checks and sends MCP arguments as objects to the configured server; host tools keep their existing schema validation.
 
 ## Acceptance gaps
