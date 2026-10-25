@@ -2144,7 +2144,7 @@ mod tests {
         });
         let stops = window.update(|_, cx| {
             let harness = harness.read(cx);
-            routine_editor_focus_stops(&harness)
+            routine_editor_focus_stops(harness)
         });
         crate::focus_test_support::assert_tab_cycle(window, &stops, 1);
         window.update(|_, cx| {
