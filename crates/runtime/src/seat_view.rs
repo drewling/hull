@@ -1,8 +1,9 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
     DeliveryPolicy, EventCursor, ExecutionState, Generation, HeldDeliveryDisposition,
-    HeldDeliveryId, Message, ProjectId, QuiescenceState, RunId, Scope, SeatControlOutcome, SeatId,
-    SeatViewSnapshot, SourceRevision, TaskId, TranscriptCursor, TranscriptPage, ViewAvailability,
+    HeldDeliveryId, HeldDeliveryRecord, HeldDeliverySource, Message, ProjectId, QuiescenceState,
+    RunId, Scope, SeatControlOutcome, SeatId, SeatViewSnapshot, SourceRevision, TaskId,
+    TranscriptCursor, TranscriptPage, ViewAvailability,
 };
 use hull_providers::RouteId;
 use hull_store::{
@@ -12,7 +13,7 @@ use hull_store::{
     RetireHeldDeliveryInput, SeatControlStatus, StoreError,
 };
 
-use crate::{CommandReceipt, Runtime, RuntimeError};
+use crate::{CommandReceipt, Runtime, RuntimeError, write_artifact};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read};
 
@@ -71,6 +72,45 @@ pub struct SubmitHeldDeliveryInput {
     pub max_output_tokens: Option<u32>,
 }
 
+/// Frozen Generate pins used by a user-initiated seat message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeatMessageExecution {
+    pub run: RunId,
+    pub attempt: AttemptId,
+    pub task: TaskId,
+    pub scope: Scope,
+    pub route: RouteId,
+    pub route_source: SourceRevision,
+    pub max_output_tokens: Option<u32>,
+}
+
+/// User request to submit a message to a seat. Actor and source command are assigned by Runtime.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeliverSeatMessageInput {
+    pub command_id: CommandId,
+    pub delivery: HeldDeliveryId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    pub message: Message,
+    pub execution: SeatMessageExecution,
+}
+
+/// Durable result of a seat-message send. A held receipt does not imply Generate admission.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SeatMessageDelivery {
+    Held {
+        record: Box<HeldDeliveryRecord>,
+        receipt: crate::CommandReceipt,
+    },
+    Submitted {
+        delivery: HeldDeliveryId,
+        run: RunId,
+        receipt: crate::CommandReceipt,
+    },
+}
+
 /// An unforgeable, process-local capability for a single acquired seat-control session.
 ///
 /// The token is neither serializable nor exposed by accessors. Runtime persists only its digest;
@@ -118,6 +158,69 @@ pub struct SeatControlAcquisition {
 }
 
 impl Runtime {
+    /// Atomically retains a user message or admits its Generate command.
+    ///
+    /// Runtime owns the sender identity. Callers cannot submit a seat/system actor label through
+    /// this host API. The message artifact is immutable and written before the Store transaction;
+    /// Store admission remains the authoritative hold-or-run decision.
+    ///
+    /// # Errors
+    /// Returns an error for invalid user message content, stale seat/control pins, an unavailable
+    /// execution route, or a Store/Generate admission failure.
+    pub async fn deliver_seat_message(
+        &self,
+        input: DeliverSeatMessageInput,
+    ) -> Result<SeatMessageDelivery, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        if input.execution.scope.project() != input.project
+            || input.message.role() != hull_core::Role::User
+            || input.message.content().is_empty()
+            || input.message.content().iter().any(|block| {
+                !matches!(block, hull_core::ContentBlock::Text { text } if !text.trim().is_empty())
+            })
+        {
+            return Err(RuntimeError::InvalidSeatMessage);
+        }
+
+        let source = HeldDeliverySource {
+            actor: Actor::User,
+            command: input.command_id,
+        };
+        let relative =
+            hull_core::ProjectRelativePath::new(format!("seat-messages/{}.json", input.delivery))
+                .map_err(|_| RuntimeError::InvalidSeatMessage)?;
+        let bytes =
+            serde_json::to_vec(&input.message).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let payload = ArtifactRef {
+            path: relative,
+            content_hash: ContentHash::sha256(&bytes),
+            media_type: Some("application/json".to_owned()),
+        };
+        let artifact_path = self.inner.artifact_root.join(payload.path.as_str());
+        self.blocking_call(move || write_artifact(&artifact_path, &bytes))
+            .await?;
+
+        let admission = hull_store::SeatMessageAdmissionInput {
+            delivery: input.delivery,
+            expected_generation: input.expected_generation,
+            expected_control_revision: input.expected_control_revision,
+            source,
+            payload,
+        };
+        let delivery = input.delivery;
+        let run = input.execution.run;
+        match self.generate_for_seat_message(input, admission).await? {
+            super::GenerateOutcome::Held { record, receipt } => {
+                Ok(SeatMessageDelivery::Held { record, receipt })
+            }
+            super::GenerateOutcome::Submitted(receipt) => Ok(SeatMessageDelivery::Submitted {
+                delivery,
+                run,
+                receipt,
+            }),
+        }
+    }
+
     /// Commits the durable paused guard and a pending takeover request. This does not acquire
     /// human control; callers must explicitly call `acquire_seat_control` after drain.
     ///
