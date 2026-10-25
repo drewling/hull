@@ -5276,14 +5276,14 @@ async fn shutdown_waits_for_in_flight_store_worker_before_returning() {
 }
 
 #[tokio::test]
-async fn public_project_apply_patch_dispatch_installs_validated_file() {
+async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_restores_them() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
-    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** End Patch";
+    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** Add File: second.txt\n+second patch\n*** End Patch";
     let arguments = serde_json::json!({"patch": patch});
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -5300,7 +5300,26 @@ async fn public_project_apply_patch_dispatch_installs_validated_file() {
     );
     let seat = SeatId::new();
     let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "fixture".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "generate".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
 
     runtime
         .submit(generate_command(
@@ -5321,8 +5340,27 @@ async fn public_project_apply_patch_dispatch_installs_validated_file() {
         fs::read_to_string(project_root.join("created.txt")).unwrap(),
         "from patch\n"
     );
+    assert_eq!(
+        fs::read_to_string(project_root.join("second.txt")).unwrap(),
+        "second patch\n"
+    );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
+
+    let undo = runtime
+        .undo_latest_project_turn(project, seat, project_root.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        undo.restored_paths,
+        vec![
+            ProjectRelativePath::new("created.txt").unwrap(),
+            ProjectRelativePath::new("second.txt").unwrap(),
+        ],
+        "undo result: {undo:?}"
+    );
+    assert!(!project_root.join("created.txt").exists());
+    assert!(!project_root.join("second.txt").exists());
 }
 
 #[tokio::test]

@@ -100,6 +100,87 @@ struct CapturedSnapshot {
     capture: ProjectMutationCapture,
 }
 
+pub(crate) struct SnapshotRestoreReport {
+    pub(crate) restored_paths: Vec<ProjectRelativePath>,
+    pub(crate) already_restored_paths: Vec<ProjectRelativePath>,
+    pub(crate) conflicts: Vec<super::project_undo::ProjectUndoConflict>,
+}
+
+pub(crate) async fn restore_project_mutation_snapshots(
+    root: PathBuf,
+    snapshots: Vec<hull_store::ProjectMutationSnapshot>,
+) -> Result<SnapshotRestoreReport, String> {
+    let root = fs::canonicalize(root).map_err(|_| "project root is unavailable".to_owned())?;
+    if !root.is_dir() {
+        return Err("project root is not a directory".to_owned());
+    }
+    let root_identity = root.to_string_lossy().into_owned();
+    let mut planned = Vec::new();
+    let mut already_restored_paths = Vec::new();
+    let mut conflicts = Vec::new();
+
+    for snapshot in snapshots {
+        if snapshot.state != hull_store::ProjectMutationSnapshotState::Installed {
+            continue;
+        }
+        if snapshot.root_identity != root_identity {
+            conflicts.push(super::project_undo::ProjectUndoConflict {
+                path: snapshot.path,
+                reason: "project root differs from the saved mutation".to_owned(),
+            });
+            continue;
+        }
+        let Ok(current) = read_project_file(&root, &snapshot.path) else {
+            conflicts.push(super::project_undo::ProjectUndoConflict {
+                path: snapshot.path,
+                reason: "path is unsafe or cannot be read".to_owned(),
+            });
+            continue;
+        };
+        let current_hash = current.as_deref().map(ContentHash::sha256);
+        if current_hash == snapshot.before_hash {
+            already_restored_paths.push(snapshot.path);
+            continue;
+        }
+        if current_hash != snapshot.after_hash {
+            conflicts.push(super::project_undo::ProjectUndoConflict {
+                path: snapshot.path,
+                reason: "file changed since the saved mutation".to_owned(),
+            });
+            continue;
+        }
+        planned.push(PlannedFileChange {
+            path: snapshot.path,
+            before: current,
+            after: snapshot.before_bytes,
+        });
+    }
+
+    let restored_paths = if planned.is_empty() {
+        Vec::new()
+    } else {
+        let paths = planned.iter().map(|change| change.path.clone()).collect();
+        stage_and_install_patch(&root, planned, CancellationToken::new())
+            .await
+            .map_err(tool_outcome_message)?;
+        paths
+    };
+    Ok(SnapshotRestoreReport {
+        restored_paths,
+        already_restored_paths,
+        conflicts,
+    })
+}
+
+fn tool_outcome_message(outcome: ToolOutcome) -> String {
+    match outcome {
+        ToolOutcome::Error { message, .. } => message,
+        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason,
+        ToolOutcome::Cancelled => "undo was cancelled".to_owned(),
+        ToolOutcome::Success { .. } => "undo did not complete".to_owned(),
+    }
+}
+
 impl Runtime {
     pub(crate) async fn apply_project_patch(
         &self,
@@ -964,13 +1045,71 @@ fn cleanup_stages(staged: &[StagedChange]) {
 mod tests {
     use super::{
         ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, install_one,
-        install_staged_patch, read_project_file, stage_patch, validate_patch,
+        install_staged_patch, read_project_file, restore_project_mutation_snapshots, stage_patch,
+        validate_patch,
     };
-    use hull_core::ProjectRelativePath;
+    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
+    use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
     use std::collections::BTreeMap;
+    use tempfile::TempDir;
 
     fn path(value: &str) -> ProjectRelativePath {
         ProjectRelativePath::new(value.to_owned()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
+        let temporary = TempDir::new().unwrap();
+        let root = temporary.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("clean.txt"), b"after").unwrap();
+        std::fs::write(root.join("conflict.txt"), b"later user edit").unwrap();
+        std::fs::write(root.join("created.txt"), b"created").unwrap();
+        let root_identity = std::fs::canonicalize(&root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let run = RunId::new();
+        let snapshot =
+            |name: &str, before: Option<&[u8]>, after: Option<&[u8]>| ProjectMutationSnapshot {
+                project,
+                seat,
+                run,
+                tool_round: 1,
+                root_identity: root_identity.clone(),
+                path: path(name),
+                before_exists: before.is_some(),
+                before_bytes: before.map(<[u8]>::to_vec),
+                before_hash: before.map(ContentHash::sha256),
+                after_hash: after.map(ContentHash::sha256),
+                state: ProjectMutationSnapshotState::Installed,
+            };
+        let snapshots = vec![
+            snapshot("clean.txt", Some(b"before"), Some(b"after")),
+            snapshot("conflict.txt", Some(b"old"), Some(b"written")),
+            snapshot("created.txt", None, Some(b"created")),
+            snapshot("deleted.txt", Some(b"deleted before"), None),
+        ];
+
+        let report = restore_project_mutation_snapshots(root.clone(), snapshots)
+            .await
+            .unwrap();
+
+        assert_eq!(report.restored_paths.len(), 3);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].path, path("conflict.txt"));
+        assert_eq!(std::fs::read(root.join("clean.txt")).unwrap(), b"before");
+        assert_eq!(
+            std::fs::read(root.join("conflict.txt")).unwrap(),
+            b"later user edit"
+        );
+        assert!(!root.join("created.txt").exists());
+        assert_eq!(
+            std::fs::read(root.join("deleted.txt")).unwrap(),
+            b"deleted before"
+        );
     }
 
     #[test]
