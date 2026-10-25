@@ -177,11 +177,11 @@ mod fallback_shutdown_regression {
         }
     }
 
-    #[tokio::test]
     #[allow(
         clippy::too_many_lines,
         reason = "This reproduces the ordered provider, SQLite, and shutdown scheduling boundary end to end."
     )]
+    #[tokio::test]
     async fn shutdown_cancel_active_reloads_attempt_after_fallback_lock_wait() {
         let root = tempfile::tempdir().unwrap();
         let started = Arc::new(Notify::new());
@@ -364,6 +364,8 @@ pub enum RuntimeError {
     UnknownTool,
     #[error("tool call arguments do not match the registered schema")]
     InvalidToolArguments,
+    #[error("configured pre-dispatch hook failed; the provider or tool was not dispatched")]
+    HookFailed,
     #[error("provider exceeded the Runtime tool-round limit")]
     ToolRoundLimit,
     #[error("seat turn limit must be greater than zero")]
@@ -859,6 +861,31 @@ struct RuntimeInner {
     shell_tasks: Arc<shell::ShellTasks>,
     terminal_input_gate: AsyncMutex<()>,
     terminal_input_queue: Semaphore,
+}
+
+struct HookExecutionSpec<'a> {
+    paths: &'a hooks::HookConfigPaths,
+    handler: &'a hooks::HookHandler,
+    context: &'a RunContext,
+    attempt: AttemptId,
+    event_input: serde_json::Value,
+}
+
+struct PreToolUseSpec<'a> {
+    paths: &'a hooks::HookConfigPaths,
+    context: &'a RunContext,
+    attempt: AttemptId,
+    schema: &'a serde_json::Value,
+    call: ToolCall,
+    sequence: &'a mut u64,
+    cancellation: CancellationToken,
+}
+
+struct PreparedHookInvocation {
+    call_id: ToolCallId,
+    effect_id: EffectId,
+    call_message: Message,
+    stdin: String,
 }
 
 #[derive(Clone)]
@@ -3387,6 +3414,48 @@ impl Runtime {
             transcript_history.push(notice);
         }
 
+        let mut prompt_veto = None;
+        if let Some(paths) = self.inner.hook_config_paths.clone() {
+            let prompt = latest_user_prompt(&messages);
+            if let Some(prompt) = prompt {
+                let (hook_messages, decision, next_sequence) = self
+                    .run_user_prompt_submit_hooks(
+                        paths,
+                        &context,
+                        attempt,
+                        prior_transcript_sequence,
+                        prompt,
+                        cancellation.clone(),
+                    )
+                    .await?;
+                prior_transcript_sequence = next_sequence;
+                transcript_history.extend(hook_messages);
+                if let Some(context_text) = decision.additional_context() {
+                    let message = Message::new(
+                        MessageId::new(),
+                        Role::System,
+                        vec![ContentBlock::Text {
+                            text: format!("Context from UserPromptSubmit hooks:\n{context_text}"),
+                        }],
+                    );
+                    prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
+                    self.persist_transcript(
+                        scope.project(),
+                        run,
+                        attempt,
+                        prior_transcript_sequence,
+                        message.clone(),
+                        lease.fence,
+                    )
+                    .await?;
+                    transcript_history.push(message);
+                }
+                if let hooks::BeforeDispatchDecision::Veto { reason } = decision {
+                    prompt_veto = Some(reason);
+                }
+            }
+        }
+
         for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
             let attempt = *attempt;
             let route = route.clone();
@@ -3452,6 +3521,10 @@ impl Runtime {
                             vec![ContentBlock::Text { text: index }],
                         ),
                     );
+                }
+                if let Some(reason) = &prompt_veto {
+                    final_text = format!("Prompt blocked by configured hook: {reason}");
+                    return Ok(());
                 }
                 loop {
                     let call_kind = turn_loop.next_call();
@@ -3549,6 +3622,7 @@ impl Runtime {
                                 attempt,
                                 call.clone(),
                                 tool_round,
+                                &mut transcript_sequence,
                                 cancellation.clone(),
                             )
                             .await
@@ -4122,8 +4196,9 @@ impl Runtime {
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        call: ToolCall,
+        mut call: ToolCall,
         tool_round: u64,
+        transcript_sequence: &mut u64,
         cancellation: CancellationToken,
     ) -> Result<hull_core::ToolResult, RuntimeError> {
         let project = context.scope.project();
@@ -4159,6 +4234,29 @@ impl Runtime {
                 ))
         {
             return Err(RuntimeError::InvalidToolArguments);
+        }
+        if let Some(paths) = self.inner.hook_config_paths.clone() {
+            match self
+                .run_pre_tool_use_hooks(PreToolUseSpec {
+                    paths: &paths,
+                    context,
+                    attempt,
+                    schema: &registration.schema().schema,
+                    call: call.clone(),
+                    sequence: transcript_sequence,
+                    cancellation: cancellation.clone(),
+                })
+                .await?
+            {
+                Ok(transformed) => call = transformed,
+                Err(outcome) => {
+                    return Ok(hull_core::ToolResult::new(
+                        call.id(),
+                        EffectId::new(),
+                        outcome,
+                    ));
+                }
+            }
         }
         if let ToolBackend::Mcp { project, .. } = &registration.backend
             && *project != context.scope.project()
@@ -4866,6 +4964,388 @@ impl Runtime {
         .await
     }
 
+    async fn run_pre_tool_use_hooks(
+        &self,
+        spec: PreToolUseSpec<'_>,
+    ) -> Result<Result<ToolCall, ToolOutcome>, RuntimeError> {
+        let PreToolUseSpec {
+            paths,
+            context,
+            attempt,
+            schema,
+            mut call,
+            sequence,
+            cancellation,
+        } = spec;
+        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        for diagnostic in config.diagnostics {
+            let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
+            *sequence = sequence.saturating_add(1);
+            self.persist_transcript(
+                context.scope.project(),
+                context.run,
+                attempt,
+                *sequence,
+                message,
+                context.owner,
+            )
+            .await?;
+        }
+        let handlers = config
+            .handlers
+            .into_iter()
+            .filter(|handler| {
+                handler.event == hooks::HookEvent::PreToolUse
+                    && handler
+                        .matcher
+                        .as_deref()
+                        .is_none_or(|matcher| matcher == call.name())
+            })
+            .collect::<Vec<_>>();
+        for handler in handlers {
+            let input = serde_json::json!({
+                "tool_name": call.name(),
+                "tool_input": call.arguments(),
+            });
+            let (messages, outcome) = self
+                .execute_hook_handler(
+                    HookExecutionSpec {
+                        paths,
+                        handler: &handler,
+                        context,
+                        attempt,
+                        event_input: input,
+                    },
+                    sequence,
+                    cancellation.clone(),
+                )
+                .await?;
+            let _ = messages;
+            match hooks::pre_tool_use_decision(&outcome) {
+                Ok(hooks::BeforeDispatchDecision::Continue { .. }) => {}
+                Ok(hooks::BeforeDispatchDecision::Veto { reason }) => {
+                    return Ok(Err(ToolOutcome::Denied {
+                        reason: hooks::redact_sensitive_text(&reason),
+                    }));
+                }
+                Ok(hooks::BeforeDispatchDecision::Transform(input)) => {
+                    if !tool_schema::tool_arguments_match(schema, &input) {
+                        return Ok(Err(ToolOutcome::Error {
+                            code: "invalid_hook_input".into(),
+                            message: "PreToolUse replacement input did not match the tool schema; tool was not dispatched".into(),
+                        }));
+                    }
+                    let provider_call_id = call
+                        .provider_call_id()
+                        .cloned()
+                        .ok_or(RuntimeError::InvalidToolArguments)?;
+                    call = ToolCall::new(call.id(), call.name(), input)
+                        .map_err(|_| RuntimeError::InvalidToolArguments)?
+                        .with_provider_call_id(provider_call_id);
+                }
+                Err(reason) => {
+                    return Ok(Err(ToolOutcome::Error {
+                        code: "hook_failed".into(),
+                        message: format!(
+                            "PreToolUse hook failed: {reason}; tool was not dispatched"
+                        ),
+                    }));
+                }
+            }
+        }
+        Ok(Ok(call))
+    }
+
+    async fn run_user_prompt_submit_hooks(
+        &self,
+        paths: hooks::HookConfigPaths,
+        context: &RunContext,
+        attempt: AttemptId,
+        mut sequence: u64,
+        prompt: String,
+        cancellation: CancellationToken,
+    ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision, u64), RuntimeError> {
+        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let mut transcript = Vec::new();
+        for diagnostic in config.diagnostics {
+            let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
+            sequence = sequence.saturating_add(1);
+            self.persist_transcript(
+                context.scope.project(),
+                context.run,
+                attempt,
+                sequence,
+                message.clone(),
+                context.owner,
+            )
+            .await?;
+            transcript.push(message);
+        }
+        let handlers = config
+            .handlers
+            .into_iter()
+            .filter(|handler| {
+                handler.event == hooks::HookEvent::UserPromptSubmit && handler.matcher.is_none()
+            })
+            .collect::<Vec<_>>();
+        let mut contexts = Vec::new();
+        let mut veto = None;
+        for handler in handlers {
+            let (mut messages, outcome) = self
+                .execute_hook_handler(
+                    HookExecutionSpec {
+                        paths: &paths,
+                        handler: &handler,
+                        context,
+                        attempt,
+                        event_input: serde_json::json!({ "prompt": &prompt }),
+                    },
+                    &mut sequence,
+                    cancellation.clone(),
+                )
+                .await?;
+            transcript.append(&mut messages);
+            match hooks::user_prompt_submit_decision(&outcome) {
+                Ok(hooks::BeforeDispatchDecision::Continue {
+                    additional_context: Some(text),
+                }) => {
+                    contexts.push(hooks::redact_sensitive_text(&text));
+                }
+                Ok(
+                    hooks::BeforeDispatchDecision::Continue {
+                        additional_context: None,
+                    }
+                    | hooks::BeforeDispatchDecision::Transform(_),
+                ) => {}
+                Ok(hooks::BeforeDispatchDecision::Veto { reason }) => {
+                    veto = Some(hooks::redact_sensitive_text(&reason));
+                    break;
+                }
+                Err(reason) => {
+                    let diagnostic = hook_diagnostic_message(handler.source.label(), reason);
+                    sequence = sequence.saturating_add(1);
+                    self.persist_transcript(
+                        context.scope.project(),
+                        context.run,
+                        attempt,
+                        sequence,
+                        diagnostic.clone(),
+                        context.owner,
+                    )
+                    .await?;
+                    transcript.push(diagnostic);
+                    self.persist_hook_completion(context, attempt, &mut sequence, "failed")
+                        .await?;
+                    return Err(RuntimeError::HookFailed);
+                }
+            }
+        }
+        let status = if veto.is_some() { "vetoed" } else { "accepted" };
+        self.persist_hook_completion(context, attempt, &mut sequence, status)
+            .await?;
+        let decision = match veto {
+            Some(reason) => hooks::BeforeDispatchDecision::Veto { reason },
+            None => hooks::BeforeDispatchDecision::Continue {
+                additional_context: (!contexts.is_empty()).then(|| contexts.join("\n\n")),
+            },
+        };
+        Ok((transcript, decision, sequence))
+    }
+
+    async fn execute_hook_handler(
+        &self,
+        spec: HookExecutionSpec<'_>,
+        sequence: &mut u64,
+        cancellation: CancellationToken,
+    ) -> Result<(Vec<Message>, ToolOutcome), RuntimeError> {
+        let HookExecutionSpec {
+            paths,
+            handler,
+            context,
+            attempt,
+            event_input,
+        } = spec;
+        let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
+        self.record_hook_invocation(context, attempt, sequence, &invocation)
+            .await?;
+        let outcome = run_bounded_process(
+            ProcessRunConfig {
+                project: context.scope.project(),
+                root: paths.project_root.clone(),
+                executable: PathBuf::from("/bin/sh"),
+                fixed_args: vec!["-c".into(), handler.command.clone()],
+                stdin_data: Some(invocation.stdin),
+                timeout: handler.timeout,
+                environment: project_shell_environment(std::env::vars_os()),
+                max_input_bytes: 64 * 1024,
+                max_output_bytes: 64 * 1024,
+            },
+            context,
+            cancellation,
+        )
+        .await;
+        let outcome = hooks::redact_hook_outcome(outcome);
+        let settled = outcome.clone();
+        let effect_id = invocation.effect_id;
+        let fence = context.owner;
+        self.store_call(move |store| {
+            store.settle_effect(CommandId::new(), effect_id, settled, fence)
+        })
+        .await
+        .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
+        let result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                invocation.call_id,
+                effect_id,
+                outcome.clone(),
+            ))],
+        );
+        *sequence = sequence.saturating_add(1);
+        self.persist_transcript(
+            context.scope.project(),
+            context.run,
+            attempt,
+            *sequence,
+            result.clone(),
+            context.owner,
+        )
+        .await?;
+        Ok((vec![invocation.call_message, result], outcome))
+    }
+
+    fn prepare_hook_invocation(
+        paths: &hooks::HookConfigPaths,
+        handler: &hooks::HookHandler,
+        context: &RunContext,
+        mut event_input: serde_json::Value,
+    ) -> Result<PreparedHookInvocation, RuntimeError> {
+        let object = event_input
+            .as_object_mut()
+            .ok_or(RuntimeError::CommandPayloadEncoding)?;
+        object.insert(
+            "session_id".into(),
+            serde_json::Value::String(context.run.to_string()),
+        );
+        object.insert(
+            "cwd".into(),
+            serde_json::Value::String(paths.project_root.display().to_string()),
+        );
+        object.insert(
+            "hook_event_name".into(),
+            serde_json::Value::String(handler.event.as_str().to_owned()),
+        );
+        object.insert(
+            "source".into(),
+            serde_json::Value::String(handler.source.label().to_owned()),
+        );
+        object.insert("order".into(), serde_json::json!(handler.order));
+        let stdin = serde_json::to_string(&event_input)
+            .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let call_id = ToolCallId::new();
+        let effect_id = EffectId::new();
+        let command_hash = ContentHash::sha256(handler.command.as_bytes());
+        let call = ToolCall::new(
+            call_id,
+            format!("hull_hook.{}", handler.event.as_str()),
+            serde_json::json!({
+                "event": handler.event.as_str(), "source": handler.source.label(),
+                "order": handler.order, "effect_id": effect_id.to_string(),
+                "arguments_hash": command_hash.as_str(),
+            }),
+        )
+        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let call_message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        );
+        Ok(PreparedHookInvocation {
+            call_id,
+            effect_id,
+            call_message,
+            stdin,
+        })
+    }
+
+    async fn record_hook_invocation(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        sequence: &mut u64,
+        invocation: &PreparedHookInvocation,
+    ) -> Result<(), RuntimeError> {
+        *sequence = sequence.saturating_add(1);
+        self.persist_transcript(
+            context.scope.project(),
+            context.run,
+            attempt,
+            *sequence,
+            invocation.call_message.clone(),
+            context.owner,
+        )
+        .await?;
+        let Some(ContentBlock::ToolCall(call)) = invocation.call_message.content().first() else {
+            return Err(RuntimeError::CommandPayloadEncoding);
+        };
+        let arguments_hash = ContentHash::sha256(
+            &serde_json::to_vec(call.arguments())
+                .map_err(|_| RuntimeError::CommandPayloadEncoding)?,
+        );
+        let run = context.run;
+        let fence = context.owner;
+        let name = call.name().to_owned();
+        let effect_id = invocation.effect_id;
+        let call_id = invocation.call_id;
+        self.store_call(move |store| {
+            store.record_effect_intent(
+                CommandId::new(),
+                run,
+                attempt,
+                effect_id,
+                call_id,
+                &name,
+                arguments_hash,
+                fence,
+            )
+        })
+        .await?;
+        self.store_call(move |store| {
+            store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
+            store.mark_effect_dispatched(CommandId::new(), effect_id, fence)
+        })
+        .await?;
+        Ok(())
+    }
+
+    async fn persist_hook_completion(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        sequence: &mut u64,
+        status: &str,
+    ) -> Result<(), RuntimeError> {
+        *sequence = sequence.saturating_add(1);
+        let message = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: format!("hull_hook.UserPromptSubmitComplete: {status}"),
+            }],
+        );
+        self.persist_transcript(
+            context.scope.project(),
+            context.run,
+            attempt,
+            *sequence,
+            message,
+            context.owner,
+        )
+        .await?;
+        Ok(())
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "The ordered hook event persists invocation, effect, result, diagnostics, and context as one recovery-aware sequence."
@@ -5514,7 +5994,14 @@ fn hook_audit_call_ids(messages: &[Message]) -> HashSet<ToolCallId> {
         .iter()
         .flat_map(Message::content)
         .filter_map(|block| match block {
-            ContentBlock::ToolCall(call) if call.name() == "hull_hook.SessionStart" => {
+            ContentBlock::ToolCall(call)
+                if matches!(
+                    call.name(),
+                    "hull_hook.SessionStart"
+                        | "hull_hook.UserPromptSubmit"
+                        | "hull_hook.PreToolUse"
+                ) =>
+            {
                 Some(call.id())
             }
             _ => None,
@@ -5526,7 +6013,7 @@ fn is_hook_audit_message(message: &Message, hook_call_ids: &HashSet<ToolCallId>)
     match message.role() {
         Role::Assistant => message.content().iter().any(|block| {
             matches!(block, ContentBlock::ToolCall(call)
-                if call.name() == "hull_hook.SessionStart")
+                if matches!(call.name(), "hull_hook.SessionStart" | "hull_hook.UserPromptSubmit" | "hull_hook.PreToolUse"))
         }),
         Role::Tool => message.content().iter().any(|block| {
             matches!(block, ContentBlock::ToolResult(result)
@@ -5534,7 +6021,8 @@ fn is_hook_audit_message(message: &Message, hook_call_ids: &HashSet<ToolCallId>)
         }),
         Role::System => message.content().iter().any(|block| {
             matches!(block, ContentBlock::Text { text }
-                if text.starts_with("hull_hook.SessionStartComplete:"))
+                if text.starts_with("hull_hook.SessionStartComplete:")
+                    || text.starts_with("hull_hook.UserPromptSubmitComplete:"))
         }),
         Role::User => false,
     }
@@ -5547,6 +6035,34 @@ fn has_hook_completion(messages: &[Message]) -> bool {
                 matches!(block, ContentBlock::Text { text }
                     if text.starts_with("hull_hook.SessionStartComplete:"))
             })
+    })
+}
+
+fn hook_diagnostic_message(source: &str, detail: &str) -> Message {
+    Message::new(
+        MessageId::new(),
+        Role::System,
+        vec![ContentBlock::Text {
+            text: format!("Hook diagnostic from {source}: {detail}"),
+        }],
+    )
+}
+
+fn latest_user_prompt(messages: &[Message]) -> Option<String> {
+    messages.iter().rev().find_map(|message| {
+        if message.role() != Role::User {
+            return None;
+        }
+        let text = message
+            .content()
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (!text.trim().is_empty()).then_some(text)
     })
 }
 
@@ -5834,10 +6350,18 @@ async fn run_bounded_process_with_output(
                     ),
                 }],
             },
-            Some(_) => ToolOutcome::Error {
-                code: "process_failed".into(),
-                message: "authorized process exited unsuccessfully".into(),
-            },
+            Some(status) => {
+                let exit_code = status.code();
+                ToolOutcome::Error {
+                    code: if exit_code == Some(2) {
+                        "process_exit_2"
+                    } else {
+                        "process_failed"
+                    }
+                    .into(),
+                    message: "authorized process exited unsuccessfully".into(),
+                }
+            }
             None => ToolOutcome::Unknown {
                 reason: "process exit status is unavailable; reconciliation is required".into(),
             },
