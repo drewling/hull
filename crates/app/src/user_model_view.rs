@@ -312,6 +312,7 @@ use crate::{
     },
 };
 
+/// Lets native captures show the failed Update now notice without dispatching a provider request.
 #[cfg(debug_assertions)]
 fn user_model_update_error_capture_fixture() -> bool {
     std::env::var_os("HULL_USER_MODEL_CAPTURE_UPDATE_ERROR").is_some_and(|value| value == "1")
