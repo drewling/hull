@@ -1,6 +1,7 @@
 //! Cross-process locks for refreshing rotating OAuth credentials.
 
 use std::{
+    fmt::Write as _,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -29,10 +30,10 @@ impl OAuthFileLock {
 
 fn lock_path(lock_root: &Path, provider: &str, credential_ref: &str) -> PathBuf {
     let digest = Sha256::digest(credential_ref.as_bytes());
-    let filename = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let mut filename = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(&mut filename, "{byte:02x}");
+    }
     lock_root.join(provider).join(format!("{filename}.lock"))
 }
 

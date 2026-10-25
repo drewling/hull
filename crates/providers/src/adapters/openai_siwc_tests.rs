@@ -843,7 +843,7 @@ async fn managers_sharing_the_keychain_serialize_refresh_for_one_registration() 
 
 #[tokio::test]
 async fn refresh_waiter_uses_keychain_profile_rotated_by_another_process() {
-    use super::oauth_file_lock::OAuthFileLock;
+    use super::super::oauth_file_lock::OAuthFileLock;
 
     let root = tempfile::tempdir().expect("temporary lock root");
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");

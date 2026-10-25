@@ -343,7 +343,7 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
 
 #[tokio::test]
 async fn refresh_waiter_uses_keychain_tokens_rotated_by_another_process() {
-    use super::oauth_file_lock::OAuthFileLock;
+    use super::super::oauth_file_lock::OAuthFileLock;
 
     let root = tempfile::tempdir().unwrap();
     let reference = CredentialRef::from("anthropic-cross-process-refresh-test");
