@@ -315,7 +315,6 @@ pub(super) fn seat_row(
             .pl(px(48.0))
             .pr(px(8.0))
             .py_0()
-            .rounded(px(6.0))
             .text_size(px(13.0))
             .focus(|style| style.border_1().border_color(theme.focus))
             .aria_label(tooltip_text.clone())
@@ -381,7 +380,7 @@ pub(super) fn seat_row(
         selected,
     );
     if keyboard_focused {
-        row = row.border_1().border_color(theme.focus).rounded(px(6.0));
+        row = row.border_1().border_color(theme.focus).rounded_none();
     }
     if let Some(focus_handle) = focus_handle {
         row = row.track_focus(focus_handle);
