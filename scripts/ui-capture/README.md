@@ -2,6 +2,8 @@
 
 Native screenshots of the built app, taken any time. The app launches in the background, its window is parked off screen, keys go to the process directly, and `screencapture -l` reads the window. It does not take focus, move the owner's windows, or wait for idle time.
 
+For pointer-hover evidence, set `HULL_CAPTURE_ORIGIN=x,y` before `capture.sh` to keep that run's window visible at the requested screen-point origin. Add `move:x,y` steps to its scenario, using screen-point coordinates. The helper still captures only the Hull window with `screencapture -l`. Omitting the variable keeps the default off-screen behavior.
+
 ```sh
 cargo build -p hull-app
 CAPTURE_DATA="$JCODE_SCRATCH_DIR/ui-capture-data"
@@ -24,7 +26,7 @@ Limits:
 - The owner must not be in a full-screen app. A new window then opens on another Space, where Accessibility exposes no window and posted keys are not delivered. `capture.sh` exits 5 ("no accessible window"). Retry when the owner is back on a desktop Space. It never switches Spaces itself.
 - The terminal running it needs Accessibility permission. `park` uses the Accessibility API directly, not System Events.
 - Posted keys can be dropped silently, which was seen while a Space transition was settling. The run exits 0 but every frame is identical. A scenario that should change the screen and produces identical frames proves nothing. Compare the frames before grading (`cmp a.png b.png`) and rerun.
-- Hover states need a real pointer and are not covered.
+- Off-screen captures cannot cover hover states. Use `HULL_CAPTURE_ORIGIN` to keep the target window visible and scenario `move:x,y` steps to generate pointer events.
 
 `keys.swift`, `wid.swift` and `park.swift` are compiled into `target/ui-capture/` on first use.
 

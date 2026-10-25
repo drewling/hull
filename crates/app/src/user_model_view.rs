@@ -15,6 +15,119 @@ use hull_core::{
 use hull_store::CorrectUserModelEvidenceInput;
 use std::fmt::Write as _;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UserModelTabStop {
+    Scope,
+    Learn,
+    Suggest,
+    Update,
+    Beliefs,
+}
+
+fn next_user_model_tab_stop(
+    current: UserModelTabStop,
+    backwards: bool,
+) -> Option<UserModelTabStop> {
+    let stops = [
+        UserModelTabStop::Scope,
+        UserModelTabStop::Learn,
+        UserModelTabStop::Suggest,
+        UserModelTabStop::Update,
+        UserModelTabStop::Beliefs,
+    ];
+    let current_index = stops.iter().position(|stop| *stop == current)?;
+    let next_index = if backwards {
+        current_index.checked_sub(1)?
+    } else {
+        current_index.checked_add(1)?
+    };
+    stops.get(next_index).copied()
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BeliefEscapeTarget {
+    Correction,
+    ForgetConfirmation,
+    EvidenceExpansion,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ForgetConfirmationKeyAction {
+    Confirm,
+    Cancel,
+    Ignore,
+}
+
+fn forget_confirmation_key_action(key: &str) -> ForgetConfirmationKeyAction {
+    match key {
+        "enter" => ForgetConfirmationKeyAction::Confirm,
+        "escape" => ForgetConfirmationKeyAction::Cancel,
+        _ => ForgetConfirmationKeyAction::Ignore,
+    }
+}
+
+fn belief_escape_target(correcting: bool, forgetting: bool) -> BeliefEscapeTarget {
+    if correcting {
+        BeliefEscapeTarget::Correction
+    } else if forgetting {
+        BeliefEscapeTarget::ForgetConfirmation
+    } else {
+        BeliefEscapeTarget::EvidenceExpansion
+    }
+}
+
+fn toggle_selected_belief_expansion(
+    rows: &[BeliefRowId],
+    selected: Option<&BeliefRowId>,
+    expanded: Option<&BeliefRowId>,
+) -> Option<BeliefRowId> {
+    let row = selected_belief_action(rows, selected)?;
+    (expanded != Some(row)).then(|| row.clone())
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct BeliefRowId {
+    dimension: ModelDimension,
+    condition: String,
+    belief: String,
+    supporting: Vec<hull_core::EvidenceEpisodeId>,
+    counterexamples: Vec<hull_core::EvidenceEpisodeId>,
+}
+
+impl BeliefRowId {
+    fn from_belief(belief: &hull_core::ConditionalBelief) -> Self {
+        Self {
+            dimension: belief.dimension(),
+            condition: belief.condition().to_owned(),
+            belief: belief.belief().to_owned(),
+            supporting: belief.supporting().to_vec(),
+            counterexamples: belief.counterexamples().to_vec(),
+        }
+    }
+
+    fn primary_evidence(&self) -> Option<hull_core::EvidenceEpisodeId> {
+        self.supporting
+            .first()
+            .or_else(|| self.counterexamples.first())
+            .copied()
+    }
+}
+
+impl std::fmt::Debug for BeliefRowId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BeliefRowId")
+            .field("dimension", &self.dimension)
+            .field("condition", &"[REDACTED]")
+            .field("belief", &"[REDACTED]")
+            .field(
+                "evidence_count",
+                &(self.supporting.len() + self.counterexamples.len()),
+            )
+            .finish()
+    }
+}
+
 use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData, user_model::UserModelBundle},
     theme::{
@@ -55,7 +168,9 @@ pub(crate) struct UserModelView {
     learn_focus: FocusHandle,
     suggest_focus: FocusHandle,
     update_focus: FocusHandle,
-    selected_belief: usize,
+    expanded_belief: Option<BeliefRowId>,
+    show_all_evidence: Option<BeliefRowId>,
+    selected_belief: Option<BeliefRowId>,
 }
 
 impl UserModelView {
@@ -88,6 +203,8 @@ impl UserModelView {
             failed: false,
             notice: None,
             expanded: None,
+            expanded_belief: None,
+            show_all_evidence: None,
             correcting: None,
             forgetting: None,
             busy: false,
@@ -101,7 +218,7 @@ impl UserModelView {
             learn_focus: cx.focus_handle(),
             suggest_focus: cx.focus_handle(),
             update_focus: cx.focus_handle(),
-            selected_belief: 0,
+            selected_belief: None,
         };
         view.reload(cx);
         view
@@ -121,6 +238,9 @@ impl UserModelView {
         self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.bundle = None;
         self.expanded = None;
+        self.expanded_belief = None;
+        self.show_all_evidence = None;
+        self.selected_belief = None;
         self.correcting = None;
         self.busy = false;
         self.reload(cx);
@@ -136,36 +256,35 @@ impl UserModelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let next = if backwards {
-            if self.list_focus.contains_focused(window, cx) {
-                Some(&self.update_focus)
-            } else if self.update_focus.contains_focused(window, cx) {
-                Some(&self.suggest_focus)
-            } else if self.suggest_focus.contains_focused(window, cx) {
-                Some(&self.learn_focus)
-            } else if self.learn_focus.contains_focused(window, cx) {
-                Some(&self.scope_focus)
-            } else {
-                None
-            }
-        } else if self.scope_focus.contains_focused(window, cx) {
-            Some(&self.learn_focus)
-        } else if self.learn_focus.contains_focused(window, cx) {
-            Some(&self.suggest_focus)
-        } else if self.suggest_focus.contains_focused(window, cx) {
-            Some(&self.update_focus)
+        let current = if self.list_focus.contains_focused(window, cx) {
+            Some(UserModelTabStop::Beliefs)
         } else if self.update_focus.contains_focused(window, cx) {
-            Some(&self.list_focus)
+            Some(UserModelTabStop::Update)
+        } else if self.suggest_focus.contains_focused(window, cx) {
+            Some(UserModelTabStop::Suggest)
+        } else if self.learn_focus.contains_focused(window, cx) {
+            Some(UserModelTabStop::Learn)
+        } else if self.scope_focus.contains_focused(window, cx) {
+            Some(UserModelTabStop::Scope)
         } else {
             None
         };
-        if let Some(next) = next {
-            next.focus(window, cx);
-            cx.notify();
-            true
-        } else {
-            false
-        }
+        let Some(current) = current else {
+            return false;
+        };
+        let Some(next) = next_user_model_tab_stop(current, backwards) else {
+            return false;
+        };
+        let next_focus = match next {
+            UserModelTabStop::Scope => &self.scope_focus,
+            UserModelTabStop::Learn => &self.learn_focus,
+            UserModelTabStop::Suggest => &self.suggest_focus,
+            UserModelTabStop::Update => &self.update_focus,
+            UserModelTabStop::Beliefs => &self.list_focus,
+        };
+        next_focus.focus(window, cx);
+        cx.notify();
+        true
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -207,6 +326,9 @@ impl UserModelView {
         self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.bundle = None;
         self.expanded = None;
+        self.expanded_belief = None;
+        self.show_all_evidence = None;
+        self.selected_belief = None;
         self.correcting = None;
         self.busy = false;
         self.reload(cx);
@@ -350,10 +472,24 @@ impl UserModelView {
     ) {
         self.correcting = Some(episode);
         self.expanded = Some(episode);
+        self.expanded_belief = self
+            .bundle
+            .as_ref()
+            .and_then(|bundle| bundle.snapshot.active_revision.as_ref())
+            .and_then(|revision| {
+                revision.beliefs().iter().find_map(|belief| {
+                    let row = BeliefRowId::from_belief(belief);
+                    (row.primary_evidence() == Some(episode)).then_some(row)
+                })
+            });
         self.correction_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         self.why_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        self.correction_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
         cx.notify();
     }
 
@@ -389,6 +525,31 @@ impl UserModelView {
         .detach();
     }
 
+    fn belief_rows(&self) -> Vec<BeliefRowId> {
+        self.bundle
+            .as_ref()
+            .and_then(|bundle| bundle.snapshot.active_revision.as_ref())
+            .map(|revision| {
+                [
+                    ModelDimension::Priorities,
+                    ModelDimension::Tradeoffs,
+                    ModelDimension::Risk,
+                    ModelDimension::Taste,
+                    ModelDimension::Communication,
+                ]
+                .into_iter()
+                .flat_map(|dimension| {
+                    revision
+                        .beliefs()
+                        .iter()
+                        .filter(move |belief| belief.dimension() == dimension)
+                        .map(BeliefRowId::from_belief)
+                })
+                .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn handle_belief_key(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -408,70 +569,71 @@ impl UserModelView {
         {
             return;
         }
-        let beliefs = self
-            .bundle
-            .as_ref()
-            .and_then(|bundle| bundle.snapshot.active_revision.as_ref())
-            .map(|revision| {
-                [
-                    ModelDimension::Priorities,
-                    ModelDimension::Tradeoffs,
-                    ModelDimension::Risk,
-                    ModelDimension::Taste,
-                    ModelDimension::Communication,
-                ]
-                .into_iter()
-                .flat_map(|dimension| {
-                    revision
-                        .beliefs()
-                        .iter()
-                        .filter(move |belief| belief.dimension() == dimension)
-                })
-                .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let beliefs = self.belief_rows();
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if let Some(source) = self.forgetting {
+            window.prevent_default();
+            match forget_confirmation_key_action(key.as_str()) {
+                ForgetConfirmationKeyAction::Confirm => self.confirm_forget(source, cx),
+                ForgetConfirmationKeyAction::Cancel => {
+                    self.forgetting = None;
+                    cx.notify();
+                }
+                ForgetConfirmationKeyAction::Ignore => {}
+            }
+            return;
+        }
         if beliefs.is_empty() {
             return;
         }
-        let key = event.keystroke.key.to_ascii_lowercase();
         match key.as_str() {
             "j" | "down" => {
-                self.selected_belief = (self.selected_belief + 1).min(beliefs.len() - 1);
+                self.selected_belief = Some(move_belief_selection(
+                    &beliefs,
+                    self.selected_belief.as_ref(),
+                    false,
+                ));
             }
-            "k" | "up" => self.selected_belief = self.selected_belief.saturating_sub(1),
+            "k" | "up" => {
+                self.selected_belief = Some(move_belief_selection(
+                    &beliefs,
+                    self.selected_belief.as_ref(),
+                    true,
+                ));
+            }
             "enter" | "space" => {
-                let belief = beliefs[self.selected_belief];
-                let id = belief
-                    .supporting()
-                    .first()
-                    .or_else(|| belief.counterexamples().first())
-                    .copied();
-                if let Some(id) = id {
-                    self.expanded = if self.expanded == Some(id) {
-                        None
-                    } else {
-                        Some(id)
-                    };
-                }
+                self.expanded_belief = toggle_selected_belief_expansion(
+                    &beliefs,
+                    self.selected_belief.as_ref(),
+                    self.expanded_belief.as_ref(),
+                );
+                self.show_all_evidence = None;
             }
             "e" | "c" => {
-                let belief = beliefs[self.selected_belief];
-                if let Some(id) = belief
-                    .supporting()
-                    .first()
-                    .or_else(|| belief.counterexamples().first())
-                    .copied()
+                if let Some(id) = selected_belief_action(&beliefs, self.selected_belief.as_ref())
+                    .and_then(BeliefRowId::primary_evidence)
                 {
                     self.begin_correction(id, window, cx);
                 }
             }
+            "f" => {
+                self.forgetting = self.bundle.as_ref().and_then(|bundle| {
+                    selected_belief_source(
+                        &beliefs,
+                        self.selected_belief.as_ref(),
+                        &bundle.evidence.episodes,
+                    )
+                });
+            }
             "escape" => {
-                if self.correcting.is_some() {
-                    self.correcting = None;
-                } else if self.forgetting.is_some() {
-                    self.forgetting = None;
-                } else {
-                    self.expanded = None;
+                match belief_escape_target(self.correcting.is_some(), self.forgetting.is_some()) {
+                    BeliefEscapeTarget::Correction => self.correcting = None,
+                    BeliefEscapeTarget::ForgetConfirmation => self.forgetting = None,
+                    BeliefEscapeTarget::EvidenceExpansion => {
+                        self.expanded = None;
+                        self.expanded_belief = None;
+                        self.show_all_evidence = None;
+                    }
                 }
             }
             _ => return,
@@ -493,6 +655,61 @@ fn dimension_name(dimension: ModelDimension) -> &'static str {
 
 fn belief_element_id(kind: &str, dimension: ModelDimension, index: usize) -> String {
     format!("{kind}-{}-{index}", dimension_name(dimension))
+}
+
+fn selected_belief_action<'a>(
+    rows: &'a [BeliefRowId],
+    selected: Option<&BeliefRowId>,
+) -> Option<&'a BeliefRowId> {
+    selected
+        .and_then(|selected| rows.iter().find(|row| *row == selected))
+        .or_else(|| rows.first())
+}
+
+fn selected_belief_forget_evidence(
+    rows: &[BeliefRowId],
+    selected: Option<&BeliefRowId>,
+) -> Option<hull_core::EvidenceEpisodeId> {
+    selected_belief_action(rows, selected).and_then(BeliefRowId::primary_evidence)
+}
+
+fn selected_belief_source(
+    rows: &[BeliefRowId],
+    selected: Option<&BeliefRowId>,
+    episodes: &[EvidenceEpisode],
+) -> Option<hull_core::ModelSourceId> {
+    let episode_id = selected_belief_forget_evidence(rows, selected)?;
+    episodes
+        .iter()
+        .find(|episode| episode.id() == episode_id)
+        .map(EvidenceEpisode::source)
+}
+
+fn move_belief_selection(
+    rows: &[BeliefRowId],
+    selected: Option<&BeliefRowId>,
+    backwards: bool,
+) -> BeliefRowId {
+    let Some(selected) = selected else {
+        return rows[0].clone();
+    };
+    let current = rows.iter().position(|row| row == selected).unwrap_or(0);
+    let next = if backwards {
+        current.saturating_sub(1)
+    } else {
+        current.saturating_add(1).min(rows.len() - 1)
+    };
+    rows[next].clone()
+}
+
+fn primary_evidence_for_row(
+    beliefs: &[hull_core::ConditionalBelief],
+    row_id: &BeliefRowId,
+) -> Option<hull_core::EvidenceEpisodeId> {
+    beliefs
+        .iter()
+        .find(|belief| BeliefRowId::from_belief(belief) == *row_id)
+        .and_then(|_| row_id.primary_evidence())
 }
 
 impl Render for UserModelView {
@@ -799,6 +1016,59 @@ impl Render for UserModelView {
                     .child(notice.clone()),
             );
         }
+        if let Some(source) = self.forgetting {
+            let cancel_weak = weak.clone();
+            let confirm_weak = weak.clone();
+            content = content.child(
+                div()
+                    .w_full()
+                    .p(px(spacing::SM))
+                    .border_1()
+                    .border_color(theme.border_strong)
+                    .rounded(px(CONTROL_RADIUS))
+                    .bg(theme.raised)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Forget this source?"),
+                    )
+                    .child(
+                        div()
+                            .py(px(spacing::XS))
+                            .text_color(theme.text_muted)
+                            .child("Hull removes the choices it learned from this source and rebuilds without them. The original file is not touched."),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(px(spacing::XS))
+                            .child(
+                                Button::new("cancel-forget-source")
+                                    .label("Cancel")
+                                    .small()
+                                    .ghost()
+                                    .disabled(self.busy)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = cancel_weak.update(cx, |view, cx| {
+                                            view.forgetting = None;
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("confirm-forget-source")
+                                    .label("Forget")
+                                    .small()
+                                    .disabled(self.busy)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = confirm_weak.update(cx, |view, cx| {
+                                            view.confirm_forget(source, cx);
+                                        });
+                                    }),
+                            ),
+                    ),
+            );
+        }
         if self.loading && bundle.is_none() {
             content = content.child(
                 div()
@@ -862,17 +1132,29 @@ impl Render for UserModelView {
                         .gap(px(spacing::LG))
                         .track_focus(&self.list_focus)
                         .tab_stop(true)
-                        .when(self.list_focus.is_focused(window), |this| {
-                            this.border_1()
-                                .border_color(theme.focus)
-                                .rounded(px(CONTROL_RADIUS))
-                        })
                         .on_key_down(cx.listener(
                             |this, event: &gpui::KeyDownEvent, window, cx| {
                                 this.handle_belief_key(event, window, cx);
                             },
                         ));
-                    let mut global_index = 0usize;
+                    let first_belief_id = [
+                        ModelDimension::Priorities,
+                        ModelDimension::Tradeoffs,
+                        ModelDimension::Risk,
+                        ModelDimension::Taste,
+                        ModelDimension::Communication,
+                    ]
+                    .into_iter()
+                    .flat_map(|dimension| {
+                        revision
+                            .beliefs()
+                            .iter()
+                            .filter(move |belief| belief.dimension() == dimension)
+                    })
+                    .next()
+                    .map(BeliefRowId::from_belief);
+                    let focused_belief_id =
+                        self.selected_belief.as_ref().or(first_belief_id.as_ref());
                     for dimension in [
                         ModelDimension::Priorities,
                         ModelDimension::Tradeoffs,
@@ -893,6 +1175,11 @@ impl Render for UserModelView {
                             .border_color(theme.border)
                             .rounded(px(CONTROL_RADIUS))
                             .overflow_hidden();
+                        if self.list_focus.is_focused(window)
+                            && focused_belief_id.is_some_and(|id| id.dimension == dimension)
+                        {
+                            rows = rows.border_color(theme.focus);
+                        }
                         if beliefs.is_empty() {
                             rows = rows.child(
                                 div()
@@ -905,8 +1192,7 @@ impl Render for UserModelView {
                             );
                         }
                         for (belief_index, belief) in beliefs.into_iter().enumerate() {
-                            let row_index = global_index;
-                            global_index += 1;
+                            let row_id = BeliefRowId::from_belief(belief);
                             let belief_text = belief.belief().to_owned();
                             let condition = belief.condition().to_owned();
                             let evidence_ids = belief
@@ -915,50 +1201,60 @@ impl Render for UserModelView {
                                 .chain(belief.counterexamples())
                                 .copied()
                                 .collect::<Vec<_>>();
-                            let expanded = evidence_ids.iter().any(|id| self.expanded == Some(*id));
-                            let evidence_details = |ids: &[hull_core::EvidenceEpisodeId]| {
-                                let mut episodes = bundle
-                                    .evidence
-                                    .episodes
-                                    .iter()
-                                    .filter(|episode| ids.contains(&episode.id()))
-                                    .collect::<Vec<_>>();
-                                episodes.sort_by_key(|episode| {
-                                    matches!(episode.trust(), EvidenceTrust::AgentInference)
-                                });
-                                episodes
-                                    .into_iter()
-                                    .map(|episode| {
-                                        let inferred = matches!(
-                                            episode.trust(),
-                                            EvidenceTrust::AgentInference
-                                        );
-                                        let trust = match episode.trust() {
-                                            EvidenceTrust::ExplicitUser => "You said",
-                                            EvidenceTrust::ObservedUserChoice => "You chose",
-                                            EvidenceTrust::ImportedAttributed => "Imported",
-                                            EvidenceTrust::AgentInference => "Hull inferred",
-                                        };
-                                        let date = episode
-                                            .recorded_at()
-                                            .as_utc()
-                                            .with_timezone(&chrono::Local)
-                                            .format("%b %-d")
-                                            .to_string();
-                                        let mut detail = format!(
-                                            "{trust} · {date}: {}\n{}",
-                                            episode.selection_or_correction(),
-                                            episode.situation()
-                                        );
-                                        if let Some(rationale) = episode.rationale() {
-                                            let _ = write!(detail, "\nWhy: {rationale}");
-                                        }
-                                        (inferred, detail)
-                                    })
-                                    .collect::<Vec<_>>()
+                            let expanded = self.expanded_belief.as_ref() == Some(&row_id);
+                            let evidence_details =
+                                |ids: &[hull_core::EvidenceEpisodeId], against: bool| {
+                                    let mut episodes = bundle
+                                        .evidence
+                                        .episodes
+                                        .iter()
+                                        .filter(|episode| ids.contains(&episode.id()))
+                                        .collect::<Vec<_>>();
+                                    episodes.sort_by_key(|episode| {
+                                        matches!(episode.trust(), EvidenceTrust::AgentInference)
+                                    });
+                                    episodes
+                                        .into_iter()
+                                        .map(|episode| {
+                                            let inferred = matches!(
+                                                episode.trust(),
+                                                EvidenceTrust::AgentInference
+                                            );
+                                            let trust = match episode.trust() {
+                                                EvidenceTrust::ExplicitUser => "You said",
+                                                EvidenceTrust::ObservedUserChoice => "You chose",
+                                                EvidenceTrust::ImportedAttributed => "Imported",
+                                                EvidenceTrust::AgentInference => "Hull inferred",
+                                            };
+                                            let date = episode
+                                                .recorded_at()
+                                                .as_utc()
+                                                .with_timezone(&chrono::Local)
+                                                .format("%b %-d")
+                                                .to_string();
+                                            let direction =
+                                                if against { "Against · " } else { "" };
+                                            let primary = format!(
+                                                "{direction}{trust} · {date}: {}",
+                                                episode.selection_or_correction()
+                                            );
+                                            let mut secondary = episode.situation().to_owned();
+                                            if let Some(rationale) = episode.rationale() {
+                                                let _ = write!(secondary, " · Why: {rationale}");
+                                            }
+                                            (inferred, primary, secondary)
+                                        })
+                                        .collect::<Vec<_>>()
+                                };
+                            let mut all_details = evidence_details(belief.supporting(), false);
+                            all_details.extend(evidence_details(belief.counterexamples(), true));
+                            let detail_count = all_details.len();
+                            let show_all = self.show_all_evidence.as_ref() == Some(&row_id);
+                            let visible_details = if show_all {
+                                detail_count
+                            } else {
+                                detail_count.min(3)
                             };
-                            let supporting_details = evidence_details(belief.supporting());
-                            let counterexample_details = evidence_details(belief.counterexamples());
                             let first_episode = belief
                                 .supporting()
                                 .first()
@@ -974,11 +1270,11 @@ impl Render for UserModelView {
                             });
                             let row_weak = weak.clone();
                             let edit_weak = weak.clone();
-                            let expand_ids = evidence_ids.clone();
+                            let menu_row_id = row_id.clone();
                             let remove_weak = weak.clone();
-                            let selected = self.selected_belief == row_index;
+                            let selected = self.selected_belief.as_ref() == Some(&row_id);
                             let busy = self.busy;
-                            let row = div().w_full().flex().flex_col().gap(px(spacing::XS)).px(px(spacing::SM)).py(px(spacing::SM))
+                            let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).px(px(spacing::SM)).py(px(spacing::SM))
                                 .when(belief_index > 0, |this| this.border_t_1().border_color(theme.border))
                                 .hover(|style| style.bg(theme.hover))
                                 .when(selected, |this| this.bg(theme.selected))
@@ -988,24 +1284,98 @@ impl Render for UserModelView {
                                         .child(div().px(px(spacing::XS)).py(px(2.)).rounded(px(CONTROL_RADIUS)).bg(theme.raised).child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" }))
                                         .child(format!("{} choices", evidence_ids.len()))
                                         .child(Button::new(belief_element_id("belief-actions", dimension, belief_index)).icon(IconName::Ellipsis).small().ghost().tooltip("Belief actions").accessibility_label("Belief actions").tab_stop(false).dropdown_menu(move |menu, _, _| {
-                                            menu.item(PopupMenuItem::new(if expanded { "Hide evidence" } else { "Show evidence" }).on_click({ let ids = expand_ids.clone(); let handler = row_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { view.expanded = if expanded { None } else { ids.first().copied() }; cx.notify(); }); } }))
-                                                .item(PopupMenuItem::new("Correct belief").disabled(first_episode.is_none() || busy).on_click({ let handler = edit_weak.clone(); move |_, window, cx| { let _ = handler.update(cx, |view, cx| { if let Some(id) = first_episode { view.begin_correction(id, window, cx); } }); } }))
+                                            menu.item(PopupMenuItem::new(if expanded { "Hide evidence" } else { "Show evidence" }).on_click({ let row_id = menu_row_id.clone(); let handler = row_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { view.expanded_belief = if view.expanded_belief.as_ref() == Some(&row_id) { None } else { Some(row_id.clone()) }; view.show_all_evidence = None; cx.notify(); }); } }))
+                                                .item(PopupMenuItem::new("Correct belief").disabled(first_episode.is_none() || busy).on_click({ let row_id = menu_row_id.clone(); let handler = edit_weak.clone(); move |_, window, cx| { let _ = handler.update(cx, |view, cx| { let id = view.bundle.as_ref().and_then(|bundle| bundle.snapshot.active_revision.as_ref()).and_then(|revision| primary_evidence_for_row(revision.beliefs(), &row_id)); if let Some(id) = id { view.begin_correction(id, window, cx); } }); } }))
                                                 .item(PopupMenuItem::new("Forget source").disabled(first_episode.is_none() || busy).on_click({ let handler = remove_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { if let Some(source) = first_source { view.forgetting = Some(source); cx.notify(); } }); } }))
                                         }))))
                                 .child(div().id(belief_element_id("belief-expansion", dimension, belief_index)).when(expanded, |this| {
-                                    if supporting_details.is_empty() && counterexample_details.is_empty() {
+                                    if all_details.is_empty() {
                                         this.child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child("The referenced choices are outside the loaded evidence page."))
                                     } else {
-                                        let this = if supporting_details.is_empty() { this } else { this
-                                            .child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).font_weight(FontWeight::SEMIBOLD).child("Evidence"))
-                                            .children(supporting_details.into_iter().map(|(inferred, detail)| div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).when(inferred, |this| this.text_color(theme.text_faint)).child(detail)))
-                                        };
-                                        if counterexample_details.is_empty() { this } else { this
-                                            .child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).font_weight(FontWeight::SEMIBOLD).child("Against"))
-                                            .children(counterexample_details.into_iter().map(|(inferred, detail)| div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).when(inferred, |this| this.text_color(theme.text_faint)).child(detail)))
+                                        let mut expansion = this.pl(px(spacing::LG)).flex().flex_col().gap(px(spacing::XS));
+                                        for (inferred, primary, secondary) in all_details.into_iter().take(visible_details) {
+                                            expansion = expansion.child(
+                                                div().flex().flex_col().gap(px(spacing::XXXS))
+                                                    .child(div().text_size(px(META_SIZE)).text_color(theme.text).truncate().child(primary))
+                                                    .child(div().text_size(px(META_SIZE)).text_color(if inferred { theme.text_faint } else { theme.text_muted }).truncate().child(secondary)),
+                                            );
                                         }
+                                        if detail_count > 3 && !show_all {
+                                            let handler = weak.clone();
+                                            let row_id = row_id.clone();
+                                            expansion = expansion.child(
+                                                Button::new(belief_element_id("belief-show-all", dimension, belief_index))
+                                                    .label(format!("Show all {detail_count}"))
+                                                    .small().ghost().on_click(move |_, _, cx| {
+                                                        let _ = handler.update(cx, |view, cx| {
+                                                            view.show_all_evidence = Some(row_id.clone());
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                            );
+                                        }
+                                        expansion
                                     }
                                 }));
+                            if let Some(episode_id) = row_id
+                                .primary_evidence()
+                                .filter(|episode_id| self.correcting == Some(*episode_id))
+                            {
+                                let cancel_weak = weak.clone();
+                                let save_weak = weak.clone();
+                                row = row.child(
+                                    div()
+                                        .pl(px(spacing::LG))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(spacing::XS))
+                                        .child(Input::new(&self.correction_input).w_full())
+                                        .child(Input::new(&self.why_input).w_full())
+                                        .child(
+                                            h_flex()
+                                                .justify_end()
+                                                .gap(px(spacing::XS))
+                                                .child(
+                                                    Button::new("cancel-belief-correction")
+                                                        .label("Cancel")
+                                                        .small()
+                                                        .ghost()
+                                                        .disabled(self.busy)
+                                                        .on_click(move |_, _, cx| {
+                                                            let _ = cancel_weak.update(
+                                                                cx,
+                                                                |view, cx| {
+                                                                    view.correcting = None;
+                                                                    cx.notify();
+                                                                },
+                                                            );
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new("save-belief-correction")
+                                                        .label("Save correction")
+                                                        .small()
+                                                        .disabled(
+                                                            self.busy
+                                                                || self
+                                                                    .correction_input
+                                                                    .read(cx)
+                                                                    .value()
+                                                                    .trim()
+                                                                    .is_empty(),
+                                                        )
+                                                        .on_click(move |_, window, cx| {
+                                                            let _ =
+                                                                save_weak.update(cx, |view, cx| {
+                                                                    view.save_correction(
+                                                                        episode_id, window, cx,
+                                                                    );
+                                                                });
+                                                        }),
+                                                ),
+                                        ),
+                                );
+                            }
                             rows = rows.child(row);
                         }
                         belief_list = belief_list.child(
@@ -1060,7 +1430,16 @@ impl Render for UserModelView {
                         .with_timezone(&chrono::Local)
                         .format("%b %-d")
                         .to_string();
-                    let correcting = self.correcting == Some(id);
+                    let correcting_in_belief = bundle
+                        .snapshot
+                        .active_revision
+                        .as_ref()
+                        .is_some_and(|revision| {
+                            revision.beliefs().iter().any(|belief| {
+                                BeliefRowId::from_belief(belief).primary_evidence() == Some(id)
+                            })
+                        });
+                    let correcting = self.correcting == Some(id) && !correcting_in_belief;
                     let expanded = self.expanded == Some(id);
                     let expand_weak = weak.clone();
                     let correct_weak = weak.clone();
@@ -1221,14 +1600,6 @@ impl Render for UserModelView {
                     }
                     content = content.child(evidence_row);
                 }
-                if let Some(source) = self.forgetting {
-                    content = content.child(div().p(px(spacing::SM)).border_1().border_color(theme.border_strong).rounded(px(CONTROL_RADIUS)).bg(theme.raised)
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Forget this source?"))
-                        .child(div().py(px(spacing::XS)).text_color(theme.text_muted).child("Hull removes the choices it learned from this source and rebuilds without them. The original file is not touched."))
-                        .child(h_flex().justify_end().gap(px(spacing::XS))
-                            .child(Button::new("cancel-forget-source").label("Cancel").small().ghost().disabled(self.busy).on_click({ let weak = weak.clone(); move |_, _, cx| { let _ = weak.update(cx, |view, cx| { view.forgetting = None; cx.notify(); }); } }))
-                            .child(Button::new("confirm-forget-source").label("Forget").small().disabled(self.busy).on_click({ let weak = weak.clone(); move |_, _, cx| { let _ = weak.update(cx, |view, cx| view.confirm_forget(source, cx)); } }))));
-                }
             }
         }
         page = page.child(content);
@@ -1238,7 +1609,12 @@ impl Render for UserModelView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelDimension, belief_element_id};
+    use super::{
+        BeliefEscapeTarget, BeliefRowId, ForgetConfirmationKeyAction, ModelDimension,
+        UserModelTabStop, belief_element_id, belief_escape_target, forget_confirmation_key_action,
+        move_belief_selection, next_user_model_tab_stop, selected_belief_action,
+        selected_belief_forget_evidence, toggle_selected_belief_expansion,
+    };
     use std::collections::HashSet;
 
     #[test]
@@ -1255,5 +1631,132 @@ mod tests {
                 assert!(ids.insert(belief_element_id(kind, dimension, index)));
             }
         }
+    }
+
+    #[test]
+    fn user_model_tab_order_runs_forward_and_back_across_controls_and_beliefs() {
+        let forward = [
+            UserModelTabStop::Scope,
+            UserModelTabStop::Learn,
+            UserModelTabStop::Suggest,
+            UserModelTabStop::Update,
+            UserModelTabStop::Beliefs,
+        ];
+        for pair in forward.windows(2) {
+            assert_eq!(next_user_model_tab_stop(pair[0], false), Some(pair[1]));
+        }
+        assert_eq!(
+            next_user_model_tab_stop(UserModelTabStop::Beliefs, false),
+            None
+        );
+
+        for pair in forward.windows(2).rev() {
+            assert_eq!(next_user_model_tab_stop(pair[1], true), Some(pair[0]));
+        }
+        assert_eq!(
+            next_user_model_tab_stop(UserModelTabStop::Scope, true),
+            None
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_most_local_user_model_editor_first() {
+        assert_eq!(
+            belief_escape_target(true, true),
+            BeliefEscapeTarget::Correction
+        );
+        assert_eq!(
+            belief_escape_target(false, true),
+            BeliefEscapeTarget::ForgetConfirmation
+        );
+        assert_eq!(
+            belief_escape_target(false, false),
+            BeliefEscapeTarget::EvidenceExpansion
+        );
+    }
+
+    #[test]
+    fn forget_targets_the_selected_belief_and_confirmation_keys_are_explicit() {
+        let rows = (0..3)
+            .map(|_| {
+                let evidence = hull_core::EvidenceEpisodeId::new();
+                BeliefRowId {
+                    dimension: ModelDimension::Priorities,
+                    condition: "condition".into(),
+                    belief: evidence.to_string(),
+                    supporting: vec![evidence],
+                    counterexamples: Vec::new(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let selected = move_belief_selection(&rows, None, false);
+        let selected = move_belief_selection(&rows, Some(&selected), false);
+
+        assert_eq!(
+            selected_belief_forget_evidence(&rows, Some(&selected)),
+            rows[1].primary_evidence()
+        );
+        assert_eq!(
+            forget_confirmation_key_action("enter"),
+            ForgetConfirmationKeyAction::Confirm
+        );
+        assert_eq!(
+            forget_confirmation_key_action("escape"),
+            ForgetConfirmationKeyAction::Cancel
+        );
+        assert_eq!(
+            forget_confirmation_key_action("f"),
+            ForgetConfirmationKeyAction::Ignore
+        );
+    }
+
+    #[test]
+    fn enter_expands_and_collapses_the_selected_belief_not_the_first_row() {
+        let rows = (0..3)
+            .map(|_| {
+                let evidence = hull_core::EvidenceEpisodeId::new();
+                BeliefRowId {
+                    dimension: ModelDimension::Priorities,
+                    condition: "condition".into(),
+                    belief: evidence.to_string(),
+                    supporting: vec![evidence],
+                    counterexamples: Vec::new(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let selected = move_belief_selection(&rows, None, false);
+        let selected = move_belief_selection(&rows, Some(&selected), false);
+        let expanded = toggle_selected_belief_expansion(&rows, Some(&selected), None);
+        assert_eq!(expanded, Some(rows[1].clone()));
+        assert_eq!(
+            toggle_selected_belief_expansion(&rows, Some(&selected), expanded.as_ref()),
+            None
+        );
+    }
+
+    #[test]
+    fn keyboard_action_targets_the_second_selected_belief_identity() {
+        let rows = (0..3)
+            .map(|_| {
+                let evidence = hull_core::EvidenceEpisodeId::new();
+                BeliefRowId {
+                    dimension: ModelDimension::Priorities,
+                    condition: "condition".into(),
+                    belief: evidence.to_string(),
+                    supporting: vec![evidence],
+                    counterexamples: Vec::new(),
+                }
+            })
+            .collect::<Vec<_>>();
+
+        let after_first_down = move_belief_selection(&rows, None, false);
+        let after_second_down = move_belief_selection(&rows, Some(&after_first_down), false);
+        let selected = selected_belief_action(&rows, Some(&after_second_down));
+
+        assert_eq!(selected, Some(&rows[1]));
+        assert_eq!(
+            selected.and_then(BeliefRowId::primary_evidence),
+            rows[1].primary_evidence()
+        );
     }
 }

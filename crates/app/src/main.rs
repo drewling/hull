@@ -50,6 +50,7 @@ fn main() {
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            cx.bind_keys(routines_view::editor_tab_bindings());
             cx.on_action(show_about);
             cx.on_action(quit);
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);

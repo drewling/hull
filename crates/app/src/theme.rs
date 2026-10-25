@@ -1,4 +1,4 @@
-use gpui::{Rgba, WindowAppearance, rgb, rgba};
+use gpui::{Rgba, Styled, WindowAppearance, rgb, rgba};
 
 use crate::fixtures::AppSeatStatus;
 
@@ -27,6 +27,20 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Apply the common interaction surface to a list row without changing its
+    /// content layout or padding. Callers keep their row's existing geometry,
+    /// while the background and pressed state always cover the full available
+    /// width.
+    pub fn list_row<T>(self, row: T, selected: bool) -> T
+    where
+        T: gpui::InteractiveElement + gpui::Styled,
+    {
+        let row = row.w_full();
+        let row = if selected { row.bg(self.selected) } else { row };
+
+        row.hover(move |style| style.bg(if selected { self.selected } else { self.hover }))
+    }
+
     pub fn for_appearance(appearance: WindowAppearance, increase_contrast: bool) -> Self {
         let dark = matches!(
             appearance,
@@ -193,12 +207,20 @@ impl Theme {
 pub const SIDEBAR_WIDTH: f32 = crate::sidebar::WIDTH;
 pub const SIDEBAR_RAIL_WIDTH: f32 = crate::sidebar::RAIL_WIDTH;
 pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
+pub const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
+pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
+// The button's text side bearing contributes 1 px to the measured visual gap.
+pub const SIDEBAR_HEADER_GAP: f32 = 7.0;
+pub const SIDEBAR_MARK_BOX_SIZE: f32 = 20.0;
+pub const SIDEBAR_MARK_GLYPH_SIZE: f32 = 12.0;
+pub const SIDEBAR_WORDMARK_SIZE: f32 = 13.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
+pub const COMPOSER_ACTION_SIZE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const POPOVER_RADIUS: f32 = 8.0;
 pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;

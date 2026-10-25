@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Entity, RenderOnce, Styled, Window, div, prelude::*, px};
+use gpui::{App, ClickEvent, Entity, FocusHandle, RenderOnce, Styled, Window, div, prelude::*, px};
 use gpui_component::spinner::Spinner;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
@@ -8,12 +8,26 @@ use gpui_component::{
     input::{Textarea, TextareaState},
 };
 
-use crate::theme::{META_SIZE, Theme};
+use crate::theme::{COMPOSER_ACTION_SIZE, META_SIZE, Theme};
 
 const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
 const LINE_HEIGHT: f32 = 20.0;
 const APPROX_CHARS_PER_LINE: usize = 72;
+const CHIP_LABEL_MAX_CHARS: usize = 28;
+
+fn truncate_chip_label(label: &str) -> String {
+    let mut chars = label.chars();
+    let visible = chars
+        .by_ref()
+        .take(CHIP_LABEL_MAX_CHARS)
+        .collect::<String>();
+    if chars.next().is_some() {
+        format!("{visible}…")
+    } else {
+        visible
+    }
+}
 
 fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
     div()
@@ -43,6 +57,7 @@ pub(crate) struct ComposerPillProps {
     pub sending: bool,
     pub model_picker_enabled: bool,
     pub theme: Theme,
+    pub schedule_focus: FocusHandle,
 }
 
 /// Parent-owned actions keep runtime and store access outside this presentation component.
@@ -51,6 +66,8 @@ pub(crate) struct ComposerPillHandlers {
     pub project: Option<Listener>,
     pub seat: Option<Listener>,
     pub model: Option<Listener>,
+    pub schedule: Option<Listener>,
+    pub schedule_key: Option<KeyListener>,
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
     pub voice_action: Option<Listener>,
@@ -72,7 +89,6 @@ struct ComposerPillPresentation {
     lines: usize,
     send_disabled: bool,
     send_accessibility_label: String,
-    send_hint: Option<String>,
 }
 
 fn presentation(
@@ -100,19 +116,10 @@ fn presentation(
     } else {
         "Send work".to_owned()
     };
-    let send_hint = if sending {
-        None
-    } else {
-        disabled_reason
-            .map(str::to_owned)
-            .or_else(|| ask_is_empty.then(|| "Write a task to start.".to_owned()))
-    };
-
     ComposerPillPresentation {
         lines,
         send_disabled,
         send_accessibility_label,
-        send_hint,
     }
 }
 
@@ -152,15 +159,17 @@ impl ComposerPill {
         theme: &Theme,
     ) -> impl IntoElement {
         if let Some(handler) = handler {
+            let visible_label = truncate_chip_label(&label);
             Button::new(id.clone())
                 .accessibility_id(id)
                 .accessibility_label(format!("Choose {label}"))
                 .icon(icon)
-                .label(label)
+                .label(visible_label)
                 .small()
                 .ghost()
                 .rounded(px(6.))
                 .h(px(24.))
+                .max_w(px(240.))
                 .px(px(6.))
                 .gap(px(5.))
                 .text_size(px(12.))
@@ -193,6 +202,42 @@ impl ComposerPill {
                 )
                 .into_any_element()
         }
+    }
+
+    fn schedule_button(
+        id: String,
+        handler: Option<Listener>,
+        key_handler: Option<KeyListener>,
+        focus: &FocusHandle,
+        theme: &Theme,
+    ) -> impl IntoElement {
+        let button = Button::new(id.clone())
+            .accessibility_id(id)
+            .accessibility_label("Schedule this work")
+            .icon(IconName::Calendar)
+            .size(px(COMPOSER_ACTION_SIZE))
+            .ghost()
+            .rounded_full()
+            .focus(|style| style.border_1().border_color(theme.focus))
+            .tooltip("Create a routine from this work (⌘⇧S)")
+            .disabled(handler.is_none())
+            .tab_stop(false)
+            .when_some(handler, |button, handler| {
+                button.on_click(move |event, window, cx| handler(event, window, cx))
+            });
+        div()
+            .track_focus(focus)
+            .tab_stop(true)
+            .focus(|style| style.border_1().border_color(theme.focus).rounded_full())
+            .on_key_down(move |event, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if let Some(handler) = &key_handler {
+                        handler(event, window, cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
+            .child(button)
     }
 
     fn toolbar(&self, theme: &Theme, presentation: &ComposerPillPresentation) -> gpui::AnyElement {
@@ -242,6 +287,13 @@ impl ComposerPill {
             .when_some(self.props.progress.clone(), |this, progress| {
                 this.child(progress_indicator(progress, theme))
             })
+            .child(Self::schedule_button(
+                id("schedule"),
+                self.handlers.schedule.clone(),
+                self.handlers.schedule_key.clone(),
+                &self.props.schedule_focus,
+                theme,
+            ))
             .when(self.voice_enabled, |this| {
                 let (icon, label, tooltip) = if self.voice_draft {
                     (
@@ -261,7 +313,7 @@ impl ComposerPill {
                         .accessibility_id(id("voice-preview"))
                         .accessibility_label(label)
                         .icon(icon)
-                        .size(px(28.))
+                        .size(px(COMPOSER_ACTION_SIZE))
                         .ghost()
                         .rounded_full()
                         .tooltip(tooltip)
@@ -280,7 +332,7 @@ impl ComposerPill {
                     } else {
                         IconName::ArrowUp
                     })
-                    .size(px(28.))
+                    .size(px(COMPOSER_ACTION_SIZE))
                     .rounded_full()
                     .bg(send_fill)
                     .text_color(send_text)
@@ -347,15 +399,6 @@ impl RenderOnce for ComposerPill {
 
         pill = pill.child(toolbar);
 
-        if let Some(hint) = presentation.send_hint {
-            pill = pill.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.text_muted)
-                    .child(hint),
-            );
-        }
-
         if let Some(error) = self.props.error {
             pill = pill.child(
                 div()
@@ -410,7 +453,6 @@ mod tests {
             empty.send_accessibility_label,
             "Send work unavailable: Write a task to start"
         );
-        assert_eq!(empty.send_hint.as_deref(), Some("Write a task to start."));
 
         let filled = presentation("Ship the feature", false, true, None);
         assert!(!filled.send_disabled);
@@ -418,19 +460,19 @@ mod tests {
     }
 
     #[test]
-    fn no_available_seat_disables_send_and_explains_recovery() {
+    fn seats_loading_disables_send_without_an_inline_warning() {
         let state = presentation(
             "Ship the feature",
             false,
             true,
-            Some("No available seat. Add an idle seat to start work."),
+            Some("Available seats are still loading."),
         );
         assert!(state.send_disabled);
-        assert_eq!(
-            state.send_hint.as_deref(),
-            Some("No available seat. Add an idle seat to start work.")
+        assert!(
+            state
+                .send_accessibility_label
+                .contains("Available seats are still loading")
         );
-        assert!(state.send_accessibility_label.contains("No available seat"));
     }
 
     #[test]
@@ -438,7 +480,6 @@ mod tests {
         let state = presentation("Ship the feature", true, true, None);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Sending work");
-        assert!(state.send_hint.is_none());
     }
 
     #[test]
@@ -446,5 +487,14 @@ mod tests {
         let state = presentation("Ship the feature", false, false, None);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Send work unavailable");
+    }
+
+    #[test]
+    fn long_chip_names_truncate_without_losing_short_names() {
+        assert_eq!(truncate_chip_label("Hull"), "Hull");
+        assert_eq!(
+            truncate_chip_label("Customer onboarding platform migration for the northern region"),
+            "Customer onboarding platform…"
+        );
     }
 }
