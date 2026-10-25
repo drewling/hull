@@ -1,0 +1,214 @@
+use hull_core::{
+    Actor, CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, RunId,
+    Scope, SeatId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent,
+    TodoStatus,
+};
+use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
+use tempfile::TempDir;
+
+struct Fixture {
+    _directory: TempDir,
+    database: std::path::PathBuf,
+    store: Store,
+    project: ProjectId,
+    seat: SeatId,
+    run: RunId,
+    fence: OwnerFence,
+}
+
+fn fixture() -> Fixture {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Todos")
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Builder", "builder")
+        .unwrap();
+    let fence = store
+        .acquire_owner(
+            seat,
+            "todo-test-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
+        )
+        .unwrap()
+        .fence;
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Build the feature",
+            hull_core::QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(
+            CommandId::new(),
+            RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                vec![SourceRevision::new(
+                    ProjectRelativePath::new("instructions.md").unwrap(),
+                    ContentHash::sha256(b"todo fixture"),
+                )],
+            ),
+        )
+        .unwrap();
+    Fixture {
+        _directory: directory,
+        database,
+        store,
+        project,
+        seat,
+        run,
+        fence,
+    }
+}
+
+fn item(title: &str, status: TodoStatus) -> TodoItem {
+    TodoItem {
+        id: TodoItemId::new(),
+        title: title.to_owned(),
+        status,
+        blocked_reason: None,
+    }
+}
+
+fn replace(
+    fixture: &Fixture,
+    command_id: CommandId,
+    expected_revision: u64,
+    content: TodoPlanContent,
+) -> Result<hull_store::SeatTodoPlanCommit, StoreError> {
+    fixture
+        .store
+        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+            command_id,
+            project: fixture.project,
+            seat: fixture.seat,
+            run: fixture.run,
+            actor: Actor::Seat(fixture.seat),
+            fence: fixture.fence,
+            expected_revision,
+            content,
+        })
+}
+
+#[test]
+fn store_rejects_unfinished_todo_plan_without_exactly_one_active_item() {
+    let fixture = fixture();
+    let initial = fixture
+        .store
+        .get_seat_todo_plan(
+            Actor::Seat(fixture.seat),
+            &[],
+            fixture.project,
+            fixture.seat,
+        )
+        .unwrap();
+    let invalid = TodoPlanContent {
+        items: vec![item("Not started", TodoStatus::Pending)],
+    };
+
+    assert!(matches!(
+        replace(&fixture, CommandId::new(), initial.revision, invalid),
+        Err(StoreError::InvalidTodoPlan)
+    ));
+    assert_eq!(
+        fixture
+            .store
+            .get_seat_todo_plan(
+                Actor::Seat(fixture.seat),
+                &[],
+                fixture.project,
+                fixture.seat
+            )
+            .unwrap(),
+        initial
+    );
+}
+
+#[test]
+fn seat_todo_plan_survives_reopen_and_exact_retry_returns_current_projection() {
+    let fixture = fixture();
+    let command = CommandId::new();
+    let content = TodoPlanContent {
+        items: vec![
+            item("Persist this work", TodoStatus::InProgress),
+            item("Then verify it", TodoStatus::Pending),
+        ],
+    };
+    let first = replace(&fixture, command, 0, content.clone()).unwrap();
+    assert_eq!(first.plan.revision, 1);
+
+    let later = replace(
+        &fixture,
+        CommandId::new(),
+        1,
+        TodoPlanContent {
+            items: vec![item("Persist this work", TodoStatus::Completed)],
+        },
+    )
+    .unwrap();
+    assert_eq!(later.plan.revision, 2);
+
+    let replay = replace(&fixture, command, 0, content).unwrap();
+    assert_eq!(replay.receipt, first.receipt);
+    assert_eq!(replay.plan, later.plan);
+    drop(fixture.store);
+
+    let reopened = Store::open(&fixture.database).unwrap();
+    let restored = reopened
+        .get_seat_todo_plan(
+            Actor::Seat(fixture.seat),
+            &[],
+            fixture.project,
+            fixture.seat,
+        )
+        .unwrap();
+    assert_eq!(restored, later.plan);
+}
+
+#[test]
+fn stale_todo_replacement_cannot_erase_a_newer_plan() {
+    let fixture = fixture();
+    let current = replace(
+        &fixture,
+        CommandId::new(),
+        0,
+        TodoPlanContent {
+            items: vec![item("Current work", TodoStatus::InProgress)],
+        },
+    )
+    .unwrap()
+    .plan;
+    let stale = TodoPlanContent {
+        items: vec![item("Stale work", TodoStatus::InProgress)],
+    };
+
+    assert!(matches!(
+        replace(&fixture, CommandId::new(), 0, stale),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert_eq!(
+        fixture
+            .store
+            .get_seat_todo_plan(
+                Actor::Seat(fixture.seat),
+                &[],
+                fixture.project,
+                fixture.seat
+            )
+            .unwrap(),
+        current
+    );
+}
