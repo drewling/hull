@@ -6,8 +6,11 @@ Owner: design.designer. Source: GOAL.md and Tayo's direction of 2026-10-23. Refe
 
 The sidebar holds Inbox at the top, then **projects**. Pods are not a nav level. A project expands to show what needs you, active work and seats. The main area shows whatever is selected. Seat rows say what the seat is doing (the current task title), with the role second. Never "impl-2" alone, never a bare age, never "held". When the task is unknown, the row says "No current task", never an invented one.
 
-## Screens
+## Radius and row treatment
 
+Use `CONTROL_RADIUS` (6 px) for controls and `SURFACE_RADIUS` (8 px) for grouped or floating surfaces. Pills remain fully rounded. Interactive rows fill the available width and keep square corners for selected, hover, and focus treatments. Do not add one-off pixel radii.
+
+## Screens
 | Screen | User job | What it shows | Key actions | Reference |
 |---|---|---|---|---|
 | Launch | "Pick up where I left off" | The last project open in the main area, with the sidebar. The Inbox count is visible. With no projects, Onboarding. | Cmd-K, Cmd-N | Linear opens the last view. Zed restores the workspace. |

@@ -30,9 +30,9 @@ use crate::{
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        PROJECT_HOME_CARD_RADIUS, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
-        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH,
-        SIDEBAR_WIDTH, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT,
+        PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
         TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
     },
@@ -2715,7 +2715,7 @@ fn narrow_sidebar(
                             .id(("seat-rail", index))
                             .focusable()
                             .size(px(crate::sidebar::RAIL_BUTTON))
-                            .rounded(px(crate::sidebar::RAIL_RADIUS))
+                            .rounded(px(SURFACE_RADIUS))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2779,7 +2779,7 @@ fn rail_destination_button(
                 })
                 .focusable()
                 .size(px(crate::sidebar::RAIL_BUTTON))
-                .rounded(px(crate::sidebar::RAIL_RADIUS))
+                .rounded(px(SURFACE_RADIUS))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2812,7 +2812,7 @@ fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
                 div()
                     .id("rail-inbox")
                     .size(px(crate::sidebar::RAIL_BUTTON))
-                    .rounded(px(crate::sidebar::RAIL_RADIUS))
+                    .rounded(px(SURFACE_RADIUS))
                     .flex()
                     .items_center()
                     .justify_center()

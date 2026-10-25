@@ -235,7 +235,7 @@ fn project_home_sections(
                 .w_full()
                 .border_1()
                 .border_color(theme.border)
-                .rounded(px(PROJECT_HOME_CARD_RADIUS))
+                .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
             for (index, row) in visible_rows.iter().enumerate() {
                 let title = row.decision.request.question.clone();
@@ -370,7 +370,7 @@ fn project_home_sections(
                 .flex_col()
                 .border_1()
                 .border_color(theme.border)
-                .rounded(px(PROJECT_HOME_CARD_RADIUS))
+                .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
             for (index, seat) in seats.iter().enumerate() {
                 let has_task = matches!(
@@ -563,7 +563,7 @@ fn project_home_todos(
                 .flex_col()
                 .border_1()
                 .border_color(theme.border)
-                .rounded(px(PROJECT_HOME_CARD_RADIUS))
+                .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
             for (index, plan) in plans.iter().enumerate() {
                 list = list.child(
