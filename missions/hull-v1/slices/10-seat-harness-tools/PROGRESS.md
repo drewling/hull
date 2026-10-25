@@ -16,6 +16,11 @@
 4. Layered system prompt and `/context`.
 5. Context compaction, then prompt caching with per-seat hit rate.
 
+## Undo snapshot design
+
+- Store before-images for Runtime-managed `edit` and `write` changes, grouped by seat and tool round. `/undo` checks the project root and current hashes before restoring. If some paths changed since the snapshot, report them and let the user choose which unchanged paths to restore. Keep at most the latest 50 rounds per seat or 256 MiB, whichever limit is reached first. Shell side effects are not undoable.
+- This is approved design, not implemented yet. Add user-facing copy that clearly limits `/undo` to `edit` and `write` tools.
+
 ## Follow-ups
 
 - Add a seat tool to create routines safely with an explicit project, target, schedule and instruction, saved with command receipts. Creating an ordinary in-project routine needs no per-action approval. Its execution follows the one-switch autonomy contract: ask only for spending money, client-facing sends or irreversible harm outside the project, and keep project-root checks. The Routines editor handoff (#459) is the safe first step.
