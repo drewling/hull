@@ -6,17 +6,18 @@ State 2026-10-25: in progress. Tayo's one-switch direction replaces the old A2 p
 
 - Store: presence history, away intervals and a bounded event-derived briefing with stable high-water pagination. These are storage/projection features, not proof that automatic decisions and the app flow work end to end.
 - Store: automatic decision answers are admitted only while Away, checked in the same transaction that records the answer. Manual answers remain available in either mode.
+- Runtime: presence and briefing facade. No complete one-switch autonomous-answer flow or enforcement of the three remaining never-without-asking consequences is evidenced here.
+- Runtime: automatic ResolveBlock answers use the existing atomic answer transaction and wake path. A deterministic integration test proves an Away-mode automatic answer records its receipt and history, clears the blocker, then dispatches exactly one continuation that records the provider response.
 - Runtime: configured MCP tools pass their server-declared schemas through without the host-tool schema subset gate. Runtime retains project and catalog checks and sends MCP arguments as objects to the configured server; host tools keep their existing schema validation.
 
 ## Acceptance gaps
 
-- Store-level automatic-answer admission is covered, but the normal continuation path under the simplified contract is not demonstrated end to end.
-- The configured MCP schema pass-through is covered with a local protocol fixture, but ordinary work, consequence prompts and the full Away flow are not demonstrated end to end.
+- The broader one-switch contract is not demonstrated end to end: configured MCP schema pass-through has local protocol-fixture coverage, but ordinary shell/MCP/project work without approval prompts, the three never-without-asking consequences, transcript completeness and the return briefing still need acceptance evidence.
 - The away switch, complete transcript record and return briefing have not received the recorded real-app proof. Existing UI quality acceptance remains outstanding.
 
 ## Next, in order
 
-1. Store and Runtime: use the existing decision-answer transaction and continuation path for automatic answers from the one autonomy switch. Retain receipts, answer history and run/human-control recovery. Remove the old taxonomy, hash-pinned approvals, per-class permission gates and policy/model/evaluation rechecks as autonomy permission gates. Evaluation remains quality evidence, not an unlock.
+1. Store and Runtime: use the existing decision-answer transaction and continuation path for automatic answers from the one autonomy switch. Retain receipts, answer history and run/human-control recovery. Remove the old taxonomy, hash-pinned approvals, per-class permission gates and policy/model/evaluation rechecks as autonomy permission gates. Evaluation remains quality evidence, not an unlock. **Implemented for automatic ResolveBlock answers; broader acceptance remains open.**
 2. Runtime: make shell and configured MCP ordinary tools, remove approval/disclosure/consent barriers to ordinary in-project work, and ask only for spending money, client-facing sends or irreversible harm outside the project. Preserve project-root checks. Schedule code changes after current PRs, not as part of this docs change.
 3. App: one away switch in the sidebar footer and the event-linked return briefing per ia.md. Record messages, decisions and basis, tool activity/results, usage, failures and held actions in the existing transcript/history.
 4. Record the existing away-period acceptance flow and compare the briefing with the event history. Leave SPEC boxes unchecked until the behavior is actually evidenced. No new gates or tests are added by this simplification.

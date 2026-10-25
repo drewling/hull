@@ -195,7 +195,21 @@ fn palette_result_row(
         );
     }
 
-    row = row.child(palette_result_label(result, query, theme));
+    row = row.child(
+        div()
+            .w(px(150.0))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .text_ellipsis()
+            .child(palette_result_label(result, query, theme)),
+    );
+    let detail = match (&result.id, &result.availability) {
+        (
+            PaletteResultId::Command(PaletteCommandId::TakeControl),
+            Availability::Unavailable(reason),
+        ) => reason,
+        _ => &result.detail,
+    };
     row = row.child(
         div()
             .flex_1()
@@ -204,10 +218,14 @@ fn palette_result_row(
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .text_ellipsis()
-            .child(result.detail.clone()),
+            .child(detail.to_owned()),
     );
     if let Availability::Unavailable(reason) = &result.availability
         && result.detail.as_str() != reason.as_str()
+        && !matches!(
+            &result.id,
+            PaletteResultId::Command(PaletteCommandId::TakeControl)
+        )
     {
         row = row.child(
             div()
