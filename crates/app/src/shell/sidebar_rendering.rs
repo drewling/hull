@@ -102,6 +102,7 @@ pub(super) fn project_list_rows(
             .group(format!("project-row-group-{index}"))
             .w(px(sidebar_width))
             .h(px(28.))
+            .items_center()
             .child(
                 Button::new(("project-row", index))
                     .ghost()
@@ -194,6 +195,7 @@ pub(super) fn project_list_rows(
                     .selected(selection.destination == super::AppDestination::Routines)
                     .h(px(SEAT_ROW_HEIGHT))
                     .w_full()
+                    .items_center()
                     .px(px(crate::sidebar::ROW_PAD_X))
                     .py_0()
                     .gap_x(px(8.))
@@ -224,6 +226,7 @@ pub(super) fn project_list_rows(
                     .selected(selection.destination == super::AppDestination::UserModel)
                     .h(px(SEAT_ROW_HEIGHT))
                     .w_full()
+                    .items_center()
                     .px(px(crate::sidebar::ROW_PAD_X))
                     .py_0()
                     .gap_x(px(8.))
