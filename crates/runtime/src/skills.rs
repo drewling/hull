@@ -219,7 +219,12 @@ impl SkillRegistry {
             .find(|entry| entry.name == name)
             .cloned()
             .ok_or(SkillLoadError::NotFound)?;
-        let body = read_skill_body(&metadata.source, name)?;
+        let skills_root = metadata
+            .source
+            .parent()
+            .and_then(Path::parent)
+            .ok_or(SkillLoadError::Changed)?;
+        let body = read_skill_body(&metadata.source, skills_root, name)?;
         Ok(LoadedSkill { metadata, body })
     }
 
@@ -271,7 +276,14 @@ impl SkillRegistry {
             .source
             .parent()
             .ok_or(SkillLoadError::ResourceOutsideSkill)?;
+        let skills_root = skill_dir
+            .parent()
+            .ok_or(SkillLoadError::ResourceOutsideSkill)?;
+        let canonical_root = fs::canonicalize(skills_root).map_err(SkillLoadError::ResourceRead)?;
         let canonical_dir = fs::canonicalize(skill_dir).map_err(SkillLoadError::ResourceRead)?;
+        if !canonical_dir.starts_with(&canonical_root) {
+            return Err(SkillLoadError::ResourceOutsideSkill);
+        }
         let candidate = fs::canonicalize(skill_dir.join(relative_path))
             .map_err(SkillLoadError::ResourceRead)?;
         if !candidate.starts_with(&canonical_dir) {
@@ -281,7 +293,9 @@ impl SkillRegistry {
         if !file_metadata.is_file() || file_metadata.len() > MAX_RESOURCE_BYTES {
             return Err(SkillLoadError::ResourceOutsideSkill);
         }
-        fs::read_to_string(candidate).map_err(SkillLoadError::ResourceRead)
+        read_bounded_text(&candidate, MAX_RESOURCE_BYTES)
+            .map_err(SkillLoadError::ResourceRead)?
+            .ok_or(SkillLoadError::ResourceOutsideSkill)
     }
 }
 
@@ -433,15 +447,30 @@ fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
             Err(MetadataReadError::MissingFrontmatter)
         };
     };
-    serde_yaml_ng::from_str(&yaml).map_err(|_| MetadataReadError::Invalid)
+    serde_yaml_ng::from_str(yaml).map_err(|_| MetadataReadError::Invalid)
 }
 
-fn read_skill_body(path: &Path, expected_name: &str) -> Result<String, SkillLoadError> {
-    let metadata = fs::metadata(path).map_err(SkillLoadError::Read)?;
+fn read_skill_body(
+    path: &Path,
+    skills_root: &Path,
+    expected_name: &str,
+) -> Result<String, SkillLoadError> {
+    let canonical_root = fs::canonicalize(skills_root).map_err(SkillLoadError::Read)?;
+    let skill_dir = path.parent().ok_or(SkillLoadError::Changed)?;
+    let canonical_skill_dir = fs::canonicalize(skill_dir).map_err(SkillLoadError::Read)?;
+    let canonical_source = fs::canonicalize(path).map_err(SkillLoadError::Read)?;
+    if !canonical_skill_dir.starts_with(&canonical_root)
+        || !canonical_source.starts_with(&canonical_skill_dir)
+    {
+        return Err(SkillLoadError::Changed);
+    }
+    let metadata = fs::metadata(&canonical_source).map_err(SkillLoadError::Read)?;
     if !metadata.is_file() || metadata.len() > MAX_SKILL_BODY_BYTES {
         return Err(SkillLoadError::Changed);
     }
-    let content = fs::read_to_string(path).map_err(SkillLoadError::Read)?;
+    let content = read_bounded_text(&canonical_source, MAX_SKILL_BODY_BYTES)
+        .map_err(SkillLoadError::Read)?
+        .ok_or(SkillLoadError::Changed)?;
     let (frontmatter, body) = split_frontmatter(&content).ok_or(SkillLoadError::Changed)?;
     let metadata: Frontmatter =
         serde_yaml_ng::from_str(frontmatter).map_err(|_| SkillLoadError::Changed)?;
@@ -451,6 +480,18 @@ fn read_skill_body(path: &Path, expected_name: &str) -> Result<String, SkillLoad
         return Err(SkillLoadError::Changed);
     }
     Ok(body.to_owned())
+}
+
+fn read_bounded_text(path: &Path, max_bytes: u64) -> std::io::Result<Option<String>> {
+    let file = File::open(path)?;
+    let mut content = String::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_string(&mut content)?;
+    if content.len() as u64 > max_bytes {
+        Ok(None)
+    } else {
+        Ok(Some(content))
+    }
 }
 
 fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
@@ -677,6 +718,60 @@ mod tests {
         assert!(matches!(
             registry.load_resource("inspect", "../../outside.md"),
             Err(SkillLoadError::ResourceOutsideSkill)
+        ));
+    }
+
+    #[test]
+    fn metadata_discovery_stops_at_frontmatter_even_when_the_body_is_large() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let body = "x".repeat(MAX_FRONTMATTER_BYTES * 2);
+        write_skill(
+            &project,
+            ".agents/skills/large-body/SKILL.md",
+            "large-body",
+            "A skill with a body larger than the metadata read limit.",
+            &body,
+        );
+
+        let registry = SkillRegistry::discover(Some(&project), None);
+
+        assert_eq!(registry.entries().len(), 1);
+        assert_eq!(registry.load("large-body").unwrap().body, body);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loading_refuses_skill_and_resource_symlinks_that_escape_the_skill_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let skill_file = write_skill(
+            &project,
+            ".agents/skills/inspect/SKILL.md",
+            "inspect",
+            "Inspect a project.",
+            "safe body",
+        );
+        let skill_dir = skill_file.parent().unwrap();
+        let outside = project.join("outside.md");
+        fs::write(
+            &outside,
+            "---\nname: inspect\ndescription: Outside skill.\n---\noutside body",
+        )
+        .unwrap();
+        let registry = SkillRegistry::discover(Some(&project), None);
+        std::os::unix::fs::symlink(&outside, skill_dir.join("reference.md")).unwrap();
+
+        assert!(matches!(
+            registry.load_resource("inspect", "reference.md"),
+            Err(SkillLoadError::ResourceOutsideSkill)
+        ));
+
+        fs::remove_file(&skill_file).unwrap();
+        std::os::unix::fs::symlink(&outside, &skill_file).unwrap();
+        assert!(matches!(
+            registry.load("inspect"),
+            Err(SkillLoadError::Changed)
         ));
     }
 
