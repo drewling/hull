@@ -16,6 +16,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
 }
 
 pub(crate) struct ProjectHomeTodo {
+    pub seat: hull_core::SeatId,
     pub seat_name: String,
     pub plan: Result<TodoPlan, ProjectLoadError>,
 }
@@ -95,7 +96,14 @@ async fn load_todo_plans(
                     .seat_todo_plan_for_user(&context, project, seat_id)
                     .await
                     .map_err(ProjectLoadError::from);
-                (batch_start + offset, ProjectHomeTodo { seat_name, plan })
+                (
+                    batch_start + offset,
+                    ProjectHomeTodo {
+                        seat: seat_id,
+                        seat_name,
+                        plan,
+                    },
+                )
             });
         }
         let mut results = Vec::with_capacity(batch.len());
