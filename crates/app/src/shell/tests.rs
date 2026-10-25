@@ -41,6 +41,9 @@ fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestA
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
                     provider_usage_fixture: None,
                 },
             )

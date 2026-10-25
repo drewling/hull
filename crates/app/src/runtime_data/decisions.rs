@@ -1,8 +1,12 @@
 //! Decisions use the same bounded Tokio driver as project reads.
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use crate::decisions::AnswerRejection;
-use hull_core::{CommandId, DecisionId, ProjectId};
-use hull_runtime::{DecisionReadContext, RuntimeCommand, RuntimeError};
+use hull_core::{
+    CommandId, DecisionId, EvidenceEpisode, EvidenceEpisodeId, ModelScope, ProjectId, UserModelId,
+};
+use hull_runtime::{
+    DecisionReadContext, RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
+};
 use hull_store::{
     AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
@@ -49,7 +53,80 @@ pub struct InboxCountOutcome {
     pub result: Result<usize, ProjectLoadError>,
 }
 
+pub struct ProposalEvidenceOutcome {
+    pub result: Result<Vec<EvidenceEpisode>, ProjectLoadError>,
+}
+
+pub enum ProposalTransitionError {
+    Stale,
+    Retry(ProjectLoadError),
+}
+
 impl RuntimeProjectData {
+    pub async fn load_proposal_evidence(
+        &self,
+        model: UserModelId,
+        scope: ModelScope,
+        ids: Vec<EvidenceEpisodeId>,
+    ) -> ProposalEvidenceOutcome {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => {
+                return ProposalEvidenceOutcome {
+                    result: Err(ProjectLoadError::Busy),
+                };
+            }
+            ReadAdmission::Closed => {
+                return ProposalEvidenceOutcome {
+                    result: Err(ProjectLoadError::ExecutorStopped),
+                };
+            }
+        };
+        let runtime = self.runtime.clone();
+        let result = self
+            .executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.user_model_evidence_by_ids(model, scope, ids).await
+            })
+            .await
+            .map_err(super::map_join_error)
+            .and_then(|result| result.map_err(ProjectLoadError::from));
+        ProposalEvidenceOutcome { result }
+    }
+
+    pub async fn transition_model_proposal(
+        &self,
+        input: TransitionDecisionProposalInput,
+    ) -> Result<hull_runtime::DecisionModelProposalReceipt, ProposalTransitionError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => {
+                return Err(ProposalTransitionError::Retry(ProjectLoadError::Busy));
+            }
+            ReadAdmission::Closed => {
+                return Err(ProposalTransitionError::Retry(
+                    ProjectLoadError::ExecutorStopped,
+                ));
+            }
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.transition_decision_proposal(input).await
+            })
+            .await
+            .map_err(|error| ProposalTransitionError::Retry(super::map_join_error(error)))?
+            .map_err(|error| match error {
+                RuntimeError::Store(
+                    hull_store::StoreError::RevisionConflict
+                    | hull_store::StoreError::DecisionNotFound,
+                ) => ProposalTransitionError::Stale,
+                _ => ProposalTransitionError::Retry(ProjectLoadError::from(error)),
+            })
+    }
+
     /// Counts every waiting decision across the authorized project set, following bounded pages.
     pub async fn load_inbox_count(&self, projects: Vec<ProjectId>) -> InboxCountOutcome {
         let guard = match self.tracker.begin() {
