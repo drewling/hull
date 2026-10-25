@@ -341,7 +341,7 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
             condition: if index == 0 {
                 "When a deadline and documentation request conflict".to_owned()
             } else {
-                format!("In review situation {}", index + 1)
+                belief_condition(dimension, index / dimensions.len()).to_owned()
             },
             belief: text,
             supporting: if index == 0 {
@@ -410,21 +410,80 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
 }
 
 fn belief_text(dimension: ModelDimension, ordinal: usize) -> &'static str {
-    match (dimension, ordinal % 3) {
+    match (dimension, ordinal) {
         (ModelDimension::Priorities, 0) => "Finish the working slice before optional polish.",
         (ModelDimension::Priorities, 1) => "Keep the next step visible when handing work off.",
-        (ModelDimension::Priorities, _) => {
+        (ModelDimension::Priorities, 2) => {
             "Resolve the highest-impact blocker before adding scope."
         }
+        (ModelDimension::Priorities, 3) => {
+            "Keep review changes small and independently verifiable."
+        }
+        (ModelDimension::Priorities, 4) => "Surface the decision that needs an owner.",
+        (ModelDimension::Priorities, 5) => "Preserve a runnable path while splitting work.",
+        (ModelDimension::Priorities, 6) => "Close one acceptance gap before starting another.",
+        (ModelDimension::Priorities, _) => "Keep handoff evidence close to the change.",
         (ModelDimension::Tradeoffs, 0) => "Prefer an explicit tradeoff over a hidden compromise.",
         (ModelDimension::Tradeoffs, 1) => "Choose reversible steps when evidence is incomplete.",
-        (ModelDimension::Tradeoffs, _) => "Compare the cost of delay with the cost of rework.",
+        (ModelDimension::Tradeoffs, 2) => "Compare the cost of delay with the cost of rework.",
+        (ModelDimension::Tradeoffs, 3) => "Choose a smaller release when scope threatens delivery.",
+        (ModelDimension::Tradeoffs, 4) => "Spend review time where failures would be costly.",
+        (ModelDimension::Tradeoffs, 5) => "Prefer a clear limitation over a hidden workaround.",
+        (ModelDimension::Tradeoffs, 6) => "Keep dependencies narrow when changing a contract.",
+        (ModelDimension::Tradeoffs, _) => "Balance fast feedback with a useful acceptance check.",
         (ModelDimension::Risk, 0) => "Keep uncertain values visible rather than inventing data.",
         (ModelDimension::Risk, 1) => "Ask before an action that could discard user work.",
-        (ModelDimension::Risk, _) => "Keep a recovery path for changes with broad effects.",
+        (ModelDimension::Risk, 2) => "Keep a recovery path for changes with broad effects.",
+        (ModelDimension::Risk, 3) => "Verify the exact target before a destructive action.",
+        (ModelDimension::Risk, 4) => "Preserve evidence when a result may be hard to reproduce.",
+        (ModelDimension::Risk, 5) => "Bound retries when a service is unavailable.",
+        (ModelDimension::Risk, 6) => "Keep private data out of logs and screenshots.",
+        (ModelDimension::Risk, _) => "Confirm ownership before changing shared state.",
         (ModelDimension::Taste, 0) => "Use concise summaries with links to supporting evidence.",
         (ModelDimension::Taste, 1) => "Keep interfaces calm, legible and easy to scan.",
-        (ModelDimension::Taste, _) => "Use clear labels instead of unexplained icons.",
+        (ModelDimension::Taste, 2) => "Use clear labels instead of unexplained icons.",
+        (ModelDimension::Taste, 3) => "Keep related controls close to the content they affect.",
+        (ModelDimension::Taste, 4) => "Use examples that resemble real project data.",
+        (ModelDimension::Taste, 5) => "Keep error messages direct and actionable.",
+        (ModelDimension::Taste, 6) => "Make the next step visible in empty states.",
+        (ModelDimension::Taste, _) => "Use consistent words for the same action.",
+        (ModelDimension::Communication, _) => "",
+    }
+}
+
+fn belief_condition(dimension: ModelDimension, ordinal: usize) -> &'static str {
+    match (dimension, ordinal) {
+        (ModelDimension::Priorities, 1) => "When handing work to another seat",
+        (ModelDimension::Priorities, 2) => "When several blockers compete for attention",
+        (ModelDimension::Priorities, 3) => "When a change is ready for review",
+        (ModelDimension::Priorities, 4) => "When an unresolved choice needs an owner",
+        (ModelDimension::Priorities, 5) => "When a task needs to be split",
+        (ModelDimension::Priorities, 6) => "When acceptance still has open gaps",
+        (ModelDimension::Priorities, _) => "When passing work to someone new",
+        (ModelDimension::Tradeoffs, 0) => "When a decision has competing costs",
+        (ModelDimension::Tradeoffs, 1) => "When evidence is incomplete",
+        (ModelDimension::Tradeoffs, 2) => "When delivery may slip",
+        (ModelDimension::Tradeoffs, 3) => "When optional scope threatens the deadline",
+        (ModelDimension::Tradeoffs, 4) => "When review capacity is limited",
+        (ModelDimension::Tradeoffs, 5) => "When a shortcut hides a limitation",
+        (ModelDimension::Tradeoffs, 6) => "When a shared contract is changing",
+        (ModelDimension::Tradeoffs, _) => "When deciding how much to verify",
+        (ModelDimension::Risk, 0) => "When a value is unknown",
+        (ModelDimension::Risk, 1) => "When an action could remove data",
+        (ModelDimension::Risk, 2) => "When a change affects multiple users",
+        (ModelDimension::Risk, 3) => "Before an irreversible operation",
+        (ModelDimension::Risk, 4) => "When a result is difficult to reproduce",
+        (ModelDimension::Risk, 5) => "When a dependency is temporarily unavailable",
+        (ModelDimension::Risk, 6) => "When preparing a shareable capture",
+        (ModelDimension::Risk, _) => "When changing shared project state",
+        (ModelDimension::Taste, 0) => "When reporting a decision",
+        (ModelDimension::Taste, 1) => "When choosing a layout",
+        (ModelDimension::Taste, 2) => "When labeling an unfamiliar action",
+        (ModelDimension::Taste, 3) => "When designing related controls",
+        (ModelDimension::Taste, 4) => "When building a sample screen",
+        (ModelDimension::Taste, 5) => "When something fails",
+        (ModelDimension::Taste, 6) => "When the user has nothing to review",
+        (ModelDimension::Taste, _) => "When naming an action",
         (ModelDimension::Communication, _) => "",
     }
 }
