@@ -1918,7 +1918,7 @@ fn timestamp_text(timestamp: Timestamp) -> String {
 
 pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 22 {
+    if version > 23 {
         return Err(StoreError::MalformedRecord);
     }
     if version == 20 {
@@ -1998,7 +1998,7 @@ pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), Store
              PRAGMA user_version=22;",
         )?;
         transaction.commit()?;
-    } else if version != 22 {
+    } else if version < 22 {
         return Err(StoreError::MalformedRecord);
     }
     Ok(())
