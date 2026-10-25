@@ -14,6 +14,7 @@ pub mod host_config;
 pub mod lifecycle;
 mod presence;
 mod project_mcp_config;
+mod project_mutation;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -98,6 +99,7 @@ use hull_store::{
     StoreError, WakeClaim, WakeFailure, WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
+use project_mutation::ProjectMutationContext;
 use skills::SkillRegistry;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -3539,9 +3541,16 @@ impl Runtime {
                     .await?;
                     committed_turn = true;
                     conversation.push(assistant_message);
+                    let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
                         let tool_result = match self
-                            .dispatch_tool(&context, attempt, call.clone(), cancellation.clone())
+                            .dispatch_tool(
+                                &context,
+                                attempt,
+                                call.clone(),
+                                tool_round,
+                                cancellation.clone(),
+                            )
                             .await
                         {
                             Ok(result) => result,
@@ -4114,6 +4123,7 @@ impl Runtime {
         context: &RunContext,
         attempt: AttemptId,
         call: ToolCall,
+        tool_round: u64,
         cancellation: CancellationToken,
     ) -> Result<hull_core::ToolResult, RuntimeError> {
         let project = context.scope.project();
@@ -4237,9 +4247,9 @@ impl Runtime {
             self.project_file_write(
                 *project,
                 root.clone(),
-                context,
+                &ProjectMutationContext::new(context.clone(), tool_round)
+                    .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
-                fence,
                 cancellation.clone(),
             )
             .await
@@ -4698,9 +4708,8 @@ impl Runtime {
         &self,
         project: ProjectId,
         root: PathBuf,
-        context: &RunContext,
+        context: &ProjectMutationContext,
         call: &ToolCall,
-        fence: OwnerFence,
         cancellation: CancellationToken,
     ) -> ToolOutcome {
         if cancellation.is_cancelled() {
@@ -4737,58 +4746,36 @@ impl Runtime {
             };
         }
         let bytes = file_contents.into_bytes();
-        let run = context.run;
-        let root_for_prepare = root.clone();
-        let prepared = self
-            .store_call(move |store| {
-                store.prepare_staged_write(
-                    CommandId::new(),
-                    root_for_prepare,
-                    project,
-                    run,
-                    path,
-                    expected_hash,
-                    &bytes,
-                    fence,
-                )
-            })
-            .await;
-        let Ok(prepared) = prepared else {
-            return ToolOutcome::Error {
+        match self
+            .write_project_file_for_turn(
+                project,
+                root,
+                context,
+                path,
+                expected_hash,
+                bytes,
+                cancellation,
+            )
+            .await
+        {
+            Ok(Some(record)) => project_mutation::staged_write_outcome(&record),
+            Ok(None) => ToolOutcome::Error {
+                code: "write_conflict".into(),
+                message: "project file changed before the write could be installed".into(),
+            },
+            Err(RuntimeError::Provider(ProviderError::Cancelled)) => ToolOutcome::Unknown {
+                reason: "write was admitted but did not start".into(),
+            },
+            Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
+                reason: "project write installation outcome requires reconciliation".into(),
+            },
+            Err(RuntimeError::Store(StoreError::InvalidStagedWritePath)) => ToolOutcome::Error {
+                code: "invalid_path".into(),
+                message: "project-relative path or root is invalid".into(),
+            },
+            Err(_) => ToolOutcome::Error {
                 code: "write_prepare_failed".into(),
                 message: "project write could not be staged".into(),
-            };
-        };
-        if cancellation.is_cancelled() {
-            return ToolOutcome::Unknown {
-                reason: "write was staged after dispatch admission and awaits reconciliation"
-                    .into(),
-            };
-        }
-        let command = prepared.command_id;
-        let installed = self
-            .store_call(move |store| store.install_staged_write(root, command, fence))
-            .await;
-        match installed {
-            Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::Text {
-                        text: format!("installed {} {}", record.path, record.new_hash),
-                    }],
-                }
-            }
-            Ok(record) if record.status == hull_core::FileWriteStatus::Conflict => {
-                ToolOutcome::Error {
-                    code: "write_conflict".into(),
-                    message: "project file changed before the write could be installed".into(),
-                }
-            }
-            Ok(_) => ToolOutcome::Error {
-                code: "write_stage_invalid".into(),
-                message: "project write stage is unavailable or corrupt".into(),
-            },
-            Err(_) => ToolOutcome::Unknown {
-                reason: "project write installation outcome requires reconciliation".into(),
             },
         }
     }
