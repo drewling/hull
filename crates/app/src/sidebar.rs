@@ -1,12 +1,10 @@
 pub const WIDTH: f32 = 248.0;
 pub const RAIL_WIDTH: f32 = 48.0;
 pub const ROW_HEIGHT: f32 = 36.0;
-pub const LIST_INSET_X: f32 = 8.0;
 pub const ROW_PAD_X: f32 = 12.0;
 pub const GROUP_PAD_X: f32 = 12.0;
 pub const RAIL_BUTTON: f32 = 32.0;
 pub const STATUS_SLOT: f32 = 16.0;
 pub const STATUS_GAP: f32 = 6.0;
 pub const RAIL_RADIUS: f32 = 6.0;
-pub const ROW_INSET_X: f32 = 8.0;
 pub const STATUS_DOT_SIZE: f32 = 6.0;
