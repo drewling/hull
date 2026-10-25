@@ -109,6 +109,8 @@ fn proposal_actions(
     theme: &Theme,
     cx: &mut Context<DecisionsView>,
 ) -> gpui::Div {
+    let actionable = this.current_proposal_is_actionable();
+
     div()
         .flex()
         .items_center()
@@ -125,7 +127,7 @@ fn proposal_actions(
                 .h(px(28.))
                 .bg(theme.accent)
                 .text_color(theme.on_accent)
-                .disabled(!this.current_proposal_is_actionable())
+                .disabled(!actionable)
                 .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
         )
         .child(
@@ -138,7 +140,7 @@ fn proposal_actions(
                 .border_color(theme.border_strong)
                 .bg(theme.surface)
                 .text_color(theme.text)
-                .disabled(!this.current_proposal_is_actionable())
+                .disabled(!actionable)
                 .on_click(cx.listener(|this, _, _, cx| this.reject_model_proposal(cx))),
         )
         .child(
@@ -146,9 +148,14 @@ fn proposal_actions(
                 .px_1()
                 .rounded(px(CONTROL_RADIUS))
                 .border_1()
-                .border_color(theme.border)
+                .border_color(if actionable { theme.border } else { theme.bg })
+                .bg(if actionable { theme.surface } else { theme.bg })
                 .text_size(px(9.))
-                .text_color(theme.text_muted)
+                .text_color(if actionable {
+                    theme.text_muted
+                } else {
+                    theme.text_faint
+                })
                 .child("X"),
         )
 }
