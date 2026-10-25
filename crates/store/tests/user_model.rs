@@ -1280,6 +1280,7 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
          DROP TABLE routine_occurrences;
          DROP TABLE routine_revisions;
          DROP TABLE routines;
+         DROP TABLE seat_todo_plans;
          DROP TABLE work_execution_inputs;
          DROP INDEX projects_by_archive_order;
          ALTER TABLE projects DROP COLUMN archived_at;

@@ -950,6 +950,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              DROP TABLE routine_occurrences;
              DROP TABLE routine_revisions;
              DROP TABLE routines;
+             DROP TABLE seat_todo_plans;
              DROP TABLE work_execution_inputs;
              DROP TABLE user_model_revisions;
              DROP TABLE user_model_episodes;

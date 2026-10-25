@@ -12,6 +12,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
    - Files: new `crates/core/src/todo.rs`, `crates/store/src/todo.rs` and `crates/runtime/src/todo.rs`, registered through their `lib.rs` files; schema/persistence changes follow `crates/store/src/persistence.rs` and the existing Store migration convention. Register the native tool through `crates/runtime/src/tools.rs` and the shared Runtime tool path.
    - Build: stable project/seat plan, stable item IDs, four statuses, blocked reason, complete-plan validation and one active item for unfinished work. Save state, event and command receipt atomically; check exact replay before current revision. Return the persisted projection, including revision, for own-seat updates and trusted lead reads. Tool arguments or display labels cannot grant another seat's identity. This is not a second task queue.
    - Done check: through Runtime, save/read a plan, retry the same command without duplicates, reject a stale replacement without losing newer work, restart and read the same stable-seat plan. Invalid resulting plans leave the prior state unchanged. Reuse worthwhile behavior tests and record the public result in the PR.
+   - Step 1 implementation: `feat/seat-todos-persistence` adds Core plan validation, an atomic Store projection/event/receipt with replay and revision checks, and a Runtime `todo` read/replace tool scoped from trusted run context. Store reopen/replay and validation tests plus a provider tool round-trip cover this handoff. Lead presentation and open-todos continuation remain later steps.
 2. **Seat view and lead visibility.**
    - Files: new `crates/app/src/runtime_data/todo.rs` and the actual adapter registration in `crates/app/src/runtime_data/bootstrap.rs` / `mod.rs`; `crates/app/src/seat_view.rs`, `crates/app/src/project_home.rs` and `crates/app/src/runtime_data/project_home.rs` for the existing seat/lead presentation. Extract a focused todo view module rather than growing the seat view file.
    - Build: consume step 1's projection for current item, completed/total progress and blocker. Lead reads use the same Runtime projection, never a copied authoritative list. Keep empty/loading/error states explicit and use existing theme/reference patterns.
@@ -31,7 +32,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
 
 ## Acceptance gaps
 
-- No persistent seat todo tool, seat/lead presentation or open-todos nudge has been demonstrated for this slice.
+- Durable seat todo plans and the Runtime seat-scoped read/replace tool are implemented and tested. Seat/lead presentation and open-todos nudge are still pending.
 - Ordinary shell/background status, cancellation and restart behavior still need public-path evidence. Existing and in-flight implementations must be checked before assigning duplicate work.
 - Shared app/CLI reachability for the essential built-ins and a configured MCP tool has not been shown as a complete flow.
 - Every SPEC proof box remains unchecked until its running behavior is evidenced.

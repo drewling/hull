@@ -65,6 +65,7 @@ opaque_id!(
     UserModelRevisionId,
     AwayIntervalId,
     TerminalSessionId,
+    TodoItemId,
 );
 
 /// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.
