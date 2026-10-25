@@ -8,6 +8,7 @@ use futures_util::StreamExt;
 pub mod auth;
 mod auto_seat;
 pub mod cli;
+pub mod commands;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
@@ -15,6 +16,7 @@ mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
 mod seat_view;
+mod shell;
 pub mod skills;
 pub mod terminal;
 mod todo;
@@ -847,6 +849,7 @@ struct RuntimeInner {
     admission_gate: Mutex<()>,
     startup_reconciled: AsyncMutex<HashSet<ProjectId>>,
     terminals: Arc<terminal::TerminalRuntime>,
+    shell_tasks: Arc<shell::ShellTasks>,
     terminal_input_gate: AsyncMutex<()>,
     terminal_input_queue: Semaphore,
 }
@@ -1063,6 +1066,7 @@ impl Runtime {
                 admission_gate: Mutex::new(()),
                 startup_reconciled: AsyncMutex::new(HashSet::new()),
                 terminals: Arc::new(terminal::TerminalRuntime::default()),
+                shell_tasks: Arc::new(shell::ShellTasks::default()),
                 terminal_input_gate: AsyncMutex::new(()),
                 terminal_input_queue: Semaphore::new(16),
             }),
@@ -1360,6 +1364,28 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_roster(project, limit))
             .await
+    }
+
+    /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
+    ///
+    /// The project root comes from the durable project record, so callers cannot accidentally
+    /// discover commands for a different workspace than the selected project.
+    ///
+    /// # Errors
+    /// Returns a Store or Runtime error if the project roster cannot be read.
+    pub async fn command_registry(
+        &self,
+        project: ProjectId,
+        user_root: Option<&Path>,
+    ) -> Result<commands::CommandRegistry, RuntimeError> {
+        let roster = self.project_roster(project, 1).await?;
+        let project_root = roster.project.root.as_deref();
+        let skills = SkillRegistry::discover(project_root, user_root);
+        Ok(commands::CommandRegistry::discover(
+            project_root,
+            user_root,
+            &skills,
+        ))
     }
 
     /// Reads a bounded page of projects, ordered by active status and explicit order.
@@ -2488,6 +2514,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .len();
         self.wait_for_store_calls().await;
+        self.inner.shell_tasks.shutdown().await;
         self.shutdown_terminals().await?;
         close_mcp_sessions(&self.inner.mcp_sessions)
             .await
@@ -2583,7 +2610,7 @@ impl Runtime {
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<UserModelRewriteDispatchPin>,
     ) -> Result<CommandReceipt, RuntimeError> {
-        match self
+        let result = self
             .generate_inner(
                 command_id,
                 run,
@@ -2604,8 +2631,9 @@ impl Runtime {
                 rewrite_pin,
                 None,
             )
-            .await?
-        {
+            .await;
+        self.inner.shell_tasks.finish_run(run).await;
+        match result? {
             GenerateOutcome::Submitted(receipt) => Ok(receipt),
             GenerateOutcome::Held { .. } => Err(StoreError::InvalidTransition.into()),
         }
@@ -2617,27 +2645,31 @@ impl Runtime {
         seat_message: hull_store::SeatMessageAdmissionInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
         let execution = input.execution;
-        self.generate_inner(
-            input.command_id,
-            execution.run,
-            execution.attempt,
-            execution.task,
-            execution.scope,
-            input.seat,
-            execution.route,
-            execution.route_source,
-            vec![input.message],
-            execution.max_output_tokens,
-            None,
-            false,
-            None,
-            None,
-            None,
-            ToolDispatchMode::Enabled,
-            None,
-            Some(seat_message),
-        )
-        .await
+        let run = execution.run;
+        let result = self
+            .generate_inner(
+                input.command_id,
+                execution.run,
+                execution.attempt,
+                execution.task,
+                execution.scope,
+                input.seat,
+                execution.route,
+                execution.route_source,
+                vec![input.message],
+                execution.max_output_tokens,
+                None,
+                false,
+                None,
+                None,
+                None,
+                ToolDispatchMode::Enabled,
+                None,
+                Some(seat_message),
+            )
+            .await;
+        self.inner.shell_tasks.finish_run(run).await;
+        result
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -3974,7 +4006,13 @@ impl Runtime {
             ));
         }
         validate_tool_backend(&registration.backend, context, &call)?;
-        let project_shell_root = if matches!(&registration.backend, ToolBackend::ProjectShell) {
+        let project_shell_root = if matches!(&registration.backend, ToolBackend::ProjectShell)
+            && matches!(
+                call.arguments()
+                    .get("action")
+                    .and_then(serde_json::Value::as_str),
+                None | Some("run" | "start")
+            ) {
             let roster = self.project_roster(project, 1).await?;
             let root = match roster.project.root {
                 Some(root) => root,
@@ -4066,33 +4104,8 @@ impl Runtime {
                 },
             }
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
-            if let Some(root) = project_shell_root {
-                let command = call.arguments()["command"].as_str().unwrap_or_default();
-                run_bounded_process(
-                    ProcessRunConfig {
-                        project,
-                        root,
-                        executable: PathBuf::from("/bin/sh"),
-                        fixed_args: vec!["-c".into(), command.to_owned()],
-                        stdin_data: None,
-                        timeout: std::time::Duration::from_secs(
-                            project_shell_timeout_seconds(call.arguments())
-                                .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
-                        ),
-                        environment: project_shell_environment(std::env::vars_os()),
-                        max_input_bytes: 0,
-                        max_output_bytes: 64 * 1024,
-                    },
-                    context,
-                    cancellation.clone(),
-                )
+            self.execute_project_shell(project_shell_root, context, &call, cancellation.clone())
                 .await
-            } else {
-                ToolOutcome::Error {
-                    code: "project_root_unavailable".into(),
-                    message: "project root could not be resolved".into(),
-                }
-            }
         } else if let ToolBackend::BoundedProcess {
             project,
             root,
@@ -4184,6 +4197,211 @@ impl Runtime {
         .await
         .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
         Ok(hull_core::ToolResult::new(call_id, effect, outcome))
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The run, start, read and cancel actions share one tool-dispatch boundary and reuse the same run-scoped access context."
+    )]
+    async fn execute_project_shell(
+        &self,
+        root: Option<PathBuf>,
+        context: &RunContext,
+        call: &ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolOutcome {
+        let arguments = call.arguments();
+        let action = arguments
+            .get("action")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("run");
+        let project = context.scope.project();
+        match action {
+            "run" => {
+                let Some(command) = arguments.get("command").and_then(serde_json::Value::as_str)
+                else {
+                    return ToolOutcome::Error {
+                        code: "invalid_shell_action".into(),
+                        message: "run requires a command".into(),
+                    };
+                };
+                let Some(root) = root else {
+                    return ToolOutcome::Error {
+                        code: "project_root_unavailable".into(),
+                        message: "project root could not be resolved".into(),
+                    };
+                };
+                run_bounded_process(
+                    ProcessRunConfig {
+                        project,
+                        root,
+                        executable: PathBuf::from("/bin/sh"),
+                        fixed_args: vec!["-c".into(), command.to_owned()],
+                        stdin_data: None,
+                        timeout: std::time::Duration::from_secs(
+                            project_shell_timeout_seconds(arguments)
+                                .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
+                        ),
+                        environment: project_shell_environment(std::env::vars_os()),
+                        max_input_bytes: 0,
+                        max_output_bytes: 64 * 1024,
+                    },
+                    context,
+                    cancellation,
+                )
+                .await
+            }
+            "start" => {
+                let Some(command) = arguments.get("command").and_then(serde_json::Value::as_str)
+                else {
+                    return ToolOutcome::Error {
+                        code: "invalid_shell_action".into(),
+                        message: "start requires a command".into(),
+                    };
+                };
+                let Some(root) = root else {
+                    return ToolOutcome::Error {
+                        code: "project_root_unavailable".into(),
+                        message: "project root could not be resolved".into(),
+                    };
+                };
+                if cancellation.is_cancelled() {
+                    return ToolOutcome::Unknown {
+                        reason: "background process was admitted but not started".into(),
+                    };
+                }
+                let timeout = std::time::Duration::from_secs(
+                    project_shell_timeout_seconds(arguments)
+                        .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
+                );
+                let manager = self.inner.shell_tasks.clone();
+                let Ok(handle) = manager.start(project, context.owner, context.run) else {
+                    return ToolOutcome::Error {
+                        code: "shell_task_capacity".into(),
+                        message: "background task capacity is full".into(),
+                    };
+                };
+                let id = handle.id.clone();
+                let output = handle.output.clone();
+                let worker_output = output.clone();
+                let worker_manager = manager.clone();
+                let worker_context = context.clone();
+                let worker_id = id.clone();
+                let command = command.to_owned();
+                let task_cancellation = handle.cancellation.clone();
+                let cancellation_observer = task_cancellation.clone();
+                let join = tokio::spawn(async move {
+                    let outcome = run_bounded_process_with_output(
+                        ProcessRunConfig {
+                            project,
+                            root,
+                            executable: PathBuf::from("/bin/sh"),
+                            fixed_args: vec!["-c".into(), command],
+                            stdin_data: None,
+                            timeout,
+                            environment: project_shell_environment(std::env::vars_os()),
+                            max_input_bytes: 0,
+                            max_output_bytes: 64 * 1024,
+                        },
+                        &worker_context,
+                        task_cancellation,
+                        Some(worker_output.clone()),
+                    )
+                    .await;
+                    let cleanup_complete = worker_output.cleanup_complete();
+                    let completion = match outcome {
+                        ToolOutcome::Success { .. } => shell::ShellTaskCompletion {
+                            status: "completed",
+                            exit_code: worker_output.exit_code(),
+                            detail: None,
+                            cleanup_complete,
+                        },
+                        ToolOutcome::Error { code, message } => shell::ShellTaskCompletion {
+                            status: "failed",
+                            exit_code: worker_output.exit_code(),
+                            detail: Some(format!("{code}: {message}")),
+                            cleanup_complete,
+                        },
+                        ToolOutcome::Unknown { reason } => shell::ShellTaskCompletion {
+                            status: if cancellation_observer.is_cancelled()
+                                && cleanup_complete == Some(true)
+                            {
+                                "cancelled"
+                            } else {
+                                "uncertain"
+                            },
+                            exit_code: worker_output.exit_code(),
+                            detail: Some(reason),
+                            cleanup_complete,
+                        },
+                        ToolOutcome::Cancelled => shell::ShellTaskCompletion {
+                            status: "cancelled",
+                            exit_code: worker_output.exit_code(),
+                            detail: None,
+                            cleanup_complete,
+                        },
+                        ToolOutcome::Denied { reason } => shell::ShellTaskCompletion {
+                            status: "denied",
+                            exit_code: worker_output.exit_code(),
+                            detail: Some(reason),
+                            cleanup_complete,
+                        },
+                    };
+                    worker_manager.finish(&worker_id, completion);
+                });
+                if manager.attach(&id, join).await.is_err() {
+                    handle.cancellation.cancel();
+                    return ToolOutcome::Unknown {
+                        reason: "background task was admitted but its worker could not be attached"
+                            .into(),
+                    };
+                }
+                shell_task_outcome(manager.read(
+                    &id,
+                    project,
+                    context.owner,
+                    context.run,
+                    0,
+                    shell::MAX_READ_BYTES,
+                ))
+            }
+            "read" | "cancel" => {
+                let Some(id) = arguments.get("task_id").and_then(serde_json::Value::as_str) else {
+                    return ToolOutcome::Error {
+                        code: "invalid_shell_action".into(),
+                        message: "read and cancel require a task_id".into(),
+                    };
+                };
+                let result = if action == "cancel" {
+                    self.inner
+                        .shell_tasks
+                        .cancel(id, project, context.owner, context.run)
+                        .await
+                } else {
+                    self.inner.shell_tasks.read(
+                        id,
+                        project,
+                        context.owner,
+                        context.run,
+                        arguments
+                            .get("after_offset")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0),
+                        arguments
+                            .get("max_bytes")
+                            .and_then(serde_json::Value::as_u64)
+                            .map_or(shell::MAX_READ_BYTES, |bytes| {
+                                usize::try_from(bytes).unwrap_or(shell::MAX_READ_BYTES)
+                            }),
+                    )
+                };
+                shell_task_outcome(result)
+            }
+            _ => ToolOutcome::Error {
+                code: "invalid_shell_action".into(),
+                message: "unsupported shell action".into(),
+            },
+        }
     }
 
     async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
@@ -4782,12 +5000,7 @@ fn validate_tool_backend(
         };
     }
     if matches!(backend, ToolBackend::ProjectShell) {
-        let timeout_is_valid = project_shell_timeout_seconds(call.arguments()).is_some();
-        return if call.arguments()["command"].as_str().is_some() && timeout_is_valid {
-            Ok(())
-        } else {
-            Err(RuntimeError::InvalidToolArguments)
-        };
+        return validate_project_shell_arguments(call.arguments());
     }
     let (project, is_write) = match backend {
         ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
@@ -4834,6 +5047,57 @@ fn validate_tool_backend(
     Ok(())
 }
 
+fn validate_project_shell_arguments(arguments: &serde_json::Value) -> Result<(), RuntimeError> {
+    let action = arguments
+        .get("action")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("run");
+    let timeout_is_valid = !arguments
+        .as_object()
+        .is_some_and(|object| object.contains_key("timeout_seconds"))
+        || project_shell_timeout_seconds(arguments).is_some();
+    let action_valid = match action {
+        "run" | "start" => {
+            arguments
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                && timeout_is_valid
+                && arguments.get("task_id").is_none()
+        }
+        "read" => {
+            arguments
+                .get("task_id")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                && arguments.get("timeout_seconds").is_none()
+                && arguments
+                    .get("after_offset")
+                    .is_none_or(|value| value.as_u64().is_some())
+                && arguments.get("max_bytes").is_none_or(|value| {
+                    value
+                        .as_u64()
+                        .is_some_and(|bytes| (1..=shell::MAX_READ_BYTES as u64).contains(&bytes))
+                })
+        }
+        "cancel" => {
+            arguments
+                .get("task_id")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                && arguments.get("timeout_seconds").is_none()
+                && arguments.get("after_offset").is_none()
+                && arguments.get("max_bytes").is_none()
+        }
+        _ => false,
+    };
+    if action_valid {
+        Ok(())
+    } else {
+        Err(RuntimeError::InvalidToolArguments)
+    }
+}
+
 fn project_shell_environment(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
@@ -4872,6 +5136,37 @@ fn project_shell_timeout_seconds(arguments: &serde_json::Value) -> Option<u64> {
     }
 }
 
+fn shell_task_outcome(
+    result: Result<shell::ShellTaskView, shell::ShellTaskAccessError>,
+) -> ToolOutcome {
+    match result {
+        Ok(view) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: serde_json::json!({
+                    "task_id": view.id,
+                    "status": view.status,
+                    "exit_code": view.exit_code,
+                    "detail": view.detail,
+                    "cleanup_complete": view.cleanup_complete,
+                    "output": view.output,
+                    "next_offset": view.next_offset,
+                    "gap": view.gap,
+                })
+                .to_string(),
+            }],
+        },
+        Err(shell::ShellTaskAccessError::Missing) => ToolOutcome::Unknown {
+            reason: "background task handle is unavailable; execution state is uncertain and it was not restarted".into(),
+        },
+        Err(shell::ShellTaskAccessError::Denied) => ToolOutcome::Denied {
+            reason: "background task belongs to a different project or seat generation".into(),
+        },
+        Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Unknown {
+            reason: "background task state could not be read".into(),
+        },
+    }
+}
+
 async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError> {
     let mut first_error = None;
     for session in sessions {
@@ -4892,6 +5187,19 @@ async fn run_bounded_process(
     config: ProcessRunConfig,
     context: &RunContext,
     cancellation: CancellationToken,
+) -> ToolOutcome {
+    run_bounded_process_with_output(config, context, cancellation, None).await
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "The streaming variant shares the process-safety state machine and adds bounded output drainage."
+)]
+async fn run_bounded_process_with_output(
+    config: ProcessRunConfig,
+    context: &RunContext,
+    cancellation: CancellationToken,
+    task_output: Option<shell::ShellTaskOutput>,
 ) -> ToolOutcome {
     let ProcessRunConfig {
         project,
@@ -4969,7 +5277,7 @@ async fn run_bounded_process(
             };
         };
         let Some(mut stdin) = child.stdin.take() else {
-            let _ = signal_process_group(process_group, "-KILL").await;
+            let _ = signal_process_group(process_group, libc::SIGKILL);
             let _ = child.wait().await;
             return ToolOutcome::Unknown {
                 reason: "process stdin could not be established".into(),
@@ -4978,14 +5286,14 @@ async fn run_bounded_process(
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let Some(stdout) = stdout else {
-            let _ = signal_process_group(process_group, "-KILL").await;
+            let _ = signal_process_group(process_group, libc::SIGKILL);
             let _ = child.wait().await;
             return ToolOutcome::Unknown {
                 reason: "process stdout could not be established".into(),
             };
         };
         let Some(stderr) = stderr else {
-            let _ = signal_process_group(process_group, "-KILL").await;
+            let _ = signal_process_group(process_group, libc::SIGKILL);
             let _ = child.wait().await;
             return ToolOutcome::Unknown {
                 reason: "process stderr could not be established".into(),
@@ -4997,8 +5305,16 @@ async fn run_bounded_process(
         });
         let stdout_limit = max_output_bytes.div_ceil(2);
         let stderr_limit = max_output_bytes / 2;
-        let mut stdout_task = tokio::spawn(read_limited(stdout, stdout_limit));
-        let mut stderr_task = tokio::spawn(read_limited(stderr, stderr_limit));
+        let mut stdout_task = tokio::spawn(read_limited(
+            stdout,
+            stdout_limit,
+            task_output.clone().map(|output| (output, "stdout")),
+        ));
+        let mut stderr_task = tokio::spawn(read_limited(
+            stderr,
+            stderr_limit,
+            task_output.clone().map(|output| (output, "stderr")),
+        ));
         let result = tokio::select! {
             status = child.wait() => ProcessWait::Exited(status),
             () = cancellation.cancelled() => ProcessWait::Cancelled,
@@ -5007,8 +5323,10 @@ async fn run_bounded_process(
         let status = match result {
             ProcessWait::Exited(status) => status.ok(),
             ProcessWait::Cancelled => {
-                let _ = signal_process_group(process_group, "-KILL").await;
-                let _ = child.start_kill();
+                let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+                if let Some(output) = task_output.as_ref() {
+                    output.set_cleanup_complete(cleanup_complete);
+                }
                 stdin_task.abort();
                 stdout_task.abort();
                 stderr_task.abort();
@@ -5017,8 +5335,10 @@ async fn run_bounded_process(
                 };
             }
             ProcessWait::TimedOut => {
-                let _ = signal_process_group(process_group, "-KILL").await;
-                let _ = child.start_kill();
+                let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+                if let Some(output) = task_output.as_ref() {
+                    output.set_cleanup_complete(cleanup_complete);
+                }
                 stdin_task.abort();
                 stdout_task.abort();
                 stderr_task.abort();
@@ -5027,14 +5347,20 @@ async fn run_bounded_process(
                 };
             }
         };
-        if process_group_exists(process_group).await {
-            let _ = signal_process_group(process_group, "-TERM").await;
+        if let Some(output) = task_output.as_ref() {
+            output.set_exit_code(status.as_ref().and_then(std::process::ExitStatus::code));
+        }
+        if process_group_exists(process_group) {
+            let _ = signal_process_group(process_group, libc::SIGTERM);
             loop {
-                if !process_group_exists(process_group).await {
+                if !process_group_exists(process_group) {
                     break;
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    let _ = signal_process_group(process_group, "-KILL").await;
+                    let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+                    if let Some(output) = task_output.as_ref() {
+                        output.set_cleanup_complete(cleanup_complete);
+                    }
                     stdin_task.abort();
                     stdout_task.abort();
                     stderr_task.abort();
@@ -5048,13 +5374,19 @@ async fn run_bounded_process(
                 }
             }
         }
+        if let Some(output) = task_output.as_ref() {
+            output.set_cleanup_complete(!process_group_exists(process_group));
+        }
         let drained = tokio::time::timeout_at(deadline, async {
             tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task)
         })
         .await;
         let Ok((_, Ok(Ok((stdout, stdout_overflow))), Ok(Ok((stderr, stderr_overflow))))) = drained
         else {
-            let _ = signal_process_group(process_group, "-KILL").await;
+            let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+            if let Some(output) = task_output.as_ref() {
+                output.set_cleanup_complete(cleanup_complete);
+            }
             stdin_task.abort();
             stdout_task.abort();
             stderr_task.abort();
@@ -5090,50 +5422,63 @@ async fn run_bounded_process(
     }
 }
 
-async fn read_limited<R>(mut reader: R, limit: usize) -> std::io::Result<(Vec<u8>, bool)>
+async fn read_limited<R>(
+    mut reader: R,
+    limit: usize,
+    task_output: Option<(shell::ShellTaskOutput, &'static str)>,
+) -> std::io::Result<(Vec<u8>, bool)>
 where
     R: AsyncRead + Unpin,
 {
     let mut output = Vec::new();
     let mut overflow = false;
+    let streaming_output = task_output.is_some();
     let mut buffer = [0_u8; 8 * 1024];
     loop {
         let count = reader.read(&mut buffer).await?;
         if count == 0 {
             break;
         }
-        let remaining = limit.saturating_sub(output.len());
-        let keep = remaining.min(count);
-        output.extend_from_slice(&buffer[..keep]);
-        overflow |= keep != count;
+        if let Some((sink, stream)) = task_output.as_ref() {
+            sink.append(stream, &buffer[..count]);
+        }
+        if !streaming_output {
+            let remaining = limit.saturating_sub(output.len());
+            let keep = remaining.min(count);
+            output.extend_from_slice(&buffer[..keep]);
+            overflow |= keep != count;
+        }
     }
     Ok((output, overflow))
 }
 
 #[cfg(unix)]
-async fn signal_process_group(process_group: u32, signal: &str) -> bool {
-    TokioCommand::new("/bin/kill")
-        .arg(signal)
-        .arg(format!("-{process_group}"))
-        .env_clear()
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+async fn terminate_process_group(child: &mut tokio::process::Child, process_group: u32) -> bool {
+    let _ = signal_process_group(process_group, libc::SIGKILL);
+    let _ = child.start_kill();
+    let child_reaped = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait())
         .await
-        .is_ok_and(|status| status.success())
+        .is_ok();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while process_group_exists(process_group) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    child_reaped && !process_group_exists(process_group)
 }
 
 #[cfg(unix)]
-async fn process_group_exists(process_group: u32) -> bool {
-    TokioCommand::new("/bin/kill")
-        .arg("-0")
-        .arg(format!("-{process_group}"))
-        .env_clear()
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await
-        .is_ok_and(|status| status.success())
+fn signal_process_group(process_group: u32, signal: i32) -> bool {
+    // SAFETY: negative pid addresses only the process group created for this child.
+    unsafe { libc::kill(-process_group.cast_signed(), signal) == 0 }
+}
+
+#[cfg(unix)]
+fn process_group_exists(process_group: u32) -> bool {
+    // SAFETY: signal zero probes existence without delivering a signal.
+    if unsafe { libc::kill(-process_group.cast_signed(), 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 async fn project_file_read(
