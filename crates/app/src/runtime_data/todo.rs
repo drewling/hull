@@ -52,7 +52,7 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    fn seat_view_data_reads_the_saved_plan_that_cli_and_lead_can_share() {
+    fn seat_view_data_reads_a_persisted_plan_through_runtime() {
         let root: PathBuf = std::env::temp_dir().join(format!("hull-seat-todo-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
