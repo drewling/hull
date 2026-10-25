@@ -25,7 +25,7 @@ impl RuntimeProjectData {
             })
             .await
             .map_err(|_| "Runtime stopped. Reopen the project and try again.".to_owned())?
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.clone())
     }
 
     pub async fn set_seat_turn_limit(

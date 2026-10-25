@@ -68,7 +68,8 @@ pub(crate) struct SeatView {
     control_lease: Option<ControlLease>,
     handback_command: Option<CommandId>,
     control_task: Option<Task<()>>,
-    turn_limit: Option<Option<SeatTurnLimit>>,
+    turn_limit: Option<SeatTurnLimit>,
+    turn_limit_loaded: bool,
     turn_limit_busy: bool,
     turn_limit_error: Option<String>,
     turn_limit_request: Option<CommandId>,
@@ -149,6 +150,7 @@ impl SeatView {
             handback_command: None,
             control_task: None,
             turn_limit: None,
+            turn_limit_loaded: false,
             turn_limit_busy: false,
             turn_limit_error: None,
             turn_limit_request: None,
@@ -183,11 +185,13 @@ impl SeatView {
                 }
                 match result {
                     Ok(limit) => {
-                        this.turn_limit = Some(limit);
+                        this.turn_limit = limit;
+                        this.turn_limit_loaded = true;
                         this.turn_limit_error = None;
                     }
                     Err(error) => {
-                        this.turn_limit = Some(None);
+                        this.turn_limit = None;
+                        this.turn_limit_loaded = true;
                         this.turn_limit_error = Some(error);
                     }
                 }
@@ -216,7 +220,7 @@ impl SeatView {
                 }
                 match result {
                     Ok(limit) => {
-                        this.turn_limit = Some(limit);
+                        this.turn_limit = limit;
                         this.turn_limit_error = None;
                     }
                     Err(error) => this.turn_limit_error = Some(error),
@@ -234,7 +238,7 @@ impl SeatView {
         if self.turn_limit_busy {
             return;
         }
-        let rounds = match self.turn_limit.flatten() {
+        let rounds = match self.turn_limit {
             Some(SeatTurnLimit::Limited(rounds)) => rounds,
             Some(SeatTurnLimit::Unlimited) => return,
             None => 20,
@@ -273,6 +277,7 @@ impl SeatView {
             self.handback_command = None;
             self.control_task = None;
             self.turn_limit = None;
+            self.turn_limit_loaded = false;
             self.turn_limit_busy = false;
             self.turn_limit_error = None;
             self.turn_limit_request = None;
@@ -286,7 +291,7 @@ impl SeatView {
         }
         self.data = data;
         self.seat = seat;
-        if self.turn_limit.is_none() && !self.turn_limit_busy {
+        if !self.turn_limit_loaded && !self.turn_limit_busy {
             self.load_turn_limit(cx);
         }
         self.refresh_control_presentation();
@@ -860,15 +865,14 @@ impl SeatView {
     fn render_turn_limit(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.turn_limit_busy;
         let theme = self.theme;
-        let current = match self.turn_limit.flatten() {
+        let current = match self.turn_limit {
             Some(SeatTurnLimit::Limited(rounds)) => format!("{rounds} rounds"),
             Some(SeatTurnLimit::Unlimited) => "Unlimited".to_owned(),
             None if busy => "Loading…".to_owned(),
             None if self.turn_limit_error.is_some() => "Unavailable".to_owned(),
             None => "20 rounds by default".to_owned(),
         };
-        let can_adjust =
-            !busy && !matches!(self.turn_limit.flatten(), Some(SeatTurnLimit::Unlimited));
+        let can_adjust = !busy && !matches!(self.turn_limit, Some(SeatTurnLimit::Unlimited));
         let mut row = div()
             .w_full()
             .flex()
@@ -884,7 +888,7 @@ impl SeatView {
             !can_adjust,
             &self.turn_limit_decrease_focus,
             window,
-            theme,
+            &theme,
             cx.listener(|this, _, _, cx| this.adjust_turn_limit(false, cx)),
         ));
         row = row.child(seat_setting_button(
@@ -893,7 +897,7 @@ impl SeatView {
             !can_adjust,
             &self.turn_limit_increase_focus,
             window,
-            theme,
+            &theme,
             cx.listener(|this, _, _, cx| this.adjust_turn_limit(true, cx)),
         ));
         row = row.child(seat_setting_button(
@@ -902,7 +906,7 @@ impl SeatView {
             busy,
             &self.turn_limit_unlimited_focus,
             window,
-            theme,
+            &theme,
             cx.listener(|this, _, _, cx| {
                 this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
             }),
@@ -913,7 +917,7 @@ impl SeatView {
             busy,
             &self.turn_limit_default_focus,
             window,
-            theme,
+            &theme,
             cx.listener(|this, _, _, cx| this.update_turn_limit(None, cx)),
         ));
         let note = if let Some(error) = &self.turn_limit_error {
@@ -937,7 +941,7 @@ fn seat_setting_button(
     disabled: bool,
     focus: &FocusHandle,
     window: &Window,
-    theme: Theme,
+    theme: &Theme,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::AnyElement {
     let button = div()
@@ -972,7 +976,7 @@ fn seat_setting_button(
     if disabled {
         button.into_any_element()
     } else {
-        crate::theme::focus_ring(button.on_click(on_click), focus, window, &theme)
+        crate::theme::focus_ring(button.on_click(on_click), focus, window, theme)
             .into_any_element()
     }
 }
