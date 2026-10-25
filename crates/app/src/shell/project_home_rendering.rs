@@ -259,7 +259,7 @@ fn project_home_sections(
                         })
                         .child(
                             Button::new(("project-home-needs-you", index))
-                                .ghost()
+                                .text()
                                 .h_full()
                                 .flex_1()
                                 .min_w_0()
@@ -421,7 +421,7 @@ fn project_home_sections(
                         .gap(px(spacing::XS))
                         .child(
                             Button::new(("project-home-seat", index))
-                                .ghost()
+                                .text()
                                 .h_full()
                                 .flex_1()
                                 .min_w_0()
