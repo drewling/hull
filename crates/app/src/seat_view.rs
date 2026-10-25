@@ -89,7 +89,7 @@ impl SeatView {
             )
         });
         let todo_view =
-            cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, *theme, cx));
+            cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx));
         Self {
             data,
             target,
@@ -186,7 +186,7 @@ impl SeatView {
     pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
         self.theme = *theme;
         self.todo_view.update(cx, |todo_view, cx| {
-            todo_view.set_theme(*theme, cx);
+            todo_view.set_theme(theme, cx);
         });
         cx.notify();
     }

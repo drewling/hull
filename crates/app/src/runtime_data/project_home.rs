@@ -62,8 +62,7 @@ async fn load_project_home_sources(
         Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
             load_todo_plans(runtime, project, &snapshot.seats).await
         }
-        Ok(_) => Err(ProjectLoadError::Runtime),
-        Err(_) => Err(ProjectLoadError::Runtime),
+        Ok(_) | Err(_) => Err(ProjectLoadError::Runtime),
     };
     ProjectHomeLoadOutcome {
         selection,

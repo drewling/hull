@@ -16,7 +16,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
 2. **Seat view and lead visibility.**
    - Files: new `crates/app/src/runtime_data/todo.rs` and the actual adapter registration in `crates/app/src/runtime_data/bootstrap.rs` / `mod.rs`; `crates/app/src/seat_view.rs`, `crates/app/src/project_home.rs` and `crates/app/src/runtime_data/project_home.rs` for the existing seat/lead presentation. Extract a focused todo view module rather than growing the seat view file.
    - Build: consume step 1's projection for current item, completed/total progress and blocker. Lead reads use the same Runtime projection, never a copied authoritative list. Keep empty/loading/error states explicit and use existing theme/reference patterns.
-   - Step 2 foundation: Runtime now exposes a trusted local-user read for one seat plan, scoped by the host-authorized project context. Seat and project-home presentation remain pending.
+   - Step 2 delivered: #507 adds the trusted host-scoped Runtime read. This PR adds `crates/app/src/runtime_data/todo.rs` and a focused `crates/app/src/seat_todo_view.rs`, embeds the seat panel in the seat view, and shows the same saved projection for each seat on project home. Both views expose empty, loading and failed-read states; the seat can refresh its own plan. Capture fixtures use real Store data.
    - Done check: update a real seat plan and see the same saved items in that seat's view and lead oversight, including after restart. Capture populated, empty and failed-read states in the running app; mouse and keyboard paths follow the normal designer review.
 3. **Open-todos nudge and resume context.**
    - Files: new `crates/runtime/src/todo.rs` helper, the provider completion/tool loop in `crates/runtime/src/lib.rs`, and existing context assembly using `crates/core/src/context.rs`. Use the same persisted projection from step 1.
@@ -33,7 +33,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
 
 ## Acceptance gaps
 
-- Durable seat todo plans and the Runtime seat-scoped read/replace tool are implemented and tested. A trusted host-scoped Runtime read for lead oversight is implemented; seat/lead presentation and open-todos nudge are still pending.
+- Durable seat todo plans and the Runtime seat-scoped read/replace tool are implemented and tested. The trusted host-scoped Runtime read is implemented; this UI change presents the saved projection in seat and project views, with populated, empty and failed-read captures. Designer review remains before the UI PR is accepted. Open-todos nudge is still pending.
 - Ordinary shell/background status, cancellation and restart behavior still need public-path evidence. Existing and in-flight implementations must be checked before assigning duplicate work.
 - Shared app/CLI reachability for the essential built-ins and a configured MCP tool has not been shown as a complete flow.
 - Every SPEC proof box remains unchecked until its running behavior is evidenced.

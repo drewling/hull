@@ -571,7 +571,7 @@ fn project_home_todos(
                         .child(crate::seat_todo_view::render_project_todo(
                             &plan.seat_name,
                             &plan.plan,
-                            *theme,
+                            theme,
                         )),
                 );
             }

@@ -27,14 +27,14 @@ impl SeatTodoView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,
-        theme: Theme,
+        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
             data,
             target,
             state: TodoPlanLoadState::Loading,
-            theme,
+            theme: *theme,
             load_task: None,
         };
         view.load(cx);
@@ -56,8 +56,8 @@ impl SeatTodoView {
         self.load(cx);
     }
 
-    pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme;
+    pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
+        self.theme = *theme;
         cx.notify();
     }
 
@@ -99,7 +99,7 @@ impl Render for SeatTodoView {
             .overflow_y_scrollbar();
         match &self.state {
             TodoPlanLoadState::Loading => panel
-                .child(todo_heading("Work plan", "Loading steps…", self.theme))
+                .child(todo_heading("Work plan", "Loading steps…", &self.theme))
                 .child(
                     div()
                         .text_size(px(META_SIZE))
@@ -110,7 +110,7 @@ impl Render for SeatTodoView {
             TodoPlanLoadState::Failed(error) => {
                 let label = todo_load_error(error).to_owned();
                 panel
-                    .child(todo_heading("Work plan", "Unavailable", self.theme))
+                    .child(todo_heading("Work plan", "Unavailable", &self.theme))
                     .child(
                         h_flex()
                             .items_center()
@@ -147,7 +147,7 @@ impl Render for SeatTodoView {
                                     .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
                             ),
                         )
-                        .child(render_plan(plan, None, self.theme)),
+                        .child(render_plan(plan, None, &self.theme)),
                 )
                 .into_any_element(),
         }
@@ -157,7 +157,7 @@ impl Render for SeatTodoView {
 pub(crate) fn render_project_todo(
     seat_name: &str,
     plan: &Result<TodoPlan, ProjectLoadError>,
-    theme: Theme,
+    theme: &Theme,
 ) -> gpui::AnyElement {
     match plan {
         Ok(plan) => render_plan(plan, Some(seat_name), theme).into_any_element(),
@@ -177,7 +177,7 @@ pub(crate) fn render_project_todo(
     }
 }
 
-fn render_plan(plan: &TodoPlan, seat_name: Option<&str>, theme: Theme) -> impl IntoElement {
+fn render_plan(plan: &TodoPlan, seat_name: Option<&str>, theme: &Theme) -> impl IntoElement {
     if plan.items.is_empty() {
         return div()
             .w_full()
@@ -219,7 +219,7 @@ fn render_plan(plan: &TodoPlan, seat_name: Option<&str>, theme: Theme) -> impl I
     content
 }
 
-fn todo_heading(title: &str, summary: &str, theme: Theme) -> impl IntoElement {
+fn todo_heading(title: &str, summary: &str, theme: &Theme) -> impl IntoElement {
     h_flex()
         .w_full()
         .items_center()
@@ -242,7 +242,7 @@ fn todo_heading(title: &str, summary: &str, theme: Theme) -> impl IntoElement {
         )
 }
 
-fn todo_item_row(index: usize, item: &TodoItem, theme: Theme) -> impl IntoElement {
+fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoElement {
     let (status, color) = match item.status {
         TodoStatus::Pending => ("Next", theme.text_muted),
         TodoStatus::InProgress => ("In progress", theme.status_running),

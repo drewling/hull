@@ -178,14 +178,19 @@ const QUESTIONS: &[(&str, &str, &[&str])] = &[
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let proposal_fixture = args.next().is_some_and(|arg| arg == "--proposal-fixture");
-    let root = args.next().map(PathBuf::from);
+    let first = args.next();
+    let (proposal_fixture, todo_fixture, root) = match first {
+        Some(arg) if arg == "--proposal-fixture" => (true, false, args.next().map(PathBuf::from)),
+        Some(arg) if arg == "--todo-fixture" => (false, true, args.next().map(PathBuf::from)),
+        Some(arg) => (false, false, Some(PathBuf::from(arg))),
+        None => (false, false, None),
+    };
     if args.next().is_some() {
-        eprintln!("usage: capture_seed [--proposal-fixture] <empty-scratch-dir>");
+        eprintln!("usage: capture_seed [--proposal-fixture|--todo-fixture] <empty-scratch-dir>");
         return ExitCode::from(2);
     }
     let Some(root) = root else {
-        eprintln!("usage: capture_seed [--proposal-fixture] <empty-scratch-dir>");
+        eprintln!("usage: capture_seed [--proposal-fixture|--todo-fixture] <empty-scratch-dir>");
         return ExitCode::from(2);
     };
     if fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
@@ -193,7 +198,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    match runtime.block_on(seed(&root, proposal_fixture)) {
+    match runtime.block_on(seed(&root, proposal_fixture, todo_fixture)) {
         Ok(summary) => {
             println!("{summary}");
             ExitCode::SUCCESS
@@ -208,6 +213,7 @@ fn main() -> ExitCode {
 async fn seed(
     root: &std::path::Path,
     proposal_fixture: bool,
+    todo_fixture: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
@@ -231,7 +237,11 @@ async fn seed(
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
         seed_transcript(&store, &artifacts, project, seat, task)?;
     }
-    let questions = seed_questions(&store, project, &seat_ids)?;
+    let questions = if todo_fixture {
+        Vec::new()
+    } else {
+        seed_questions(&store, project, &seat_ids)?
+    };
     if proposal_fixture {
         Box::pin(seed_proposals(&runtime, project, route_source, &questions)).await?;
     }
@@ -245,7 +255,7 @@ async fn seed(
         } else {
             TRANSCRIPT.len()
         },
-        QUESTIONS.len(),
+        questions.len(),
         if proposal_fixture {
             " and Store-admitted proposal capture data"
         } else {
