@@ -21,7 +21,7 @@ Phase 5 from GOAL.md, with Tayo's October 25 simplification in [Autonomy](../../
 2. Seats do ordinary work inside their project and on the machine without approval prompts. Shell and configured MCP tools are ordinary tools. Existing project-root checks stay. No six-class tool taxonomy, hash-pinned per-action approvals, policy-revision rechecks or per-class gating.
 3. Only the short never-without-asking list requires a user answer: spending money, client-facing sends, and irreversible harm outside the project. It applies to the consequence, including shell and MCP calls, not to every invocation of a transport.
 4. A transcript/event record of messages, decisions and basis, tool activity and results, actual usage, failures and held actions. Return briefing: what happened, decisions made and why, what still waits. Do not print secrets or claim uncertainty is success.
-5. Preserve receipts, run ownership, human takeover, cancellation and recovery. No new gates or tests are introduced by this design change. Existing slice UI quality expectations remain unchanged.
+5. Preserve receipts, run ownership, human takeover, cancellation and recovery. No new gates or tests are introduced by this design change. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass. This restores the existing requirement, not a new gate.
 
 ## Proof contract
 
