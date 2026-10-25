@@ -26,7 +26,7 @@ use crate::{
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
         TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, app_palette_results_with_control,
-        label_match_ranges,
+        append_prompt_commands, label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
@@ -148,6 +148,7 @@ pub struct AppShell {
     selected_index: Option<usize>,
     palette: PaletteState,
     palette_notice: Option<String>,
+    palette_command_epoch: u64,
 }
 
 #[derive(Default)]
@@ -517,6 +518,7 @@ impl AppShell {
             selected_index: None,
             palette,
             palette_notice: None,
+            palette_command_epoch: 0,
         };
         if !shell.capture_mode {
             shell.start_runtime_host(cx);
@@ -996,8 +998,51 @@ impl AppShell {
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_command_epoch = self.palette_command_epoch.wrapping_add(1);
         self.palette.close();
         self.restore_palette_focus(window, cx);
+    }
+
+    fn refresh_palette_commands(&mut self, cx: &mut Context<Self>) {
+        self.palette_command_epoch = self.palette_command_epoch.wrapping_add(1);
+        let epoch = self.palette_command_epoch;
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        let snapshot = self.snapshot.clone();
+        let selected_id = self
+            .selected_index
+            .and_then(|index| self.snapshot.seats.get(index))
+            .map(|seat| seat.id.clone());
+        let start_work_reason = self
+            .new_work
+            .as_ref()
+            .map_or(Some("Open New work first"), |composer| {
+                composer.read(cx).palette_start_reason()
+            });
+        let control_state = self.selected_control_action_state(cx);
+        cx.spawn(async move |this, cx| {
+            let registry = data.discover_commands().await;
+            let _ = this.update(cx, |shell, cx| {
+                if shell.palette_command_epoch != epoch || !shell.palette.is_open() {
+                    return;
+                }
+                let mut items = app_palette_results_with_control(
+                    &snapshot,
+                    selected_id.as_deref(),
+                    start_work_reason,
+                    control_state,
+                );
+                match registry {
+                    Ok(registry) => append_prompt_commands(&mut items, registry.entries()),
+                    Err(error) => shell.palette_notice = Some(error),
+                }
+                shell.palette.replace_items(items);
+                shell.palette.prioritize_running_seats(&snapshot.seats);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn toggle_sidebar_overlay(
@@ -1088,6 +1133,7 @@ impl AppShell {
                 ));
                 self.palette.prioritize_running_seats(&self.snapshot.seats);
                 self.palette.open();
+                self.refresh_palette_commands(cx);
                 self.focus_handle.focus(window, cx);
             }
             cx.notify();
@@ -2152,7 +2198,7 @@ fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoElement {
         .right(px(20.0))
         .px(px(14.0))
         .py(px(10.0))
-        .rounded(px(8.0))
+        .rounded(px(SURFACE_RADIUS))
         .border_1()
         .border_color(theme.border)
         .bg(theme.raised)
@@ -2219,6 +2265,7 @@ fn palette_footer(palette: &PaletteState, notice: Option<&str>, theme: &Theme) -
                 Availability::Unavailable(_) => "Unavailable".to_owned(),
                 Availability::Available => match &result.id {
                     PaletteResultId::Seat(_) => "Open".to_owned(),
+                    PaletteResultId::PromptCommand(_) => "Use".to_owned(),
                     PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
                     PaletteResultId::Command(_) => "Run".to_owned(),
                 },
@@ -2847,7 +2894,7 @@ fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
     div()
         .h(px(SEAT_ROW_HEIGHT))
         .w(px(width))
-        .rounded(px(6.))
+        .rounded(px(CONTROL_RADIUS))
         .bg(theme.hover)
 }
 

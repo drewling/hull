@@ -317,6 +317,66 @@ impl RuntimeProjectData {
         &self.project_name
     }
 
+    pub(crate) async fn discover_commands(
+        &self,
+    ) -> Result<hull_runtime::commands::CommandRegistry, String> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err("Runtime is busy. Try searching again.".to_owned()),
+            ReadAdmission::Closed => {
+                return Err("Runtime stopped. Reopen the project and try again.".to_owned());
+            }
+        };
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let user_root = std::env::var_os("HOME").map(PathBuf::from);
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .command_registry(project, user_root.as_deref())
+                    .await
+                    .map_err(|_| {
+                        "Commands could not be loaded. Reopen the project and try again.".to_owned()
+                    })
+            })
+            .await
+            .map_err(|_| "Runtime stopped. Reopen the project and try again.".to_owned())?
+    }
+
+    pub(crate) async fn expand_prompt_command(
+        &self,
+        original_message: &str,
+    ) -> Result<hull_runtime::commands::ExpandedCommand, String> {
+        use hull_runtime::commands::CommandKind;
+
+        let registry = self.discover_commands().await?;
+        let invocation = registry
+            .parse(original_message)
+            .map_err(|error| match error {
+                hull_runtime::commands::CommandError::NotFound => {
+                    "That command is not available. Check its name and project command files."
+                        .to_owned()
+                }
+                _ => {
+                    "Command arguments could not be read. Check the quoting and required arguments."
+                        .to_owned()
+                }
+            })?
+            .ok_or_else(|| "Start the message with a slash command.".to_owned())?;
+        if invocation.entry.kind == CommandKind::BuiltIn {
+            return Err(format!(
+                "`/{}` is an app operation and cannot be used as a work prompt.",
+                invocation.entry.name
+            ));
+        }
+        registry
+            .expand(&invocation, registry.project_root())
+            .map_err(|_| {
+                "The command could not be loaded. Check its file and any referenced project files, then try again.".to_owned()
+            })
+    }
+
     pub(crate) fn default_route_presentation(&self) -> DefaultRoutePresentation {
         match self.resolve_default_route() {
             Ok(route) => DefaultRoutePresentation {
@@ -865,16 +925,29 @@ fn initialize_runtime(
 ) -> Result<(Runtime, HostProviderRouteSettings, ProjectId, String), String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
     let project = load_or_create_project_id(root)?;
-    let opened = open_host_runtime(root).map_err(|error| {
-        match error {
-            hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
-            hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => {
-                "Provider route configuration could not be loaded"
+    let project_root =
+        std::env::current_dir().map_err(|_| "Project directory is unavailable".to_owned())?;
+    let opened = tokio
+        .block_on(open_host_runtime(root, project, &project_root))
+        .map_err(|error| {
+            match error {
+                hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
+                hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => {
+                    "Provider route configuration could not be loaded"
+                }
+                hull_runtime::OpenHostRuntimeError::McpConfig(_) => {
+                    "Project MCP configuration could not be loaded"
+                }
+                hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => {
+                    "Project directory could not be opened"
+                }
+                hull_runtime::OpenHostRuntimeError::Runtime(
+                    hull_runtime::RuntimeError::McpSetup,
+                ) => "A configured project MCP server could not connect",
+                hull_runtime::OpenHostRuntimeError::Runtime(_) => "Hull Runtime could not start",
             }
-            hull_runtime::OpenHostRuntimeError::Runtime(_) => "Hull Runtime could not start",
-        }
-        .to_owned()
-    })?;
+            .to_owned()
+        })?;
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
     let project_name = tokio
