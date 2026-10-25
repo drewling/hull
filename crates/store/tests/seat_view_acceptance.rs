@@ -7,7 +7,8 @@ use hull_core::{
     UsageRoute, UsageStatus, ViewAvailability,
 };
 use hull_store::{
-    GeneratePayloadHashV1, HeldDeliveryInput, RetireHeldDeliveryInput, Store, StoreError,
+    GeneratePayloadHashV1, HeldDeliveryInput, RetireHeldDeliveryInput, SeatMessageAdmission,
+    SeatMessageAdmissionInput, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -195,6 +196,114 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         store.transcript_page(project, run, None, 1, 1024),
         Err(StoreError::RunNotFound)
     ));
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_roster(&store, project, &[seat]);
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Seat message held admission",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Paused,
+        )
+        .unwrap();
+
+    let command = CommandId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let scope = Scope::new(project, None, None).unwrap();
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("route.json").unwrap(),
+        ContentHash::sha256(b"route"),
+    );
+    let message = SeatMessageAdmissionInput {
+        delivery: HeldDeliveryId::new(),
+        expected_generation: None,
+        expected_control_revision: 1,
+        source: HeldDeliverySource {
+            actor: Actor::User,
+            command,
+        },
+        payload: payload(),
+    };
+    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"user seat message"));
+    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1));
+    let admission = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            vec![route_source.clone()],
+            seat,
+            "seat-message-test",
+            expires_at,
+            &message,
+        )
+        .unwrap();
+    let SeatMessageAdmission::Held { record, receipt } = admission else {
+        panic!("paused delivery should be held");
+    };
+    assert_eq!(record.reason, HeldDeliveryReason::DeliveryPaused);
+    assert_eq!(record.source.actor, Actor::User);
+    assert_eq!(record.source.command, command);
+    assert!(matches!(
+        store.transcript_page(project, run, None, 1, 1024),
+        Err(StoreError::RunNotFound)
+    ));
+
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            1,
+            DeliveryPolicy::Automatic,
+        )
+        .unwrap();
+    let replay = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            vec![route_source],
+            seat,
+            "seat-message-test",
+            expires_at,
+            &message,
+        )
+        .unwrap();
+    assert_eq!(
+        replay,
+        SeatMessageAdmission::Held { record, receipt },
+        "replay preserves the original held disposition and receipt"
+    );
 }
 
 #[test]

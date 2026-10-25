@@ -44,10 +44,12 @@ pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
     EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
     HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
-    RetireHeldDeliveryInput, SeatControlStatus, UpdateSeatControlOutcomeInput,
+    RetireHeldDeliveryInput, SeatControlStatus, SeatMessageAdmissionInput,
+    UpdateSeatControlOutcomeInput,
 };
 use seat_view::{
-    current_control_revision, timestamp_text, validate_expected_generation, validate_project_seat,
+    current_control_revision, seat_message_hold_reason, timestamp_text,
+    validate_expected_generation, validate_project_seat,
 };
 pub use user_model::{
     AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
@@ -409,6 +411,25 @@ pub struct GenerateAdmission {
     pub context: RunContext,
     pub attempt: AttemptId,
     pub newly_admitted: bool,
+}
+
+/// Receipt-backed result of atomically admitting a new seat message or retaining it as held.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SeatMessageAdmission {
+    Held {
+        record: hull_core::HeldDeliveryRecord,
+        receipt: CommitReceipt,
+    },
+    Admitted(GenerateAdmission),
+}
+
+fn expect_generate_admission(
+    admission: SeatMessageAdmission,
+) -> Result<GenerateAdmission, StoreError> {
+    match admission {
+        SeatMessageAdmission::Admitted(admission) => Ok(admission),
+        SeatMessageAdmission::Held { .. } => Err(StoreError::InvalidTransition),
+    }
 }
 
 /// Existing wake claim and pinned input required to admit its linked work without a new lease.
@@ -2657,7 +2678,9 @@ impl Store {
             expires_at,
             None,
             None,
+            None,
         )
+        .and_then(expect_generate_admission)
     }
 
     /// Admits generation under an existing wake claim and consumes the wake atomically with the
@@ -2693,7 +2716,9 @@ impl Store {
             expires_at,
             None,
             Some(held),
+            None,
         )
+        .and_then(expect_generate_admission)
     }
 
     /// Atomically admits a new Generate and changes one selected held item to Submitted.
@@ -2732,6 +2757,48 @@ impl Store {
             expires_at,
             Some(held),
             None,
+            None,
+        )
+        .and_then(expect_generate_admission)
+    }
+
+    /// Atomically records a user message as held or admits its Generate command.
+    ///
+    /// # Errors
+    /// Returns an error when the user sender or command identity is invalid, control state is
+    /// stale, the message conflicts with an existing receipt, or persistence fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_seat_message(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        message: &SeatMessageAdmissionInput,
+    ) -> Result<SeatMessageAdmission, StoreError> {
+        if message.source.actor != Actor::User || message.source.command != command_id {
+            return Err(StoreError::InvalidTransition);
+        }
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            None,
+            None,
+            Some(message),
         )
     }
 
@@ -2750,7 +2817,8 @@ impl Store {
         expires_at: Timestamp,
         held: Option<&seat_view::HeldGenerateAdmission>,
         wake: Option<&WakeGenerateAdmission>,
-    ) -> Result<GenerateAdmission, StoreError> {
+        seat_message: Option<&SeatMessageAdmissionInput>,
+    ) -> Result<SeatMessageAdmission, StoreError> {
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -2759,6 +2827,30 @@ impl Store {
                 command_id,
                 &receipt_hash,
             )? {
+                if let Some(message) = &seat_message {
+                    let record_json: Option<String> = transaction
+                        .query_row(
+                            "SELECT record_json FROM held_deliveries
+                             WHERE id=?1 AND project_id=?2 AND seat_id=?3 AND source_command_id=?4",
+                            params![
+                                message.delivery.to_string(),
+                                scope.project().to_string(),
+                                owner.to_string(),
+                                command_id.to_string(),
+                            ],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    if let Some(record_json) = record_json {
+                        let record: hull_core::HeldDeliveryRecord =
+                            serde_json::from_str(&record_json)?;
+                        if record.payload != message.payload || record.source != message.source {
+                            return Err(StoreError::CommandPayloadConflict);
+                        }
+                        transaction.commit()?;
+                        return Ok(SeatMessageAdmission::Held { record, receipt });
+                    }
+                }
                 let (stored_run, stored_attempt): (String, String) = transaction.query_row(
                     "SELECT run_id,attempt_id FROM generate_admissions WHERE command_id=?1",
                     [command_id.to_string()],
@@ -2771,12 +2863,12 @@ impl Store {
                 }
                 let context = load_run_context(&transaction, run)?;
                 transaction.commit()?;
-                return Ok(GenerateAdmission {
+                return Ok(SeatMessageAdmission::Admitted(GenerateAdmission {
                     receipt,
                     context,
                     attempt,
                     newly_admitted: false,
-                });
+                }));
             }
 
             let held_record = if let Some(held) = held {
@@ -2840,6 +2932,85 @@ impl Store {
             };
             if parse_id::<ProjectId>(&project_text)? != scope.project() {
                 return Err(StoreError::ProjectNotFound);
+            }
+            if let Some(message) = &seat_message {
+                validate_project_seat(&transaction, scope.project(), owner)?;
+                if message.source.actor != Actor::User || message.source.command != command_id {
+                    return Err(StoreError::InvalidTransition);
+                }
+                if current_control_revision(&transaction, scope.project(), owner)?
+                    != message.expected_control_revision
+                {
+                    return Err(StoreError::RevisionConflict);
+                }
+                let hold_reason = seat_message_hold_reason(
+                    &transaction,
+                    scope.project(),
+                    owner,
+                    message.expected_generation,
+                    Timestamp::now(),
+                )?;
+                if let Some(reason) = hold_reason {
+                    let duplicate: bool = transaction.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM held_deliveries WHERE id=?1)",
+                        [message.delivery.to_string()],
+                        |row| row.get(0),
+                    )?;
+                    if duplicate {
+                        return Err(StoreError::HeldDeliveryConflict);
+                    }
+                    let created_at = Timestamp::now();
+                    let record = hull_core::HeldDeliveryRecord {
+                        id: message.delivery,
+                        project: scope.project(),
+                        seat: owner,
+                        original_generation: message.expected_generation,
+                        source: message.source,
+                        payload: message.payload.clone(),
+                        reason,
+                        created_at,
+                        control_revision: message.expected_control_revision,
+                        revision: 1,
+                        disposition: hull_core::HeldDeliveryDisposition::Held,
+                    };
+                    transaction.execute(
+                        "INSERT INTO held_deliveries(id,project_id,seat_id,original_generation,source_command_id,created_at,control_revision,revision,disposition,record_json) VALUES(?1,?2,?3,?4,?5,?6,?7,1,'held',?8)",
+                        params![
+                            record.id.to_string(),
+                            record.project.to_string(),
+                            record.seat.to_string(),
+                            record.original_generation.map(|generation| {
+                                i64::try_from(generation.get()).map_err(|_| StoreError::MalformedRecord)
+                            }).transpose()?,
+                            record.source.command.to_string(),
+                            timestamp_text(created_at),
+                            i64::try_from(record.control_revision)
+                                .map_err(|_| StoreError::MalformedRecord)?,
+                            serde_json::to_string(&record)?,
+                        ],
+                    )?;
+                    let held_scope = Scope::new(record.project, None, None)
+                        .map_err(|_| StoreError::MalformedRecord)?;
+                    let cursor = append_event(
+                        &transaction,
+                        &held_scope,
+                        AggregateId::HeldDelivery(record.id),
+                        1,
+                        command_id,
+                        Actor::User,
+                        DomainEvent::HeldDeliveryRecorded { record: record.clone() },
+                    )?;
+                    let receipt = CommitReceipt {
+                        command_id,
+                        first_cursor: Some(cursor),
+                        last_cursor: Some(cursor),
+                        task: Some(task),
+                        queue_item: None,
+                    };
+                    save_receipt(&transaction, &receipt_hash, &receipt)?;
+                    transaction.commit()?;
+                    return Ok(SeatMessageAdmission::Held { record, receipt });
+                }
             }
             seat_view::ensure_automatic_admission(
                 &transaction,
@@ -3069,12 +3240,12 @@ impl Store {
                 params![command_id.to_string(), run.to_string(), attempt.to_string()],
             )?;
             transaction.commit()?;
-            Ok(GenerateAdmission {
+            Ok(SeatMessageAdmission::Admitted(GenerateAdmission {
                 receipt,
                 context,
                 attempt,
                 newly_admitted: true,
-            })
+            }))
         })
     }
 
