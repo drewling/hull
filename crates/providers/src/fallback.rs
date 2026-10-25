@@ -110,29 +110,6 @@ pub struct RouteCapabilities {
     pub available: CapabilityAvailability,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[non_exhaustive]
-pub enum DisclosureCategory {
-    Project,
-    Private,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct DisclosureApprovals(BTreeSet<DisclosureCategory>);
-
-impl From<BTreeSet<DisclosureCategory>> for DisclosureApprovals {
-    fn from(disclosures: BTreeSet<DisclosureCategory>) -> Self {
-        Self(disclosures)
-    }
-}
-
-impl DisclosureApprovals {
-    #[must_use]
-    pub fn contains(&self, category: DisclosureCategory) -> bool {
-        self.0.contains(&category)
-    }
-}
-
 impl FromIterator<Capability> for CapabilityRequirements {
     fn from_iter<T: IntoIterator<Item = Capability>>(capabilities: T) -> Self {
         Self(capabilities.into_iter().collect())
@@ -142,12 +119,6 @@ impl FromIterator<Capability> for CapabilityRequirements {
 impl FromIterator<Capability> for CapabilityAvailability {
     fn from_iter<T: IntoIterator<Item = Capability>>(capabilities: T) -> Self {
         Self(capabilities.into_iter().collect())
-    }
-}
-
-impl FromIterator<DisclosureCategory> for DisclosureApprovals {
-    fn from_iter<T: IntoIterator<Item = DisclosureCategory>>(disclosures: T) -> Self {
-        Self(disclosures.into_iter().collect())
     }
 }
 
@@ -162,8 +133,6 @@ pub struct Route {
     pub required_capabilities: CapabilityRequirements,
     /// Capabilities validated as available for this provider/model route.
     pub available_capabilities: CapabilityAvailability,
-    /// Data categories approved for disclosure to this route.
-    pub allowed_disclosures: DisclosureApprovals,
 }
 
 impl fmt::Debug for Route {
@@ -177,7 +146,6 @@ impl fmt::Debug for Route {
             .field("credential", &self.credential)
             .field("required_capabilities", &self.required_capabilities)
             .field("available_capabilities", &self.available_capabilities)
-            .field("allowed_disclosures", &self.allowed_disclosures)
             .finish()
     }
 }
@@ -191,7 +159,6 @@ impl Route {
         model: impl Into<String>,
         credential: Option<CredentialRef>,
         capabilities: RouteCapabilities,
-        allowed_disclosures: DisclosureApprovals,
     ) -> Self {
         Self {
             id,
@@ -201,7 +168,6 @@ impl Route {
             credential,
             required_capabilities: capabilities.required,
             available_capabilities: capabilities.available,
-            allowed_disclosures,
         }
     }
 

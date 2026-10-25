@@ -128,7 +128,6 @@ const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking t
 #[cfg(test)]
 mod fallback_shutdown_regression {
     use super::*;
-    use hull_providers::DisclosureCategory;
 
     struct GatedFailure {
         started: Arc<Notify>,
@@ -191,7 +190,6 @@ mod fallback_shutdown_regression {
                         required: [Capability::Streaming].into_iter().collect(),
                         available: [Capability::Streaming].into_iter().collect(),
                     },
-                    [DisclosureCategory::Project].into_iter().collect(),
                 )
             })
             .collect();
@@ -331,8 +329,6 @@ pub enum RuntimeError {
     UnsupportedCapability,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
-    #[error("route does not approve project data disclosure")]
-    DisclosureNotApproved,
     #[error("provider proposed a tool call, but no matching tool is registered")]
     ToolsNotSupported,
     #[error("provider proposed a tool call during text-only generation")]
@@ -859,7 +855,6 @@ struct UserModelRewriteDispatchPin {
     state_revision: hull_core::ModelStateRevision,
     evidence_cursor: hull_core::EvidenceCursor,
     source_set_revision: u64,
-    route: RouteId,
     sources: Vec<hull_core::ModelSource>,
 }
 

@@ -5,8 +5,8 @@ use hull_core::{
     QueueItemCloseReason, Role, ToolCallId, ToolResult, ToolSchema,
 };
 use hull_providers::{
-    CapabilityAvailability, CredentialRef, DisclosureCategory, ProviderFuture, ProviderId,
-    ProviderRateLimitWindow, RateLimitWindowKind, RouteCapabilities, RouteId,
+    CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
+    RateLimitWindowKind, RouteCapabilities, RouteId,
 };
 use std::{
     collections::BTreeSet,
@@ -31,7 +31,6 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
             required: [Capability::Streaming].into_iter().collect(),
             available: [Capability::Streaming].into_iter().collect(),
         },
-        [DisclosureCategory::Project].into_iter().collect(),
     );
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let runtime = Runtime::new(
@@ -299,7 +298,6 @@ fn usage_test_route(route_id: &str, credential: &str) -> Route {
             required: [Capability::Streaming].into_iter().collect(),
             available: [Capability::Streaming].into_iter().collect(),
         },
-        [DisclosureCategory::Project].into_iter().collect(),
     )
 }
 
@@ -738,7 +736,6 @@ fn test_runtime_with(root: &Path, adapter: Arc<dyn Provider>) -> Runtime {
             required: BTreeSet::from([Capability::Streaming]).into(),
             available: BTreeSet::from([Capability::Streaming]).into(),
         },
-        [DisclosureCategory::Project].into_iter().collect(),
     );
     Runtime::new(
         store,
@@ -771,7 +768,6 @@ fn test_runtime_with_tools(
             required: BTreeSet::from([Capability::Streaming]).into(),
             available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
         },
-        [DisclosureCategory::Project].into_iter().collect(),
     );
     Runtime::new_with_tools(
         store,
