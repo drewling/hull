@@ -149,39 +149,36 @@ fn palette_result_row(
     let click_result_id = result.id.clone();
     let hover_shell = (*shell).clone();
     let click_shell = (*shell).clone();
-    let mut row = theme.list_row(
-        div()
-            .id(("palette-row", index))
-            .h(px(32.0))
-            .w_full()
-            .flex_shrink_0()
-            .px(px(8.0))
-            .relative()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .text_size(px(BODY_SIZE))
-            .on_mouse_move(move |_, _, cx| {
-                let _ = hover_shell.update(cx, |shell, cx| {
-                    if shell.palette.selected_id() != Some(&hover_result_id)
-                        && shell.palette.select_result(&hover_result_id)
-                    {
-                        shell.palette_notice = None;
-                        cx.notify();
-                    }
-                });
-            })
-            .on_click(move |_, window, cx| {
-                let _ = click_shell.update(cx, |shell, cx| {
-                    if shell.palette.select_result(&click_result_id) {
-                        shell.palette_notice = None;
-                        shell.activate_palette_selection(window, cx, false);
-                    }
-                });
-            }),
-        selected,
-    );
+    let mut row = crate::hull_row::HullRow::new(("palette-row", index), theme)
+        .selected(selected)
+        .h(px(32.0))
+        .w_full()
+        .flex_shrink_0()
+        .px(px(8.0))
+        .relative()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(BODY_SIZE))
+        .on_mouse_move(move |_, _, cx| {
+            let _ = hover_shell.update(cx, |shell, cx| {
+                if shell.palette.selected_id() != Some(&hover_result_id)
+                    && shell.palette.select_result(&hover_result_id)
+                {
+                    shell.palette_notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .on_click(move |_, window, cx| {
+            let _ = click_shell.update(cx, |shell, cx| {
+                if shell.palette.select_result(&click_result_id) {
+                    shell.palette_notice = None;
+                    shell.activate_palette_selection(window, cx, false);
+                }
+            });
+        });
     if selected {
         row = row.child(
             div()

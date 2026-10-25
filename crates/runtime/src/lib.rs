@@ -13,6 +13,7 @@ mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
+mod project_apply_patch;
 mod project_mcp_config;
 mod project_mutation;
 mod routine_scheduler;
@@ -4253,6 +4254,16 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectApplyPatch { project, root } = &registration.backend {
+            self.apply_project_patch(
+                *project,
+                root.clone(),
+                &ProjectMutationContext::new(context.clone(), tool_round)
+                    .ok_or(RuntimeError::InvalidToolArguments)?,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::Skill { user_root } = &registration.backend {
             let roster = self.project_roster(project, 1).await?;
             let project_root = roster.project.root.as_deref().map(Path::new);
@@ -5384,6 +5395,20 @@ fn validate_tool_backend(
     if matches!(backend, ToolBackend::ProjectShell) {
         return validate_project_shell_arguments(call.arguments());
     }
+    if let ToolBackend::ProjectApplyPatch { project, root } = backend {
+        return if context.scope.project() == *project
+            && root.is_dir()
+            && call
+                .arguments()
+                .get("patch")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+        {
+            Ok(())
+        } else {
+            Err(RuntimeError::InvalidToolArguments)
+        };
+    }
     let (project, is_write) = match backend {
         ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
         ToolBackend::ProjectShell => return Err(RuntimeError::InvalidToolArguments),
@@ -5396,7 +5421,9 @@ fn validate_tool_backend(
         }
         ToolBackend::ProjectFileRead { project, .. } => (*project, false),
         ToolBackend::ProjectFileWrite { project, .. } => (*project, true),
-        ToolBackend::BoundedProcess { .. } => unreachable!("handled above"),
+        ToolBackend::ProjectApplyPatch { .. } | ToolBackend::BoundedProcess { .. } => {
+            unreachable!("handled above")
+        }
     };
     if context.scope.project() != project
         || ProjectRelativePath::new(
