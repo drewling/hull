@@ -416,9 +416,11 @@ fn find_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
 }
 
 fn close_repeated_html_elements(stack: &mut Vec<&str>, name: &str) {
-    let closes_same = ["li", "p", "dt", "dd", "tr", "th", "td", "option", "optgroup"]
-        .iter()
-        .any(|tag| name.eq_ignore_ascii_case(tag));
+    let closes_same = [
+        "li", "p", "dt", "dd", "tr", "th", "td", "option", "optgroup",
+    ]
+    .iter()
+    .any(|tag| name.eq_ignore_ascii_case(tag));
     if closes_same
         && let Some(index) = stack
             .iter()
@@ -430,8 +432,8 @@ fn close_repeated_html_elements(stack: &mut Vec<&str>, name: &str) {
 
 fn is_void_html_element(name: &str) -> bool {
     [
-        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
-        "param", "source", "track", "wbr",
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+        "source", "track", "wbr",
     ]
     .iter()
     .any(|tag| name.eq_ignore_ascii_case(tag))
