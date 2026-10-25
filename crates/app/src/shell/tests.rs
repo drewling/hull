@@ -5,11 +5,12 @@ use super::{
     consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
     disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
     increase_contrast_override, is_schedule_shortcut, is_seat_control_shortcut,
-    move_narrow_focus_for_tab, seat_accessibility_label, seat_name_has_id_suffix,
-    selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
-    sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
-    titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-    visible_inbox_count, wide_focus_target_is_visible,
+    keyboard_row_is_focused, move_narrow_focus_for_tab, seat_accessibility_label,
+    seat_name_has_id_suffix, selected_seat_position, selected_seat_unavailability,
+    set_keyboard_navigation_active, sidebar_is_visible, status_mark_path, step_roster_index,
+    step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
+    toggle_sidebar_state, truncate_palette_query, truncate_seat_name, visible_inbox_count,
+    wide_focus_target_is_visible,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::{PaletteState, app_palette_results};
@@ -453,6 +454,31 @@ fn wide_focus_traversal_cycles_project_roster_detail_and_reverses() {
         step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), true, true, true),
         WideFocusTarget::Detail
     );
+}
+
+#[test]
+fn wide_tab_then_down_keeps_a_visible_roster_focus_target() {
+    let mut roster = RosterUiState::default();
+    let mut rail_index = 0;
+
+    roster.wide_focus_target = Some(step_wide_focus_target(None, false, true, true));
+    roster.wide_focus_target = Some(step_wide_focus_target(
+        roster.wide_focus_target,
+        false,
+        true,
+        true,
+    ));
+    set_keyboard_navigation_active(&mut roster, true);
+
+    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
+    assert!(focus_ring_visibility(&roster, false).1);
+
+    rail_index = step_roster_index(rail_index, 4, true);
+    focus_roster_seat(&mut roster, &mut rail_index, 1);
+
+    assert_eq!(rail_index, 1);
+    assert!(focus_ring_visibility(&roster, false).1);
+    assert!(keyboard_row_is_focused(true, rail_index, rail_index));
 }
 
 #[test]
