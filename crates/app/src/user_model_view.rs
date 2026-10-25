@@ -1,6 +1,10 @@
-use gpui::{Context, Entity, FontWeight, Render, Task, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, FocusHandle, Focusable, FontWeight, Render, Task, Window, div, prelude::*, px,
+};
+use gpui_component::IconName;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Selectable, Sizable, h_flex};
@@ -46,6 +50,12 @@ pub(crate) struct UserModelView {
     _correction_subscription: gpui::Subscription,
     _why_subscription: gpui::Subscription,
     load_task: Option<Task<()>>,
+    list_focus: FocusHandle,
+    scope_focus: FocusHandle,
+    learn_focus: FocusHandle,
+    suggest_focus: FocusHandle,
+    update_focus: FocusHandle,
+    selected_belief: usize,
 }
 
 impl UserModelView {
@@ -86,6 +96,12 @@ impl UserModelView {
             _correction_subscription: correction_subscription,
             _why_subscription: why_subscription,
             load_task: None,
+            list_focus: cx.focus_handle(),
+            scope_focus: cx.focus_handle(),
+            learn_focus: cx.focus_handle(),
+            suggest_focus: cx.focus_handle(),
+            update_focus: cx.focus_handle(),
+            selected_belief: 0,
         };
         view.reload(cx);
         view
@@ -108,6 +124,48 @@ impl UserModelView {
         self.correcting = None;
         self.busy = false;
         self.reload(cx);
+    }
+
+    pub(crate) fn focus_scope(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scope_focus.focus(window, cx);
+    }
+
+    pub(crate) fn focus_tab_stop(
+        &self,
+        backwards: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let next = if backwards {
+            if self.list_focus.contains_focused(window, cx) {
+                Some(&self.update_focus)
+            } else if self.update_focus.contains_focused(window, cx) {
+                Some(&self.suggest_focus)
+            } else if self.suggest_focus.contains_focused(window, cx) {
+                Some(&self.learn_focus)
+            } else if self.learn_focus.contains_focused(window, cx) {
+                Some(&self.scope_focus)
+            } else {
+                None
+            }
+        } else if self.scope_focus.contains_focused(window, cx) {
+            Some(&self.learn_focus)
+        } else if self.learn_focus.contains_focused(window, cx) {
+            Some(&self.suggest_focus)
+        } else if self.suggest_focus.contains_focused(window, cx) {
+            Some(&self.update_focus)
+        } else if self.update_focus.contains_focused(window, cx) {
+            Some(&self.list_focus)
+        } else {
+            None
+        };
+        if let Some(next) = next {
+            next.focus(window, cx);
+            cx.notify();
+            true
+        } else {
+            false
+        }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -330,6 +388,97 @@ impl UserModelView {
         })
         .detach();
     }
+
+    fn handle_belief_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.is_held
+            || event.keystroke.modifiers.platform
+            || event.keystroke.modifiers.control
+            || event.keystroke.modifiers.alt
+            || self
+                .correction_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self.why_input.read(cx).focus_handle(cx).is_focused(window)
+        {
+            return;
+        }
+        let beliefs = self
+            .bundle
+            .as_ref()
+            .and_then(|bundle| bundle.snapshot.active_revision.as_ref())
+            .map(|revision| {
+                [
+                    ModelDimension::Priorities,
+                    ModelDimension::Tradeoffs,
+                    ModelDimension::Risk,
+                    ModelDimension::Taste,
+                    ModelDimension::Communication,
+                ]
+                .into_iter()
+                .flat_map(|dimension| {
+                    revision
+                        .beliefs()
+                        .iter()
+                        .filter(move |belief| belief.dimension() == dimension)
+                })
+                .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if beliefs.is_empty() {
+            return;
+        }
+        let key = event.keystroke.key.to_ascii_lowercase();
+        match key.as_str() {
+            "j" | "down" => {
+                self.selected_belief = (self.selected_belief + 1).min(beliefs.len() - 1);
+            }
+            "k" | "up" => self.selected_belief = self.selected_belief.saturating_sub(1),
+            "enter" | "space" => {
+                let belief = beliefs[self.selected_belief];
+                let id = belief
+                    .supporting()
+                    .first()
+                    .or_else(|| belief.counterexamples().first())
+                    .copied();
+                if let Some(id) = id {
+                    self.expanded = if self.expanded == Some(id) {
+                        None
+                    } else {
+                        Some(id)
+                    };
+                }
+            }
+            "e" | "c" => {
+                let belief = beliefs[self.selected_belief];
+                if let Some(id) = belief
+                    .supporting()
+                    .first()
+                    .or_else(|| belief.counterexamples().first())
+                    .copied()
+                {
+                    self.begin_correction(id, window, cx);
+                }
+            }
+            "escape" => {
+                if self.correcting.is_some() {
+                    self.correcting = None;
+                } else if self.forgetting.is_some() {
+                    self.forgetting = None;
+                } else {
+                    self.expanded = None;
+                }
+            }
+            _ => return,
+        }
+        window.prevent_default();
+        cx.notify();
+    }
 }
 
 fn dimension_name(dimension: ModelDimension) -> &'static str {
@@ -471,11 +620,42 @@ impl Render for UserModelView {
                             .border_color(theme.border)
                             .rounded(px(CONTROL_RADIUS))
                             .bg(theme.surface)
+                            .track_focus(&self.scope_focus)
+                            .tab_stop(true)
+                            .when(self.scope_focus.is_focused(window), |this| {
+                                this.border_color(theme.focus)
+                            })
+                            .on_key_down(cx.listener(
+                                |view, event: &gpui::KeyDownEvent, window, cx| {
+                                    let next_scope = match event.keystroke.key.as_str() {
+                                        "left" if matches!(view.scope, ModelScope::OwnerGlobal) => {
+                                            Some(ModelScope::Project(view.data.project()))
+                                        }
+                                        "right" if matches!(view.scope, ModelScope::Project(_)) => {
+                                            Some(ModelScope::OwnerGlobal)
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(scope) = next_scope {
+                                        view.scope = scope;
+                                        view.selection = ProjectSelection::new(
+                                            view.data.project(),
+                                            CommandId::new(),
+                                        );
+                                        view.bundle = None;
+                                        view.expanded = None;
+                                        view.correcting = None;
+                                        view.reload(cx);
+                                        window.prevent_default();
+                                    }
+                                },
+                            ))
                             .child(
                                 Button::new("user-model-scope-project")
                                     .label("This project")
                                     .small()
                                     .selected(project_scope)
+                                    .tab_stop(false)
                                     .on_click(move |_, _, cx| {
                                         let _ = scope_weak.update(cx, |view, cx| {
                                             if !matches!(view.scope, ModelScope::Project(_)) {
@@ -489,6 +669,7 @@ impl Render for UserModelView {
                                     .label("Everywhere")
                                     .small()
                                     .selected(!project_scope)
+                                    .tab_stop(false)
                                     .on_click({
                                         let weak = weak.clone();
                                         move |_, _, cx| {
@@ -506,24 +687,48 @@ impl Render for UserModelView {
                             .items_center()
                             .gap(px(spacing::XS))
                             .child(
-                                Switch::new("user-model-learn")
-                                    .checked(learning)
-                                    .disabled(self.busy || snapshot.is_none())
-                                    .label("Learn")
-                                    .on_change(move |_, _, cx| {
-                                        let _ = learn_weak
-                                            .update(cx, |view, cx| view.toggle_control(true, cx));
-                                    }),
+                                div()
+                                    .track_focus(&self.learn_focus)
+                                    .tab_stop(true)
+                                    .when(self.learn_focus.is_focused(window), |this| {
+                                        this.rounded(px(CONTROL_RADIUS))
+                                            .border_1()
+                                            .border_color(theme.focus)
+                                    })
+                                    .child(
+                                        Switch::new("user-model-learn")
+                                            .checked(learning)
+                                            .disabled(self.busy || snapshot.is_none())
+                                            .tab_stop(false)
+                                            .label("Learn")
+                                            .on_change(move |_, _, cx| {
+                                                let _ = learn_weak.update(cx, |view, cx| {
+                                                    view.toggle_control(true, cx);
+                                                });
+                                            }),
+                                    ),
                             )
                             .child(
-                                Switch::new("user-model-suggest")
-                                    .checked(use_model)
-                                    .disabled(self.busy || snapshot.is_none())
-                                    .label("Suggest answers")
-                                    .on_change(move |_, _, cx| {
-                                        let _ = use_weak
-                                            .update(cx, |view, cx| view.toggle_control(false, cx));
-                                    }),
+                                div()
+                                    .track_focus(&self.suggest_focus)
+                                    .tab_stop(true)
+                                    .when(self.suggest_focus.is_focused(window), |this| {
+                                        this.rounded(px(CONTROL_RADIUS))
+                                            .border_1()
+                                            .border_color(theme.focus)
+                                    })
+                                    .child(
+                                        Switch::new("user-model-suggest")
+                                            .checked(use_model)
+                                            .disabled(self.busy || snapshot.is_none())
+                                            .tab_stop(false)
+                                            .label("Suggest answers")
+                                            .on_change(move |_, _, cx| {
+                                                let _ = use_weak.update(cx, |view, cx| {
+                                                    view.toggle_control(false, cx);
+                                                });
+                                            }),
+                                    ),
                             ),
                     ),
             )
@@ -535,12 +740,23 @@ impl Render for UserModelView {
                     .text_color(theme.text_muted)
                     .child(choice_summary)
                     .child(
-                        Button::new("user-model-update")
-                            .label("Update now")
-                            .small()
-                            .outline()
-                            .disabled(true)
-                            .tooltip("Rewriting the model is not available yet."),
+                        div()
+                            .track_focus(&self.update_focus)
+                            .tab_stop(true)
+                            .when(self.update_focus.is_focused(window), |this| {
+                                this.rounded(px(CONTROL_RADIUS))
+                                    .border_1()
+                                    .border_color(theme.focus)
+                            })
+                            .child(
+                                Button::new("user-model-update")
+                                    .label("Update now")
+                                    .small()
+                                    .outline()
+                                    .tab_stop(false)
+                                    .disabled(true)
+                                    .tooltip("Rewriting the model is not available yet."),
+                            ),
                     ),
             );
         content = content.child(control_bar);
@@ -639,6 +855,24 @@ impl Render for UserModelView {
                 );
             } else {
                 if let Some(revision) = bundle.snapshot.active_revision.as_ref() {
+                    let mut belief_list = div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::LG))
+                        .track_focus(&self.list_focus)
+                        .tab_stop(true)
+                        .when(self.list_focus.is_focused(window), |this| {
+                            this.border_1()
+                                .border_color(theme.focus)
+                                .rounded(px(CONTROL_RADIUS))
+                        })
+                        .on_key_down(cx.listener(
+                            |this, event: &gpui::KeyDownEvent, window, cx| {
+                                this.handle_belief_key(event, window, cx);
+                            },
+                        ));
+                    let mut global_index = 0usize;
                     for dimension in [
                         ModelDimension::Priorities,
                         ModelDimension::Tradeoffs,
@@ -651,27 +885,28 @@ impl Render for UserModelView {
                             .iter()
                             .filter(|belief| belief.dimension() == dimension)
                             .collect::<Vec<_>>();
-                        let mut section = div().flex().flex_col().gap(px(spacing::XS)).child(
-                            div()
-                                .text_size(px(LABEL_SIZE))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(dimension_name(dimension)),
-                        );
+                        let mut rows = div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .border_1()
+                            .border_color(theme.border)
+                            .rounded(px(CONTROL_RADIUS))
+                            .overflow_hidden();
                         if beliefs.is_empty() {
-                            section = section.child(
+                            rows = rows.child(
                                 div()
                                     .w_full()
                                     .px(px(spacing::SM))
                                     .py(px(spacing::SM))
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .rounded(px(CONTROL_RADIUS))
                                     .text_size(px(META_SIZE))
                                     .text_color(theme.text_muted)
                                     .child("Not enough choices yet. Hull learns this as you answer and correct."),
                             );
                         }
                         for (belief_index, belief) in beliefs.into_iter().enumerate() {
+                            let row_index = global_index;
+                            global_index += 1;
                             let belief_text = belief.belief().to_owned();
                             let condition = belief.condition().to_owned();
                             let evidence_ids = belief
@@ -729,17 +964,34 @@ impl Render for UserModelView {
                                 .first()
                                 .or_else(|| belief.counterexamples().first())
                                 .copied();
+                            let first_source = first_episode.and_then(|id| {
+                                bundle
+                                    .evidence
+                                    .episodes
+                                    .iter()
+                                    .find(|episode| episode.id() == id)
+                                    .map(EvidenceEpisode::source)
+                            });
                             let row_weak = weak.clone();
                             let edit_weak = weak.clone();
                             let expand_ids = evidence_ids.clone();
-                            let row = div().w_full().flex().flex_col().gap(px(spacing::XS)).border_1().border_color(theme.border).rounded(px(CONTROL_RADIUS)).px(px(spacing::SM)).py(px(spacing::SM)).hover(|style| style.bg(theme.hover))
+                            let remove_weak = weak.clone();
+                            let selected = self.selected_belief == row_index;
+                            let busy = self.busy;
+                            let row = div().w_full().flex().flex_col().gap(px(spacing::XS)).px(px(spacing::SM)).py(px(spacing::SM))
+                                .when(belief_index > 0, |this| this.border_t_1().border_color(theme.border))
+                                .hover(|style| style.bg(theme.hover))
+                                .when(selected, |this| this.bg(theme.selected))
                                 .child(h_flex().w_full().items_center().justify_between().gap(px(spacing::SM))
                                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(spacing::XS)).child(div().text_size(px(BODY_SIZE)).child(belief_text)).child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(condition)))
                                     .child(h_flex().items_center().gap(px(spacing::XS)).text_size(px(META_SIZE)).text_color(theme.text_muted)
-                                        .child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" })
-                                        .child(format!("From {} answers", evidence_ids.len()))
-                                        .child(Button::new(belief_element_id("belief-expand", dimension, belief_index)).label(if expanded { "Hide" } else { "Evidence" }).small().ghost().on_click(move |_, _, cx| { let _ = row_weak.update(cx, |view, cx| { view.expanded = if expanded { None } else { expand_ids.first().copied() }; cx.notify(); }); }))
-                                        .child(Button::new(belief_element_id("belief-edit", dimension, belief_index)).label("Edit").small().ghost().disabled(first_episode.is_none() || self.busy).on_click(move |_, window, cx| { let _ = edit_weak.update(cx, |view, cx| { if let Some(id) = first_episode { view.begin_correction(id, window, cx); } }); }))))
+                                        .child(div().px(px(spacing::XS)).py(px(2.)).rounded(px(CONTROL_RADIUS)).bg(theme.raised).child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" }))
+                                        .child(format!("{} choices", evidence_ids.len()))
+                                        .child(Button::new(belief_element_id("belief-actions", dimension, belief_index)).icon(IconName::Ellipsis).small().ghost().tooltip("Belief actions").accessibility_label("Belief actions").tab_stop(false).dropdown_menu(move |menu, _, _| {
+                                            menu.item(PopupMenuItem::new(if expanded { "Hide evidence" } else { "Show evidence" }).on_click({ let ids = expand_ids.clone(); let handler = row_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { view.expanded = if expanded { None } else { ids.first().copied() }; cx.notify(); }); } }))
+                                                .item(PopupMenuItem::new("Correct belief").disabled(first_episode.is_none() || busy).on_click({ let handler = edit_weak.clone(); move |_, window, cx| { let _ = handler.update(cx, |view, cx| { if let Some(id) = first_episode { view.begin_correction(id, window, cx); } }); } }))
+                                                .item(PopupMenuItem::new("Forget source").disabled(first_episode.is_none() || busy).on_click({ let handler = remove_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { if let Some(source) = first_source { view.forgetting = Some(source); cx.notify(); } }); } }))
+                                        }))))
                                 .child(div().id(belief_element_id("belief-expansion", dimension, belief_index)).when(expanded, |this| {
                                     if supporting_details.is_empty() && counterexample_details.is_empty() {
                                         this.child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child("The referenced choices are outside the loaded evidence page."))
@@ -754,10 +1006,24 @@ impl Render for UserModelView {
                                         }
                                     }
                                 }));
-                            section = section.child(row);
+                            rows = rows.child(row);
                         }
-                        content = content.child(section);
+                        belief_list = belief_list.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::XS))
+                                .child(
+                                    div()
+                                        .text_size(px(LABEL_SIZE))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(dimension_name(dimension)),
+                                )
+                                .child(rows),
+                        );
                     }
+                    content = content.child(belief_list);
                 }
                 if !bundle.evidence.episodes.is_empty() {
                     content = content.child(

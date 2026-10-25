@@ -1184,6 +1184,9 @@ impl AppShell {
             self.handle_palette_key_down(event, window, cx);
             return;
         }
+        if self.handle_user_model_tab(&normalized_key, event, window, cx) {
+            return;
+        }
         if self.destination == AppDestination::Inbox {
             return;
         }
@@ -1206,6 +1209,36 @@ impl AppShell {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
+    }
+
+    fn handle_user_model_tab(
+        &self,
+        normalized_key: &str,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.destination != AppDestination::UserModel {
+            return false;
+        }
+        if normalized_key == "tab" {
+            let mut boundary_focused = false;
+            if let Some(view) = &self.user_model_view {
+                view.update(cx, |view, cx| {
+                    boundary_focused =
+                        view.focus_tab_stop(event.keystroke.modifiers.shift, window, cx);
+                });
+            }
+            if !boundary_focused {
+                if event.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            }
+            window.prevent_default();
+        }
+        true
     }
 
     fn handle_key_up(&mut self, event: &gpui::KeyUpEvent, window: &mut Window) {
@@ -1768,6 +1801,9 @@ impl AppShell {
         self.destination = AppDestination::UserModel;
         self.selected_index = None;
         self.seat_view_target = None;
+        if let Some(view) = &self.user_model_view {
+            view.update(cx, |view, cx| view.focus_scope(window, cx));
+        }
         cx.notify();
     }
 
