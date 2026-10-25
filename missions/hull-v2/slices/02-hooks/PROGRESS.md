@@ -11,16 +11,15 @@ In progress, following V2 slice 01. Reconciled from [research #495](../../../../
 
 ## Current: Step 3, PostToolUse and bounded Stop (partial)
 
-3. **Post-effect feedback, compaction, bounded Stop and owned recovery.**
+3. **Post-effect feedback, bounded Stop and owned recovery (partial).**
    - Implemented in this change: PostToolUse handlers run after a settled, persisted tool result and may add bounded feedback to the next provider request. Stop handlers can request at most one continuation using their authored bounded reason. Exit-2 output is preserved within the process output cap and redacted before persistence. Continuation reserves an existing tool-enabled turn round, carries forward the same token accounting and deadline, and is refused before the tools-off landing or when cancelled or out of turn budget.
    - Evidence: runtime tests verify PostToolUse feedback reaches the provider only after its tool result is recorded, Stop exit-2 output yields one continuation with the authored reason, missing reasons fail closed as diagnostics, and the turn-loop reservation respects finite and unlimited bounds.
-   - Remaining: PreCompact behavior, complete recovery/cancel/control-fence proof, and shared app/CLI plus real-model acceptance. Do not mark the slice proof complete.
+   - Remaining: complete recovery/cancel/control-fence proof, shared app/CLI plus real-model acceptance. Do not mark the slice proof complete.
 
 ## Next, in order
 
-4. **PreCompact and remaining event behavior.** Continue with the remaining lifecycle events and owned recovery, without replaying uncertain external effects. Save invocation identity/outcome through existing persistence before treating an interrupted event as retryable. Never reset the run to honor Stop.
-   - Done check: timeout/cancel terminates owned work, restart shows interruption instead of rerunning an uncertain effect, config edits affect only the next event, and Stop cannot cross turn/cost/control/cancel limits. Show all six event contracts through public app/CLI paths, reusing worthwhile behavior checks and tiny real model evidence per AGENTS.md. Normal review/UI evidence applies, no new suite or gate.
+4. **Deferred: PreCompact.** No context-compaction lifecycle exists in Hull Runtime, so PreCompact currently has no valid lifecycle point. Do not add a standalone compaction path to this slice. Still owed: define the PreCompact contract when a compaction lifecycle exists; complete recovery/cancel/control-fence proof; verify config edits affect only the next event; verify shared app/CLI behavior; and complete required tiny real-model acceptance when credentials are available. Never reset the run to honor Stop.
 
 ## Acceptance gaps
 
-All SPEC proof boxes remain unchecked. Step 1 still needs app/CLI and restart acceptance evidence. The remaining five events, full recovery, and terminal behavior require implementation evidence. HTTP/prompt/agent hooks, extra vendor events, plugins and Jcode configuration import remain outside this slice.
+All SPEC proof boxes remain unchecked. Step 1 still needs app/CLI acceptance evidence. Step 2 still needs PreToolUse veto and schema/path-transform acceptance evidence, plus UserPromptSubmit restart idempotence. Step 3 still needs complete recovery/cancel/control-fence proof, shared app/CLI acceptance and required real-model evidence. PreCompact remains an explicit open gap: there is no compaction lifecycle point; its contract is owed once such a lifecycle exists. HTTP/prompt/agent hooks, extra vendor events, plugins and Jcode configuration import remain outside this slice.
