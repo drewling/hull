@@ -1329,6 +1329,7 @@ impl Render for DecisionsView {
         };
         let mut root = div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme.bg)
@@ -1350,6 +1351,7 @@ impl Render for DecisionsView {
                 .bg(theme.raised)
                 .border_1()
                 .border_color(theme.border)
+                .shadow_md()
                 .text_size(px(12.))
                 .child(toast.text.clone())
                 .on_hover(cx.listener(|this, hovered, _, _cx| {
