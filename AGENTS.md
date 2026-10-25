@@ -74,6 +74,7 @@ Polish bar for every UI PR. Before opening it, look at your own screenshots as t
 - **Every element earns its place and is obviously what it is.** Nothing crooked, cramped, clipped or half-styled. Things that look the same behave the same. Things that do something look clickable.
 - **The user is never lost.** They can tell where they are, what state things are in, and what to do next, including on empty and error screens.
 - **Show the evidence.** Current screenshots that cover the awkward cases, not just the happy path.
+- **Shared pieces touch many screens.** If a PR changes a shared component or `theme.rs` (HullRow, list_row, focus ring, tokens), screenshot every screen that uses it, not just the one the PR is about, and say which screens you looked at. A look at each, not a new test.
 
 ## Research before building
 
