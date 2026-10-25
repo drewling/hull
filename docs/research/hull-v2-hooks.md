@@ -11,7 +11,7 @@ Checked 2026-10-25. This note compares the public hook surfaces, not a promise t
 
 ## Output and recording
 
-- Claude Code hooks can receive event JSON on stdin and return control/output through stdout. Exit `0` succeeds, exit `2` blocks for events where blocking applies, and other exit codes generally produce a non-blocking error. Structured JSON supports event-specific decisions and context. Hook output is surfaced to the session, not specified as a durable event journal; a hook needing an audit trail must store it itself.
+- Claude Code hooks can receive event JSON on stdin and return control/output through stdout. Exit `0` succeeds, exit `2` blocks for events where blocking applies, and other exit codes generally produce a non-blocking error. Structured JSON supports event-specific decisions and context. Output is surfaced to the session for some events, and hook execution/output is also recorded in [debug logs](https://code.claude.com/docs/en/hooks). Those logs are not specified as a durable structured event journal, so a required audit trail should be written by the hook.
 - jcode observer hooks receive a JSON `JCODE_HOOK_PAYLOAD` environment variable, capped at 16 KB. `turn_start`, `turn_end`, session events and `post_tool` run detached; `pre_tool` can synchronously block with exit `2`; `post_tool_feedback` appends trimmed stdout to the tool result. The documented recorder appends each payload to JSONL, for example `echo "$JCODE_HOOK_PAYLOAD" >> ~/.local/state/jcode-events.jsonl`.
 - Hull's six slice events should therefore define per-event input/output, blocking meaning, and whether outputs are transcript context or durable records. Do not treat a successful hook process as proof that its external effect was recorded.
 
