@@ -1273,6 +1273,7 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
     connection
         .execute_batch(
             "PRAGMA foreign_keys=OFF;
+         DROP TABLE seat_turn_limits;
          DROP TABLE user_model_revisions;
          DROP TABLE user_model_episodes;
          DROP TABLE user_model_sources;

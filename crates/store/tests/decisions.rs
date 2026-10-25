@@ -422,6 +422,7 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                 "DROP INDEX decision_snapshots_by_project_cursor;
                  DROP INDEX decision_snapshots_by_inbox;
                  DROP INDEX events_by_project_cursor;
+                 DROP TABLE seat_turn_limits;
                  DROP TABLE routine_occurrences;
                  DROP TABLE routine_revisions;
                  DROP TABLE routines;
