@@ -92,6 +92,7 @@ use hull_store::{
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    ffi::OsString,
     fs::{self, File, OpenOptions},
     future::Future,
     io::{Read, Write},
@@ -119,6 +120,8 @@ const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const MAX_TOOL_ROUNDS: usize = 16;
 const MAX_ROUTE_ATTEMPTS: usize = 4;
+const DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 10 * 60;
+const MAX_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 
 #[cfg(test)]
@@ -764,6 +767,7 @@ struct ProcessRunConfig {
     fixed_args: Vec<String>,
     stdin_data: Option<String>,
     timeout: std::time::Duration,
+    environment: Vec<(OsString, OsString)>,
     max_input_bytes: usize,
     max_output_bytes: usize,
 }
@@ -4066,7 +4070,11 @@ impl Runtime {
                         executable: PathBuf::from("/bin/sh"),
                         fixed_args: vec!["-c".into(), command.to_owned()],
                         stdin_data: None,
-                        timeout: std::time::Duration::from_secs(30),
+                        timeout: std::time::Duration::from_secs(
+                            project_shell_timeout_seconds(call.arguments())
+                                .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
+                        ),
+                        environment: project_shell_environment(std::env::vars_os()),
                         max_input_bytes: 0,
                         max_output_bytes: 64 * 1024,
                     },
@@ -4103,6 +4111,7 @@ impl Runtime {
                             .to_owned(),
                     ),
                     timeout: *timeout,
+                    environment: Vec::new(),
                     max_input_bytes: *max_input_bytes,
                     max_output_bytes: *max_output_bytes,
                 },
@@ -4758,7 +4767,8 @@ fn validate_tool_backend(
         };
     }
     if matches!(backend, ToolBackend::ProjectShell) {
-        return if call.arguments()["command"].as_str().is_some() {
+        let timeout_is_valid = project_shell_timeout_seconds(call.arguments()).is_some();
+        return if call.arguments()["command"].as_str().is_some() && timeout_is_valid {
             Ok(())
         } else {
             Err(RuntimeError::InvalidToolArguments)
@@ -4809,6 +4819,44 @@ fn validate_tool_backend(
     Ok(())
 }
 
+fn project_shell_environment(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    let mut inherited: HashMap<OsString, OsString> = inherited.into_iter().collect();
+    let mut path_entries = Vec::new();
+    if let Some(path) = inherited.remove(OsString::from("PATH").as_os_str()) {
+        path_entries
+            .extend(std::env::split_paths(&path).filter(|entry| !entry.as_os_str().is_empty()));
+    }
+    for standard in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+        let path = PathBuf::from(standard);
+        if !path_entries.contains(&path) {
+            path_entries.push(path);
+        }
+    }
+
+    let mut environment = vec![(
+        OsString::from("PATH"),
+        std::env::join_paths(path_entries)
+            .unwrap_or_else(|_| OsString::from("/usr/bin:/bin:/usr/sbin:/sbin")),
+    )];
+    for name in ["HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"] {
+        if let Some(value) = inherited.remove(OsString::from(name).as_os_str()) {
+            environment.push((OsString::from(name), value));
+        }
+    }
+    environment
+}
+
+fn project_shell_timeout_seconds(arguments: &serde_json::Value) -> Option<u64> {
+    match arguments.get("timeout_seconds") {
+        None => Some(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
+        Some(value) => value
+            .as_u64()
+            .filter(|timeout| (1..=MAX_PROJECT_SHELL_TIMEOUT_SECONDS).contains(timeout)),
+    }
+}
+
 async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError> {
     let mut first_error = None;
     for session in sessions {
@@ -4837,6 +4885,7 @@ async fn run_bounded_process(
         fixed_args,
         stdin_data,
         timeout,
+        environment,
         max_input_bytes,
         max_output_bytes,
     } = config;
@@ -4864,6 +4913,7 @@ async fn run_bounded_process(
             timeout,
             max_output_bytes,
             stdin_data,
+            environment,
         );
         ToolOutcome::Error {
             code: "process_platform_unsupported".into(),
@@ -4886,6 +4936,7 @@ async fn run_bounded_process(
             .args(fixed_args)
             .current_dir(root)
             .env_clear()
+            .envs(environment)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -8243,7 +8294,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn project_shell_runs_model_command_from_the_project_root() {
+    async fn project_shell_resolves_path_and_allows_commands_over_forty_seconds() {
         let data_dir = tempfile::tempdir().unwrap();
         let project_root = data_dir.path().join("workspace");
         fs::create_dir_all(&project_root).unwrap();
@@ -8256,9 +8307,9 @@ mod tests {
                 calls: provider_calls.clone(),
                 saw_tool_result: saw_result.clone(),
                 arguments: serde_json::json!({
-                    "command": "printf 'ran in project' > shell-proof.txt && pwd"
+                    "command": "sleep 41 && command -v sh > shell-path-proof.txt && printf 'ran in project' > shell-proof.txt && pwd"
                 }),
-                fragment: r#"{"command":"printf 'ran in project' > shell-proof.txt && pwd"}"#
+                fragment: r#"{"command":"sleep 41 && command -v sh > shell-path-proof.txt && printf 'ran in project' > shell-proof.txt && pwd"}"#
                     .into(),
             }),
             vec![ToolRegistration::project_shell()],
@@ -8308,6 +8359,12 @@ mod tests {
             fs::read_to_string(project_root.join("shell-proof.txt")).unwrap(),
             "ran in project"
         );
+        assert_eq!(
+            fs::read_to_string(project_root.join("shell-path-proof.txt"))
+                .unwrap()
+                .trim_end(),
+            "/bin/sh"
+        );
         let transcript = runtime.load_transcript_history(run).await.unwrap();
         assert!(transcript.iter().any(|message| {
             message.role() == Role::System
@@ -8315,6 +8372,80 @@ mod tests {
                     matches!(block, ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT)
                 })
         }));
+    }
+
+    #[test]
+    fn project_shell_environment_keeps_login_values_and_drops_secrets() {
+        let environment = project_shell_environment([
+            (
+                OsString::from("PATH"),
+                OsString::from("/custom/bin:/usr/bin"),
+            ),
+            (OsString::from("HOME"), OsString::from("/home/test")),
+            (OsString::from("USER"), OsString::from("test")),
+            (OsString::from("SHELL"), OsString::from("/bin/sh")),
+            (OsString::from("LANG"), OsString::from("en_US.UTF-8")),
+            (OsString::from("TERM"), OsString::from("xterm")),
+            (OsString::from("TMPDIR"), OsString::from("/tmp")),
+            (
+                OsString::from("AWS_SECRET_ACCESS_KEY"),
+                OsString::from("must-not-pass"),
+            ),
+            (
+                OsString::from("OPENAI_API_KEY"),
+                OsString::from("must-not-pass"),
+            ),
+            (
+                OsString::from("UNRELATED_SETTING"),
+                OsString::from("must-not-pass"),
+            ),
+        ]);
+        let environment: HashMap<_, _> = environment.into_iter().collect();
+
+        assert_eq!(environment.len(), 7);
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("HOME")),
+            Some(&OsString::from("/home/test"))
+        );
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("USER")),
+            Some(&OsString::from("test"))
+        );
+        let path = environment.get(std::ffi::OsStr::new("PATH")).unwrap();
+        let path_entries = std::env::split_paths(path).collect::<Vec<_>>();
+        assert_eq!(path_entries[0], PathBuf::from("/custom/bin"));
+        for standard in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+            assert!(path_entries.contains(&PathBuf::from(standard)));
+        }
+        assert!(!environment.contains_key(std::ffi::OsStr::new("AWS_SECRET_ACCESS_KEY")));
+        assert!(!environment.contains_key(std::ffi::OsStr::new("OPENAI_API_KEY")));
+        assert!(!environment.contains_key(std::ffi::OsStr::new("UNRELATED_SETTING")));
+    }
+
+    #[test]
+    fn project_shell_timeout_defaults_to_ten_minutes_and_accepts_a_longer_call_limit() {
+        assert_eq!(
+            project_shell_timeout_seconds(&serde_json::json!({"command": "true"})),
+            Some(10 * 60)
+        );
+        assert_eq!(
+            project_shell_timeout_seconds(
+                &serde_json::json!({"command": "true", "timeout_seconds": 1800})
+            ),
+            Some(1800)
+        );
+        assert_eq!(
+            project_shell_timeout_seconds(
+                &serde_json::json!({"command": "true", "timeout_seconds": 0})
+            ),
+            None
+        );
+        assert_eq!(
+            project_shell_timeout_seconds(
+                &serde_json::json!({"command": "true", "timeout_seconds": -1})
+            ),
+            None
+        );
     }
 
     #[test]
