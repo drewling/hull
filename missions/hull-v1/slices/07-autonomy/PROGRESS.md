@@ -6,12 +6,12 @@ State 2026-10-25: in progress. Tayo's one-switch direction replaces the old A2 p
 
 - Store: presence history, away intervals and a bounded event-derived briefing with stable high-water pagination. These are storage/projection features, not proof that automatic decisions and the app flow work end to end.
 - Store: automatic decision answers are admitted only while Away, checked in the same transaction that records the answer. Manual answers remain available in either mode.
-- Runtime: presence and briefing facade. No complete one-switch autonomous-answer flow or enforcement of the three remaining never-without-asking consequences is evidenced here.
+- Runtime: configured MCP tools pass their server-declared schemas through without the host-tool schema subset gate. Runtime retains project and catalog checks and sends MCP arguments as objects to the configured server; host tools keep their existing schema validation.
 
 ## Acceptance gaps
 
 - Store-level automatic-answer admission is covered, but the normal continuation path under the simplified contract is not demonstrated end to end.
-- Ordinary shell, MCP and project work without approval prompts, while spending money, client-facing sends and irreversible harm outside the project wait for the user, has not been demonstrated end to end.
+- The configured MCP schema pass-through is covered with a local protocol fixture, but ordinary work, consequence prompts and the full Away flow are not demonstrated end to end.
 - The away switch, complete transcript record and return briefing have not received the recorded real-app proof. Existing UI quality acceptance remains outstanding.
 
 ## Next, in order

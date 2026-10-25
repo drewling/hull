@@ -39,6 +39,7 @@ const TOOL_TEXT: &str = "fixture round trip";
 #[derive(Default)]
 struct NextRequestObservation {
     saw_tool_schema: bool,
+    schema_pattern: Option<String>,
     saw_correlated_success: bool,
     saw_denied_result: bool,
 }
@@ -69,6 +70,12 @@ impl Provider for McpProvider {
             .iter()
             .map(|schema| schema.name.clone())
             .collect::<Vec<_>>();
+        let schema_pattern = request
+            .tools()
+            .iter()
+            .find(|schema| schema.name == "echo")
+            .and_then(|schema| schema.schema["properties"]["text"]["pattern"].as_str())
+            .map(str::to_owned);
         let observation = self.observation.clone();
         self.observed_schemas.lock().unwrap().push(schemas.clone());
         let text = self.call_text.clone();
@@ -138,6 +145,7 @@ impl Provider for McpProvider {
                     .any(|result| matches!(result.outcome(), ToolOutcome::Denied { .. }));
                 *observation.lock().unwrap() = Some(NextRequestObservation {
                     saw_tool_schema: schemas.iter().any(|name| name == "echo"),
+                    schema_pattern,
                     saw_correlated_success: correlated,
                     saw_denied_result: denied,
                 });
@@ -344,6 +352,11 @@ async fn exercise_successful_transport(
     assert!(
         observed.saw_tool_schema,
         "discovered MCP schema should be offered to provider"
+    );
+    assert_eq!(
+        observed.schema_pattern.as_deref(),
+        Some("^fixture.*$"),
+        "MCP schemas should retain keywords beyond the host-tool subset"
     );
     assert!(
         observed.saw_correlated_success,

@@ -3122,7 +3122,7 @@ fn bounded_process_registration_rejects_unbounded_limits() {
 }
 
 #[test]
-fn unsupported_schema_keywords_are_rejected_at_registration() {
+fn host_tool_schema_keywords_are_rejected_at_registration() {
     let root = tempfile::tempdir().unwrap();
     let schema_value = serde_json::json!({
         "type": "object",
