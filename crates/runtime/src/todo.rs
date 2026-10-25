@@ -150,7 +150,7 @@ impl RuntimeTool for TodoTool {
                     }),
                     Err(_) => Err(ToolFailure),
                 },
-                Err(error) => Ok(store_error(error)),
+                Err(error) => Ok(store_error(&error)),
             }
         })
     }
@@ -163,7 +163,7 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
     }
 }
 
-fn store_error(error: StoreError) -> ToolOutcome {
+fn store_error(error: &StoreError) -> ToolOutcome {
     match error {
         StoreError::RevisionConflict => tool_error(
             "revision_conflict",
@@ -253,7 +253,7 @@ mod tests {
                     let outcomes = request
                         .messages()
                         .iter()
-                        .flat_map(|message| message.content())
+                        .flat_map(hull_core::Message::content)
                         .filter_map(|block| match block {
                             ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
                             _ => None,
@@ -267,6 +267,39 @@ mod tests {
                 })
             }
         }
+    }
+
+    async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId) {
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Todo test".into(),
+                root: Some(std::env::temp_dir()),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Todo seat".into(),
+                role: "builder".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task,
+                title: "Exercise todo tool".into(),
+                queue_item: hull_core::QueueItemId::new(),
+                owner: seat,
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -313,36 +346,7 @@ mod tests {
             }],
         )
         .unwrap();
-        runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project,
-                name: "Todo test".into(),
-                root: Some(std::env::temp_dir()),
-            })
-            .await
-            .unwrap();
-        runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project,
-                seat,
-                name: "Todo seat".into(),
-                role: "builder".into(),
-            })
-            .await
-            .unwrap();
-        runtime
-            .submit(RuntimeCommand::CreateTask {
-                command_id: CommandId::new(),
-                project,
-                task,
-                title: "Exercise todo tool".into(),
-                queue_item: hull_core::QueueItemId::new(),
-                owner: seat,
-            })
-            .await
-            .unwrap();
+        create_todo_work(&runtime, project, seat, task).await;
         let scope = Scope::new(project, None, None).unwrap();
         let route_source = SourceRevision::new(
             ProjectRelativePath::new("route.toml").unwrap(),

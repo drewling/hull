@@ -107,7 +107,7 @@ impl Store {
                 &input.content,
             ),
         )?;
-        self.with_connection(|connection| {
+        self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) =

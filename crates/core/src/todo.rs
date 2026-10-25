@@ -95,7 +95,7 @@ impl TodoPlanContent {
             if item.status == TodoStatus::InProgress {
                 active_count += 1;
             }
-            if item.status != TodoStatus::Completed {
+            if matches!(item.status, TodoStatus::Pending | TodoStatus::InProgress) {
                 unfinished = true;
             }
         }
