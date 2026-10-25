@@ -6,7 +6,7 @@ In progress, following V2 slice 01. Reconciled from [research #495](../../../../
 
 1. **Configuration and a recorded lifecycle hook.**
    - Implemented: user/project `hooks.json` and supported `.claude/settings.json` sources normalize into ordered command handlers with matcher, deduplication, timeout, and source diagnostics. Runtime runs SessionStart startup/resume handlers through the bounded owned process path, persists invocation/effect/result/context to the transcript, redacts sensitive output, and reports interrupted events without replaying uncertain effects. Shared host-runtime loading serves app and CLI.
-   - Evidence: parser tests cover source order, duplicate suppression, malformed/unsupported entries, and valid-entry retention. Runtime journeys verify provider context, audit filtering, and that recorded SessionStart context is not replayed when a Runtime reopens.
+   - Evidence: parser tests cover source order, duplicate suppression, malformed/unsupported entries, and valid-entry retention. Runtime journeys verify provider context, audit filtering, and that recorded SessionStart context is not replayed when a Runtime reopens. The Slice 02 QA change adds a real Runtime journey for a UserPromptSubmit veto, PreToolUse exit-2 denial, valid transformed project-write input, schema-invalid replacement rejection, transformed path-traversal rejection, and same-command UserPromptSubmit replay after Runtime restart. Hook output redaction also preserves the stdout/stderr delimiter when stderr is empty, with a regression check.
    - Remaining proof: verify configured host-runtime behavior through both app and CLI. No detached observer-only audit claim.
 
 ## Current: Step 3, PostToolUse and bounded Stop (partial)
