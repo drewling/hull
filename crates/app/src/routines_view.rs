@@ -34,8 +34,8 @@ use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, ROUTINE_NEXT_RUN_WIDTH,
+        ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -982,29 +982,19 @@ impl RoutinesView {
             )
             .into_any_element();
         let next = if routine.enabled {
-            let next_element = div()
+            div()
                 .id(format!("routine-next-{}", routine.id))
                 .w(px(ROUTINE_NEXT_RUN_WIDTH))
                 .flex_shrink_0()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .truncate();
-            if next.starts_with("Next: ") {
-                next_element
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(CONTROL_RADIUS))
-                    .bg(theme.surface)
-                    .child(next)
-                    .when_some(next_tooltip, |element, reason| {
-                        element.tooltip(move |window, cx| {
-                            Tooltip::new(reason.clone()).build(window, cx)
-                        })
-                    })
-                    .into_any_element()
-            } else {
-                next_element.child(next).into_any_element()
-            }
+                .truncate()
+                .child(next)
+                .when_some(next_tooltip, |element, reason| {
+                    element
+                        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+                })
+                .into_any_element()
         } else {
             div()
                 .w(px(ROUTINE_NEXT_RUN_WIDTH))
