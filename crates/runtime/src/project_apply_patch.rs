@@ -963,8 +963,8 @@ fn cleanup_stages(staged: &[StagedChange]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, PlannedFileChange, install_one, install_staged_patch, stage_patch,
-        validate_patch,
+        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, install_one,
+        install_staged_patch, read_project_file, stage_patch, validate_patch,
     };
     use hull_core::ProjectRelativePath;
     use std::collections::BTreeMap;
@@ -1047,6 +1047,47 @@ mod tests {
             validate_patch(duplicate, |_| Ok(Some(b"old\n".to_vec()))),
             Err(ApplyPatchError::DuplicatePath)
         );
+    }
+
+    #[test]
+    fn patch_rejects_paths_outside_the_project_root() {
+        let patch = "*** Begin Patch\n*** Add File: ../outside.txt\n+blocked\n*** End Patch";
+
+        assert_eq!(
+            validate_patch(patch, |_| panic!("invalid paths must be rejected before file reads")),
+            Err(ApplyPatchError::InvalidPath)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_file_reads_reject_symlink_targets() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let outside = directory.path().join("outside.txt");
+        std::fs::write(&outside, b"outside\n").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked.txt")).unwrap();
+
+        assert_eq!(
+            read_project_file(&root, &path("linked.txt")),
+            Err(ApplyPatchError::InvalidPath)
+        );
+    }
+
+    #[test]
+    fn patch_size_limit_is_checked_before_reading_any_file() {
+        let patch = "x".repeat(MAX_BEFORE_IMAGE_BYTES as usize + 1);
+        let mut attempted_read = false;
+
+        assert_eq!(
+            validate_patch(&patch, |_| {
+                attempted_read = true;
+                Ok(None)
+            }),
+            Err(ApplyPatchError::PatchTooLarge)
+        );
+        assert!(!attempted_read);
     }
 
     #[test]
