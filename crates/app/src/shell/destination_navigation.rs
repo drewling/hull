@@ -1,0 +1,100 @@
+use gpui::{AppContext, Context, Window};
+
+use crate::launch::AppLaunch;
+use crate::routines_view::RoutinesView;
+use crate::user_model_view::UserModelView;
+
+use super::AppShell;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::shell) enum AppDestination {
+    Seats,
+    Inbox,
+    ProjectHome,
+    Routines,
+    UserModel,
+}
+
+pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
+    if launch.fixture.is_some() {
+        AppDestination::Seats
+    } else {
+        AppDestination::ProjectHome
+    }
+}
+
+impl AppShell {
+    pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            self.new_work_notice = Some("Connect to Runtime to view routines".to_owned());
+            cx.notify();
+            return;
+        };
+        let seat_names = self
+            .runtime_seats
+            .iter()
+            .map(|seat| (seat.seat, seat.display_name.clone()))
+            .collect();
+        let shell = cx.entity().downgrade();
+        if let Some(view) = &self.routines_view {
+            view.update(cx, |view, cx| view.set_target(data, seat_names, cx));
+        } else {
+            self.routines_view =
+                Some(cx.new(|cx| RoutinesView::new(data, seat_names, shell, window, cx)));
+        }
+        self.destination = AppDestination::Routines;
+        self.selected_index = None;
+        self.seat_view_target = None;
+        cx.notify();
+    }
+
+    pub(super) fn open_user_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            self.new_work_notice =
+                Some("Connect to Runtime to view what Hull has learned".to_owned());
+            cx.notify();
+            return;
+        };
+        if let Some(view) = &self.user_model_view {
+            view.update(cx, |view, cx| view.set_target(data, window, cx));
+        } else {
+            self.user_model_view = Some(cx.new(|cx| UserModelView::new(data, window, cx)));
+        }
+        self.destination = AppDestination::UserModel;
+        self.selected_index = None;
+        self.seat_view_target = None;
+        if let Some(view) = &self.user_model_view {
+            view.update(cx, |view, cx| view.focus_scope(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
+        self.destination = AppDestination::ProjectHome;
+        cx.notify();
+    }
+
+    pub(super) fn initialize_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination == AppDestination::Inbox
+            && self.inbox.is_none()
+            && let Some(data) = self.runtime_data.clone()
+        {
+            self.inbox =
+                Some(cx.new(|cx| crate::decisions_view::DecisionsView::new(data, window, cx)));
+        }
+    }
+
+    pub(super) fn open_inbox_decision(
+        &mut self,
+        id: hull_core::DecisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.destination = AppDestination::Inbox;
+        self.initialize_inbox(window, cx);
+        if let Some(inbox) = &self.inbox {
+            inbox.update(cx, |inbox, cx| inbox.open_decision(id, cx));
+        }
+        cx.notify();
+    }
+}
