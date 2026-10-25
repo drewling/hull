@@ -4101,7 +4101,7 @@ fn project_switcher_header(
         .when(compact, |this| this.px(px(0.)))
         .rounded(px(8.))
         .justify_start()
-        .when(compact, |this| this.justify_center())
+        .when(compact, gpui::Styled::justify_center)
         .when(focused, |this| this.border_1().border_color(theme.focus))
         .when(menu_open, |this| this.bg(theme.selected))
         .focus(|style| style.border_1().border_color(theme.focus))
@@ -4113,7 +4113,7 @@ fn project_switcher_header(
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .when(compact, |this| this.justify_center())
+                .when(compact, gpui::Styled::justify_center)
                 .gap(px(crate::theme::SIDEBAR_HEADER_GAP))
                 .child(
                     div()
@@ -4801,7 +4801,7 @@ mod tests {
         selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
         sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
         titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-        wide_focus_target_is_visible,
+        visible_inbox_count, wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
     use crate::palette::{PaletteState, app_palette_results};
