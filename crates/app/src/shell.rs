@@ -2153,6 +2153,29 @@ impl AppShell {
     }
 }
 
+fn render_user_model_content(
+    view: Option<&gpui::Entity<UserModelView>>,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    view.map_or_else(
+        || {
+            empty_state(
+                "What Hull has learned unavailable",
+                "Connect to Runtime to inspect the user model.",
+                theme,
+            )
+            .into_any_element()
+        },
+        |view| {
+            div()
+                .flex_1()
+                .h_full()
+                .child(view.clone())
+                .into_any_element()
+        },
+    )
+}
+
 fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
     matches!(snapshot.screen, AppScreen::Disconnected)
 }

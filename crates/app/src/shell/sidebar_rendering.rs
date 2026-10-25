@@ -213,7 +213,42 @@ pub(super) fn project_list_rows(
                             let _ = weak_routines
                                 .update(cx, |shell, cx| shell.open_routines(window, cx));
                         }),
-                    selection.routines_active,
+                    selection.destination == super::AppDestination::Routines,
+                ),
+            );
+            let weak_user_model = shell.clone();
+            rows = rows.child(
+                theme.list_row(
+                    h_flex()
+                        .id("project-user-model")
+                        .h(px(SEAT_ROW_HEIGHT))
+                        .w_full()
+                        .px(px(crate::sidebar::ROW_PAD_X))
+                        .py_0()
+                        .gap_x(px(8.))
+                        .rounded(px(CONTROL_RADIUS))
+                        .text_size(px(BODY_SIZE))
+                        .focus(|style| style.border_1().border_color(theme.focus))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(crate::sidebar::STATUS_GAP))
+                                .child(
+                                    div()
+                                        .w(px(crate::sidebar::STATUS_SLOT))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .justify_center()
+                                        .child(Icon::new(IconName::CircleUser).size(px(16.))),
+                                )
+                                .child(div().min_w_0().truncate().child("What Hull has learned")),
+                        )
+                        .on_click(move |_, window, cx| {
+                            let _ = weak_user_model
+                                .update(cx, |shell, cx| shell.open_user_model(window, cx));
+                        }),
+                    selection.destination == super::AppDestination::UserModel,
                 ),
             );
         }
