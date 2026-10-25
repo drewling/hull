@@ -32,8 +32,11 @@ pub struct Theme {
     pub selected: Rgba,
     pub border: Rgba,
     pub border_strong: Rgba,
+    pub disabled_surface: Rgba,
+    pub disabled_border: Rgba,
     pub text: Rgba,
     pub text_muted: Rgba,
+    pub disabled_text: Rgba,
     pub text_faint: Rgba,
     pub accent: Rgba,
     pub focus: Rgba,
@@ -81,8 +84,11 @@ impl Theme {
                     rgb(0x002a_2a2e)
                 },
                 border_strong: rgb(0x0076_767f),
+                disabled_surface: rgb(0x0023_2327),
+                disabled_border: rgb(0x003f_3f46),
                 text: rgb(0x00ec_ecef),
                 text_muted: rgb(0x00a1_a1aa),
+                disabled_text: rgb(0x00a1_a1aa),
                 text_faint: if increase_contrast {
                     rgb(0x00a1_a1aa)
                 } else {
@@ -112,8 +118,11 @@ impl Theme {
                     rgb(0x00e4_e4e7)
                 },
                 border_strong: rgb(0x007a_7a83),
+                disabled_surface: rgb(0x00e4_e4e7),
+                disabled_border: rgb(0x00c4_c4cc),
                 text: rgb(0x0018_181b),
                 text_muted: rgb(0x0052_525b),
+                disabled_text: rgb(0x0052_525b),
                 text_faint: if increase_contrast {
                     rgb(0x0052_525b)
                 } else {
