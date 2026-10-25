@@ -32,6 +32,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
    - Files: `crates/runtime/src/host_config.rs`, `crates/runtime/src/cli.rs`, `crates/app/src/runtime_data/bootstrap.rs`, and Runtime native/MCP registration in `crates/runtime/src/tools.rs` / `lib.rs`.
    - Build: app and CLI expose the same project read, slice 10 edit/undo/search/list, shell, todo and configured MCP capabilities through Runtime. Finish missing registration or execution, not a second implementation. Slice 10 keeps its own unfinished obligations and receives links to shared evidence.
    - Done check: a real seat plans, reads/edits/searches/lists, runs a command and finishes its todos through public app and CLI paths, with matching saved seat/lead progress and transcript results. Call one configured MCP tool and show an explicit unavailable/failure outcome. Reuse restart, nudge and cancellation evidence from earlier steps and one tiny real cheap-model run per AGENTS.md. Record remaining gaps honestly, with normal review and UI evidence, no new gate.
+   - Bootstrap handoff (PR 1): app and CLI now call the shared `open_host_runtime`, which registers project read/write, shell, skill and Runtime-owned todo tools, then loads project stdio or bearer-auth Streamable HTTP servers from `.mcp.json`. Host-config tests cover registrations, missing config, valid transports and invalid config. Full configured-tool invocation and shared-flow evidence remain open, as do edit/search/list_dir in PR 2.
 
 ## Acceptance gaps
 
