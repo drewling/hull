@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 
 use std::rc::Rc;
 
-use gpui::{Context, Entity, Focusable, Render, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, FocusHandle, Focusable, Render, Subscription, Window, div, prelude::*, px,
+};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
@@ -215,6 +217,7 @@ pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
     shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
+    schedule_focus: FocusHandle,
     _editor_subscription: Subscription,
     status: ComposerStatus,
     open: bool,
@@ -232,6 +235,13 @@ impl NewWorkComposer {
 
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    pub(crate) fn restore_schedule_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        let focus = self.schedule_focus.clone();
+        cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+        cx.notify();
     }
 
     pub(crate) fn palette_start_reason(&self) -> Option<&'static str> {
@@ -374,6 +384,7 @@ impl NewWorkComposer {
             data,
             shell,
             editor,
+            schedule_focus: cx.focus_handle(),
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
             open: false,
@@ -468,7 +479,14 @@ impl NewWorkComposer {
         };
 
         let opened = self.shell.update(cx, |shell, cx| {
-            shell.open_new_routine_for_project(project, Some(target), instruction, window, cx)
+            shell.open_new_routine_for_project(
+                project,
+                Some(target),
+                instruction,
+                &self.schedule_focus,
+                window,
+                cx,
+            )
         });
         match opened {
             Ok(true) => {
@@ -860,6 +878,13 @@ impl Render for NewWorkComposer {
             schedule: Some(Rc::new(
                 cx.listener(|this, _, window, cx| this.schedule(window, cx)),
             )),
+            schedule_key: Some(Rc::new(cx.listener(
+                |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.schedule(window, cx);
+                    }
+                },
+            ))),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
             retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
                 if let Some(input) = this.status.pending.clone() {
@@ -888,6 +913,7 @@ impl Render for NewWorkComposer {
             sending: self.status.submitting,
             model_picker_enabled: false,
             theme,
+            schedule_focus: self.schedule_focus.clone(),
         })
         .handlers(handlers)
         .voice_preview(

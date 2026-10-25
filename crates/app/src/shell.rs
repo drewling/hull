@@ -1801,6 +1801,7 @@ impl AppShell {
         project: ProjectId,
         target: Option<hull_core::SeatId>,
         instruction: String,
+        schedule_focus: &gpui::FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -1838,7 +1839,7 @@ impl AppShell {
         self.open_routines(window, cx);
         if let Some(view) = &self.routines_view {
             view.update(cx, |view, cx| {
-                view.open_new_routine(target, instruction, window, cx);
+                view.open_new_routine(target, instruction, Some(schedule_focus), window, cx);
             });
             true
         } else {
@@ -1846,6 +1847,18 @@ impl AppShell {
                 Some("Couldn't open routines. Try again from the project".to_owned());
             cx.notify();
             false
+        }
+    }
+
+    pub(crate) fn restore_schedule_composer_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(composer) = &self.new_work {
+            composer.update(cx, |composer, cx| {
+                composer.restore_schedule_focus(window, cx);
+            });
         }
     }
 

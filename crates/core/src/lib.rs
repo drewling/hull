@@ -1,6 +1,7 @@
 pub mod away;
 pub mod context;
 pub mod events;
+pub mod formatting;
 pub mod ids;
 pub mod mcp;
 pub mod messages;
@@ -23,6 +24,7 @@ pub use events::{
     EventEnvelope, FileWriteConflictReason, FileWriteStatus, JournalScope, QueueItemCloseReason,
     RunState,
 };
+pub use formatting::{LocalTimestampDisplay, format_local_timestamp};
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, ControlHolderId, DecisionId, DecisionOptionId, EffectId,
     EventCursor, EventId, EvidenceEpisodeId, Generation, HeldDeliveryId, InvalidGeneration,

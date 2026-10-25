@@ -2,13 +2,17 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use gpui::{Context, Entity, Focusable, Render, Subscription, Task, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, div, prelude::*,
+    px,
+};
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
+    tooltip::Tooltip,
 };
 #[cfg(debug_assertions)]
 use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, SourceRevision};
@@ -16,7 +20,7 @@ use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, QueueItemId, Recurrence,
     RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
-    WakeId,
+    WakeId, format_local_timestamp,
 };
 use hull_runtime::RoutineNextRunPreview;
 use hull_store::{
@@ -27,7 +31,9 @@ use hull_store::{
 use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
-    theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, Theme},
+    theme::{
+        BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, TITLE_SIZE, Theme,
+    },
 };
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
@@ -65,6 +71,8 @@ pub(crate) struct RoutinesView {
     mutation_error: Option<&'static str>,
     editor_open: bool,
     focus_title_after_open: bool,
+    editor_focus: FocusHandle,
+    editor_return: Option<EditorReturnTarget>,
     editing: Option<RoutineDefinition>,
     confirm_delete: Option<RoutineDefinition>,
     editor_error: Option<&'static str>,
@@ -78,6 +86,11 @@ pub(crate) struct RoutinesView {
     weekly: Option<bool>,
     #[cfg(debug_assertions)]
     capture_fixture: Option<RoutinesCaptureFixture>,
+}
+
+enum EditorReturnTarget {
+    Focus(FocusHandle),
+    Composer,
 }
 
 #[derive(Clone)]
@@ -158,6 +171,8 @@ impl RoutinesView {
             mutation_error: None,
             editor_open: false,
             focus_title_after_open: false,
+            editor_focus: cx.focus_handle(),
+            editor_return: None,
             editing: None,
             confirm_delete: None,
             editor_error: None,
@@ -195,6 +210,7 @@ impl RoutinesView {
                     view.open_new_routine(
                         target,
                         "Review the latest customer feedback".to_owned(),
+                        None,
                         window,
                         cx,
                     );
@@ -481,6 +497,7 @@ impl RoutinesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
         self.weekly = routine.as_ref().and_then(|item| match &item.recurrence {
@@ -519,10 +536,14 @@ impl RoutinesView {
         &mut self,
         target: SeatId,
         instruction: String,
+        return_focus: Option<&FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.open_editor(None, window, cx);
+        if return_focus.is_some() {
+            self.editor_return = Some(EditorReturnTarget::Composer);
+        }
         self.selected_target = Some(target);
         self.weekly = None;
         self.instruction_input
@@ -531,11 +552,81 @@ impl RoutinesView {
         cx.notify();
     }
 
-    fn close_editor(&mut self, cx: &mut Context<Self>) {
+    fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor_open = false;
         self.editing = None;
         self.editor_error = None;
+        if matches!(&self.editor_return, Some(EditorReturnTarget::Composer)) {
+            self.editor_return = None;
+            let _ = self.shell.update(cx, |shell, cx| {
+                shell.restore_schedule_composer_focus(window, cx);
+            });
+        } else if let Some(EditorReturnTarget::Focus(focus)) = self.editor_return.take() {
+            cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+        }
         cx.notify();
+    }
+
+    fn handle_editor_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editor_open {
+            return;
+        }
+        let key = editor_key_action(
+            event.keystroke.key.as_str(),
+            event.keystroke.modifiers.shift,
+            event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt
+                || event.keystroke.modifiers.platform
+                || event.keystroke.modifiers.function,
+        );
+        if key == EditorKeyAction::Close {
+            self.close_editor(window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        } else if matches!(key, EditorKeyAction::Next | EditorKeyAction::Previous) {
+            if key == EditorKeyAction::Previous {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            if !self.editor_focus.contains_focused(window, cx) {
+                if key == EditorKeyAction::Previous {
+                    if let Some(last_stop) = self.last_editor_tab_stop(window, cx) {
+                        last_stop.focus(window, cx);
+                    }
+                } else {
+                    self.outcome_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .focus(window, cx);
+                }
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    fn last_editor_tab_stop(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
+        self.editor_focus.focus(window, cx);
+        window.focus_next(cx);
+        let mut last_stop = None;
+        while let Some(focused) = window.focused(cx) {
+            if !self.editor_focus.contains(&focused, window) {
+                break;
+            }
+            last_stop = Some(focused);
+            window.focus_next(cx);
+        }
+        last_stop
     }
 
     fn cycle_target(&mut self, cx: &mut Context<Self>) {
@@ -839,17 +930,73 @@ impl RoutinesView {
             .seat_names
             .get(&routine.target)
             .map_or("Seat removed", String::as_str);
-        let next = next_run_label(routine, self.state.previews.get(&routine.id));
-        let next = if compact && next == "Next run unavailable" {
-            "Next unavailable".to_owned()
+        let preview = self.state.previews.get(&routine.id);
+        let next = next_run_label(routine, preview);
+        let next_tooltip = next_run_tooltip(routine, preview);
+        let title = div()
+            .min_w_0()
+            .flex_1()
+            .truncate()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .when(!routine.enabled, |title| title.text_color(theme.text_muted))
+            .child(routine.work.outcome.clone())
+            .into_any_element();
+        let schedule = div()
+            .min_w_0()
+            .when(compact, gpui::Styled::w_full)
+            .when(!compact, |label| label.max_w(px(190.)).flex_1().truncate())
+            .text_size(px(12.))
+            .text_color(theme.text_muted)
+            .child(format!("{schedule} {seat}"))
+            .into_any_element();
+        let status = h_flex()
+            .w(px(54.))
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(6.))
+            .child(div().size(px(7.)).rounded_full().bg(if routine.enabled {
+                theme.status_running
+            } else {
+                theme.text_faint
+            }))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(if routine.enabled { "Active" } else { "Paused" }),
+            )
+            .into_any_element();
+        let next = if routine.enabled {
+            div()
+                .id(format!("routine-next-{}", routine.id))
+                .w(px(116.))
+                .flex_shrink_0()
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(theme.surface)
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(next)
+                .when_some(next_tooltip, |element, reason| {
+                    element
+                        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+                })
+                .into_any_element()
         } else {
-            next
+            div().w(px(116.)).flex_shrink_0().into_any_element()
         };
-        h_flex()
+        let last_run = render_last_run(last_run, routine.id, compact, theme).into_any_element();
+        let actions = Self::render_routine_actions(routine, cx).into_any_element();
+        let content = if compact {
+            compact_routine_row_content(title, schedule, status, next, last_run, actions)
+        } else {
+            wide_routine_row_content(title, schedule, status, next, last_run, actions)
+        };
+        let row = div()
             .w_full()
             .min_w_0()
-            .items_center()
-            .gap(px(if compact { 8. } else { 12. }))
             .px(px(if compact { 12. } else { 16. }))
             .py(px(12.))
             .id(format!("routine-row-{}", routine.id))
@@ -858,82 +1005,8 @@ impl RoutinesView {
             .hover(|style| style.bg(theme.hover))
             .when(has_bottom_border, |row| {
                 row.border_b_1().border_color(theme.border)
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .when(!routine.enabled, |title| title.text_color(theme.text_muted))
-                    .child(routine.work.outcome.clone()),
-            )
-            .child(
-                div()
-                    .max_w(px(if compact { 140. } else { 190. }))
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(theme.text_muted)
-                    .child(format!("{schedule} · {seat}")),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        h_flex()
-                            .w(px(if compact { 370. } else { 390. }))
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap(px(if compact { 6. } else { 10. }))
-                            .child(
-                                h_flex()
-                                    .w(px(if compact { 48. } else { 54. }))
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(div().size(px(7.)).rounded_full().bg(
-                                        if routine.enabled {
-                                            theme.status_running
-                                        } else {
-                                            theme.text_faint
-                                        },
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .text_color(theme.text_muted)
-                                            .child(if routine.enabled {
-                                                "Active"
-                                            } else {
-                                                "Paused"
-                                            }),
-                                    ),
-                            )
-                            .child(if routine.enabled {
-                                div()
-                                    .w(px(if compact { 116. } else { 125. }))
-                                    .flex_shrink_0()
-                                    .px(px(8.))
-                                    .py(px(4.))
-                                    .rounded(px(CONTROL_RADIUS))
-                                    .bg(theme.surface)
-                                    .text_size(px(12.))
-                                    .text_color(theme.text_muted)
-                                    .truncate()
-                                    .child(next)
-                            } else {
-                                div()
-                                    .w(px(if compact { 116. } else { 125. }))
-                                    .flex_shrink_0()
-                            })
-                            .child(render_last_run(last_run, theme)),
-                    )
-                    .child(Self::render_routine_actions(routine, cx)),
-            )
+            });
+        row.child(content)
     }
 
     fn render_routine_actions(routine: &RoutineDefinition, cx: &mut Context<Self>) -> gpui::Div {
@@ -1100,8 +1173,14 @@ impl RoutinesView {
             .items_center()
             .justify_center()
             .bg(gpui::rgba(0x0000_0033))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                this.handle_editor_key_down(event, window, cx);
+            }))
             .child(
                 div()
+                    .track_focus(&self.editor_focus)
+                    .tab_group()
+                    .tab_stop(false)
                     .w_full()
                     .max_w(px(520.))
                     .mx(px(24.))
@@ -1116,23 +1195,14 @@ impl RoutinesView {
                     .text_color(theme.text)
                     .shadow_lg()
                     .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
-                                if self.editing.is_some() {
-                                    "Edit routine"
-                                } else {
-                                    "New routine"
-                                },
-                            ))
-                            .child(
-                                Button::new("routine-editor-close")
-                                    .label("Close")
-                                    .small()
-                                    .ghost()
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx))),
-                            ),
+                        div()
+                            .text_size(px(TITLE_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(if self.editing.is_some() {
+                                "Edit routine"
+                            } else {
+                                "New routine"
+                            }),
                     )
                     .child(self.render_editor_fields(target_name, theme, cx))
                     .when_some(self.editor_error, |panel, error| {
@@ -1322,7 +1392,7 @@ impl RoutinesView {
                     .label("Cancel")
                     .small()
                     .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
             )
             .child(
                 Button::new("routine-editor-save")
@@ -1539,6 +1609,78 @@ fn unchanged_one_off(recurrence: &Recurrence, hour: i8, minute: i8) -> Option<Re
     .then(|| recurrence.clone())
 }
 
+fn compact_routine_row_content(
+    title: gpui::AnyElement,
+    schedule: gpui::AnyElement,
+    status: gpui::AnyElement,
+    next: gpui::AnyElement,
+    last_run: gpui::AnyElement,
+    actions: gpui::AnyElement,
+) -> gpui::AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
+                .child(title)
+                .child(actions),
+        )
+        .child(schedule)
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(8.))
+                .child(status)
+                .child(next),
+        )
+        .child(last_run)
+        .into_any_element()
+}
+
+fn wide_routine_row_content(
+    title: gpui::AnyElement,
+    schedule: gpui::AnyElement,
+    status: gpui::AnyElement,
+    next: gpui::AnyElement,
+    last_run: gpui::AnyElement,
+    actions: gpui::AnyElement,
+) -> gpui::AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(title)
+        .child(schedule)
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .w(px(390.))
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(status)
+                        .child(next)
+                        .child(last_run),
+                )
+                .child(actions),
+        )
+        .into_any_element()
+}
+
 fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
     match recurrence {
         hull_core::Recurrence::OneOff { at } => format!(
@@ -1577,7 +1719,7 @@ fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
 }
 
 fn append_zone_label(schedule: &str, zone: &str) -> String {
-    format!("{schedule} · {}", short_zone_label(zone))
+    format!("{schedule} {}", short_zone_label(zone))
 }
 
 fn local_zone_label() -> String {
@@ -1614,19 +1756,19 @@ fn next_run_label(
         return if preview.is_none() {
             "Loading next run…".to_owned()
         } else {
-            "Next run unavailable".to_owned()
+            "No next run".to_owned()
         };
     };
     if *preview_id != routine.id || *revision != routine.revision {
-        return "Next run unavailable".to_owned();
+        return "No next run".to_owned();
     }
     if due.resolved_at.is_none() {
-        return "Next run unavailable".to_owned();
+        return "No next run".to_owned();
     }
     match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff { .. } => {
             let Some(resolved_at) = due.resolved_at else {
-                return "Next run unavailable".to_owned();
+                return "No next run".to_owned();
             };
             format!(
                 "Next: {} {}",
@@ -1652,30 +1794,97 @@ fn next_run_label(
     }
 }
 
-fn last_run_label(last_run: Option<hull_store::RoutineLastRun>) -> String {
+fn next_run_tooltip(
+    routine: &RoutineDefinition,
+    preview: Option<&Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>>,
+) -> Option<String> {
+    let preview = preview?;
+    let reason = match preview {
+        Err(crate::shell::runtime_data::ProjectLoadError::Busy) => {
+            "The routine preview is busy. It will be retried shortly."
+        }
+        Err(crate::shell::runtime_data::ProjectLoadError::Runtime) => {
+            "Hull could not load a schedule preview. Try refreshing the project."
+        }
+        Err(crate::shell::runtime_data::ProjectLoadError::ExecutorStopped) => {
+            "The schedule preview stopped before it could finish."
+        }
+        Ok(RoutineNextRunPreview::Missing) => "This routine no longer exists.",
+        Ok(RoutineNextRunPreview::Disabled) => "This routine is paused.",
+        Ok(RoutineNextRunPreview::Unavailable) => {
+            "Hull could not determine a future occurrence for this schedule."
+        }
+        Ok(RoutineNextRunPreview::Stored {
+            routine: preview_id,
+            revision,
+            due,
+        }) if *preview_id != routine.id || *revision != routine.revision => {
+            "This preview belongs to an earlier version of the routine."
+        }
+        Ok(RoutineNextRunPreview::Stored { due, .. }) if due.resolved_at.is_none() => {
+            "The scheduled local time does not resolve in its time zone."
+        }
+        Ok(RoutineNextRunPreview::Stored { .. }) => return None,
+    };
+    Some(reason.to_owned())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EditorKeyAction {
+    Close,
+    Next,
+    Previous,
+    Unhandled,
+}
+
+fn editor_key_action(key: &str, shift: bool, other_modifiers: bool) -> EditorKeyAction {
+    if key.eq_ignore_ascii_case("escape") && !shift && !other_modifiers {
+        EditorKeyAction::Close
+    } else if key.eq_ignore_ascii_case("tab") && !other_modifiers {
+        if shift {
+            EditorKeyAction::Previous
+        } else {
+            EditorKeyAction::Next
+        }
+    } else {
+        EditorKeyAction::Unhandled
+    }
+}
+
+fn last_run_display<Tz: chrono::TimeZone>(
+    last_run: Option<hull_store::RoutineLastRun>,
+    now: Timestamp,
+    timezone: &Tz,
+) -> (String, Option<String>)
+where
+    Tz::Offset: std::fmt::Display,
+{
     let Some(last_run) = last_run else {
-        return "Not run yet".to_owned();
+        return ("Not run yet".to_owned(), None);
     };
     let state = match last_run.state {
         hull_store::RoutineLastRunState::Ok => "Succeeded",
         hull_store::RoutineLastRunState::Failed => "Failed",
     };
-    let at = last_run
-        .at
-        .as_utc()
-        .with_timezone(&chrono::Local)
-        .format("%b %-d, %-I:%M %p");
-    format!("{state} · {at} {}", local_zone_label())
+    let timestamp = format_local_timestamp(last_run.at, now, timezone);
+    (
+        format!("{state} · {}", timestamp.compact),
+        Some(format!("{state} · {}", timestamp.full)),
+    )
 }
 
 fn render_last_run(
     last_run: Option<hull_store::RoutineLastRun>,
+    routine_id: RoutineId,
+    compact: bool,
     theme: &Theme,
 ) -> impl IntoElement {
     let failed = last_run.is_some_and(|run| run.state == hull_store::RoutineLastRunState::Failed);
-    let label = last_run_label(last_run);
+    let (label, full_tooltip) = last_run_display(last_run, Timestamp::now(), &chrono::Local);
     div()
-        .w(px(145.))
+        .id(format!("routine-last-run-{routine_id}"))
+        .when(compact, gpui::Styled::w_full)
+        .when(!compact, |element| element.w(px(190.)))
         .flex_shrink_0()
         .flex()
         .flex_col()
@@ -1688,13 +1897,17 @@ fn render_last_run(
         )
         .child(
             div()
+                .id(format!("routine-last-run-value-{routine_id}"))
                 .text_size(px(META_SIZE))
                 .text_color(if failed {
                     theme.status_error
                 } else {
                     theme.text_muted
                 })
-                .child(label),
+                .child(label)
+                .when_some(full_tooltip, |element, full| {
+                    element.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                }),
         )
 }
 
@@ -1721,9 +1934,10 @@ fn clock_label(hour: i8, minute: i8) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_zone_label, clock_label, last_run_label, parse_clock, short_zone_label,
-        unchanged_one_off, weekday_label,
+        EditorKeyAction, append_zone_label, clock_label, editor_key_action, last_run_display,
+        parse_clock, short_zone_label, unchanged_one_off, weekday_label,
     };
+    use chrono::{DateTime, FixedOffset};
     use hull_core::{Recurrence, Timestamp};
 
     #[test]
@@ -1765,7 +1979,7 @@ mod tests {
     fn weekday_schedule_uses_a_compact_label() {
         assert_eq!(
             append_zone_label("Weekdays 9:00 AM", "Etc/UTC"),
-            "Weekdays 9:00 AM · UTC"
+            "Weekdays 9:00 AM UTC"
         );
     }
 
@@ -1773,7 +1987,7 @@ mod tests {
     fn schedule_labels_always_identify_their_time_zone() {
         assert_eq!(
             append_zone_label("Daily 9:00 AM", "America/Los_Angeles"),
-            "Daily 9:00 AM · PT"
+            "Daily 9:00 AM PT"
         );
         assert_eq!(short_zone_label("America/Los_Angeles"), "PT");
         assert_eq!(short_zone_label("America/New_York"), "ET");
@@ -1789,14 +2003,69 @@ mod tests {
     }
 
     #[test]
-    fn last_run_label_shows_never_run_and_terminal_outcome() {
+    fn routine_editor_escape_requests_close_without_changing_other_keys() {
+        assert_eq!(
+            editor_key_action("escape", false, false),
+            EditorKeyAction::Close
+        );
+        assert_eq!(
+            editor_key_action("tab", false, false),
+            EditorKeyAction::Next
+        );
+        assert_eq!(
+            editor_key_action("tab", true, false),
+            EditorKeyAction::Previous
+        );
+        assert_eq!(
+            editor_key_action("escape", true, false),
+            EditorKeyAction::Unhandled
+        );
+    }
+
+    #[test]
+    fn last_run_uses_local_day_and_keeps_full_timestamp_for_tooltip() {
         use hull_store::{RoutineLastRun, RoutineLastRunState};
 
-        assert_eq!(last_run_label(None), "Not run yet");
-        let failed = last_run_label(Some(RoutineLastRun {
-            state: RoutineLastRunState::Failed,
-            at: Timestamp::now(),
-        }));
-        assert!(failed.starts_with("Failed · "));
+        let time_zone = FixedOffset::east_opt(2 * 60 * 60).expect("valid offset");
+        let now = Timestamp::from_utc(
+            DateTime::parse_from_rfc3339("2026-10-25T00:30:00Z")
+                .expect("valid current timestamp")
+                .to_utc(),
+        );
+        assert_eq!(
+            last_run_display(None, now, &time_zone),
+            ("Not run yet".to_owned(), None)
+        );
+        let (failed, tooltip) = last_run_display(
+            Some(RoutineLastRun {
+                state: RoutineLastRunState::Failed,
+                at: Timestamp::from_utc(
+                    DateTime::parse_from_rfc3339("2026-10-24T23:15:00Z")
+                        .expect("valid last-run timestamp")
+                        .to_utc(),
+                ),
+            }),
+            now,
+            &time_zone,
+        );
+        assert_eq!(failed, "Failed · 1:15 AM +02:00");
+        assert_eq!(
+            tooltip.as_deref(),
+            Some("Failed · October 25, 2026 at 1:15:00 AM +02:00")
+        );
+
+        let (older, _) = last_run_display(
+            Some(RoutineLastRun {
+                state: RoutineLastRunState::Ok,
+                at: Timestamp::from_utc(
+                    DateTime::parse_from_rfc3339("2026-10-23T23:15:00Z")
+                        .expect("valid older timestamp")
+                        .to_utc(),
+                ),
+            }),
+            now,
+            &time_zone,
+        );
+        assert_eq!(older, "Succeeded · Oct 24 +02:00");
     }
 }

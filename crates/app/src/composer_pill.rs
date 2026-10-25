@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Entity, RenderOnce, Styled, Window, div, prelude::*, px};
+use gpui::{App, ClickEvent, Entity, FocusHandle, RenderOnce, Styled, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -44,6 +44,7 @@ pub(crate) struct ComposerPillProps {
     pub sending: bool,
     pub model_picker_enabled: bool,
     pub theme: Theme,
+    pub schedule_focus: FocusHandle,
 }
 
 /// Parent-owned actions keep runtime and store access outside this presentation component.
@@ -53,6 +54,7 @@ pub(crate) struct ComposerPillHandlers {
     pub seat: Option<Listener>,
     pub model: Option<Listener>,
     pub schedule: Option<Listener>,
+    pub schedule_key: Option<KeyListener>,
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
     pub voice_action: Option<Listener>,
@@ -189,8 +191,14 @@ impl ComposerPill {
         }
     }
 
-    fn schedule_button(id: String, handler: Option<Listener>, theme: &Theme) -> impl IntoElement {
-        Button::new(id.clone())
+    fn schedule_button(
+        id: String,
+        handler: Option<Listener>,
+        key_handler: Option<KeyListener>,
+        focus: &FocusHandle,
+        theme: &Theme,
+    ) -> impl IntoElement {
+        let button = Button::new(id.clone())
             .accessibility_id(id)
             .accessibility_label("Schedule this work")
             .icon(IconName::Calendar)
@@ -200,9 +208,23 @@ impl ComposerPill {
             .focus(|style| style.border_1().border_color(theme.focus))
             .tooltip("Create a routine from this work (⌘⇧S)")
             .disabled(handler.is_none())
+            .tab_stop(false)
             .when_some(handler, |button, handler| {
                 button.on_click(move |event, window, cx| handler(event, window, cx))
+            });
+        div()
+            .track_focus(focus)
+            .tab_stop(true)
+            .focus(|style| style.border_1().border_color(theme.focus).rounded_full())
+            .on_key_down(move |event, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if let Some(handler) = &key_handler {
+                        handler(event, window, cx);
+                    }
+                    cx.stop_propagation();
+                }
             })
+            .child(button)
     }
 
     fn toolbar(&self, theme: &Theme, presentation: &ComposerPillPresentation) -> gpui::AnyElement {
@@ -252,6 +274,8 @@ impl ComposerPill {
             .child(Self::schedule_button(
                 id("schedule"),
                 self.handlers.schedule.clone(),
+                self.handlers.schedule_key.clone(),
+                &self.props.schedule_focus,
                 theme,
             ))
             .when(self.voice_enabled, |this| {
