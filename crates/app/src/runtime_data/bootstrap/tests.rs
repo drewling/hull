@@ -163,7 +163,7 @@ fn configured_route_update_creates_exactly_one_rebuild_task() {
             scope.clone(),
             source_revision.clone(),
             "decision-jsonl-v1".to_owned(),
-            SourcePermissions::new(true, true, vec!["composer-start-proof-route".into()]).unwrap(),
+            SourcePermissions::new(true, true),
             SourceStatus::Active,
             Timestamp::now(),
         )

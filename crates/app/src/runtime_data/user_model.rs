@@ -304,7 +304,6 @@ async fn eligible_update_sources(
     if sources.next.is_some() {
         return Err("There are too many sources to rebuild in one update.".to_owned());
     }
-    let route = request.route.route.as_str();
     let selected: Vec<_> = sources
         .sources
         .into_iter()
@@ -312,16 +311,11 @@ async fn eligible_update_sources(
             source.status() == SourceStatus::Active
                 && source.permissions().learn()
                 && source.permissions().use_for_model()
-                && source
-                    .permissions()
-                    .disclose_to()
-                    .iter()
-                    .any(|allowed| allowed == route)
         })
         .map(|source| source.id())
         .collect();
     if selected.is_empty() {
-        return Err("No active sources are available for this route.".to_owned());
+        return Err("No active sources are available to rebuild the model.".to_owned());
     }
     Ok(selected)
 }
