@@ -14,8 +14,11 @@ pub mod host_config;
 pub mod lifecycle;
 mod presence;
 mod project_apply_patch;
+mod project_edit;
+mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
+mod project_search;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -839,6 +842,7 @@ struct RuntimeInner {
     providers: HashMap<ProviderId, ProviderRegistration>,
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
+    project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_permits: Arc<Semaphore>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
@@ -1113,6 +1117,7 @@ impl Runtime {
                 providers: provider_map,
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
+                project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 store_permits: Arc::new(Semaphore::new(STORE_CONCURRENCY)),
                 active: Mutex::new(HashMap::new()),
@@ -4410,7 +4415,15 @@ impl Runtime {
                 reason: "dispatch was admitted but execution did not start".into(),
             }
         } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
-            match project_file_read(*project, root.clone(), context, &call, cancellation.clone())
+            match self
+                .project_file_read(
+                    *project,
+                    root.clone(),
+                    context,
+                    tool_round,
+                    &call,
+                    cancellation.clone(),
+                )
                 .await
             {
                 Ok(outcome) => outcome,
@@ -4429,6 +4442,18 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
+            project_edit::edit(
+                self,
+                *project,
+                root.clone(),
+                context,
+                &ProjectMutationContext::new(context.clone(), tool_round)
+                    .ok_or(RuntimeError::InvalidToolArguments)?,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectApplyPatch { project, root } = &registration.backend {
             self.apply_project_patch(
                 *project,
@@ -4439,6 +4464,13 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectGrep { project, root } = &registration.backend {
+            project_search::grep(*project, root.clone(), context, &call, cancellation.clone()).await
+        } else if let ToolBackend::ProjectGlob { project, root } = &registration.backend {
+            project_search::glob(*project, root.clone(), context, &call, cancellation.clone()).await
+        } else if let ToolBackend::ProjectListDir { project, root } = &registration.backend {
+            project_list_dir::list_dir(*project, root.clone(), context, &call, cancellation.clone())
+                .await
         } else if let ToolBackend::Skill { user_root } = &registration.backend {
             let roster = self.project_roster(project, 1).await?;
             let project_root = roster.project.root.as_deref().map(Path::new);
@@ -6131,11 +6163,66 @@ async fn wait_for_route_deadline(deadline: Option<tokio::time::Instant>) {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "Backend-specific argument validation is kept in one exhaustive guard before tool dispatch."
+)]
 fn validate_tool_backend(
     backend: &ToolBackend,
     context: &RunContext,
     call: &ToolCall,
 ) -> Result<(), RuntimeError> {
+    let scan_project = match backend {
+        ToolBackend::ProjectGrep { project, .. }
+        | ToolBackend::ProjectGlob { project, .. }
+        | ToolBackend::ProjectListDir { project, .. } => Some(*project),
+        _ => None,
+    };
+    if let Some(project) = scan_project {
+        let arguments = call.arguments();
+        let path_is_valid = arguments.get("path").is_none_or(|path| {
+            path.as_str()
+                .is_some_and(|path| ProjectRelativePath::new(path.to_owned()).is_ok())
+        });
+        let safe_pattern = |field: &str| {
+            arguments
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|pattern| {
+                    !pattern.is_empty()
+                        && !Path::new(pattern).is_absolute()
+                        && !pattern.split('/').any(|component| component == "..")
+                        && pattern.len() <= 1024
+                })
+        };
+        let integer_in = |field: &str, minimum: u64, maximum: u64| {
+            arguments.get(field).is_none_or(|value| {
+                value
+                    .as_u64()
+                    .is_some_and(|number| (minimum..=maximum).contains(&number))
+            })
+        };
+        let valid = match backend {
+            ToolBackend::ProjectGrep { .. } => {
+                safe_pattern("pattern")
+                    && arguments.get("glob").is_none_or(|_| safe_pattern("glob"))
+                    && integer_in("context", 0, 10)
+                    && integer_in("head_limit", 1, 250)
+            }
+            ToolBackend::ProjectGlob { .. } => {
+                safe_pattern("pattern") && integer_in("head_limit", 1, 250)
+            }
+            ToolBackend::ProjectListDir { .. } => {
+                integer_in("depth", 1, 5) && integer_in("max_entries", 1, 500)
+            }
+            _ => false,
+        };
+        return if context.scope.project() == project && path_is_valid && valid {
+            Ok(())
+        } else {
+            Err(RuntimeError::InvalidToolArguments)
+        };
+    }
     if let ToolBackend::BoundedProcess {
         project,
         max_input_bytes,
@@ -6179,7 +6266,11 @@ fn validate_tool_backend(
             };
         }
         ToolBackend::ProjectFileRead { project, .. } => (*project, false),
-        ToolBackend::ProjectFileWrite { project, .. } => (*project, true),
+        ToolBackend::ProjectFileWrite { project, .. }
+        | ToolBackend::ProjectEdit { project, .. } => (*project, true),
+        ToolBackend::ProjectGrep { .. }
+        | ToolBackend::ProjectGlob { .. }
+        | ToolBackend::ProjectListDir { .. } => unreachable!("handled above"),
         ToolBackend::ProjectApplyPatch { .. } | ToolBackend::BoundedProcess { .. } => {
             unreachable!("handled above")
         }
@@ -6195,7 +6286,7 @@ fn validate_tool_backend(
     {
         return Err(RuntimeError::InvalidToolArguments);
     }
-    if is_write {
+    if is_write && !matches!(backend, ToolBackend::ProjectEdit { .. }) {
         if call.arguments()["content"]
             .as_str()
             .is_none_or(|content| content.len() > MAX_PROJECT_FILE_BYTES)
@@ -6211,6 +6302,20 @@ fn validate_tool_backend(
         {
             return Err(RuntimeError::InvalidToolArguments);
         }
+    }
+    if matches!(backend, ToolBackend::ProjectEdit { .. })
+        && (call.arguments()["old_string"]
+            .as_str()
+            .is_none_or(|value| value.is_empty() || value.len() > MAX_PROJECT_FILE_BYTES)
+            || call.arguments()["new_string"]
+                .as_str()
+                .is_none_or(|value| value.len() > MAX_PROJECT_FILE_BYTES)
+            || call
+                .arguments()
+                .get("replace_all")
+                .is_some_and(|value| !value.is_boolean()))
+    {
+        return Err(RuntimeError::InvalidToolArguments);
     }
     Ok(())
 }
@@ -6744,31 +6849,45 @@ fn process_group_exists(process_group: u32) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-async fn project_file_read(
-    project: ProjectId,
-    root: PathBuf,
-    context: &RunContext,
-    call: &ToolCall,
-    cancellation: CancellationToken,
-) -> Result<ToolOutcome, RuntimeError> {
-    if context.scope.project() != project || cancellation.is_cancelled() {
-        return Ok(ToolOutcome::Denied {
-            reason: "project file read is outside the authorized project".into(),
-        });
+impl Runtime {
+    async fn project_file_read(
+        &self,
+        project: ProjectId,
+        root: PathBuf,
+        context: &RunContext,
+        tool_round: u64,
+        call: &ToolCall,
+        cancellation: CancellationToken,
+    ) -> Result<ToolOutcome, RuntimeError> {
+        if context.scope.project() != project || cancellation.is_cancelled() {
+            return Ok(ToolOutcome::Denied {
+                reason: "project file read is outside the authorized project".into(),
+            });
+        }
+        let relative = ProjectRelativePath::new(
+            call.arguments()["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        )
+        .map_err(|_| RuntimeError::InvalidToolArguments)?;
+        let read_path = relative.clone();
+        let text = tokio::task::spawn_blocking(move || read_project_text(&root, &read_path))
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+        project_edit::record_read(
+            self,
+            project,
+            context.owner.seat,
+            context.run,
+            tool_round,
+            &relative,
+            ContentHash::sha256(text.as_bytes()),
+        );
+        Ok(ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        })
     }
-    let relative = ProjectRelativePath::new(
-        call.arguments()["path"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned(),
-    )
-    .map_err(|_| RuntimeError::InvalidToolArguments)?;
-    let text = tokio::task::spawn_blocking(move || read_project_text(&root, &relative))
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-    Ok(ToolOutcome::Success {
-        content: vec![ContentBlock::Text { text }],
-    })
 }
 
 fn read_project_text(root: &Path, relative: &ProjectRelativePath) -> Result<String, RuntimeError> {
