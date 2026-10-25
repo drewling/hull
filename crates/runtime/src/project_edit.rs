@@ -265,18 +265,23 @@ fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option
         .match_indices(old)
         .map(|(at, _)| at..at + old.len())
         .collect();
+    let (normalized_source, source_map) = normalize_with_offsets(source);
+    let normalized_old = normalize_with_offsets(old).0;
+    if normalized_old.is_empty() {
+        return None;
+    }
+    let normalized_matches: Vec<_> = normalized_source
+        .match_indices(&normalized_old)
+        .map(|(at, _)| source_map[at]..source_map[at + normalized_old.len()])
+        .collect();
     let matches = if exact.is_empty() {
-        let (normalized_source, source_map) = normalize_with_offsets(source);
-        let normalized_old = normalize_with_offsets(old).0;
-        if normalized_old.is_empty() {
-            return None;
-        }
-        let normalized_matches: Vec<_> = normalized_source
-            .match_indices(&normalized_old)
-            .map(|(at, _)| source_map[at]..source_map[at + normalized_old.len()])
-            .collect();
         normalized_matches
     } else {
+        // Exact matches take precedence, but a looser normalized match elsewhere
+        // would make the user's intended target ambiguous.
+        if normalized_matches.len() > exact.len() {
+            return None;
+        }
         exact
     };
     if matches.is_empty() || (!replace_all && matches.len() != 1) {
@@ -286,8 +291,19 @@ fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option
     let mut result = source.to_owned();
     let normalized_replacement = new.replace("\r\n", "\n").replace('\r', "\n");
     for range in matches.into_iter().rev() {
-        let replacement =
+        let mut replacement =
             adapt_line_endings(&normalized_replacement, &source[range.clone()], source);
+        if range.end < source.len()
+            && replacement.ends_with("\r\n")
+            && source[range.end..].starts_with("\r\n")
+        {
+            replacement.truncate(replacement.len() - 2);
+        } else if range.end < source.len()
+            && replacement.ends_with('\n')
+            && source[range.end..].starts_with('\n')
+        {
+            replacement.pop();
+        }
         result.replace_range(range, &replacement);
     }
     Some((result, count))

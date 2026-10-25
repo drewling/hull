@@ -198,7 +198,7 @@ fn render_children(
         let suffix = if child.directory { "/" } else { "" };
         let collapsed = if child.collapsed { " [ignored]" } else { "" };
         lines.push(format!("{}{name}{suffix}{collapsed}", "  ".repeat(indent)));
-        if child.directory && !child.collapsed && indent + 1 < max_depth {
+        if child.directory && !child.collapsed && indent + 1 <= max_depth {
             render_children(
                 child,
                 indent + 1,
