@@ -42,6 +42,11 @@ impl TurnLoop {
         self.completed_tool_rounds = self.completed_tool_rounds.saturating_add(1);
     }
 
+    pub(super) fn can_reserve_continuation_round(&self) -> bool {
+        self.limit
+            .is_none_or(|limit| self.completed_tool_rounds.saturating_add(1) < limit)
+    }
+
     pub(super) fn current_tool_round(&self) -> u64 {
         u64::try_from(self.completed_tool_rounds)
             .unwrap_or(u64::MAX)
@@ -71,6 +76,19 @@ mod tests {
             assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
             loop_state.record_tool_round();
         }
+    }
+
+    #[test]
+    fn stop_continuation_reserves_only_a_tool_enabled_round_before_landing() {
+        let mut one_round = TurnLoop::new(Some(1));
+        assert!(!one_round.can_reserve_continuation_round());
+
+        let mut two_rounds = TurnLoop::new(Some(2));
+        assert!(two_rounds.can_reserve_continuation_round());
+        two_rounds.record_tool_round();
+        assert!(!two_rounds.can_reserve_continuation_round());
+
+        assert!(TurnLoop::new(None).can_reserve_continuation_round());
     }
 
     #[test]
