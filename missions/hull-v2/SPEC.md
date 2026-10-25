@@ -23,7 +23,7 @@ V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish
 | 02 | [Hooks](slices/02-hooks/SPEC.md) | Authored lifecycle automation runs once at the right event, with honest pre-action veto and post-action feedback. |
 | 03 | [Web search](slices/03-web-search/SPEC.md) | A seat searches, reads and cites pages, with explicit fallback and failures. |
 
-Build and accept in this order. Independent research does not activate later slices or stop current V1 work. Each slice's PROGRESS lists its next steps; mission YAML leaves all slices inactive until implementation is assigned.
+Build and accept in this order, after V1 slice 12, slice 04 acceptance and Open nits in the [approved queue](../hull-v1/PROGRESS.md#after-slice-11). This is queued implementation, not a spec-only end state. Independent research does not activate later slices or stop current V1 work. Each slice's PROGRESS lists its next steps; mission YAML leaves all slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
 
 ## Requirements shared by every slice
 

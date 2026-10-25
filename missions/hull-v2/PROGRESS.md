@@ -2,7 +2,7 @@
 
 ## Current state
 
-Specification expanded on 2026-10-25. Implementation is not started and waits for hull-v1 acceptance unless Tayo changes the order. All slice proof boxes remain unchecked. The preserved slice10-contract branch is merged as input, with no net V1 document changes.
+Build specifications reconciled on 2026-10-25 against current main and the one-switch autonomy. Implementation is queued after V1 slice 12, slice 04 acceptance and Open nits, in that order, not parked at specification. All slice proof boxes remain unchecked. The preserved slice10-contract branch is merged as input. The only V1 document change is the approved build queue.
 
 ## Ordered next steps
 

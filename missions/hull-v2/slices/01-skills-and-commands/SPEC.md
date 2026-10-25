@@ -15,6 +15,8 @@ First in V2. Detailed defaults and primary references are in [GOAL-V2.md](../../
 
 ## Observable requirements
 
+Reconciled against main `c4b2e538` on 2026-10-25: `crates/runtime/src/lib.rs` owns Generate and its prompt/tool loop, `crates/runtime/src/host_config.rs` is shared bootstrap, and `crates/app/src/shell/palette_interactions.rs` owns existing palette actions. Add discovery/loading at the shared Runtime seam and reuse app actions, not a second runner. Skill metadata grants no authority under the one-switch contract. Missing built-in operations must be implemented honestly, not presented as already available.
+
 1. Project/user skill discovery follows the specified precedence. The user sees the source and description; invalid files and collisions have useful diagnostics without hiding valid entries.
 2. A seat loads the selected full skill only when invoked, then supporting files as needed. The prompt/transcript shows what was loaded, and restart rediscovers the same configured sources without silently changing past context.
 3. A user invokes a Markdown command with arguments and a file reference from the app and CLI. Expansion is a labelled layer, not a hidden rewrite of their words or an implicit shell action. Skill, command and built-in name collisions have the documented winner.

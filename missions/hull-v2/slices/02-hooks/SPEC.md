@@ -15,6 +15,8 @@ After skills and commands. Supported configuration, six events and defaults are 
 
 ## Observable requirements
 
+Reconciled against main `c4b2e538` on 2026-10-25: `crates/runtime/src/tools.rs` supplies process limits/registration and `crates/runtime/src/lib.rs` owns Generate admission and tool dispatch. Put hook lifecycle execution in Runtime using those paths, shared by app and CLI. Hooks are ordinary tools, recorded in the transcript, with no project-hook approval, reapproval or new gate. Preserve existing process ownership and the one-switch ask-first limits.
+
 1. User/project hook files and the supported Claude settings subset produce one effective, visible event configuration. Duplicate imports run once; malformed or unsupported definitions identify their source and reason.
 2. Each of the six events runs at its specified point. PreToolUse veto or validated replacement happens before dispatch. PostToolUse feedback describes the recorded effect and cannot claim to undo it. Context is labelled rather than inserted into the user's words.
 3. Exit codes and JSON results are interpreted by event, with visible timeout, malformed-output and process failures. A failure is never displayed as a passed check. Existing process output bounds and cancellation apply.
