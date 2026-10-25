@@ -539,14 +539,14 @@ pub async fn execute(
             project: selected,
             prompt,
         } => {
-            work_create(
+            Box::pin(work_create(
                 runtime,
                 project,
                 selected.as_deref(),
                 seat.as_deref(),
                 prompt,
                 artifact_root,
-            )
+            ))
             .await
         }
         CliCommand::WorkList { project: selected } => {
