@@ -1,5 +1,9 @@
 # Slice 09 progress
 
+## Current state
+
+Slice 09 waits on slice 10's turn cap.
+
 ## Built
 
 - Added the `hull` binary in `hull-runtime`, using the same persistent Runtime facade and data directory as the app.
