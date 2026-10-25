@@ -27,6 +27,16 @@ pub struct ProjectMutationCapture {
     pub snapshot_available: bool,
 }
 
+/// Identity and root binding for a retained mutation round, ordered newest first by Store.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectMutationRound {
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub run: RunId,
+    pub tool_round: u64,
+    pub root_identity: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectMutationSnapshot {
     pub project: ProjectId,
@@ -97,6 +107,100 @@ pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), Store
 }
 
 impl Store {
+    /// Lists retained, available mutation rounds for an explicit local user undo request.
+    ///
+    /// # Errors
+    /// Returns an error if the project is unknown, a stored identity is malformed, or SQLite
+    /// cannot read the history.
+    pub fn project_mutation_rounds_for_undo(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Vec<ProjectMutationRound>, StoreError> {
+        self.with_connection(|connection| {
+            let project_exists: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !project_exists {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let mut statement = connection.prepare(
+                "SELECT run_id,tool_round,root_identity
+                   FROM project_mutation_rounds r
+                  WHERE project_id=?1 AND seat_id=?2 AND state='available'
+                    AND EXISTS(SELECT 1 FROM project_mutation_snapshots s
+                                WHERE s.round_id=r.id AND s.state='installed')
+                  ORDER BY r.id DESC LIMIT ?3",
+            )?;
+            let rows = statement.query_map(
+                params![project.to_string(), seat.to_string(), MAX_ROUNDS_PER_SEAT],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )?;
+            let mut rounds = Vec::new();
+            for row in rows {
+                let (run, tool_round, root_identity) = row?;
+                rounds.push(ProjectMutationRound {
+                    project,
+                    seat,
+                    run: crate::parse_id(&run)?,
+                    tool_round: u64::try_from(tool_round)
+                        .map_err(|_| StoreError::MalformedRecord)?,
+                    root_identity,
+                });
+            }
+            Ok(rounds)
+        })
+    }
+
+    /// Reads one retained round for an explicit local user undo request.
+    ///
+    /// # Errors
+    /// Returns an error if the project/run/seat tuple does not match, stored rows are malformed,
+    /// or SQLite cannot read the snapshots.
+    pub fn project_mutation_snapshots_for_undo(
+        &self,
+        round: &ProjectMutationRound,
+    ) -> Result<Vec<ProjectMutationSnapshot>, StoreError> {
+        let checked_round = checked_round(round.tool_round)?;
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let owner: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT project_id,owner_seat FROM runs WHERE id=?1",
+                    [round.run.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((run_project, run_owner)) = owner else {
+                return Err(StoreError::RunNotFound);
+            };
+            if run_project != round.project.to_string() {
+                return Err(StoreError::ProjectNotFound);
+            }
+            if run_owner != round.seat.to_string() {
+                return Err(StoreError::WrongOwner);
+            }
+            let snapshots = read_project_mutation_snapshots(
+                &transaction,
+                round.project,
+                round.run,
+                round.seat,
+                round.tool_round,
+                checked_round,
+            )?;
+            transaction.commit()?;
+            Ok(snapshots)
+        })
+    }
+
     /// Reads the captured before-images for one project turn in deterministic path order.
     ///
     /// # Errors
