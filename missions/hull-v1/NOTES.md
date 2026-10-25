@@ -29,5 +29,8 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Radius note 15: square full-width Routines rows, `SURFACE_RADIUS` for editor and delete confirm (comment 6392727093). #459, ui-impl-2, UI (slice 11).
 - Capture-only forced-hover hook so row hover can be captured without a real pointer. #465, ui-impl, not UI (capture tooling).
 - Sidebar Inbox badge stays at 7 after accepting a suggestion. #458 (open, not merged), core-impl, UI.
+- README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). Swap for a cleaner seed after the #456 seed nit lands. #476, design-designer, not UI.
+- README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
+- README lists routine catch-up as "not there yet" while the code is on main. Re-check when slice 05 PROGRESS is refreshed. #476, design-designer, not UI.
 
 Not on the list: #439 left no open nits (its last-run display shipped in #459).
