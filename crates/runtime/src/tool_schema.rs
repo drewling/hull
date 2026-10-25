@@ -1,0 +1,225 @@
+const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+    "enum",
+    "items",
+    "minLength",
+    "maxLength",
+];
+
+pub(super) fn tool_arguments_match(
+    schema: &serde_json::Value,
+    arguments: &serde_json::Value,
+) -> bool {
+    let Some(argument_object) = arguments.as_object() else {
+        return false;
+    };
+    let Some(schema_object) = schema.as_object() else {
+        return false;
+    };
+    if schema_object
+        .get("type")
+        .is_some_and(|kind| kind.as_str() != Some("object"))
+    {
+        return false;
+    }
+    if let Some(required) = schema_object.get("required") {
+        let Some(required) = required.as_array() else {
+            return false;
+        };
+        if required
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|key| !argument_object.contains_key(key))
+        {
+            return false;
+        }
+    }
+    let properties = schema_object
+        .get("properties")
+        .and_then(serde_json::Value::as_object);
+    if let Some(properties) = properties {
+        for (name, value) in argument_object {
+            match properties.get(name) {
+                Some(property_schema) if value_matches_schema(value, property_schema) => {}
+                Some(_) => return false,
+                None if schema_object
+                    .get("additionalProperties")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(false) =>
+                {
+                    return false;
+                }
+                None => {}
+            }
+        }
+    }
+    true
+}
+
+pub(super) fn supported_tool_schema(schema: &serde_json::Value) -> bool {
+    let Some(object) = schema.as_object() else {
+        return false;
+    };
+    if object
+        .keys()
+        .any(|key| !SUPPORTED_TOOL_SCHEMA_KEYS.contains(&key.as_str()))
+    {
+        return false;
+    }
+    if let Some(schema_type) = object.get("type") {
+        let valid_type = |value: &serde_json::Value| {
+            matches!(
+                value.as_str(),
+                Some("object" | "string" | "boolean" | "integer" | "number" | "array" | "null")
+            )
+        };
+        let valid = schema_type.as_array().map_or_else(
+            || valid_type(schema_type),
+            |types| !types.is_empty() && types.iter().all(valid_type),
+        );
+        if !valid {
+            return false;
+        }
+    }
+    if (object.contains_key("minLength") || object.contains_key("maxLength"))
+        && !object.get("type").is_some_and(|kind| {
+            kind.as_str() == Some("string")
+                || kind
+                    .as_array()
+                    .is_some_and(|types| types.iter().any(|value| value.as_str() == Some("string")))
+        })
+    {
+        return false;
+    }
+    if let Some(properties) = object.get("properties") {
+        let Some(properties) = properties.as_object() else {
+            return false;
+        };
+        if !properties.values().all(supported_tool_schema) {
+            return false;
+        }
+    }
+    if let Some(items) = object.get("items")
+        && !supported_tool_schema(items)
+    {
+        return false;
+    }
+    if let Some(minimum) = object.get("minLength")
+        && minimum.as_u64().is_none()
+    {
+        return false;
+    }
+    if let Some(maximum) = object.get("maxLength")
+        && maximum.as_u64().is_none()
+    {
+        return false;
+    }
+    if let (Some(minimum), Some(maximum)) = (
+        object.get("minLength").and_then(serde_json::Value::as_u64),
+        object.get("maxLength").and_then(serde_json::Value::as_u64),
+    ) && minimum > maximum
+    {
+        return false;
+    }
+    if object
+        .get("additionalProperties")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return false;
+    }
+    if object.get("required").is_some_and(|value| {
+        !value
+            .as_array()
+            .is_some_and(|items| items.iter().all(serde_json::Value::is_string))
+    }) {
+        return false;
+    }
+    if object.get("enum").is_some_and(|value| !value.is_array()) {
+        return false;
+    }
+    true
+}
+
+fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
+    if let Some(values) = schema.get("enum").and_then(serde_json::Value::as_array)
+        && !values.contains(value)
+    {
+        return false;
+    }
+    let matches_kind = |kind: &str| match kind {
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+        "number" => value.is_number(),
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "null" => value.is_null(),
+        _ => false,
+    };
+    let type_matches = match schema.get("type") {
+        Some(serde_json::Value::String(kind)) => matches_kind(kind),
+        Some(serde_json::Value::Array(kinds)) => kinds
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(matches_kind),
+        Some(_) => false,
+        None => true,
+    };
+    if !type_matches {
+        return false;
+    }
+    match schema.get("type").and_then(serde_json::Value::as_str) {
+        Some("string") => string_length_matches(value, schema),
+        Some("object") => tool_arguments_match(schema, value),
+        Some("array") => schema
+            .get("items")
+            .and_then(|item_schema| value.as_array().map(|items| (item_schema, items)))
+            .is_some_and(|(item_schema, items)| {
+                items
+                    .iter()
+                    .all(|item| value_matches_schema(item, item_schema))
+            }),
+        _ if schema
+            .get("type")
+            .and_then(serde_json::Value::as_array)
+            .is_some() =>
+        {
+            let kinds = schema["type"].as_array().expect("guarded above");
+            if value.is_string() && kinds.iter().any(|kind| kind == "string") {
+                string_length_matches(value, schema)
+            } else if value.is_object() && kinds.iter().any(|kind| kind == "object") {
+                tool_arguments_match(schema, value)
+            } else if value.is_array() && kinds.iter().any(|kind| kind == "array") {
+                schema
+                    .get("items")
+                    .and_then(|item_schema| value.as_array().map(|items| (item_schema, items)))
+                    .is_some_and(|(item_schema, items)| {
+                        items
+                            .iter()
+                            .all(|item| value_matches_schema(item, item_schema))
+                    })
+            } else {
+                true
+            }
+        }
+        _ => true,
+    }
+}
+
+fn string_length_matches(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
+    let Some(text) = value.as_str() else {
+        return false;
+    };
+    let character_count = text.chars().count() as u64;
+    schema
+        .get("minLength")
+        .and_then(serde_json::Value::as_u64)
+        .is_none_or(|minimum| character_count >= minimum)
+        && schema
+            .get("maxLength")
+            .and_then(serde_json::Value::as_u64)
+            .is_none_or(|maximum| character_count <= maximum)
+}

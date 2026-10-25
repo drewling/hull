@@ -401,8 +401,14 @@ async fn seed_proposals(
         return Err("proposal fixture needs eleven seeded questions".into());
     }
     let setup = prepare_proposal_fixture(runtime, project, questions).await?;
-    let proposals =
-        create_fixture_proposals(runtime, project, &route_source, questions, &setup).await?;
+    let proposals = Box::pin(create_fixture_proposals(
+        runtime,
+        project,
+        &route_source,
+        questions,
+        &setup,
+    ))
+    .await?;
     finish_proposal_fixture(runtime, &proposals).await
 }
 
