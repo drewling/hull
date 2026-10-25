@@ -524,7 +524,66 @@ fn project_home_sections(
         ProjectHomeSection::Ready(_) => {}
     }
 
+    sections = sections.child(project_home_todos(model, theme, shell));
+
     sections
+}
+
+fn project_home_todos(
+    model: &ProjectHomeModel,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> gpui::AnyElement {
+    match &model.todo_plans {
+        ProjectHomeSection::Loading => {
+            project_home_loading_section("Seat plans", theme).into_any_element()
+        }
+        ProjectHomeSection::Failed(error) => {
+            project_home_error_section("Seat plans", error, theme, shell).into_any_element()
+        }
+        ProjectHomeSection::Ready(plans)
+            if plans.iter().all(|todo| match &todo.plan {
+                Ok(plan) => plan.items.is_empty(),
+                Err(_) => false,
+            }) =>
+        {
+            div().into_any_element()
+        }
+        ProjectHomeSection::Ready(plans) => {
+            let plans = plans
+                .iter()
+                .filter(|todo| match &todo.plan {
+                    Ok(plan) => !plan.items.is_empty(),
+                    Err(_) => true,
+                })
+                .collect::<Vec<_>>();
+            let mut list = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(theme.border)
+                .rounded(px(PROJECT_HOME_CARD_RADIUS))
+                .overflow_hidden();
+            for (index, plan) in plans.iter().enumerate() {
+                list = list.child(
+                    div()
+                        .w_full()
+                        .px(px(spacing::MD))
+                        .py(px(spacing::SM))
+                        .when(index > 0, |this| {
+                            this.border_t_1().border_color(theme.border)
+                        })
+                        .child(crate::seat_todo_view::render_project_todo(
+                            &plan.seat_name,
+                            &plan.plan,
+                            theme,
+                        )),
+                );
+            }
+            project_home_section("Seat plans", list, theme).into_any_element()
+        }
+    }
 }
 
 fn project_home_section(

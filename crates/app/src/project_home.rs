@@ -1,6 +1,8 @@
 //! Data model for the project home screen. Rendering and shell navigation remain shell-owned.
 
-use crate::shell::runtime_data::{ProjectHomeLoadOutcome, ProjectLoadError, ProjectSelection};
+use crate::shell::runtime_data::{
+    ProjectHomeLoadOutcome, ProjectHomeTodo, ProjectLoadError, ProjectSelection,
+};
 use hull_core::{
     CostAmount, DecisionSnapshot, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageCoverage,
     ViewAvailability,
@@ -113,6 +115,7 @@ pub(crate) struct ProjectHomeModel {
     pub fallback_name: String,
     pub metadata: ProjectHomeSection<ProjectRecord>,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
+    pub todo_plans: ProjectHomeSection<Vec<ProjectHomeTodo>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
     pub cost: ProjectCostSummary,
     pub snoozed: HashSet<hull_core::DecisionId>,
@@ -126,6 +129,7 @@ impl ProjectHomeModel {
             fallback_name: project_name.into(),
             metadata: ProjectHomeSection::Loading,
             seats: ProjectHomeSection::Loading,
+            todo_plans: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
             cost: ProjectCostSummary::unknown(),
             snoozed: HashSet::new(),
@@ -143,6 +147,7 @@ impl ProjectHomeModel {
             roster,
             seat_view,
             needs_you,
+            todo_plans,
             observed_at,
             ..
         } = outcome;
@@ -186,6 +191,11 @@ impl ProjectHomeModel {
                 self.cost = ProjectCostSummary::unknown();
                 ProjectHomeSection::Failed(error)
             }
+        };
+
+        self.todo_plans = match todo_plans {
+            Ok(plans) => ProjectHomeSection::Ready(plans),
+            Err(error) => ProjectHomeSection::Failed(error),
         };
 
         self.needs_you = match needs_you {
