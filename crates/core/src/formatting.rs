@@ -11,8 +11,8 @@ pub struct LocalTimestampDisplay {
 
 /// Format a timestamp relative to an injected clock and timezone.
 ///
-/// Today uses a time; older dates use a month and day. Both labels include the
-/// timezone abbreviation so the local wall time remains unambiguous.
+/// Today uses a time; older dates use a month and day. The compact label omits
+/// the timezone abbreviation while the full label keeps it for an unambiguous tooltip.
 #[must_use]
 pub fn format_local_timestamp<Tz: TimeZone>(
     timestamp: Timestamp,
@@ -25,9 +25,9 @@ where
     let local = timestamp.as_utc().with_timezone(timezone);
     let local_now = now.as_utc().with_timezone(timezone);
     let compact = if local.date_naive() == local_now.date_naive() {
-        local.format("%-I:%M %p %Z").to_string()
+        local.format("%-I:%M %p").to_string()
     } else {
-        local.format("%b %-d %Z").to_string()
+        local.format("%b %-d").to_string()
     };
 
     LocalTimestampDisplay {
@@ -57,10 +57,10 @@ mod tests {
         let now = timestamp("2026-10-25T00:30:00Z");
 
         let today = format_local_timestamp(timestamp("2026-10-24T23:15:00Z"), now, &timezone);
-        assert_eq!(today.compact, "1:15 AM +02:00");
+        assert_eq!(today.compact, "1:15 AM");
         assert_eq!(today.full, "October 25, 2026 at 1:15:00 AM +02:00");
 
         let older = format_local_timestamp(timestamp("2026-10-23T23:15:00Z"), now, &timezone);
-        assert_eq!(older.compact, "Oct 24 +02:00");
+        assert_eq!(older.compact, "Oct 24");
     }
 }
