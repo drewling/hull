@@ -42,7 +42,8 @@ pub use decision::{
 };
 pub use lifecycle::OwnerLease;
 pub use project_mutation::{
-    ProjectMutationCapture, ProjectMutationSnapshot, ProjectMutationSnapshotState,
+    ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationSnapshot,
+    ProjectMutationSnapshotState,
 };
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{

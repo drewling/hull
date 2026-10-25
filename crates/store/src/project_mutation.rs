@@ -42,6 +42,13 @@ pub struct ProjectMutationSnapshot {
     pub state: ProjectMutationSnapshotState,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectMutationAfterImage {
+    pub path: ProjectRelativePath,
+    /// `None` records that the installed operation deleted the file.
+    pub after_hash: Option<ContentHash>,
+}
+
 pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version >= 25 {
@@ -301,6 +308,31 @@ impl Store {
         after_hash: &ContentHash,
         fence: OwnerFence,
     ) -> Result<(), StoreError> {
+        self.complete_project_mutation_snapshots(
+            project,
+            run,
+            seat,
+            tool_round,
+            &[ProjectMutationAfterImage {
+                path: path.clone(),
+                after_hash: Some(after_hash.clone()),
+            }],
+            fence,
+        )
+    }
+
+    /// Marks a batch of installed file states in one Store transaction. A missing after hash
+    /// represents a successfully deleted file.
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_project_mutation_snapshots(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        after_images: &[ProjectMutationAfterImage],
+        fence: OwnerFence,
+    ) -> Result<(), StoreError> {
         let round = checked_round(tool_round)?;
         validate_seat(seat, fence)?;
         self.with_connection(|connection| {
@@ -308,22 +340,27 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             crate::validate_fence(&transaction, fence)?;
             crate::validate_run_owner(&transaction, run, project, fence)?;
-            let changed = transaction.execute(
-                "UPDATE project_mutation_snapshots SET after_hash=?1,state='installed'
-                   WHERE round_id=(SELECT id FROM project_mutation_rounds
-                                    WHERE project_id=?2 AND seat_id=?3 AND run_id=?4 AND tool_round=?5)
-                     AND path=?6",
-                params![
-                    after_hash.as_str(),
-                    project.to_string(),
-                    seat.to_string(),
-                    run.to_string(),
-                    round,
-                    path.as_str(),
-                ],
-            )?;
-            if changed != 1 {
+            if after_images.is_empty() {
                 return Err(StoreError::InvalidProjectMutation);
+            }
+            for image in after_images {
+                let changed = transaction.execute(
+                    "UPDATE project_mutation_snapshots SET after_hash=?1,state='installed'
+                       WHERE round_id=(SELECT id FROM project_mutation_rounds
+                                        WHERE project_id=?2 AND seat_id=?3 AND run_id=?4 AND tool_round=?5)
+                         AND path=?6",
+                    params![
+                        image.after_hash.as_ref().map(ContentHash::as_str),
+                        project.to_string(),
+                        seat.to_string(),
+                        run.to_string(),
+                        round,
+                        image.path.as_str(),
+                    ],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::InvalidProjectMutation);
+                }
             }
             transaction.commit()?;
             Ok(())
@@ -502,7 +539,7 @@ fn read_project_mutation_snapshots(
             .map_err(|_| StoreError::MalformedRecord)?;
         let state = match state.as_str() {
             "pending" => ProjectMutationSnapshotState::Pending,
-            "installed" if after_hash.is_some() => ProjectMutationSnapshotState::Installed,
+            "installed" => ProjectMutationSnapshotState::Installed,
             _ => return Err(StoreError::MalformedRecord),
         };
         if before_exists != before_bytes.is_some() || before_exists != before_hash.is_some() {

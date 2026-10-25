@@ -12,6 +12,7 @@ pub mod commands;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
+mod project_apply_patch;
 mod project_mcp_config;
 mod project_mutation;
 mod routine_scheduler;

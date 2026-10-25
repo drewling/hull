@@ -2,7 +2,7 @@ use hull_core::{
     CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext,
     RunId, RunState, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
-use hull_store::{ProjectMutationSnapshotState, Store, StoreError};
+use hull_store::{ProjectMutationAfterImage, ProjectMutationSnapshotState, Store, StoreError};
 use tempfile::TempDir;
 
 fn create_project_and_run(
@@ -170,10 +170,57 @@ fn oversized_before_image_is_refused_before_snapshot_or_mutation() {
         fence,
     );
 
-    assert!(matches!(result, Err(StoreError::ProjectMutationFileTooLarge)));
-    assert_eq!(std::fs::read(project_root.join("large.txt")).unwrap(), oversized);
-    assert!(store
+    assert!(matches!(
+        result,
+        Err(StoreError::ProjectMutationFileTooLarge)
+    ));
+    assert_eq!(
+        std::fs::read(project_root.join("large.txt")).unwrap(),
+        oversized
+    );
+    assert!(
+        store
+            .project_mutation_snapshots(project, run.run, owner, 1, fence)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn completed_delete_snapshot_records_a_missing_after_image() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("remove.txt"), b"before\n").unwrap();
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run) = create_project_and_run(&store, owner, project);
+    let path = ProjectRelativePath::new("remove.txt").unwrap();
+    store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path, fence)
+        .unwrap();
+    std::fs::remove_file(project_root.join("remove.txt")).unwrap();
+
+    store
+        .complete_project_mutation_snapshots(
+            project,
+            run.run,
+            owner,
+            1,
+            &[ProjectMutationAfterImage {
+                path,
+                after_hash: None,
+            }],
+            fence,
+        )
+        .unwrap();
+
+    let snapshots = store
         .project_mutation_snapshots(project, run.run, owner, 1, fence)
-        .unwrap()
-        .is_empty());
+        .unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Installed);
+    assert_eq!(snapshots[0].after_hash, None);
 }
