@@ -2,6 +2,10 @@
 
 State 2026-10-25: in progress. Tayo's one-switch direction replaces the old A2 permission design in [Autonomy](../../../../docs/architecture/autonomy.md). Same slice, after slice 06. Work already in flight continues.
 
+## Current state
+
+The real-model automatic-answer acceptance proof is blocked. Main-lead reports that the shared `OPENAI_API_KEY` returns 401 and no Anthropic key is available. Do not retry until Tayo provides a valid environment-key route. No Keychain or default Hull data should be used for the eventual proof.
+
 ## Built
 
 - Store: presence history, away intervals and a bounded event-derived briefing with stable high-water pagination. These are storage/projection features, not proof that automatic decisions and the app flow work end to end.
