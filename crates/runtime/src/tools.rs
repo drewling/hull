@@ -144,6 +144,22 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
+    ProjectEdit {
+        project: ProjectId,
+        root: PathBuf,
+    },
+    ProjectGrep {
+        project: ProjectId,
+        root: PathBuf,
+    },
+    ProjectGlob {
+        project: ProjectId,
+        root: PathBuf,
+    },
+    ProjectListDir {
+        project: ProjectId,
+        root: PathBuf,
+    },
     ProjectApplyPatch {
         project: ProjectId,
         root: PathBuf,
@@ -185,6 +201,10 @@ impl ToolRegistration {
             ToolBackend::Host(_) | ToolBackend::ProjectShell | ToolBackend::Skill { .. } => None,
             ToolBackend::ProjectFileRead { project, .. }
             | ToolBackend::ProjectFileWrite { project, .. }
+            | ToolBackend::ProjectEdit { project, .. }
+            | ToolBackend::ProjectGrep { project, .. }
+            | ToolBackend::ProjectGlob { project, .. }
+            | ToolBackend::ProjectListDir { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
@@ -255,6 +275,110 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectFileWrite {
+                project,
+                root: root.into(),
+            },
+            schema,
+        }
+    }
+
+    /// Registers a read-before-edit project tool bound to one root.
+    #[must_use]
+    pub fn project_edit(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+        let schema = schema(
+            "project.edit",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "old_string": {"type": "string"},
+                    "new_string": {"type": "string"},
+                    "replace_all": {"type": "boolean"}
+                },
+                "required": ["path", "old_string", "new_string"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectEdit {
+                project,
+                root: root.into(),
+            },
+            schema,
+        }
+    }
+
+    /// Registers bounded ripgrep-backed project content search.
+    #[must_use]
+    pub fn project_grep(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+        let schema = schema(
+            "project.grep",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string"},
+                    "glob": {"type": "string"},
+                    "case_insensitive": {"type": "boolean"},
+                    "context": {"type": "integer"},
+                    "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
+                    "head_limit": {"type": "integer"}
+                },
+                "required": ["pattern"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectGrep {
+                project,
+                root: root.into(),
+            },
+            schema,
+        }
+    }
+
+    /// Registers bounded newest-first project path globbing.
+    #[must_use]
+    pub fn project_glob(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+        let schema = schema(
+            "project.glob",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string"},
+                    "head_limit": {"type": "integer"}
+                },
+                "required": ["pattern"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectGlob {
+                project,
+                root: root.into(),
+            },
+            schema,
+        }
+    }
+
+    /// Registers a bounded, ignore-aware project directory tree.
+    #[must_use]
+    pub fn project_list_dir(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+        let schema = schema(
+            "project.list_dir",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "depth": {"type": "integer"},
+                    "max_entries": {"type": "integer"}
+                },
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectListDir {
                 project,
                 root: root.into(),
             },
