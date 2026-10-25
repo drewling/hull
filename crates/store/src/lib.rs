@@ -214,6 +214,8 @@ pub enum StoreError {
     StageFileConflict,
     #[error("project mutation snapshot context is invalid")]
     InvalidProjectMutation,
+    #[error("project file is larger than the 8 MiB undo snapshot limit")]
+    ProjectMutationFileTooLarge,
     #[error("wake intent does not exist or is not eligible")]
     WakeNotEligible,
     #[error("wake is already claimed by another live owner")]

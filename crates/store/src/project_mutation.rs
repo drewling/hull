@@ -1,6 +1,7 @@
 use hull_core::{ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunId, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::fs;
+use std::io::Read;
 
 // Seat identity is validated through the active owner fence and run, not a seats-row foreign key:
 // older valid tasks can have a queue owner before a seat record is materialized.
@@ -9,6 +10,7 @@ use crate::{Store, StoreError, staged_write};
 
 const MAX_ROUNDS_PER_SEAT: i64 = 50;
 const MAX_BEFORE_IMAGE_BYTES_PER_SEAT: i64 = 256 * 1024 * 1024;
+const MAX_BEFORE_IMAGE_BYTES_PER_FILE: u64 = 8 * 1024 * 1024;
 
 /// Snapshot lifecycle. Undo must ignore `Pending` rows because their file installation was not
 /// confirmed. Retention is per seat across all projects in this Store.
@@ -191,7 +193,10 @@ impl Store {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
                 return Err(StoreError::InvalidStagedWritePath);
             }
-            Ok(_) => (true, Some(fs::read(&target)?)),
+            Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_FILE => {
+                return Err(StoreError::ProjectMutationFileTooLarge);
+            }
+            Ok(_) => (true, Some(read_before_image(&target)?)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, None),
             Err(error) => return Err(error.into()),
         };
@@ -382,6 +387,17 @@ impl Store {
             Ok(())
         })
     }
+}
+
+fn read_before_image(path: &std::path::Path) -> Result<Vec<u8>, StoreError> {
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BEFORE_IMAGE_BYTES_PER_FILE + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES_PER_FILE {
+        return Err(StoreError::ProjectMutationFileTooLarge);
+    }
+    Ok(bytes)
 }
 
 fn prune_old_mutation_snapshots(
