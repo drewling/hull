@@ -316,6 +316,7 @@ pub(super) fn seat_row(
         .pl(px(48.0))
         .pr(px(8.0))
         .py_0()
+        .items_center()
         .text_size(px(13.0))
         .child(
             h_flex()
