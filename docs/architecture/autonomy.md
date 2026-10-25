@@ -1,67 +1,37 @@
-# A2 Runtime autonomy admission contract
+# Autonomy
 
-2026-10-23. Plan item: 07-autonomy/A2. Source contract for reviewer gate, not executable acceptance. Uses the existing A1 presence journal, slice 06 model evaluation, slice 05 DecisionAnswer and F5 broker. No new loop, permission service or queue.
+Product direction, 2026-10-25. This replaces the earlier A2 permission design. It is a build contract, not a claim that the runtime already implements it.
 
-## Public boundary
+## One switch
 
-Runtime owns `crates/runtime/src/autonomy.rs`. Core owns only genuinely shared values. The host derives the local User context and authorized projects, never accepts a caller-supplied `eligible` flag as authority.
+Hull is a highly autonomous team on the user's own machine. One app-wide autonomy switch, presented as "I'm away", lets the team continue ordinary work and answer routine decisions on the user's behalf. There is no second self-answer switch, tool-class permission matrix, or evaluation unlock. Turning autonomy off stops new automatic decision answers. It does not turn ordinary tools into approval prompts or pretend already dispatched work has been undone.
 
-```rust
-pub struct ProposeAwayAnswerInput {
-    pub command_id: CommandId,
-    pub project: ProjectId,
-    pub decision: DecisionId,
-    pub expected_request_revision: DecisionRevision,
-}
-pub enum AwayAnswerOutcome {
-    Recorded { receipt: CommitReceipt },
-    NeedsUser { reason: AwayIneligibility },
-}
-pub enum AwayIneligibility {
-    Present, ModelUnavailable, UseDisabled, SelfAnswerDisabled,
-    Unevaluated, OutsideEvaluatedScope, InsufficientEvidence,
-    AskingOnly, UnclassifiedAction, HumanControl, StaleContext,
-}
-// Proposed Runtime methods, not existing APIs.
-async fn propose_away_answer(&self, input: ProposeAwayAnswerInput)
-    -> Result<AwayAnswerOutcome, RuntimeError>;
-```
+Seats can do ordinary work inside their project and on the machine without asking for each action. Reading, editing, running shell commands and using configured MCP tools are normal work. Keep the existing project-root checks for project-scoped file tools. This direction does not remove path containment or silently expand one project's file tool into another project's root.
 
-The operation generates a bounded proposal through the existing provider/run/attempt path. It does not execute an action. On a valid proposal it invokes the sole decision-answer transaction with Automatic origin, not a second automatic-answer queue. `NeedsUser` leaves the request pending and creates no answer or wake. Transport or storage errors remain errors, not an abstention presented as success. Exact committed replay returns the original receipt before fresh policy/model/artifact checks. Same CommandId with different immutable input conflicts.
+## Only the short never-without-asking list
 
-## Eligibility and immutable evidence
+Ask the user before:
 
-A new automatic answer requires Away at the current A1 revision and interval, active model use, separately enabled self-answer, accepted evaluation covering this exact decision class and scope, and current model/source/evidence permissions. M1's two learning booleans do not introduce or imply self-answer enablement. The slice 06 evaluated-answer consumer supplies that later control and immutable evaluation artifact. Until that consumer exists, A2 automatic answering is not ready to dispatch.
+- Spending money.
+- Sending anything client-facing.
+- Causing irreversible harm outside the project.
 
-A proposal pins decision/request and selected option, typed response, optional exact proposal artifact, project/seat/optional occupant generation, model revision and model-state revision, evidence cursor and bounded evidence references, accepted evaluation and band/scope IDs, A1 policy revision/interval, and delegating authority. Runtime loads these from trusted persisted snapshots. Delegating authority must equal the current decision holder as Core already requires. StaleContext includes policy revocation or holder changes during proposal generation. No provider confidence number constructs an evaluated assessment. Rationale is bounded attributable basis, not hidden reasoning or training truth.
+These are the owner's limits, not six classes of tools. Ordinary project edits, builds, tests, shell execution and MCP calls do not require per-action approval. A tool name or transport is not a reason to block it. Shell and MCP are ordinary tools, not an "unclassified" category that defaults to denial. Routine use of an already configured model route is not a new purchase approval on every turn.
 
-The accepted answer uses `Actor::System` and `AnswerOrigin::Automatic { delegating_authority }`. Never synthesize Actor::User. Manual answering remains independent of model availability.
+An action that actually crosses one of the three limits waits in the existing decisions inbox for the user's answer. Explain the intended consequence plainly and record the answer. Do not require an action hash, a separate approval grant, policy-revision pins, or repeated per-class checks. If the proposed consequence materially changes after the answer, ask about the changed consequence rather than treating old consent as permission for something else. Do not disguise a forbidden action as an ordinary shell command or MCP call.
 
-## Sole broker never-list
+## Runtime and Store seam
 
-Add a closed classification to immutable host tool registrations at the existing Runtime tool broker: `ConstrainedOrdinary`, `Spending`, `ClientFacingSend`, `Irreversible`, `CredentialOrAccessChange`, `Unclassified`. This is host policy plus validated arguments/destination constraints, not a model-produced label or an MCP tool description. General shell/process tools and unconstrained MCP tools are Unclassified. A constrained ordinary tool must enforce its declared restriction at its own argument/target boundary. Every existing ToolRegistration constructor defaults to Unclassified, so unmigrated registrations fail closed. Only the project-root-contained read-only file tool may be explicitly classified ConstrainedOrdinary after its path constraints are verified. Project file writes, bounded process and MCP registrations remain Unclassified in this first A2 migration. The process name or bounded timeout does not prove an ordinary effect.
+Runtime uses the existing run, tool, decision and continuation paths. Store records an automatic answer and its continuation in the same transaction as the decision event and command receipt. Automatic answers are visibly automatic, not forged user answers. Use the compact user model when useful, retain the basis and source links, and show uncertainty honestly. A holdout score is evidence about answer quality, not permission to edit files or dispatch tools.
 
-During Away, only ConstrainedOrdinary may proceed under existing authority. Every other class requires an explicit manual approval for the exact action/arguments/destination and current revisions. An automatic answer never grants that approval. Manual approval is recorded by the real User through the existing typed decision approval path, pinning the action/arguments/destination hash and current revisions. No generic Yes text, model claim or presence switch grants it. Until this exact approval grant is represented and consumed at the broker, non-ordinary invocation remains blocked even after a manual answer. Do not disable the existing broker or bypass it for routines, resumed obligations, file/process tools or MCP. Provider disclosure/credential rules still apply to proposal generation.
+Keep command replay, concurrent-answer conflict handling, owner/run fencing, human takeover, cancellation, project-root checks and uncertain-effect recovery. Those protect the user's work and prevent duplicate or stale execution. They are not per-action approval gates. Do not add a new queue, permission service, or alternative harness. Remove the old six-class taxonomy, hash-pinned approvals, policy/model/evaluation revision rechecks as autonomy permission gates, and disclosure/consent prompts for ordinary in-project work. Keep ordinary record versions where needed to prevent lost updates or answering an already resolved request.
 
-Serialize policy revocation and dispatch admission under the existing Runtime admission gate, then perform the existing Store effect-intent transaction with durable generation/control/policy preconditions. Recheck immediately before the irreversible dispatch boundary. A policy change must either precede admission and block it, or follow a durably recorded dispatch. No check-unlock-invoke gap. Preserve admitted versus dispatched versus uncertain states. Already dispatched uncertain effects are not automatically retried.
+## Transcript and return briefing
 
-## Store and W3b join
+Record user messages, automatic decisions and their basis, tool calls, shell/MCP activity, results, failures, held actions and actual usage in the existing transcript/event history. Never print credentials or hidden provider reasoning. Output limits must be visible, with durable references where content is stored separately, not a claim that omitted output was recorded in full.
 
-Current W2b `AnswerDecisionInput` accepts manual answers. An additive automatic-answer admission is required, owned by core.impl after M1 Store, not by the Runtime implementer. It must share the existing answer writer, hash/replay helper, DecisionAnswer events, and atomic continuation wake transaction. It adds validated immutable model/evaluation/policy pins and checks their current durable state in the same transaction. No second answer receipt or answer table. Exact signatures for evaluation/proposal IDs freeze with their slice 06 consumer, not invented M1 scaffolding.
+The return briefing comes from that same history: what happened, decisions made and why, what failed or is uncertain, and what still needs the user. Answered is not executed, submitted is not completed, and an uncertain external effect is not safe to retry automatically.
 
-W3b owns normal Runtime decision commands, reads and the continuation dispatch seam. A2 supplies eligibility and answer pins to that seam. After answer commit, do not recheck the old Open/holder state. Dispatch checks the persisted terminal answer/continuation identity and current owner generation, membership, control, cancellation and effect authority. One wake intent is not evidence of delivery or exactly-once external effects.
+## Implementation and acceptance status
 
-Human control records a durable hold with exact continuation identity and reason. Restart and handback do not flush it. Selected release must be an explicit new admission under the existing held-delivery protocol. The existing artifact-Generate held row cannot be reused by pretending a wake is an artifact. W3b must freeze the smallest typed continuation hold extension with Store owner before code. This is a concrete design dependency, not permission for an alternate queue.
-
-## Required acceptance
-
-| Requirement | Public acceptance observation |
-|---|---|
-| Eligible answer | Real Runtime and SQLite, accepted evaluation fixture at its real boundary, one automatic System answer with pinned basis and one continuation intent. |
-| Asking-only enforcement | Spending/send/irreversible/credential and unclassified process/MCP attempts invoke zero external tools, even with high model confidence. |
-| Revocation races | Mode-off, source removal, use disable, occupant/control change and cancellation compete at admission. Stale work stays pending/held with no dispatch. |
-| Replay | Exact answer replay after model changes and artifact deletion returns original receipt, changed payload conflicts, no second wake/effect. |
-| Restart/control | Held continuation survives reopen and handback. Only explicit fresh release progresses it. |
-| Honesty | Failed/uncertain downstream work remains distinct from recorded answer. Briefing links decision basis and durable source events. |
-
-These checks have not run for A2. A1 storage acceptance does not establish Runtime autonomy. Automatic answering remains not-ready until the evaluated slice 06 answer consumer and W3b typed continuation hold join are frozen and integrated. Core2 may implement the broker classification and bounded eligibility surface against this contract without claiming those dependencies complete.
+Presence storage, interval history and an event-derived briefing projection exist. The one-switch automatic-answer path, the three-limit behavior and the finished app flow are not established by those storage features. Slice 07 remains in the same numeric position after slice 06. Its unchecked proof contract remains unchecked until the real implementation and recorded away-period flow demonstrate it. This design change adds no tests, gates or interruption to work already in flight.
