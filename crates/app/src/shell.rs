@@ -42,11 +42,21 @@ pub(crate) mod runtime_data;
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
-use runtime_data::new_work::NewWorkComposer;
+use runtime_data::new_work::{
+    NewWorkComposer, ScheduleTargetError, available_seat_ids, resolve_schedule_target,
+};
 use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
     ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun,
 };
+
+fn schedule_composer_on_next_frame(composer: Entity<NewWorkComposer>, window: &mut Window) {
+    window.on_next_frame(move |window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.schedule_from_shortcut(window, cx);
+        });
+    });
+}
 
 fn initial_destination(launch: &AppLaunch) -> AppDestination {
     if launch.capture_decision.is_some() {
@@ -1063,6 +1073,12 @@ impl AppShell {
                     self.close_palette(window, cx);
                     self.open_new_work(window, cx);
                 }
+                PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
+                    self.close_palette(window, cx);
+                    if let Some(composer) = self.new_work.clone() {
+                        schedule_composer_on_next_frame(composer, window);
+                    }
+                }
                 PaletteResultId::Command(PaletteCommandId::StartWork) => {
                     self.close_palette(window, cx);
                     if let Some(composer) = &self.new_work {
@@ -1193,6 +1209,10 @@ impl AppShell {
             window.prevent_default();
             return;
         }
+        if self.schedule_shortcut_requested(event, key, window, cx) {
+            window.prevent_default();
+            return;
+        }
         if self.palette.is_open() {
             self.handle_palette_key_down(event, window, cx);
             return;
@@ -1219,6 +1239,35 @@ impl AppShell {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
+    }
+
+    fn schedule_shortcut_requested(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !is_schedule_shortcut(
+            event.keystroke.modifiers.platform,
+            event.keystroke.modifiers.shift,
+            key,
+            event.is_held,
+        ) || !self
+            .new_work
+            .as_ref()
+            .is_some_and(|composer| composer.read(cx).is_open())
+        {
+            return false;
+        }
+
+        if self.palette.is_open() {
+            self.close_palette(window, cx);
+        }
+        if let Some(composer) = self.new_work.clone() {
+            schedule_composer_on_next_frame(composer, window);
+        }
+        true
     }
 
     fn handle_key_up(&mut self, event: &gpui::KeyUpEvent, window: &mut Window) {
@@ -1452,6 +1501,10 @@ impl AppShell {
             _ => {}
         }
     }
+}
+
+fn is_schedule_shortcut(platform_modifier: bool, shift: bool, key: &str, is_held: bool) -> bool {
+    platform_modifier && shift && key.eq_ignore_ascii_case("s") && !is_held
 }
 
 fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {
@@ -1688,7 +1741,8 @@ impl AppShell {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
-        let composer = cx.new(|cx| NewWorkComposer::new(data, window, cx));
+        let shell = cx.entity().downgrade();
+        let composer = cx.new(|cx| NewWorkComposer::new(data, shell, window, cx));
         self.new_work_subscription = Some(cx.observe(&composer, |shell, composer, cx| {
             let started = composer.update(cx, |composer, _| composer.take_started_work());
             if let Some(started) = started {
@@ -1771,6 +1825,72 @@ impl AppShell {
         self.selected_index = None;
         self.seat_view_target = None;
         cx.notify();
+    }
+
+    pub(crate) fn open_new_routine_for_project(
+        &mut self,
+        project: ProjectId,
+        target: Option<hull_core::SeatId>,
+        instruction: String,
+        schedule_focus: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(data) = self.runtime_data.as_ref() else {
+            self.new_work_notice = Some("Connect to Runtime before scheduling work".to_owned());
+            cx.notify();
+            return false;
+        };
+        if data.project() != project {
+            self.new_work_notice =
+                Some("Open this project's workspace before creating its routine".to_owned());
+            cx.notify();
+            return false;
+        }
+
+        let eligible = available_seat_ids(project, &self.runtime_seats);
+        let target = match resolve_schedule_target(target, &eligible) {
+            Ok(target) => target,
+            Err(ScheduleTargetError::Unavailable) => {
+                self.new_work_notice = Some(
+                    "That seat is no longer available. Choose an idle seat and try again"
+                        .to_owned(),
+                );
+                cx.notify();
+                return false;
+            }
+            Err(ScheduleTargetError::NoAvailableSeat) => {
+                self.new_work_notice =
+                    Some("No available seat. Add an idle seat before scheduling work".to_owned());
+                cx.notify();
+                return false;
+            }
+        };
+
+        self.open_routines(window, cx);
+        if let Some(view) = &self.routines_view {
+            view.update(cx, |view, cx| {
+                view.open_new_routine(target, instruction, Some(schedule_focus), window, cx);
+            });
+            true
+        } else {
+            self.new_work_notice =
+                Some("Couldn't open routines. Try again from the project".to_owned());
+            cx.notify();
+            false
+        }
+    }
+
+    pub(crate) fn restore_schedule_composer_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(composer) = &self.new_work {
+            composer.update(cx, |composer, cx| {
+                composer.restore_schedule_focus(window, cx);
+            });
+        }
     }
 
     pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
@@ -4821,12 +4941,13 @@ mod tests {
         PaletteFocusTarget, RosterUiState, SeatViewTab, WideFocusTarget, WideSidebarVisibility,
         consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
         disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-        increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
-        project_home_activity_label, seat_accessibility_label, seat_name_has_id_suffix,
-        selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
-        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
-        titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-        visible_inbox_count, wide_focus_target_is_visible,
+        increase_contrast_override, is_schedule_shortcut, move_narrow_focus_for_tab,
+        palette_row_child_index, project_home_activity_label, seat_accessibility_label,
+        seat_name_has_id_suffix, selected_seat_position, selected_seat_unavailability,
+        set_keyboard_navigation_active, sidebar_is_visible, status_mark_path,
+        step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
+        toggle_sidebar_state, truncate_palette_query, truncate_seat_name, visible_inbox_count,
+        wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
     use crate::palette::{PaletteState, app_palette_results};
@@ -4835,6 +4956,16 @@ mod tests {
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
         TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
     };
+
+    #[test]
+    fn cmd_shift_s_schedules_only_on_a_fresh_platform_shortcut() {
+        assert!(is_schedule_shortcut(true, true, "s", false));
+        assert!(is_schedule_shortcut(true, true, "S", false));
+        assert!(!is_schedule_shortcut(true, false, "s", false));
+        assert!(!is_schedule_shortcut(false, true, "s", false));
+        assert!(!is_schedule_shortcut(true, true, "x", false));
+        assert!(!is_schedule_shortcut(true, true, "s", true));
+    }
 
     #[test]
     fn started_run_selects_its_seat_after_the_roster_refresh() {
