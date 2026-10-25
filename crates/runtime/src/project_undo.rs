@@ -64,7 +64,7 @@ impl Runtime {
             {
                 continue;
             }
-            return Ok(result_for_round(project, seat, round, report));
+            return Ok(result_for_round(project, seat, &round, report));
         }
 
         Ok(ProjectUndoResult {
@@ -83,7 +83,7 @@ impl Runtime {
 fn result_for_round(
     project: ProjectId,
     seat: SeatId,
-    round: ProjectMutationRound,
+    round: &ProjectMutationRound,
     report: crate::project_apply_patch::SnapshotRestoreReport,
 ) -> ProjectUndoResult {
     let message = if report.conflicts.is_empty() {

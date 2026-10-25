@@ -130,15 +130,12 @@ pub(crate) async fn restore_project_mutation_snapshots(
             });
             continue;
         }
-        let current = match read_project_file(&root, &snapshot.path) {
-            Ok(current) => current,
-            Err(_) => {
-                conflicts.push(super::project_undo::ProjectUndoConflict {
-                    path: snapshot.path,
-                    reason: "path is unsafe or cannot be read".to_owned(),
-                });
-                continue;
-            }
+        let Ok(current) = read_project_file(&root, &snapshot.path) else {
+            conflicts.push(super::project_undo::ProjectUndoConflict {
+                path: snapshot.path,
+                reason: "path is unsafe or cannot be read".to_owned(),
+            });
+            continue;
         };
         let current_hash = current.as_deref().map(ContentHash::sha256);
         if current_hash == snapshot.before_hash {
@@ -178,8 +175,7 @@ pub(crate) async fn restore_project_mutation_snapshots(
 fn tool_outcome_message(outcome: ToolOutcome) -> String {
     match outcome {
         ToolOutcome::Error { message, .. } => message,
-        ToolOutcome::Denied { reason } => reason,
-        ToolOutcome::Unknown { reason } => reason,
+        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason,
         ToolOutcome::Cancelled => "undo was cancelled".to_owned(),
         ToolOutcome::Success { .. } => "undo did not complete".to_owned(),
     }
