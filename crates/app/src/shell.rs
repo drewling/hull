@@ -42,6 +42,7 @@ pub(crate) mod runtime_data;
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
+use crate::user_model_view::UserModelView;
 use runtime_data::new_work::{
     NewWorkComposer, ScheduleTargetError, available_seat_ids, resolve_schedule_target,
 };
@@ -83,12 +84,14 @@ enum AppDestination {
     Inbox,
     ProjectHome,
     Routines,
+    UserModel,
 }
 
 #[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     routines_view: Option<gpui::Entity<RoutinesView>>,
+    user_model_view: Option<gpui::Entity<UserModelView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
@@ -384,6 +387,31 @@ fn detail_tab_shortcut(
     }
 }
 
+fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let next = fixture_increase_contrast(system_increase_contrast_enabled());
+            if this
+                .read_with(cx, |shell, _| shell.ui.increase_contrast)
+                .ok()
+                == Some(next)
+            {
+                continue;
+            }
+            if this
+                .update(cx, |shell, cx| {
+                    shell.ui.increase_contrast = next;
+                    cx.notify();
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+}
+
 impl AppShell {
     #[allow(clippy::too_many_lines)]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
@@ -394,28 +422,7 @@ impl AppShell {
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
-        let contrast_task = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let next = fixture_increase_contrast(system_increase_contrast_enabled());
-                if this
-                    .read_with(cx, |shell, _| shell.ui.increase_contrast)
-                    .ok()
-                    == Some(next)
-                {
-                    continue;
-                }
-                if this
-                    .update(cx, |shell, cx| {
-                        shell.ui.increase_contrast = next;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -438,6 +445,7 @@ impl AppShell {
         let mut shell = Self {
             inbox: None,
             routines_view: None,
+            user_model_view: None,
             new_work: None,
             new_work_subscription: None,
             new_work_notice: None,
@@ -1012,91 +1020,107 @@ impl AppShell {
         match effect {
             PaletteEffect::Close => self.close_palette(window, cx),
             PaletteEffect::Unavailable(reason) => self.palette_notice = Some(reason),
-            PaletteEffect::Execute(id) => match id {
-                PaletteResultId::Seat(seat_id) => {
-                    self.palette.remember_seat(&seat_id);
-                    self.started_seat_to_select = None;
-                    self.selected_index = self
-                        .snapshot
-                        .seats
-                        .iter()
-                        .position(|seat| seat.id == seat_id);
-                    if keyboard_navigation && let Some(index) = self.selected_index {
-                        focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
-                    } else if let Some(index) = self.selected_index {
-                        self.rail_index = index;
-                    }
-                    self.close_palette(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
-                    self.close_palette(window, cx);
-                    if keyboard_navigation {
-                        set_keyboard_navigation_active(&mut self.ui.roster, true);
-                        self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
-                    }
-                    self.focus_handle.focus(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
-                    self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
-                    self.palette.close();
-                    self.palette_return_focus = None;
-                    self.ui.switcher_open = true;
-                }
-                PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
-                    self.close_palette(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
-                    self.palette.set_query("");
-                    self.palette_notice = None;
-                }
-                PaletteResultId::Command(PaletteCommandId::OpenInbox) => {
-                    self.close_palette(window, cx);
-                    self.destination = AppDestination::Inbox;
-                }
-                PaletteResultId::Command(PaletteCommandId::OpenRoutines) => {
-                    self.close_palette(window, cx);
-                    self.open_routines(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::NewWork) => {
-                    self.close_palette(window, cx);
-                    self.open_new_work(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
-                    self.close_palette(window, cx);
-                    if let Some(composer) = self.new_work.clone() {
-                        schedule_composer_on_next_frame(composer, window);
-                    }
-                }
-                PaletteResultId::Command(PaletteCommandId::StartWork) => {
-                    self.close_palette(window, cx);
-                    if let Some(composer) = &self.new_work {
-                        composer.update(
-                            cx,
-                            runtime_data::new_work::NewWorkComposer::start_from_palette,
-                        );
-                    }
-                }
-                PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
-                    self.close_palette(window, cx);
-                    self.open_new_work(window, cx);
-                    if let Some(composer) = &self.new_work {
-                        composer.update(cx, |composer, cx| {
-                            composer.preview_sample_voice_from_palette(window, cx);
-                        });
-                    }
-                }
-                PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
-                    self.select_next_seat_needing_you(keyboard_navigation);
-                    self.close_palette(window, cx);
-                }
-                PaletteResultId::Command(_) => {
-                    self.palette_notice = Some("This action is not available yet.".to_owned());
-                }
-            },
+            PaletteEffect::Execute(id) => {
+                self.execute_palette_result(id, window, cx, keyboard_navigation);
+            }
         }
         cx.notify();
+    }
+
+    fn execute_palette_result(
+        &mut self,
+        id: PaletteResultId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        keyboard_navigation: bool,
+    ) {
+        match id {
+            PaletteResultId::Seat(seat_id) => {
+                self.palette.remember_seat(&seat_id);
+                self.started_seat_to_select = None;
+                self.selected_index = self
+                    .snapshot
+                    .seats
+                    .iter()
+                    .position(|seat| seat.id == seat_id);
+                if keyboard_navigation && let Some(index) = self.selected_index {
+                    focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
+                } else if let Some(index) = self.selected_index {
+                    self.rail_index = index;
+                }
+                self.close_palette(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
+                self.close_palette(window, cx);
+                if keyboard_navigation {
+                    set_keyboard_navigation_active(&mut self.ui.roster, true);
+                    self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+                }
+                self.focus_handle.focus(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
+                self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
+                self.palette.close();
+                self.palette_return_focus = None;
+                self.ui.switcher_open = true;
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
+                self.close_palette(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
+                self.palette.set_query("");
+                self.palette_notice = None;
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenInbox) => {
+                self.close_palette(window, cx);
+                self.destination = AppDestination::Inbox;
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenRoutines) => {
+                self.close_palette(window, cx);
+                self.open_routines(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenUserModel) => {
+                self.close_palette(window, cx);
+                self.open_user_model(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::NewWork) => {
+                self.close_palette(window, cx);
+                self.open_new_work(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
+                self.close_palette(window, cx);
+                if let Some(composer) = self.new_work.clone() {
+                    schedule_composer_on_next_frame(composer, window);
+                }
+            }
+            PaletteResultId::Command(PaletteCommandId::StartWork) => {
+                self.close_palette(window, cx);
+                if let Some(composer) = &self.new_work {
+                    composer.update(
+                        cx,
+                        runtime_data::new_work::NewWorkComposer::start_from_palette,
+                    );
+                }
+            }
+            PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
+                self.close_palette(window, cx);
+                self.open_new_work(window, cx);
+                if let Some(composer) = &self.new_work {
+                    composer.update(cx, |composer, cx| {
+                        composer.preview_sample_voice_from_palette(window, cx);
+                    });
+                }
+            }
+            PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
+                self.select_next_seat_needing_you(keyboard_navigation);
+                self.close_palette(window, cx);
+            }
+            PaletteResultId::Command(_) => {
+                self.palette_notice = Some("This action is not available yet.".to_owned());
+            }
+        }
     }
 
     fn select_next_seat_needing_you(&mut self, keyboard_navigation: bool) {
@@ -1141,19 +1165,8 @@ impl AppShell {
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
         }
-        if key.eq_ignore_ascii_case("enter") {
-            let palette_open = self.palette.is_open();
-            let swallow_repeat = swallow_held_palette_enter(
-                event.is_held,
-                palette_open,
-                &mut self.ui.palette_enter_latched,
-            );
-            if palette_open || swallow_repeat {
-                window.prevent_default();
-            }
-            if swallow_repeat {
-                return;
-            }
+        if self.swallow_palette_enter_repeat(event, window) {
+            return;
         }
         if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
             if self.palette.is_open() {
@@ -1207,6 +1220,9 @@ impl AppShell {
             self.handle_palette_key_down(event, window, cx);
             return;
         }
+        if self.handle_user_model_tab(&normalized_key, event, window, cx) {
+            return;
+        }
         if self.destination == AppDestination::Inbox {
             return;
         }
@@ -1229,6 +1245,56 @@ impl AppShell {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
+    }
+
+    fn swallow_palette_enter_repeat(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+    ) -> bool {
+        if !event.keystroke.key.eq_ignore_ascii_case("enter") {
+            return false;
+        }
+        let palette_open = self.palette.is_open();
+        let swallow_repeat = swallow_held_palette_enter(
+            event.is_held,
+            palette_open,
+            &mut self.ui.palette_enter_latched,
+        );
+        if palette_open || swallow_repeat {
+            window.prevent_default();
+        }
+        swallow_repeat
+    }
+
+    fn handle_user_model_tab(
+        &self,
+        normalized_key: &str,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.destination != AppDestination::UserModel {
+            return false;
+        }
+        if normalized_key == "tab" {
+            let mut boundary_focused = false;
+            if let Some(view) = &self.user_model_view {
+                view.update(cx, |view, cx| {
+                    boundary_focused =
+                        view.focus_tab_stop(event.keystroke.modifiers.shift, window, cx);
+                });
+            }
+            if !boundary_focused {
+                if event.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            }
+            window.prevent_default();
+        }
+        true
     }
 
     fn schedule_shortcut_requested(
@@ -1546,8 +1612,7 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
-    inbox_active: bool,
-    routines_active: bool,
+    destination: AppDestination,
 }
 
 fn render_titlebar(
@@ -1813,6 +1878,27 @@ impl AppShell {
         cx.notify();
     }
 
+    fn open_user_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            self.new_work_notice =
+                Some("Connect to Runtime to view what Hull has learned".to_owned());
+            cx.notify();
+            return;
+        };
+        if let Some(view) = &self.user_model_view {
+            view.update(cx, |view, cx| view.set_target(data, window, cx));
+        } else {
+            self.user_model_view = Some(cx.new(|cx| UserModelView::new(data, window, cx)));
+        }
+        self.destination = AppDestination::UserModel;
+        self.selected_index = None;
+        self.seat_view_target = None;
+        if let Some(view) = &self.user_model_view {
+            view.update(cx, |view, cx| view.focus_scope(window, cx));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn open_new_routine_for_project(
         &mut self,
         project: ProjectId,
@@ -1989,8 +2075,7 @@ impl AppShell {
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
                     overlay_focus: None,
-                    inbox_active: self.destination == AppDestination::Inbox,
-                    routines_active: self.destination == AppDestination::Routines,
+                    destination: self.destination,
                 },
                 cx.entity().downgrade(),
                 &self.provider_usage,
@@ -2031,8 +2116,7 @@ impl AppShell {
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
-                    inbox_active: self.destination == AppDestination::Inbox,
-                    routines_active: self.destination == AppDestination::Routines,
+                    destination: self.destination,
                 },
                 cx.entity().downgrade(),
                 project_switcher_header(
@@ -2096,6 +2180,9 @@ impl AppShell {
         }
         if self.destination == AppDestination::Routines {
             return self.render_routines_content(theme);
+        }
+        if self.destination == AppDestination::UserModel {
+            return render_user_model_content(self.user_model_view.as_ref(), theme);
         }
         let content = if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
@@ -2174,6 +2261,29 @@ impl AppShell {
             content
         }
     }
+}
+
+fn render_user_model_content(
+    view: Option<&gpui::Entity<UserModelView>>,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    view.map_or_else(
+        || {
+            empty_state(
+                "What Hull has learned unavailable",
+                "Connect to Runtime to inspect the user model.",
+                theme,
+            )
+            .into_any_element()
+        },
+        |view| {
+            div()
+                .flex_1()
+                .h_full()
+                .child(view.clone())
+                .into_any_element()
+        },
+    )
 }
 
 fn project_home_view(
@@ -3399,7 +3509,11 @@ fn sidebar(
 
     if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar
-            .child(inbox_row(theme, selection.inbox_active, inbox_count))
+            .child(inbox_row(
+                theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
             .child(project_list_rows(
                 projects,
                 selected_project,
@@ -3418,7 +3532,11 @@ fn sidebar(
             .child(loading_sidebar(theme));
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
-            .child(inbox_row(theme, selection.inbox_active, inbox_count))
+            .child(inbox_row(
+                theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
             .child(project_list_rows(
                 projects,
                 selected_project,
@@ -3445,7 +3563,11 @@ fn sidebar(
     } else {
         let theme = *theme;
         sidebar = sidebar
-            .child(inbox_row(&theme, selection.inbox_active, inbox_count))
+            .child(inbox_row(
+                &theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
             .child(project_list_rows(
                 projects,
                 selected_project,
@@ -3698,7 +3820,42 @@ fn project_list_rows(
                             let _ = weak_routines
                                 .update(cx, |shell, cx| shell.open_routines(window, cx));
                         }),
-                    selection.routines_active,
+                    selection.destination == AppDestination::Routines,
+                ),
+            );
+            let weak_user_model = shell.clone();
+            rows = rows.child(
+                theme.list_row(
+                    h_flex()
+                        .id("project-user-model")
+                        .h(px(SEAT_ROW_HEIGHT))
+                        .w_full()
+                        .px(px(crate::sidebar::ROW_PAD_X))
+                        .py_0()
+                        .gap_x(px(8.))
+                        .rounded(px(CONTROL_RADIUS))
+                        .text_size(px(BODY_SIZE))
+                        .focus(|style| style.border_1().border_color(theme.focus))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(crate::sidebar::STATUS_GAP))
+                                .child(
+                                    div()
+                                        .w(px(crate::sidebar::STATUS_SLOT))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .justify_center()
+                                        .child(Icon::new(IconName::CircleUser).size(px(16.))),
+                                )
+                                .child(div().min_w_0().truncate().child("What Hull has learned")),
+                        )
+                        .on_click(move |_, window, cx| {
+                            let _ = weak_user_model
+                                .update(cx, |shell, cx| shell.open_user_model(window, cx));
+                        }),
+                    selection.destination == AppDestination::UserModel,
                 ),
             );
         }
@@ -3865,8 +4022,7 @@ fn sidebar_seat_roster(
         keyboard_navigation_active: selection.keyboard_navigation_active,
         selected_index: selection.selected_index,
         overlay_focus: selection.overlay_focus.clone(),
-        inbox_active: selection.inbox_active,
-        routines_active: selection.routines_active,
+        destination: selection.destination,
     };
     let weak_shell = shell.clone();
     div()
@@ -3892,7 +4048,7 @@ fn sidebar_seat_roster(
                     sidebar_width,
                     &theme,
                     RowState {
-                        selected: !selection.inbox_active
+                        selected: selection.destination != AppDestination::Inbox
                             && selection.selected_index == Some(seat_index),
                         keyboard_focused: keyboard_row_is_focused(
                             selection.keyboard_navigation_active,
@@ -4073,7 +4229,7 @@ fn narrow_sidebar(
         rail_index,
         keyboard_navigation_active,
         selected_index,
-        inbox_active,
+        destination,
         ..
     } = *selection;
     let theme = *theme;
@@ -4092,15 +4248,38 @@ fn narrow_sidebar(
         .border_r_1()
         .border_color(theme.border)
         .child(switcher)
-        .child(rail_inbox_button(&theme, inbox_active))
+        .child(rail_inbox_button(
+            &theme,
+            destination == AppDestination::Inbox,
+        ))
+        .child(rail_destination_button(
+            &theme,
+            destination == AppDestination::Routines,
+            IconName::Calendar,
+            "Routines",
+            shell.clone(),
+            AppDestination::Routines,
+        ))
+        .child(rail_destination_button(
+            &theme,
+            destination == AppDestination::UserModel,
+            IconName::CircleUser,
+            "What Hull has learned",
+            shell.clone(),
+            AppDestination::UserModel,
+        ))
         .child(
             uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
                 range
                     .map(|index| {
                         let (status, name) = &statuses[index];
-                        let selected = !inbox_active && selected_index == Some(index);
-                        let rail_focus =
-                            keyboard_row_is_focused(keyboard_navigation_active, rail_index, index);
+                        let selected =
+                            destination != AppDestination::Inbox && selected_index == Some(index);
+                        let rail_focus = keyboard_row_is_focused(
+                            keyboard_navigation_active && destination == AppDestination::Seats,
+                            rail_index,
+                            index,
+                        );
                         let tooltip_name = name.clone();
                         let mut glyph_element = div()
                             .id(("seat-rail", index))
@@ -4142,6 +4321,50 @@ fn narrow_sidebar(
             })
             .flex_1()
             .w_full(),
+        )
+}
+
+fn rail_destination_button(
+    theme: &Theme,
+    active: bool,
+    icon: IconName,
+    label: &'static str,
+    shell: gpui::WeakEntity<AppShell>,
+    destination: AppDestination,
+) -> impl IntoElement {
+    let theme = *theme;
+    div()
+        .h(px(SEAT_ROW_HEIGHT))
+        .w(px(SIDEBAR_RAIL_WIDTH))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(match destination {
+                    AppDestination::Routines => "rail-routines",
+                    AppDestination::UserModel => "rail-user-model",
+                    _ => "rail-destination",
+                })
+                .focusable()
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .rounded(px(crate::sidebar::RAIL_RADIUS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(active, |this| this.bg(theme.selected))
+                .when(!active, |this| this.hover(|style| style.bg(theme.hover)))
+                .focus(|style| style.border_1().border_color(theme.focus))
+                .child(Icon::new(icon).size(px(16.)).text_color(theme.text_muted))
+                .on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| match destination {
+                        AppDestination::Routines => shell.open_routines(window, cx),
+                        AppDestination::UserModel => shell.open_user_model(window, cx),
+                        _ => {}
+                    });
+                })
+                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx)),
         )
 }
 
