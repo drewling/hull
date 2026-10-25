@@ -1,6 +1,6 @@
 # User-model contract
 
-Updated 2026-10-25 for Tayo's [one-switch autonomy direction](autonomy.md). This replaces the earlier M0 requirement for a separate self-answer switch, evaluation unlock and source/route approval gates. It does not claim any new runtime implementation or acceptance evidence. Slice 06's measured-quality work remains in its existing order.
+Updated 2026-10-25 for Tayo's [one-switch autonomy direction](autonomy.md). This replaces the earlier M0 requirement for a separate self-answer switch, evaluation unlock and source/route approval gates. The Runtime implementation now uses configured routes without a separate source-disclosure approval while retaining user-set learning and model-use controls. Slice 06's measured-quality work remains in its existing order.
 
 ## Outcome
 

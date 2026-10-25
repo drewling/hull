@@ -4,9 +4,9 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
+    Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -107,7 +107,6 @@ impl ComposerStartFixture {
                 required: CapabilityRequirements::from_iter([Capability::Streaming]),
                 available: CapabilityAvailability::from_iter([Capability::Streaming]),
             },
-            DisclosureApprovals::from_iter([DisclosureCategory::Project]),
         );
         let requested = Arc::new(std::sync::Mutex::new(None));
         let provider_started = Arc::new(tokio::sync::Notify::new());

@@ -8,6 +8,7 @@ pub mod messages;
 pub mod paths;
 pub mod scope;
 pub mod seat_view;
+pub mod todo;
 pub mod usage;
 pub mod user_model;
 pub mod voice;
@@ -30,7 +31,7 @@ pub use ids::{
     EventCursor, EventId, EvidenceEpisodeId, Generation, HeldDeliveryId, InvalidGeneration,
     InvalidProviderCallId, MessageId, MissionId, ModelSourceId, OccurrenceId, PodId, ProjectId,
     ProviderCallId, QueueItemId, RigId, RoutineId, RunId, SeatId, SliceId, TaskId,
-    TerminalSessionId, Timestamp, ToolCallId, UserModelId, UserModelProposalId,
+    TerminalSessionId, Timestamp, TodoItemId, ToolCallId, UserModelId, UserModelProposalId,
     UserModelRevisionId, WakeId,
 };
 pub use mcp::McpCall;
@@ -50,6 +51,7 @@ pub use seat_view::{
     SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, UsageCoverage,
     ViewAvailability,
 };
+pub use todo::{TodoItem, TodoPlan, TodoPlanContent, TodoPlanError, TodoStatus};
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, TerminalReason, TokenUsage,
     UsageRecord, UsageRoute, UsageStatus,

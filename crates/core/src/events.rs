@@ -3,7 +3,7 @@ use crate::{
     DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation,
     HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ModelProposalReplayKey,
     ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision,
-    RunId, Scope, SeatId, TaskId, Timestamp, ToolCallId, UserModelChange, UserModelId,
+    RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, ToolCallId, UserModelChange, UserModelId,
     UserModelProposal,
 };
 use serde::de::{MapAccess, Visitor};
@@ -148,6 +148,7 @@ pub enum AggregateId {
     Slice(crate::SliceId),
     Rig(crate::RigId),
     Seat(crate::SeatId),
+    SeatTodoPlan(SeatId),
     Pod(crate::PodId),
     Task(crate::TaskId),
     SeatDeliveryControl(SeatId),
@@ -418,6 +419,9 @@ pub enum DomainEvent {
     },
     UserModelChanged {
         change: UserModelChange,
+    },
+    SeatTodoPlanReplaced {
+        plan: TodoPlan,
     },
 }
 

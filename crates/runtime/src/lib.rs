@@ -16,6 +16,7 @@ mod routine_scheduler_task;
 mod routines;
 mod seat_view;
 pub mod terminal;
+mod todo;
 mod tool_schema;
 mod user_model;
 mod workflows;
@@ -128,7 +129,6 @@ const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking t
 #[cfg(test)]
 mod fallback_shutdown_regression {
     use super::*;
-    use hull_providers::DisclosureCategory;
 
     struct GatedFailure {
         started: Arc<Notify>,
@@ -191,7 +191,6 @@ mod fallback_shutdown_regression {
                         required: [Capability::Streaming].into_iter().collect(),
                         available: [Capability::Streaming].into_iter().collect(),
                     },
-                    [DisclosureCategory::Project].into_iter().collect(),
                 )
             })
             .collect();
@@ -331,8 +330,6 @@ pub enum RuntimeError {
     UnsupportedCapability,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
-    #[error("route does not approve project data disclosure")]
-    DisclosureNotApproved,
     #[error("provider proposed a tool call, but no matching tool is registered")]
     ToolsNotSupported,
     #[error("provider proposed a tool call during text-only generation")]
@@ -820,7 +817,7 @@ type SeatControlObservation = (
 );
 
 struct RuntimeInner {
-    store: Mutex<Option<Store>>,
+    store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
     routes: HashMap<RouteId, Route>,
     providers: HashMap<ProviderId, ProviderRegistration>,
@@ -859,7 +856,6 @@ struct UserModelRewriteDispatchPin {
     state_revision: hull_core::ModelStateRevision,
     evidence_cursor: hull_core::EvidenceCursor,
     source_set_revision: u64,
-    route: RouteId,
     sources: Vec<hull_core::ModelSource>,
 }
 
@@ -992,6 +988,9 @@ impl Runtime {
         tools: Vec<ToolRegistration>,
         mcp_sessions: Vec<Arc<McpSession>>,
     ) -> Result<Self, RuntimeError> {
+        let mut tools = tools;
+        let store = Arc::new(Mutex::new(Some(store)));
+        tools.push(todo::tool_registration(store.clone())?);
         let mut route_map = HashMap::new();
         for route in routes {
             if route_map.insert(route.id.clone(), route).is_some() {
@@ -1033,7 +1032,7 @@ impl Runtime {
         let (admitted, _) = broadcast::channel(PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
-                store: Mutex::new(Some(store)),
+                store,
                 artifact_root: artifact_root.into(),
                 routes: route_map,
                 providers: provider_map,
@@ -2062,21 +2061,20 @@ impl Runtime {
         let Some(provider) = self.inner.providers.get(&route.provider) else {
             return false;
         };
-        let has_tools = self
-            .inner
-            .tools
-            .keys()
-            .any(|(tool_project, _)| tool_project.is_none() || *tool_project == Some(project));
+        let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
+        let has_tools =
+            route_supports_tools
+                && self.inner.tools.keys().any(|(tool_project, _)| {
+                    tool_project.is_none() || *tool_project == Some(project)
+                });
         let adapter_capabilities = provider.adapter.capabilities(route);
         let tools_required = route.required_capabilities.contains(Capability::ToolCalls);
-        let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
         let adapter_supports_tools = adapter_capabilities.contains(Capability::ToolCalls);
         route
             .available_capabilities
             .supports(&route.required_capabilities)
             && route.available_capabilities.contains(Capability::Streaming)
             && (!tools_required || has_tools)
-            && (!has_tools || route_supports_tools)
             && adapter_capabilities.supports(&route.required_capabilities)
             && adapter_capabilities.contains(Capability::Streaming)
             && (!has_tools || adapter_supports_tools)
@@ -2875,6 +2873,7 @@ impl Runtime {
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
         let has_tools = tool_dispatch == ToolDispatchMode::Enabled
+            && route.available_capabilities.contains(Capability::ToolCalls)
             && self
                 .inner
                 .tools
@@ -3241,7 +3240,7 @@ impl Runtime {
                 .inner
                 .tools
                 .iter()
-                .filter(|_| tool_dispatch == ToolDispatchMode::Enabled)
+                .filter(|_| has_tools)
                 .filter(|((tool_project, _), _)| {
                     tool_project.is_none() || *tool_project == Some(project)
                 })
