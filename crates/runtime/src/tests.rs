@@ -4859,6 +4859,56 @@ async fn shutdown_waits_for_in_flight_store_worker_before_returning() {
 }
 
 #[tokio::test]
+async fn public_project_apply_patch_dispatch_installs_validated_file() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** End Patch";
+    let arguments = serde_json::json!({"patch": patch});
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            fragment: serde_json::to_string(&arguments).unwrap(),
+            arguments,
+        }),
+        vec![ToolRegistration::project_apply_patch(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "create the file with a patch",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(project_root.join("created.txt")).unwrap(),
+        "from patch\n"
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "This stress test repeats the complete public Runtime generate/shutdown/reopen path."
