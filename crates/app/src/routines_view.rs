@@ -925,7 +925,8 @@ impl RoutinesView {
             .when(!routine.enabled, |title| title.text_color(theme.text_muted))
             .child(routine.work.outcome.clone())
             .into_any_element();
-        let schedule = render_schedule_and_seat(schedule_label, seat, theme).into_any_element();
+        let schedule =
+            render_schedule_and_seat(schedule_label, seat, routine.id, theme).into_any_element();
         let status = h_flex()
             .w(px(54.))
             .flex_shrink_0()
@@ -944,23 +945,29 @@ impl RoutinesView {
             )
             .into_any_element();
         let next = if routine.enabled {
-            div()
+            let next_element = div()
                 .id(format!("routine-next-{}", routine.id))
                 .w(px(116.))
                 .flex_shrink_0()
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(CONTROL_RADIUS))
-                .bg(theme.surface)
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .truncate()
-                .child(next)
-                .when_some(next_tooltip, |element, reason| {
-                    element
-                        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
-                })
-                .into_any_element()
+                .truncate();
+            if next.starts_with("Next: ") {
+                next_element
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(CONTROL_RADIUS))
+                    .bg(theme.surface)
+                    .child(next)
+                    .when_some(next_tooltip, |element, reason| {
+                        element.tooltip(move |window, cx| {
+                            Tooltip::new(reason.clone()).build(window, cx)
+                        })
+                    })
+                    .into_any_element()
+            } else {
+                next_element.child(next).into_any_element()
+            }
         } else {
             div().w(px(116.)).flex_shrink_0().into_any_element()
         };
@@ -1627,7 +1634,12 @@ fn compact_routine_row_content(
         .into_any_element()
 }
 
-fn render_schedule_and_seat(schedule: String, seat: String, theme: &Theme) -> gpui::Div {
+fn render_schedule_and_seat(
+    schedule: String,
+    seat: String,
+    routine_id: RoutineId,
+    theme: &Theme,
+) -> gpui::Div {
     h_flex()
         .min_w_0()
         .flex_1()
@@ -1648,13 +1660,15 @@ fn render_schedule_and_seat(schedule: String, seat: String, theme: &Theme) -> gp
         )
         .child(
             div()
+                .id(format!("routine-seat-{routine_id}"))
                 .flex_shrink_0()
                 .max_w(px(ROUTINE_SEAT_MAX_WIDTH))
                 .min_w_0()
                 .truncate()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child(seat),
+                .child(seat.clone())
+                .tooltip(move |window, cx| Tooltip::new(seat.clone()).build(window, cx)),
         )
 }
 
@@ -1935,15 +1949,23 @@ fn render_last_run(
         .flex_shrink_0()
         .flex()
         .when(compact, |element| {
-            element.items_center().gap(px(spacing::XS))
+            element.items_center().gap(px(spacing::SM))
         })
         .when(!compact, |element| element.flex_col().gap(px(2.)))
         .child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_faint)
-                .child(if compact { "Last run ·" } else { "Last run" }),
+                .child("Last run"),
         )
+        .when(compact, |element| {
+            element.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_faint)
+                    .child("·"),
+            )
+        })
         .child(
             div()
                 .id(format!("routine-last-run-value-{routine_id}"))

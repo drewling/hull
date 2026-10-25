@@ -1,5 +1,6 @@
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, FontWeight, Render, Task, Window, div, prelude::*, px,
+    Animation, AnimationExt, Context, Entity, FocusHandle, Focusable, FontWeight, Render, Task,
+    Window, div, prelude::*, px,
 };
 use gpui_component::IconName;
 use gpui_component::button::{Button, ButtonVariants};
@@ -14,6 +15,7 @@ use hull_core::{
 };
 use hull_store::CorrectUserModelEvidenceInput;
 use std::fmt::Write as _;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum UserModelTabStop {
@@ -328,6 +330,8 @@ pub(crate) struct UserModelView {
     loading: bool,
     failed: bool,
     notice: Option<String>,
+    notice_revision: u64,
+    notice_fading_revision: Option<u64>,
     expanded: Option<hull_core::EvidenceEpisodeId>,
     correcting: Option<CorrectionTarget>,
     pending_list_focus_restore: Option<FocusHandle>,
@@ -377,6 +381,8 @@ impl UserModelView {
             loading: false,
             failed: false,
             notice: None,
+            notice_revision: 0,
+            notice_fading_revision: None,
             expanded: None,
             expanded_belief: None,
             show_all_evidence: None,
@@ -723,7 +729,7 @@ impl UserModelView {
                 }
                 this.activity = UserModelActivity::Idle;
                 if outcome.result.is_ok() {
-                    this.notice = Some("Saved. Hull will use it from the next update.".into());
+                    this.show_saved_notice(cx);
                     this.correcting = None;
                     this.pending_list_focus_restore = Some(this.list_focus.clone());
                 } else {
@@ -733,6 +739,39 @@ impl UserModelView {
                     );
                 }
                 this.reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn show_saved_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = Some("Saved. Hull will use it from the next update.".into());
+        self.notice_revision = self.notice_revision.wrapping_add(1);
+        self.notice_fading_revision = None;
+        let notice_revision = self.notice_revision;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice_revision != notice_revision
+                    || this.notice.as_deref()
+                        != Some("Saved. Hull will use it from the next update.")
+                {
+                    return;
+                }
+                this.notice_fading_revision = Some(notice_revision);
+                cx.notify();
+            });
+            cx.background_executor()
+                .timer(Duration::from_millis(240))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice_revision == notice_revision
+                    && this.notice_fading_revision == Some(notice_revision)
+                {
+                    this.notice = None;
+                    this.notice_fading_revision = None;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -1338,6 +1377,26 @@ impl Render for UserModelView {
                     ),
             );
         content = content.child(control_bar);
+        if let Some(notice) = &self.notice {
+            let notice_element = div()
+                .w_full()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(notice.clone());
+            content = content.child(
+                if self.notice_fading_revision == Some(self.notice_revision) {
+                    notice_element
+                        .with_animation(
+                            format!("user-model-saved-notice-{}", self.notice_revision),
+                            Animation::new(Duration::from_millis(240)),
+                            |element, delta| element.opacity(1.0 - delta),
+                        )
+                        .into_any_element()
+                } else {
+                    notice_element.into_any_element()
+                },
+            );
+        }
         if snapshot.is_some_and(|snapshot| !snapshot.controls.learn_enabled()) {
             content = content.child(
                 div()
@@ -1367,14 +1426,6 @@ impl Render for UserModelView {
                             "choices"
                         }
                     )),
-            );
-        }
-        if let Some(notice) = &self.notice {
-            content = content.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(notice.clone()),
             );
         }
         if let Some(source) = self.forgetting {
@@ -1647,7 +1698,7 @@ impl Render for UserModelView {
                                 .child(h_flex().w_full().items_center().justify_between().gap(px(spacing::SM))
                                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(spacing::XS)).child(div().text_size(px(BODY_SIZE)).child(belief_text)).child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(condition)))
                                     .child(h_flex().items_center().gap(px(spacing::XS)).text_size(px(META_SIZE)).text_color(theme.text_muted)
-                                        .child(div().px(px(spacing::XS)).py(px(2.)).rounded(px(CONTROL_RADIUS)).bg(theme.raised).child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" }))
+                                        .child(div().px(px(spacing::XS)).py(px(2.)).rounded(px(CONTROL_RADIUS)).bg(theme.surface).child(match belief.uncertainty() { hull_core::BeliefUncertainty::Supported => "Supported", hull_core::BeliefUncertainty::Tentative => "Tentative" }))
                                         .child(choice_count_label(evidence_ids.len()))
                                         .child(Button::new(belief_element_id("belief-actions", dimension, belief_index)).icon(IconName::Ellipsis).small().ghost().tooltip("Belief actions").accessibility_label("Belief actions").tab_stop(false).dropdown_menu(move |menu, _, _| {
                                             menu.item(PopupMenuItem::new(if expanded { "Hide evidence" } else { "Show evidence" }).on_click({ let row_id = menu_row_id.clone(); let handler = row_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { view.expanded_belief = if view.expanded_belief.as_ref() == Some(&row_id) { None } else { Some(row_id.clone()) }; view.show_all_evidence = None; cx.notify(); }); } }))
@@ -1670,14 +1721,15 @@ impl Render for UserModelView {
                                             let handler = weak.clone();
                                             let row_id = row_id.clone();
                                             expansion = expansion.child(
+                                                h_flex().w_full().justify_start().child(
                                                 Button::new(belief_element_id("belief-show-all", dimension, belief_index))
                                                     .label(format!("Show all {detail_count}"))
-                                                    .small().ghost().on_click(move |_, _, cx| {
+                                                    .small().ghost().text_color(theme.text_muted).on_click(move |_, _, cx| {
                                                         let _ = handler.update(cx, |view, cx| {
                                                             view.show_all_evidence = Some(row_id.clone());
                                                             cx.notify();
                                                         });
-                                                    }),
+                                                    })),
                                             );
                                         }
                                         expansion

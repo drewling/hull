@@ -13,11 +13,7 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
-- Confidence chip fill on every belief row, not only the selected one. #456, ui-impl-2, UI.
-- Anchor the "Saved" notice as a toast or header row and fade it. #456, ui-impl-2, UI.
-- "Show all 5" left-aligned at `text_muted` with a hover state. #456, ui-impl-2, UI.
 - Radius rule on the learned preferences card and rows (full-width square rows, `SURFACE_RADIUS` surfaces), per radius notes comment 6393660409. #456, ui-impl-2, UI (slice 11).
-- Routine editor: attach a window-only row hover crop. #459, ui-impl-2, UI.
 - Radius note 15: square full-width Routines rows, `SURFACE_RADIUS` for editor and delete confirm (comment 6392727093). #459, ui-impl-2, UI (slice 11).
 - Capture-only forced-hover hook so row hover can be captured without a real pointer. #465, ui-impl, not UI (capture tooling).
 - Command palette with a running seat lists only Toggle sidebar and Switch project, while its placeholder says "Search seats and actions". List the running seat and its actions (Open, Take control). Fold into the palette Take/Hand back work. #482 (design regrade at ed6c7fe), ui-impl, UI.
