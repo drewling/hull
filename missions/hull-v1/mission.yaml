@@ -37,6 +37,9 @@ composition:
     - ref: slices/11-ui-polish-pass/slice.yaml
       order: 110
       active: true
+    - ref: slices/12-harness-completeness/slice.yaml
+      order: 120
+      active: true
 
 proofPolicy:
   judges:

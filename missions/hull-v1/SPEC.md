@@ -26,8 +26,12 @@ Research, architecture and foundation are finished and live in code: harness, Op
 | 06 | user-model | Runtime facade, proposals in inbox, score holdout at 38, re-score at 50 |
 | 07 | autonomy | Briefing projection, away switch and briefing screen, simulated away proof |
 | 08 | voice | Capture, model install, push-to-talk in every input, measured corpus |
+| 09 | headless-cli | Headless prompt mode, structured output and honest exit status |
+| 10 | seat-harness-tools | Editing, search, prompt layers, loop protection, compaction and caching |
+| 11 | ui-polish-pass | Consistent surfaces and a finished sidebar |
+| 12 | harness-completeness | Persistent seat todos first, then the essential harness gaps |
 
-Each slice's `PROGRESS.md` lists its next steps in order. Slices run in parallel where files don't overlap. UI work follows ia.md's build order.
+Each slice's `PROGRESS.md` lists its next steps in order. Slices run in numeric order. Independent preparation does not change that order or stop work already in flight. UI work follows ia.md's build order. The remaining acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
 
 ## Rules
 
