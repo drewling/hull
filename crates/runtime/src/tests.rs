@@ -311,6 +311,11 @@ struct ToolLoopProvider {
     saw_tool_result: Arc<AtomicBool>,
 }
 
+struct TurnLimitProvider {
+    calls: Arc<AtomicUsize>,
+    landing_call_had_no_tools: Arc<AtomicBool>,
+}
+
 struct ConfigurableToolProvider {
     calls: Arc<AtomicUsize>,
     saw_tool_result: Arc<AtomicBool>,
@@ -575,6 +580,57 @@ impl Provider for ToolLoopProvider {
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream)
             }
+        })
+    }
+}
+
+impl Provider for TurnLimitProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        if invocation == 0 {
+            let Some(tool) = request.tools().first() else {
+                return Box::pin(async { Err(ProviderError::Transient) });
+            };
+            let name = tool.name.clone();
+            let provider_call_id = ProviderCallId::new("limited-call-1").unwrap();
+            return Box::pin(async move {
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: name.clone(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 0,
+                        fragment: r#"{"text":"one"}"#.into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name,
+                        arguments: serde_json::json!({"text":"one"}),
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            });
+        }
+        self.landing_call_had_no_tools
+            .store(request.tools().is_empty(), Ordering::SeqCst);
+        Box::pin(async {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta("wrap up".into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
         })
     }
 }
@@ -2596,6 +2652,78 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let landing_call_had_no_tools = Arc::new(AtomicBool::new(false));
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let schema_value = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    let tool = ToolRegistration::new(Arc::new(EchoTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+            schema: schema_value,
+        },
+        calls: tool_calls.clone(),
+    }));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(TurnLimitProvider {
+            calls: provider_calls.clone(),
+            landing_call_had_no_tools: landing_call_had_no_tools.clone(),
+        }),
+        vec![tool],
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "assistant".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime.seat_turn_limit(seat).await.unwrap(),
+        Some(SeatTurnLimit::Limited(1))
+    );
+
+    let result = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "do one action",
+            Some(64),
+        ))
+        .await;
+
+    assert!(matches!(result, Err(RuntimeError::ToolRoundLimit)));
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    assert!(landing_call_had_no_tools.load(Ordering::SeqCst));
 }
 
 #[tokio::test]

@@ -359,6 +359,10 @@ async fn create_capture_seats(
     Ok((seat_ids, transcript_seat))
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "The capture seed creates one coherent transcript fixture through the public Store API."
+)]
 fn seed_transcript(
     store: &Store,
     artifacts: &std::path::Path,

@@ -19,6 +19,7 @@ pub mod skills;
 pub mod terminal;
 mod todo;
 mod tool_schema;
+mod turn_loop;
 mod user_model;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
@@ -66,8 +67,8 @@ pub use hull_store::{
     HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
     ProposalTerminalTransition, RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineLastRun,
     RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput, UserModelSnapshot, WakeIntent,
-    WorkSnapshot,
+    RunRoutineNowInput, RunRoutineNowOutcome, SeatTurnLimit, SetRoutinePausedInput,
+    UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -122,7 +123,6 @@ const STORE_CONCURRENCY: usize = 4;
 const OWNER_LEASE_SECONDS: i64 = 300;
 const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
-const MAX_TOOL_ROUNDS: usize = 16;
 const MAX_ROUTE_ATTEMPTS: usize = 4;
 const DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 10 * 60;
 const MAX_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
@@ -360,6 +360,8 @@ pub enum RuntimeError {
     InvalidToolArguments,
     #[error("provider exceeded the Runtime tool-round limit")]
     ToolRoundLimit,
+    #[error("seat turn limit must be greater than zero")]
+    InvalidSeatTurnLimit,
     #[error("tool execution outcome is uncertain and requires reconciliation")]
     EffectOutcomeUncertain,
     #[error("provider stream output could not be durably written")]
@@ -1080,6 +1082,48 @@ impl Runtime {
     #[must_use]
     pub fn subscribe_run_admitted(&self) -> broadcast::Receiver<RunAdmitted> {
         self.inner.admitted.subscribe()
+    }
+
+    /// Sets the tool-round limit used for unattended work dispatched to this seat.
+    ///
+    /// A missing configuration uses the default of 20 rounds. Interactive user-to-seat messages
+    /// remain unlimited regardless of this setting. `SeatTurnLimit::Unlimited` disables the cap
+    /// for unattended work for this seat.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::InvalidSeatTurnLimit`] for a zero-round limit, or
+    /// [`RuntimeError::StoreWorkerFailed`] if Runtime configuration is poisoned.
+    pub async fn set_seat_turn_limit(
+        &self,
+        seat: SeatId,
+        limit: SeatTurnLimit,
+    ) -> Result<(), RuntimeError> {
+        if matches!(limit, SeatTurnLimit::Limited(0)) {
+            return Err(RuntimeError::InvalidSeatTurnLimit);
+        }
+        self.store_call(move |store| store.set_seat_turn_limit(seat, limit))
+            .await
+    }
+
+    /// Clears a seat's explicit unattended turn limit so the default of 20 applies again.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::Store`] if the seat is missing or persistence fails.
+    pub async fn clear_seat_turn_limit(&self, seat: SeatId) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.clear_seat_turn_limit(seat))
+            .await
+    }
+
+    /// Reads a seat's explicit unattended turn limit. `None` means the default of 20 applies.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::Store`] if reading the setting fails.
+    pub async fn seat_turn_limit(
+        &self,
+        seat: SeatId,
+    ) -> Result<Option<SeatTurnLimit>, RuntimeError> {
+        self.store_call(move |store| store.seat_turn_limit(seat))
+            .await
     }
 
     /// Reads wall time from the clock shared by scheduled routines and host wake dispatch.
@@ -3260,7 +3304,20 @@ impl Runtime {
                     .cloned(),
             );
             let mut transcript_sequence = prior_transcript_sequence;
-            let mut tool_round = 0;
+            let configured_limit = if seat_message.is_some() {
+                SeatTurnLimit::Unlimited
+            } else {
+                self.store_call(move |store| store.seat_turn_limit(owner))
+                    .await?
+                    .unwrap_or(SeatTurnLimit::Limited(
+                        turn_loop::DEFAULT_UNATTENDED_TURN_LIMIT,
+                    ))
+            };
+            let turn_limit = match configured_limit {
+                SeatTurnLimit::Limited(limit) => Some(limit),
+                SeatTurnLimit::Unlimited => None,
+            };
+            let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
             let mut tokens = None;
             let mut usage_aggregation_overflowed = false;
@@ -3283,9 +3340,28 @@ impl Runtime {
                     );
                 }
                 loop {
+                    let call_kind = turn_loop.next_call();
+                    if call_kind == turn_loop::CallKind::Stop {
+                        provider_error = Some(RuntimeError::ToolRoundLimit);
+                        break;
+                    }
                     if let Some(pin) = &rewrite_pin {
                         self.validate_user_model_rewrite_pin(pin).await?;
                     }
+                    let call_tools = if call_kind == turn_loop::CallKind::Landing {
+                        Vec::new()
+                    } else {
+                        tool_schemas.clone()
+                    };
+                    let call_output_tokens = if call_kind == turn_loop::CallKind::Landing {
+                        Some(
+                            max_output_tokens
+                                .unwrap_or(turn_loop::LANDING_OUTPUT_TOKEN_LIMIT)
+                                .min(turn_loop::LANDING_OUTPUT_TOKEN_LIMIT),
+                        )
+                    } else {
+                        max_output_tokens
+                    };
                     let turn = self
                         .run_provider(
                             run,
@@ -3293,8 +3369,8 @@ impl Runtime {
                             route.clone(),
                             provider.adapter.clone(),
                             conversation.clone(),
-                            tool_schemas.clone(),
-                            max_output_tokens,
+                            call_tools,
+                            call_output_tokens,
                             effort,
                             route_deadline,
                             cancellation.clone(),
@@ -3317,6 +3393,11 @@ impl Runtime {
                     usage_aggregation_overflowed |=
                         usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
                     tokens = merge_usage(tokens, turn.tokens);
+                    if call_kind == turn_loop::CallKind::Landing {
+                        final_text = turn.text;
+                        provider_error = Some(RuntimeError::ToolRoundLimit);
+                        break;
+                    }
                     if turn.tool_calls.is_empty() {
                         final_text = turn.text;
                         break;
@@ -3324,11 +3405,6 @@ impl Runtime {
                     if tool_dispatch == ToolDispatchMode::Disabled {
                         final_text = turn.text;
                         provider_error = Some(RuntimeError::TextOnlyToolCall);
-                        break;
-                    }
-                    if tool_round >= MAX_TOOL_ROUNDS {
-                        final_text = turn.text;
-                        provider_error = Some(RuntimeError::ToolRoundLimit);
                         break;
                     }
                     let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
@@ -3351,7 +3427,6 @@ impl Runtime {
                     .await?;
                     committed_turn = true;
                     conversation.push(assistant_message);
-                    tool_round += 1;
                     for call in turn.tool_calls {
                         let tool_result = match self
                             .dispatch_tool(&context, attempt, call.clone(), cancellation.clone())
@@ -3392,6 +3467,7 @@ impl Runtime {
                     if provider_error.is_some() {
                         break;
                     }
+                    turn_loop.record_tool_round();
                 }
                 Ok(())
             }
