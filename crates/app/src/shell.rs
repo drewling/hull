@@ -2316,7 +2316,7 @@ fn project_home_sections(
                             })
                             .child(
                                 Button::new(("project-home-needs-you", index))
-                                    .ghost()
+                                    .text()
                                     .h_full()
                                     .flex_1()
                                     .min_w_0()
@@ -2481,7 +2481,7 @@ fn project_home_sections(
                             .gap(px(spacing::XS))
                             .child(
                                 Button::new(("project-home-seat", index))
-                                    .ghost()
+                                    .text()
                                     .h_full()
                                     .flex_1()
                                     .min_w_0()
@@ -3769,7 +3769,7 @@ fn sidebar_seat_roster(
                 seat_row(
                     seat_index,
                     seat.clone(),
-                    sidebar_width - 20.0,
+                    sidebar_width,
                     &theme,
                     RowState {
                         selected: !selection.inbox_active
@@ -3794,7 +3794,6 @@ fn sidebar_seat_roster(
                 .into_any_element()
             }
         }))
-        .pl(px(20.))
 }
 
 fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
@@ -4366,7 +4365,7 @@ fn seat_row(
             .id(("seat-row", index))
             .h(px(if has_task { 44.0 } else { 28.0 }))
             .w_full()
-            .pl(px(28.0))
+            .pl(px(48.0))
             .pr(px(8.0))
             .py_0()
             .rounded(px(6.0))
