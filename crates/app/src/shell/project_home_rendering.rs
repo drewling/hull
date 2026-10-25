@@ -390,11 +390,7 @@ fn project_home_sections(
                             let elapsed_seconds = chrono::Utc::now()
                                 .signed_duration_since(at.as_utc())
                                 .num_seconds();
-                            let age = if (60..3_600).contains(&elapsed_seconds) {
-                                format!("{} min", elapsed_seconds / 60)
-                            } else {
-                                crate::fixtures::format_relative_age(elapsed_seconds)
-                            };
+                            let age = relative_age_label(elapsed_seconds);
                             Some(format!("Active {age}"))
                         }
                         hull_core::LastActivity::NeverActive | hull_core::LastActivity::Unknown => {
@@ -815,17 +811,32 @@ fn project_cost_label(model: &ProjectHomeModel) -> String {
 }
 
 fn waiting_time_label(seconds: i64) -> String {
-    let minutes = seconds / 60;
-    if minutes < 1 {
-        "Waiting less than a minute".to_owned()
-    } else if minutes < 60 {
-        format!("Waiting {minutes} min")
+    format!("Waiting {}", relative_age_label(seconds))
+}
+
+fn relative_age_label(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    if seconds < 60 {
+        "now".to_owned()
+    } else if seconds < 3_600 {
+        format!("{} min", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{} hr", seconds / 3_600)
     } else {
-        let hours = minutes / 60;
-        if hours < 24 {
-            format!("Waiting {hours} hr")
-        } else {
-            format!("Waiting {} days", hours / 24)
-        }
+        format!("{} days", seconds / 86_400)
+    }
+}
+
+#[cfg(test)]
+mod age_label_tests {
+    use super::{relative_age_label, waiting_time_label};
+
+    #[test]
+    fn project_home_uses_one_explicit_age_style_for_activity_and_waiting() {
+        assert_eq!(relative_age_label(0), "now");
+        assert_eq!(relative_age_label(300), "5 min");
+        assert_eq!(relative_age_label(10_800), "3 hr");
+        assert_eq!(waiting_time_label(300), "Waiting 5 min");
+        assert_eq!(waiting_time_label(10_800), "Waiting 3 hr");
     }
 }

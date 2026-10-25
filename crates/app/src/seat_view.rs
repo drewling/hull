@@ -11,7 +11,7 @@ use hull_runtime::ControlLease;
 
 use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
-    theme::{CONTROL_RADIUS, Theme},
+    theme::{CONTROL_RADIUS, Theme, focus_ring},
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -758,30 +758,27 @@ fn tab_button(
     window: &Window,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    div()
-        .id(label)
-        .h(px(28.))
-        .px(px(11.))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .text_size(px(12.))
-        .text_color(if tab == active {
-            theme.text
-        } else {
-            theme.text_muted
-        })
-        .when(tab == active, |element| element.bg(theme.selected))
-        .track_focus(focus)
-        .tab_stop(true)
-        .border_1()
-        .border_color(if focus.is_focused(window) {
-            theme.focus
-        } else {
-            gpui::rgba(0x0000_0000)
-        })
-        .on_click(on_click)
-        .child(label)
+    focus_ring(
+        div()
+            .id(label)
+            .h(px(28.))
+            .px(px(11.))
+            .flex()
+            .items_center()
+            .rounded(px(CONTROL_RADIUS))
+            .text_size(px(12.))
+            .text_color(if tab == active {
+                theme.text
+            } else {
+                theme.text_muted
+            })
+            .when(tab == active, |element| element.bg(theme.selected))
+            .on_click(on_click)
+            .child(label),
+        focus,
+        window,
+        theme,
+    )
 }
 
 #[cfg(test)]

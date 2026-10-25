@@ -31,7 +31,7 @@ use crate::{
         AnswerSubmissionError, ProjectLoadError, ProjectSelection, ProposalTransitionError,
         RuntimeProjectData,
     },
-    theme::Theme,
+    theme::{CONTROL_RADIUS, Theme},
 };
 
 actions!(hull_inbox, [ShowInbox]);
@@ -78,6 +78,14 @@ fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
         "r" if context.retry == InboxActionAvailability::Available => InboxKeyAction::Retry,
         _ => InboxKeyAction::Unhandled,
     }
+}
+
+fn proposal_action_is_available(
+    can_answer: bool,
+    transition_pending: bool,
+    transition_in_flight: bool,
+) -> bool {
+    can_answer && !transition_pending && !transition_in_flight
 }
 
 pub(crate) struct InboxCountInvalidated;
@@ -419,13 +427,16 @@ impl DecisionsView {
     }
 
     fn current_proposal_is_actionable(&self) -> bool {
-        self.state.can_answer()
-            && self.state.selected().is_some_and(|snapshot| {
-                snapshot.model_proposal.as_ref().is_some_and(|proposal| {
-                    matches!(&proposal.status, ModelProposalStatus::Proposed)
-                        && proposal.request_revision == snapshot.request.revision
-                })
+        proposal_action_is_available(
+            self.state.can_answer(),
+            self.proposal_transition.is_some(),
+            self.proposal_transition_in_flight,
+        ) && self.state.selected().is_some_and(|snapshot| {
+            snapshot.model_proposal.as_ref().is_some_and(|proposal| {
+                matches!(&proposal.status, ModelProposalStatus::Proposed)
+                    && proposal.request_revision == snapshot.request.revision
             })
+        })
     }
 
     fn can_retry_selected(&self) -> bool {
@@ -930,7 +941,7 @@ impl DecisionsView {
                             })
                             .disabled(self.state.answer_in_flight)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.filter = filter;
+                                this.state.change_filter(filter);
                                 this.confirmation = None;
                                 this.reload(false, cx);
                             })),
@@ -1070,7 +1081,7 @@ impl DecisionsView {
                         div().flex().child(
                             div()
                                 .px_1()
-                                .rounded_sm()
+                                .rounded(px(CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(theme.accent)
                                 .text_size(px(10.))
@@ -1653,6 +1664,33 @@ mod tests {
             ),
             InboxKeyAction::RejectSelected
         );
+        for (can_answer, transition_pending, transition_in_flight) in [
+            (true, true, false),
+            (false, false, false),
+            (true, false, true),
+        ] {
+            for key in ["enter", "x"] {
+                assert_eq!(
+                    inbox_key_action(
+                        key,
+                        InboxKeyContext {
+                            proposal_action: if proposal_action_is_available(
+                                can_answer,
+                                transition_pending,
+                                transition_in_flight,
+                            ) {
+                                InboxActionAvailability::Available
+                            } else {
+                                InboxActionAvailability::Unavailable
+                            },
+                            ..Default::default()
+                        }
+                    ),
+                    InboxKeyAction::Unhandled,
+                    "proposal shortcuts must be unavailable while an answer or transition is pending"
+                );
+            }
+        }
         assert_eq!(
             inbox_key_action(
                 "r",

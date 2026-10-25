@@ -93,8 +93,12 @@ impl Default for InboxState {
     }
 }
 impl InboxState {
-    pub fn begin_load(&mut self, filter: DecisionInboxFilter) -> CommandId {
+    pub fn change_filter(&mut self, filter: DecisionInboxFilter) {
+        self.filter = filter;
         self.answer_confirmation = None;
+    }
+
+    pub fn begin_load(&mut self, filter: DecisionInboxFilter) -> CommandId {
         self.filter = filter;
         self.request = CommandId::new();
         self.status = InboxStatus::Loading;
@@ -107,12 +111,18 @@ impl InboxState {
             && now.saturating_duration_since(self.loading_since) >= Duration::from_millis(150)
     }
     pub fn select(&mut self, selected: Option<DecisionId>) -> bool {
+        self.select_internal(selected, true)
+    }
+
+    fn select_internal(&mut self, selected: Option<DecisionId>, clear_confirmation: bool) -> bool {
         if self.answer_in_flight
             || selected.is_some_and(|id| !self.rows.iter().any(|r| r.request.id == id))
         {
             return false;
         }
-        self.answer_confirmation = None;
+        if clear_confirmation {
+            self.answer_confirmation = None;
+        }
         if self.selected == selected {
             return true;
         }
@@ -162,7 +172,7 @@ impl InboxState {
                     let next = self.ordered_visible_ids().first().copied();
                     // A refresh never transfers text to another question.
                     if !self.answer_in_flight {
-                        self.select(next);
+                        self.select_internal(next, false);
                     }
                 }
                 self.next = page.next;
@@ -321,6 +331,7 @@ impl InboxState {
         }
         self.pending_answer = Some(input);
         self.answer_in_flight = true;
+        self.answer_confirmation = None;
         self.answer_status = Some("Saving your answer…".into());
         true
     }
@@ -583,7 +594,9 @@ pub(crate) mod tests {
         let request = s.begin_load(DecisionInboxFilter::WaitingOnYou);
         s.finish_load(request, Ok(page(vec![snapshot])), false);
         s.draft = "Keep my draft".into();
+        s.answer_confirmation = Some("Accepted: Previous answer".into());
         assert!(s.begin_answer(input.clone()));
+        assert_eq!(s.answer_confirmation, None);
         assert!(s.retry_answer().is_none());
         assert!(!s.finish_answer(CommandId::new(), Ok(())));
         assert!(s.finish_answer(input.answer.command, Err("offline".into())));
@@ -603,8 +616,19 @@ pub(crate) mod tests {
             Some("Accepted: Choose a route")
         );
         let refresh = s.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert_eq!(s.answer_confirmation, None);
+        assert_eq!(
+            s.answer_confirmation.as_deref(),
+            Some("Accepted: Choose a route")
+        );
         assert!(s.finish_load(refresh, Ok(page(vec![])), false));
+        assert_eq!(
+            s.answer_confirmation.as_deref(),
+            Some("Accepted: Choose a route")
+        );
+        assert!(s.select(None));
+        assert_eq!(s.answer_confirmation, None);
+        s.answer_confirmation = Some("Accepted: Choose a route".into());
+        s.change_filter(DecisionInboxFilter::Answered);
         assert_eq!(s.answer_confirmation, None);
         s.status = InboxStatus::Disconnected;
         assert!(!s.can_answer());

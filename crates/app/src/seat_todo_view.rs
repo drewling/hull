@@ -12,7 +12,7 @@ use hull_core::{TodoItem, TodoPlan, TodoStatus};
 use crate::{
     seat_view::SeatViewTarget,
     shell::runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
-    theme::{BODY_SIZE, META_SIZE, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing},
+    theme::{BODY_SIZE, META_SIZE, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, focus_ring, spacing},
 };
 
 pub(crate) struct SeatTodoView {
@@ -268,25 +268,6 @@ impl SeatTodoView {
     }
 }
 
-fn focus_ring(
-    child: impl IntoElement,
-    focus: &FocusHandle,
-    window: &Window,
-    theme: &Theme,
-) -> impl IntoElement {
-    div()
-        .track_focus(focus)
-        .tab_stop(true)
-        .rounded(px(crate::theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(if focus.is_focused(window) {
-            theme.focus
-        } else {
-            gpui::rgba(0x0000_0000)
-        })
-        .child(child)
-}
-
 impl Render for SeatTodoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.expanded
@@ -348,7 +329,7 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
     let blocked = plan.items.iter().any(|item| item.blocked_reason.is_some());
-    let mut summary = format!("{completed} of {} complete", plan.items.len());
+    let mut summary = format!("{completed} of {} done", plan.items.len());
     if blocked {
         summary.push_str(" · Blocked");
     }
@@ -453,6 +434,31 @@ fn should_show_more_steps(offset: gpui::Pixels, max_offset: gpui::Pixels) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_summary_keeps_progress_label_compact() {
+        let plan = TodoPlan {
+            project: hull_core::ProjectId::new(),
+            seat: hull_core::SeatId::new(),
+            revision: 1,
+            items: vec![
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Finished step".into(),
+                    status: TodoStatus::Completed,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Next step".into(),
+                    status: TodoStatus::Pending,
+                    blocked_reason: None,
+                },
+            ],
+        };
+
+        assert_eq!(plan_summary(&plan), "1 of 2 done");
+    }
 
     #[test]
     fn scroll_cue_hides_at_bottom_and_requires_overflow() {

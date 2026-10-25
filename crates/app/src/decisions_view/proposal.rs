@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::theme::{CONTROL_RADIUS, SURFACE_RADIUS};
+
 pub(super) fn render_model_proposal(
     this: &DecisionsView,
     mut detail: gpui::Stateful<gpui::Div>,
@@ -123,11 +125,7 @@ fn proposal_actions(
                 .h(px(28.))
                 .bg(theme.accent)
                 .text_color(theme.on_accent)
-                .disabled(
-                    this.state.answer_in_flight
-                        || this.proposal_transition_in_flight
-                        || this.proposal_transition.is_some(),
-                )
+                .disabled(!this.current_proposal_is_actionable())
                 .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
         )
         .child(
@@ -140,17 +138,13 @@ fn proposal_actions(
                 .border_color(theme.border_strong)
                 .bg(theme.surface)
                 .text_color(theme.text)
-                .disabled(
-                    this.state.answer_in_flight
-                        || this.proposal_transition_in_flight
-                        || this.proposal_transition.is_some(),
-                )
+                .disabled(!this.current_proposal_is_actionable())
                 .on_click(cx.listener(|this, _, _, cx| this.reject_model_proposal(cx))),
         )
         .child(
             div()
                 .px_1()
-                .rounded_sm()
+                .rounded(px(CONTROL_RADIUS))
                 .border_1()
                 .border_color(theme.border)
                 .text_size(px(9.))
@@ -173,7 +167,7 @@ fn render_proposal_card(
         .w_full()
         .min_w_0()
         .relative()
-        .rounded_lg()
+        .rounded(px(SURFACE_RADIUS))
         .border_1()
         .border_color(theme.border)
         .bg(theme.raised)
@@ -205,7 +199,7 @@ fn render_proposal_card(
         .w_full()
         .px_3()
         .py_2()
-        .rounded_md()
+        .rounded(px(CONTROL_RADIUS))
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface)
@@ -251,7 +245,7 @@ fn proposal_heading(current: bool, theme: &Theme) -> gpui::Div {
                 .flex()
                 .items_center()
                 .px_1()
-                .rounded_sm()
+                .rounded(px(CONTROL_RADIUS))
                 .border_1()
                 .border_color(theme.border)
                 .text_size(px(12.))
