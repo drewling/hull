@@ -1,22 +1,18 @@
-# Slice 07: Store and Runtime groundwork
+# Slice 07: Reuse and implementation gaps
 
-Checked 2026-10-24 against the current implementation and official Codex, Conductor, and Linear documentation. Their app checkouts are not in the local reference set, so these patterns are sourced from the linked product docs.
+Updated 2026-10-25 for Tayo's [simple autonomy contract](../../../../docs/architecture/autonomy.md). The previous six-class broker, exact-action approval and evaluated-policy unlock recommendations are superseded. They are not work to build next.
 
 ## Reuse what exists
 
-Store already closes away intervals and projects a bounded, event-derived briefing with a stable high-water cursor. The acceptance tests cover completed, failed, uncertain, answered, and waiting items. Runtime exposes presence and briefing facades. The current first “Next” item in [PROGRESS.md](PROGRESS.md) is built; do not add another briefing history store or duplicate event log.
+Store already closes away intervals and projects a bounded, event-derived briefing with a stable high-water cursor. Runtime exposes presence and briefing facades. Keep those, the existing decision inbox, answer/continuation transaction, transcript and effect history. Do not build a second queue, briefing store or permission service.
 
-The briefing projection identifies the source event and cursor, but its summary is not the full answer rationale. For review, the view can join the item to `Runtime::events_after` and render the durable decision answer and its provenance. Preserve any model rationale and evaluation/policy references in the answer/event at the point an automatic answer is admitted, rather than reconstructing “why” from confidence later. See [`BriefingItem`](../../../../crates/core/src/away.rs), [`Runtime::events_after`](../../../../crates/runtime/src/lib.rs), and [`DecisionAnswer`](../../../../crates/core/src/workflows/decision.rs).
+The briefing must link to actual decisions and events so the user can see what happened and why. Answered, executed, failed, uncertain and waiting are distinct facts. A summary must not claim a tool ran merely because its answer was recorded.
 
-## Still missing from Store and Runtime
+## What changes the build
 
-- Store's `answer_decision` currently accepts manual answers only. Autonomy needs a distinct, validated automatic-answer transaction that records the answer and its authority/evaluation provenance atomically with the event and any continuation wake. The A2 contract is in [autonomy.md](../../../../docs/architecture/autonomy.md#store-and-w3b-join); this is not implemented yet.
-- Runtime has presence and briefing methods, but no away-answer proposal/admission path. Tool registrations do not declare trusted effect risk, and tool dispatch has no away-policy/never-list broker gate. Add host-owned effect classification and fail closed for forbidden or unknown effects, with authorization tied to the exact proposed action and current policy revision. Do not treat the current presence facade as enforcement.
+- One app-wide autonomy switch controls ordinary automatic answers. No second self-answer switch or evaluation unlock.
+- Ordinary project and machine work, shell and configured MCP tools proceed without approval prompts. Keep existing project-root checks, run ownership, human takeover and recovery.
+- Ask only for spending money, client-facing sends and irreversible harm outside the project. Apply that limit to the actual consequence, not an entire tool transport.
+- Store records automatic answer, basis, event, receipt and continuation through the normal path. The transcript and return briefing show the result and anything still waiting.
 
-## Reference patterns to carry into the build
-
-- **Codex:** automation results land in a review queue. Keep completed automatic decisions visibly reviewable, not silently folded into “done.” [Codex app announcement](https://openai.com/index/introducing-the-codex-app/) (2026-02-02).
-- **Conductor:** isolate each unit of work and make its diff the review surface before integration. For Hull, make each briefing decision open its source event/answer and relevant evidence. [Workspaces and branches](https://www.conductor.build/docs/concepts/workspaces-and-branches), [workflow](https://www.conductor.build/docs/concepts/workflow).
-- **Linear Inbox:** separate priority from ordinary notifications; snoozed items resurface at the selected time. Keep `Review`, `Waiting`, and resolved outcomes distinct. A snooze or dismissal must not resolve a pending decision. [Inbox](https://linear.app/docs/inbox).
-
-**Build implication:** retain the existing Store event projection; implement the missing Store automatic-answer transaction and Runtime admission/effect gate from the A2 contract; build the return screen as an event-linked review queue with clear waiting, failure, and uncertainty states.
+Presence/briefing storage is not proof that these paths are complete. Follow [PROGRESS](PROGRESS.md) in the existing numeric slice order. This docs change adds no tests or gates and does not stop current implementation PRs.
