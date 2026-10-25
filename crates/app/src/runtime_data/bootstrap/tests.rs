@@ -82,7 +82,15 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
             .await
             .expect("provider received the started run");
-        assert_eq!(fixture.requested.lock().unwrap().as_deref(), Some(authored));
+        assert!(
+            fixture
+                .requested
+                .lock()
+                .unwrap()
+                .as_deref()
+                .is_some_and(|request| request.contains(authored)),
+            "the provider request includes the authored instruction alongside system guidance"
+        );
         let mut competing_plan = fixture.plan("A second prompt");
         competing_plan.create.task = TaskId::new();
         competing_plan.explicit_seat = Some(fixture.owner);
