@@ -25,7 +25,8 @@ use crate::{
     launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, label_match_ranges,
+        TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, app_palette_results_with_control,
+        label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
@@ -1060,6 +1061,9 @@ impl AppShell {
         if self.swallow_palette_enter_repeat(event, window) {
             return;
         }
+        if self.handle_seat_control_shortcut(event, window, cx) {
+            return;
+        }
         if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
             if self.palette.is_open() {
                 self.close_palette(window, cx);
@@ -1076,10 +1080,11 @@ impl AppShell {
                     .map_or(Some("Open New work first"), |composer| {
                         composer.read(cx).palette_start_reason()
                     });
-                self.palette.replace_items(app_palette_results(
+                self.palette.replace_items(app_palette_results_with_control(
                     &self.snapshot,
                     selected_id,
                     start_work_reason,
+                    self.selected_control_action_state(cx),
                 ));
                 self.palette.open();
                 self.focus_handle.focus(window, cx);
@@ -1453,6 +1458,15 @@ impl AppShell {
 
 fn is_schedule_shortcut(platform_modifier: bool, shift: bool, key: &str, is_held: bool) -> bool {
     platform_modifier && shift && key.eq_ignore_ascii_case("s") && !is_held
+}
+
+fn is_seat_control_shortcut(
+    platform_modifier: bool,
+    shift: bool,
+    key: &str,
+    is_held: bool,
+) -> bool {
+    platform_modifier && shift && key.eq_ignore_ascii_case("t") && !is_held
 }
 
 fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {

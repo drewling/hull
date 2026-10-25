@@ -2,6 +2,129 @@
 use super::*;
 
 impl AppShell {
+    pub(super) fn selected_control_action_state(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<crate::seat_view::ControlActionState> {
+        let selected_id = self
+            .selected_index
+            .and_then(|index| self.snapshot.seats.get(index))
+            .map(|seat| seat.id.as_str())?;
+        let runtime_seat = self
+            .runtime_seats
+            .iter()
+            .find(|seat| seat.seat.to_string() == selected_id)?;
+        let view = self.seat_view.as_ref()?;
+        view.read(cx)
+            .control_action_state_for(runtime_seat.project, runtime_seat.seat)
+    }
+
+    pub(super) fn handle_seat_control_shortcut(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.key.as_str();
+        if !is_seat_control_shortcut(
+            event.keystroke.modifiers.platform,
+            event.keystroke.modifiers.shift,
+            key,
+            event.is_held,
+        ) || !(self.palette.is_open()
+            || (self.destination == AppDestination::Seats && self.new_work.is_none()))
+        {
+            return false;
+        }
+        self.activate_selected_control_shortcut(window, cx);
+        window.prevent_default();
+        true
+    }
+
+    pub(super) fn activate_selected_control_shortcut(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.selected_control_action_state(cx) else {
+            self.palette_notice = Some("Select an available seat to control".to_owned());
+            cx.notify();
+            return;
+        };
+        let command = match state.presentation {
+            crate::seat_view::ControlPresentation::Observing
+            | crate::seat_view::ControlPresentation::ControlReady
+            | crate::seat_view::ControlPresentation::Blocked
+                if state.can_take_control =>
+            {
+                PaletteCommandId::TakeControl
+            }
+            crate::seat_view::ControlPresentation::YouHaveControl
+                if state.can_hand_back_control =>
+            {
+                PaletteCommandId::HandBackControl
+            }
+            crate::seat_view::ControlPresentation::Observing
+            | crate::seat_view::ControlPresentation::ControlReady
+            | crate::seat_view::ControlPresentation::Blocked
+            | crate::seat_view::ControlPresentation::YouHaveControl => {
+                self.palette_notice = Some("Seat control is not available right now".to_owned());
+                cx.notify();
+                return;
+            }
+            crate::seat_view::ControlPresentation::TakingControl
+            | crate::seat_view::ControlPresentation::HandingBack => {
+                self.palette_notice = Some("Seat control is already changing".to_owned());
+                cx.notify();
+                return;
+            }
+        };
+        self.execute_seat_control_action(command, window, cx);
+    }
+
+    fn execute_seat_control_action(
+        &mut self,
+        command: PaletteCommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.selected_control_action_state(cx) else {
+            self.palette_notice = Some("Select an available seat to control".to_owned());
+            return;
+        };
+        let view = self.seat_view.clone();
+        match (command, state.presentation) {
+            (
+                PaletteCommandId::TakeControl,
+                crate::seat_view::ControlPresentation::Observing
+                | crate::seat_view::ControlPresentation::ControlReady
+                | crate::seat_view::ControlPresentation::Blocked,
+            ) if state.can_take_control => {
+                self.close_palette(window, cx);
+                if let Some(view) = view {
+                    view.update(cx, crate::seat_view::SeatView::take_control);
+                }
+            }
+            (
+                PaletteCommandId::HandBackControl,
+                crate::seat_view::ControlPresentation::YouHaveControl,
+            ) if state.can_hand_back_control => {
+                self.close_palette(window, cx);
+                if let Some(view) = view {
+                    view.update(cx, crate::seat_view::SeatView::hand_back);
+                }
+            }
+            (PaletteCommandId::TakeControl, _) => {
+                self.palette_notice =
+                    Some("Take control is not available for this seat right now".to_owned());
+            }
+            (PaletteCommandId::HandBackControl, _) => {
+                self.palette_notice = Some("You don't have control of this seat".to_owned());
+            }
+            _ => (),
+        }
+    }
+
     pub(super) fn activate_palette_selection(
         &mut self,
         window: &mut Window,
@@ -121,6 +244,12 @@ impl AppShell {
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
                 self.select_next_seat_needing_you(keyboard_navigation);
                 self.close_palette(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::TakeControl) => {
+                self.execute_seat_control_action(PaletteCommandId::TakeControl, window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::HandBackControl) => {
+                self.execute_seat_control_action(PaletteCommandId::HandBackControl, window, cx);
             }
             PaletteResultId::Command(_) => {
                 self.palette_notice = Some("This action is not available yet.".to_owned());

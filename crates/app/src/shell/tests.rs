@@ -4,12 +4,12 @@ use super::{
     PaletteFocusTarget, RosterUiState, SeatViewTab, WideFocusTarget, WideSidebarVisibility,
     consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
     disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-    increase_contrast_override, is_schedule_shortcut, move_narrow_focus_for_tab,
-    seat_accessibility_label, seat_name_has_id_suffix, selected_seat_position,
-    selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
-    status_mark_path, step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
-    toggle_sidebar_state, truncate_palette_query, truncate_seat_name, visible_inbox_count,
-    wide_focus_target_is_visible,
+    increase_contrast_override, is_schedule_shortcut, is_seat_control_shortcut,
+    move_narrow_focus_for_tab, seat_accessibility_label, seat_name_has_id_suffix,
+    selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
+    sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+    titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+    visible_inbox_count, wide_focus_target_is_visible,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::{PaletteState, app_palette_results};
@@ -76,6 +76,16 @@ fn cmd_shift_s_schedules_only_on_a_fresh_platform_shortcut() {
     assert!(!is_schedule_shortcut(false, true, "s", false));
     assert!(!is_schedule_shortcut(true, true, "x", false));
     assert!(!is_schedule_shortcut(true, true, "s", true));
+}
+
+#[test]
+fn cmd_shift_t_toggles_seat_control_only_on_a_fresh_platform_shortcut() {
+    assert!(is_seat_control_shortcut(true, true, "t", false));
+    assert!(is_seat_control_shortcut(true, true, "T", false));
+    assert!(!is_seat_control_shortcut(true, false, "t", false));
+    assert!(!is_seat_control_shortcut(false, true, "t", false));
+    assert!(!is_seat_control_shortcut(true, true, "x", false));
+    assert!(!is_seat_control_shortcut(true, true, "t", true));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use crate::fixtures::{AppSeat, AppSnapshot};
+use crate::seat_view::{ControlActionState, ControlPresentation};
 use std::{collections::HashMap, ops::Range};
 
 const MAX_VISIBLE_SEATS: usize = 50;
@@ -100,6 +101,15 @@ pub fn app_palette_results(
     selected_seat_id: Option<&str>,
     start_work_reason: Option<&str>,
 ) -> Vec<PaletteResult> {
+    app_palette_results_with_control(snapshot, selected_seat_id, start_work_reason, None)
+}
+
+pub(crate) fn app_palette_results_with_control(
+    snapshot: &AppSnapshot,
+    selected_seat_id: Option<&str>,
+    start_work_reason: Option<&str>,
+    control_state: Option<ControlActionState>,
+) -> Vec<PaletteResult> {
     let selected_seat_exists =
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
     let selected_seat =
@@ -113,7 +123,13 @@ pub fn app_palette_results(
     let runtime_unavailable =
         Availability::Unavailable("Runtime actions are not available yet".to_owned());
     let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
-    let mut results = control_actions(selected_seat, &no_seat, &runtime_unavailable, disconnected);
+    let mut results = control_actions(
+        selected_seat,
+        &no_seat,
+        &runtime_unavailable,
+        disconnected,
+        control_state,
+    );
     results.extend(project_actions(snapshot));
     results.extend(navigation_actions(snapshot, selected_seat_exists));
     results.extend(work_actions(start_work_reason));
@@ -181,6 +197,7 @@ fn control_actions(
     no_seat: &Availability,
     runtime_unavailable: &Availability,
     disconnected: bool,
+    control_state: Option<ControlActionState>,
 ) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
@@ -201,8 +218,14 @@ fn control_actions(
                 |seat| seat.name.clone(),
             ),
             &["control", "take over"],
-            None,
-            take_control_availability(selected_seat, no_seat, runtime_unavailable, disconnected),
+            Some("cmd-shift-t".to_owned()),
+            take_control_availability(
+                selected_seat,
+                no_seat,
+                runtime_unavailable,
+                disconnected,
+                control_state,
+            ),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::HandBackControl),
@@ -210,12 +233,8 @@ fn control_actions(
             "Hand back control".to_owned(),
             "Return control to the agent".to_owned(),
             &["release", "control"],
-            None,
-            if selected_seat.is_none() {
-                no_seat.to_owned()
-            } else {
-                Availability::Unavailable("You don't have control".to_owned())
-            },
+            Some("cmd-shift-t".to_owned()),
+            hand_back_control_availability(selected_seat, no_seat, control_state),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ShowTranscript),
@@ -287,6 +306,7 @@ fn take_control_availability(
     no_seat: &Availability,
     runtime_unavailable: &Availability,
     disconnected: bool,
+    control_state: Option<ControlActionState>,
 ) -> Availability {
     match selected_seat.map(|seat| seat.status) {
         None => no_seat.to_owned(),
@@ -298,7 +318,44 @@ fn take_control_availability(
         Some(crate::fixtures::AppSeatStatus::Human) => {
             Availability::Unavailable("You already have control".to_owned())
         }
-        Some(_) => runtime_unavailable.to_owned(),
+        Some(_) if disconnected => Availability::Unavailable("Runtime disconnected".to_owned()),
+        Some(_) => match control_state {
+            Some(state) if state.can_take_control => Availability::Available,
+            Some(state) if state.presentation == ControlPresentation::TakingControl => {
+                Availability::Unavailable("Control request is in progress".to_owned())
+            }
+            Some(state) if state.presentation == ControlPresentation::YouHaveControl => {
+                Availability::Unavailable("You already have control".to_owned())
+            }
+            Some(state) if state.presentation == ControlPresentation::HandingBack => {
+                Availability::Unavailable("Handing back control".to_owned())
+            }
+            Some(_) => {
+                Availability::Unavailable("Seat control is not available right now".to_owned())
+            }
+            None => runtime_unavailable.to_owned(),
+        },
+    }
+}
+
+fn hand_back_control_availability(
+    selected_seat: Option<&AppSeat>,
+    no_seat: &Availability,
+    control_state: Option<ControlActionState>,
+) -> Availability {
+    if selected_seat.is_none() {
+        return no_seat.to_owned();
+    }
+    match control_state {
+        Some(state) if state.can_hand_back_control => Availability::Available,
+        Some(state) if state.presentation == ControlPresentation::TakingControl => {
+            Availability::Unavailable("You don't have control yet".to_owned())
+        }
+        Some(state) if state.presentation == ControlPresentation::HandingBack => {
+            Availability::Unavailable("Handing back control".to_owned())
+        }
+        Some(_) => Availability::Unavailable("You don't have control".to_owned()),
+        None => Availability::Unavailable("Seat control is not available right now".to_owned()),
     }
 }
 
@@ -970,9 +1027,10 @@ impl PaletteState {
 mod tests {
     use super::{
         Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
-        app_palette_results, rank_results,
+        app_palette_results, app_palette_results_with_control, rank_results,
     };
     use crate::fixtures::{AppScreen, fixture_snapshot};
+    use crate::seat_view::{ControlActionState, ControlPresentation};
 
     fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
         PaletteResult::new(
@@ -1082,9 +1140,143 @@ mod tests {
                             | PaletteCommandId::ScheduleWork
                             | PaletteCommandId::StartWork
                             | PaletteCommandId::PreviewSampleVoiceDraft
+                            | PaletteCommandId::TakeControl
+                            | PaletteCommandId::HandBackControl
                     )
                 )
         }));
+    }
+
+    #[test]
+    fn take_control_is_available_while_observing_a_running_seat() {
+        let mut snapshot = fixture_snapshot(AppScreen::Populated);
+        let selected_id = snapshot.seats[0].id.clone();
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
+
+        let observing = app_palette_results_with_control(
+            &snapshot,
+            Some(&selected_id),
+            None,
+            Some(ControlActionState {
+                presentation: ControlPresentation::Observing,
+                can_take_control: true,
+                can_hand_back_control: false,
+            }),
+        );
+        let take = observing
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
+            .expect("Take control remains discoverable");
+        let hand_back = observing
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::HandBackControl))
+            .expect("Hand back remains discoverable");
+        assert_eq!(take.availability, Availability::Available);
+        assert_eq!(take.shortcut.as_deref(), Some("cmd-shift-t"));
+        assert_eq!(hand_back.shortcut.as_deref(), Some("cmd-shift-t"));
+        assert_eq!(
+            hand_back.availability,
+            Availability::Unavailable("You don't have control".to_owned())
+        );
+        let mut palette = PaletteState::new(observing);
+        palette.set_query("take control");
+        palette.open();
+        assert_eq!(
+            palette.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Execute(PaletteResultId::Command(
+                PaletteCommandId::TakeControl
+            )))
+        );
+    }
+
+    #[test]
+    fn blocked_control_action_is_unavailable() {
+        let mut snapshot = fixture_snapshot(AppScreen::Populated);
+        let selected_id = snapshot.seats[0].id.clone();
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
+        let blocked = app_palette_results_with_control(
+            &snapshot,
+            Some(&selected_id),
+            None,
+            Some(ControlActionState {
+                presentation: ControlPresentation::Blocked,
+                can_take_control: false,
+                can_hand_back_control: false,
+            }),
+        );
+        let mut palette = PaletteState::new(blocked);
+        palette.set_query("take control");
+        palette.open();
+        assert_eq!(
+            palette.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Unavailable(
+                "Seat control is not available right now".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn hand_back_is_available_only_while_holding_control() {
+        let mut snapshot = fixture_snapshot(AppScreen::Populated);
+        let selected_id = snapshot.seats[0].id.clone();
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Human;
+        let held = app_palette_results_with_control(
+            &snapshot,
+            Some(&selected_id),
+            None,
+            Some(ControlActionState {
+                presentation: ControlPresentation::YouHaveControl,
+                can_take_control: false,
+                can_hand_back_control: true,
+            }),
+        );
+        let take = held
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
+            .expect("Take control remains discoverable");
+        let hand_back = held
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::HandBackControl))
+            .expect("Hand back remains discoverable");
+        assert_eq!(
+            take.availability,
+            Availability::Unavailable("You already have control".to_owned())
+        );
+        assert_eq!(hand_back.availability, Availability::Available);
+        let mut palette = PaletteState::new(held);
+        palette.set_query("hand back control");
+        palette.open();
+        assert_eq!(
+            palette.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Execute(PaletteResultId::Command(
+                PaletteCommandId::HandBackControl
+            )))
+        );
+    }
+
+    #[test]
+    fn hand_back_is_disabled_during_the_handing_back_transition() {
+        let mut snapshot = fixture_snapshot(AppScreen::Populated);
+        let selected_id = snapshot.seats[0].id.clone();
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Human;
+        let handing_back = app_palette_results_with_control(
+            &snapshot,
+            Some(&selected_id),
+            None,
+            Some(ControlActionState {
+                presentation: ControlPresentation::HandingBack,
+                can_take_control: false,
+                can_hand_back_control: false,
+            }),
+        );
+        let hand_back = handing_back
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::HandBackControl))
+            .expect("Hand back remains discoverable during the transition");
+        assert_eq!(
+            hand_back.availability,
+            Availability::Unavailable("Handing back control".to_owned())
+        );
     }
 
     #[test]

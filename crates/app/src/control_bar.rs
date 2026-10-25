@@ -4,6 +4,7 @@ use gpui::{
     ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div, px,
 };
+use gpui_component::tooltip::Tooltip;
 
 use crate::{
     seat_view::ControlPresentation,
@@ -64,6 +65,7 @@ pub(crate) fn render(
                 .child(label)
                 .focusable()
                 .debug_selector(|| "seat-control-action".into())
+                .tooltip(move |window, cx| Tooltip::new(format!("{label} (⌘⇧T)")).build(window, cx))
                 .on_click(on_action),
         );
     }
