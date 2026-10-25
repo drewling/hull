@@ -4866,6 +4866,10 @@ impl Runtime {
         .await
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The ordered hook event persists invocation, effect, result, diagnostics, and context as one recovery-aware sequence."
+    )]
     async fn run_session_start_hooks(
         &self,
         paths: hooks::HookConfigPaths,
@@ -5508,7 +5512,7 @@ fn project_shell_environment(
 fn hook_audit_call_ids(messages: &[Message]) -> HashSet<ToolCallId> {
     messages
         .iter()
-        .flat_map(|message| message.content())
+        .flat_map(Message::content)
         .filter_map(|block| match block {
             ContentBlock::ToolCall(call) if call.name() == "hull_hook.SessionStart" => {
                 Some(call.id())
