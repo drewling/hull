@@ -1,0 +1,379 @@
+use self::fixtures::ComposerStartFixture;
+use super::{
+    MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
+    ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
+};
+use hull_core::{CommandId, ContentBlock, ProjectId, TaskId, ViewAvailability};
+use hull_runtime::{RuntimeCommand, ShutdownMode};
+use std::{fs, sync::Arc, thread, time::Duration};
+use uuid::Uuid;
+
+#[path = "fixtures.rs"]
+mod fixtures;
+
+pub(crate) use self::fixtures::block_on_without_tokio;
+
+#[test]
+fn default_route_presentation_uses_configured_model_and_reports_missing_auth_metadata() {
+    let mut fixture = ComposerStartFixture::new();
+    let presentation = fixture.data.default_route_presentation();
+    assert_eq!(presentation.model.as_deref(), Some("fixture-model"));
+    assert!(presentation.disabled_reason.is_none());
+
+    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+    let presentation = fixture.data.default_route_presentation();
+    assert_eq!(presentation.model.as_deref(), Some("fixture-model"));
+    assert_eq!(
+        presentation.disabled_reason.as_deref(),
+        Some("Sign in to OpenAI to start work.")
+    );
+    assert_eq!(
+        fixture.data.resolve_start_route().err().as_deref(),
+        Some("Sign in to OpenAI to start work.")
+    );
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[test]
+fn missing_route_credentials_reject_start_before_creating_a_seat() {
+    let mut fixture = ComposerStartFixture::new();
+    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+
+    let result = fixture.executor.block_on(
+        fixture
+            .data
+            .start_work(fixture.plan("Say only: Started reply")),
+    );
+    assert!(matches!(
+        result,
+        Err(message) if message == "Sign in to OpenAI to start work."
+    ));
+
+    let snapshot = fixture
+        .executor
+        .block_on(fixture.runtime.seat_view_snapshot(fixture.project, 10))
+        .unwrap();
+    assert_eq!(snapshot.seats, Vec::default());
+
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(fixture.data);
+    drop(fixture.runtime);
+    drop(fixture.executor);
+    fs::remove_dir_all(fixture.root).unwrap();
+}
+
+#[test]
+fn start_selects_its_auto_created_seat_after_roster_refresh() {
+    let fixture = ComposerStartFixture::new();
+    let authored = "Say only: Started reply";
+
+    fixture.executor.block_on(async {
+        let mut started = fixture
+            .data
+            .start_work(fixture.plan(authored))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("provider received the started run");
+        assert_eq!(fixture.requested.lock().unwrap().as_deref(), Some(authored));
+        let mut competing_plan = fixture.plan("A second prompt");
+        competing_plan.create.task = TaskId::new();
+        competing_plan.explicit_seat = Some(fixture.owner);
+        let competing_start = fixture.data.start_work(competing_plan).await;
+        assert!(matches!(
+            competing_start,
+            Err(message) if message.contains("A seat could not be prepared")
+        ));
+        let active = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .unwrap();
+        assert!(matches!(
+            active.seats[0].current_run,
+            ViewAvailability::Available(Some(run)) if run == started.run
+        ));
+        let mut started_seat_to_select = Some(started.owner.to_string());
+        let refreshed_roster = crate::fixtures::AppSnapshot::from_runtime(
+            fixture.data.project_name().to_owned(),
+            active,
+        );
+        assert_eq!(
+            crate::shell::selected_seat_position(
+                &refreshed_roster.seats,
+                &mut started_seat_to_select,
+                None,
+            ),
+            Some(0),
+            "the real Start result selects its auto-created owner in the refreshed roster"
+        );
+
+        let output = tokio::time::timeout(Duration::from_secs(5), started.provisional.recv())
+            .await
+            .expect("provisional output arrives")
+            .unwrap();
+        assert_eq!(output.run, started.run);
+        fixture.provider_release.notify_one();
+        started.completion.await.unwrap().unwrap();
+        assert!(started.finished.changed().await.is_ok());
+
+        let transcript = fixture
+            .runtime
+            .transcript_content_page(fixture.project, started.run, None, 10, 16_384)
+            .await
+            .unwrap();
+        assert!(transcript.blocks.iter().any(|block| matches!(
+            block.message.content(),
+            [ContentBlock::Text { text }] if text == "Started reply"
+        )));
+        let completed = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .unwrap();
+        assert!(matches!(
+            completed.seats[0].current_run,
+            ViewAvailability::Available(None)
+        ));
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+    drop(fixture.data);
+    drop(fixture.runtime);
+    drop(fixture.executor);
+    fs::remove_dir_all(fixture.root).unwrap();
+}
+
+#[test]
+fn failed_reads_keep_the_selection_token_for_staleness_checks() {
+    let mut selections = ProjectSelectionEpoch::default();
+    let selection = selections.select(ProjectId::new());
+    let failed = ProjectLoadOutcome {
+        selection,
+        result: Err(ProjectLoadError::Runtime),
+    };
+    assert_eq!(failed.selection, selection);
+    assert!(failed.result.is_err());
+}
+
+#[test]
+fn project_adapter_lists_creates_and_rebinds_without_another_host() {
+    let root = std::env::temp_dir().join(format!("hull-project-list-{}", Uuid::now_v7()));
+    let workspace = root.join("workspace");
+    fs::create_dir_all(&workspace).expect("workspace folder exists");
+    let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+    let data = host.data();
+    let listed = block_on_without_tokio(data.load_projects(0, 10));
+    assert_eq!(listed.offset, 0);
+    let initial = listed.result.unwrap().projects;
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].root, None);
+
+    let project = ProjectId::new();
+    let command = RuntimeCommand::CreateProject {
+        command_id: CommandId::new(),
+        project,
+        name: "Selected workspace".into(),
+        root: Some(workspace.clone()),
+    };
+    block_on_without_tokio(data.submit_project_command(command))
+        .expect("project creation succeeds");
+    let listed: ProjectListLoadOutcome = block_on_without_tokio(data.load_projects(0, 10));
+    let projects = listed.result.unwrap().projects;
+    let selected_item = projects.iter().find(|item| item.id == project).unwrap();
+    assert_eq!(projects.len(), 2);
+    assert_eq!(
+        selected_item.root.as_deref(),
+        Some(fs::canonicalize(&workspace).unwrap().as_path())
+    );
+
+    let selected = data.for_project(project, selected_item.name.clone());
+    assert_eq!(selected.project(), project);
+    assert_eq!(selected.project_name(), "Selected workspace");
+    let selection = ProjectSelection::new(project, CommandId::new());
+    assert!(
+        block_on_without_tokio(selected.load_project(selection))
+            .result
+            .is_ok()
+    );
+
+    drop(selected);
+    drop(data);
+    host.shutdown_and_join();
+    drop(host);
+    fs::remove_dir_all(root).expect("database is closed before cleanup");
+}
+
+#[test]
+fn shared_read_admission_is_bounded_under_concurrent_callers() {
+    let tracker = Arc::new(ReadTracker {
+        reads: std::sync::Mutex::new(Reads {
+            accepting: true,
+            active: 0,
+        }),
+        changed: tokio::sync::Notify::new(),
+    });
+    let guards = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ready = Arc::new(std::sync::Barrier::new(16));
+    let mut threads = Vec::new();
+
+    for _ in 0..16 {
+        let tracker = tracker.clone();
+        let guards = guards.clone();
+        let ready = ready.clone();
+        threads.push(thread::spawn(move || {
+            ready.wait();
+            if let ReadAdmission::Acquired(guard) = tracker.begin() {
+                guards
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(guard);
+            }
+        }));
+    }
+
+    for thread in threads {
+        thread.join().expect("admission worker completes");
+    }
+    let mut guards = guards
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(guards.len(), MAX_ACTIVE_READS);
+    assert_eq!(
+        tracker
+            .reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active,
+        MAX_ACTIVE_READS
+    );
+    assert!(matches!(tracker.begin(), ReadAdmission::Busy));
+    drop(guards.drain(..));
+    assert_eq!(
+        tracker
+            .reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active,
+        0
+    );
+}
+
+#[test]
+fn busy_read_keeps_the_original_selection_token() {
+    let root = std::env::temp_dir().join(format!("hull-u2b-busy-{}", Uuid::now_v7()));
+    let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+    let data = host.data();
+    let guards: Vec<_> = (0..MAX_ACTIVE_READS)
+        .map(|_| match data.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            _ => panic!("read slot should be available"),
+        })
+        .collect();
+    let selection = ProjectSelection::new(data.project(), CommandId::new());
+
+    let outcome = block_on_without_tokio(data.load_project(selection));
+    assert_eq!(outcome.selection, selection);
+    assert!(matches!(outcome.result, Err(ProjectLoadError::Busy)));
+
+    drop(guards);
+    drop(data);
+    host.shutdown_and_join();
+    drop(host);
+    fs::remove_dir_all(root).expect("database is closed before cleanup");
+}
+
+#[test]
+fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
+    let tracker = Arc::new(ReadTracker {
+        reads: std::sync::Mutex::new(Reads {
+            accepting: true,
+            active: 0,
+        }),
+        changed: tokio::sync::Notify::new(),
+    });
+    let mut guards: Vec<_> = (0..MAX_ACTIVE_READS)
+        .map(|_| match tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            _ => panic!("read slot should be available"),
+        })
+        .collect();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+
+    runtime.block_on(async {
+        let waiting_tracker = tracker.clone();
+        let waiter = tokio::spawn(async move { waiting_tracker.wait_for_capacity().await });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        drop(guards.pop());
+        assert!(waiter.await.expect("capacity waiter completes"));
+
+        let ReadAdmission::Acquired(guard) = tracker.begin() else {
+            panic!("read slot should be available after release");
+        };
+        let closing_tracker = tracker.clone();
+        let closer = tokio::spawn(async move { closing_tracker.close_and_drain().await });
+        tokio::task::yield_now().await;
+        assert!(matches!(tracker.begin(), ReadAdmission::Closed));
+        assert!(!closer.is_finished());
+        drop(guard);
+        drop(guards);
+        closer.await.expect("shutdown drain completes");
+    });
+}
+
+#[test]
+fn old_project_reads_are_stale_after_switch_and_reselect() {
+    let mut selections = ProjectSelectionEpoch::default();
+    let project = ProjectId::new();
+    let first = selections.select(project);
+    let other = selections.select(ProjectId::new());
+    let second = selections.select(project);
+    assert!(!selections.is_current(first));
+    assert!(!selections.is_current(other));
+    assert!(selections.is_current(second));
+}
+
+#[test]
+fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() {
+    let root = std::env::temp_dir().join(format!("hull-u2b-{}", Uuid::now_v7()));
+    let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+    let data = host.data();
+    let selection = ProjectSelection::new(data.project(), CommandId::new());
+    let loaded = block_on_without_tokio(data.load_project(selection));
+    assert!(loaded.result.is_ok());
+    assert_eq!(loaded.selection, selection);
+
+    let missing = ProjectSelection::new(ProjectId::new(), CommandId::new());
+    let failed = block_on_without_tokio(data.load_project(missing));
+    assert!(matches!(failed.result, Err(ProjectLoadError::Runtime)));
+
+    drop(data);
+    host.shutdown_and_join();
+    drop(host);
+    fs::remove_dir_all(root).expect("database is closed before cleanup");
+}
+
+#[test]
+fn app_runtime_does_not_start_with_invalid_provider_routes() {
+    let root = std::env::temp_dir().join(format!("hull-invalid-routes-{}", Uuid::now_v7()));
+    fs::create_dir_all(&root).expect("app data directory exists");
+    fs::write(root.join("provider-routes.json"), b"not valid route config")
+        .expect("invalid provider routes are written");
+
+    let Err(error) = RuntimeHost::start_at(root.clone()) else {
+        panic!("invalid routes must prevent Runtime startup");
+    };
+    assert_eq!(error, "Provider route configuration could not be loaded");
+
+    fs::remove_dir_all(root).expect("failed Runtime startup released the database");
+}
