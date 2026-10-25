@@ -1,13 +1,16 @@
 # Slice 02 progress
 
-Planned, not started. Follows V2 slice 01. Reconciled from [research #495](../../../../docs/research/hull-v2-hooks.md) against main `79f9e576`. The lead assigns these capability handoffs in order. New paths below are proposed modules. Hooks are ordinary automation, with no permission/reapproval feature or new gate.
+In progress, following V2 slice 01. Reconciled from [research #495](../../../../docs/research/hull-v2-hooks.md) against main. Hooks are ordinary automation, with no permission/reapproval feature or new gate.
+
+## Current: configuration and recorded SessionStart
+
+1. **Configuration and a recorded lifecycle hook.**
+   - Implemented: user/project `hooks.json` and supported `.claude/settings.json` sources normalize into ordered command handlers with matcher, deduplication, timeout, and source diagnostics. Runtime runs SessionStart startup/resume handlers through the bounded owned process path, persists invocation/effect/result/context to the transcript, redacts sensitive output, and reports interrupted events without replaying uncertain effects. Shared host-runtime loading serves app and CLI.
+   - Evidence: parser tests cover source order, duplicate suppression, malformed/unsupported entries, and valid-entry retention. A Runtime journey verifies one process execution, applied context in the provider request, and internal audit records excluded from that request. Strict clippy and the full `hull-runtime` test suite pass.
+   - Remaining proof: verify configured host-runtime behavior through both app and CLI, and prove recorded hook result/context survive Runtime restart. No detached observer-only audit claim.
 
 ## Next, in order
 
-1. **Configuration and a recorded lifecycle hook.**
-   - Files: new `crates/runtime/src/hooks.rs`, shared loading in `crates/runtime/src/host_config.rs`, Runtime wiring in `crates/runtime/src/lib.rs`, existing `crates/runtime/src/tools.rs` process ownership, and transcript persistence via `crates/store/src/execution.rs` / `lib.rs`.
-   - Build: normalize user/project command-handler configuration with explicit source/order, matchers and duplicates; implement SessionStart JSON stdin and bounded result/context recording. Reuse existing transcript event/storage contracts, adding a focused DTO only if needed. A process exit and the external effect are separate facts.
-   - Done check: the same startup/resume event invokes one configured handler once in app and CLI, recorded source/process outcome/context survives restart, and bad/unsupported configuration reports its source without hiding valid entries. No detached observer-only audit claim.
 2. **Prompt and tool lifecycle behavior.**
    - Files: `crates/runtime/src/hooks.rs`, admission/provider/tool loop in `crates/runtime/src/lib.rs`, native/MCP schemas in `crates/runtime/src/tools.rs` / `tool_schema.rs`, context assembly in `crates/core/src/context.rs`.
    - Build: UserPromptSubmit, PreToolUse and PostToolUse with explicit event/output contracts. Apply prompt/pre-tool veto before dispatch, validate replacement input against the selected schema and append labelled post-tool feedback without rolling back a recorded effect. Other exits/malformed JSON remain visible errors, not fabricated veto/success.
@@ -19,4 +22,4 @@ Planned, not started. Follows V2 slice 01. Reconciled from [research #495](../..
 
 ## Acceptance gaps
 
-All SPEC proof boxes remain unchecked. Neither vendor's process hook output alone proves Hull's durable transcript contract. The six events, recovery and terminal behavior require implementation evidence. HTTP/prompt/agent hooks, extra vendor events, plugins and Jcode configuration import remain outside this slice.
+All SPEC proof boxes remain unchecked. Step 1 still needs app/CLI and restart acceptance evidence. The remaining five events, full recovery, and terminal behavior require implementation evidence. HTTP/prompt/agent hooks, extra vendor events, plugins and Jcode configuration import remain outside this slice.

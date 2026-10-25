@@ -145,21 +145,22 @@ fn load_hook_files(files: Vec<HookFile>) -> HookConfig {
                 continue;
             }
         };
-        let parsed: Value = match serde_json::from_slice(&contents) {
-            Ok(value) => value,
-            Err(_) => {
-                config.diagnostics.push(HookDiagnostic {
-                    source: file.source,
-                    message: "hook configuration is not valid JSON",
-                });
-                continue;
-            }
+        let Ok(parsed) = serde_json::from_slice::<Value>(&contents) else {
+            config.diagnostics.push(HookDiagnostic {
+                source: file.source,
+                message: "hook configuration is not valid JSON",
+            });
+            continue;
         };
         append_hook_value(&mut config, &mut seen, &file.source, &parsed);
     }
     config
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "This parser keeps ordered event, matcher, and handler validation beside its diagnostics."
+)]
 fn append_hook_value(
     config: &mut HookConfig,
     seen: &mut HashSet<(HookEvent, Option<String>, String)>,
