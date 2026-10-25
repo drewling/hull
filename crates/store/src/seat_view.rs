@@ -21,6 +21,38 @@ const MAX_HELD_DELIVERY_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
+/// Stable result of ensuring an eligible native seat for a Start request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct EnsureNativeSeatReceipt {
+    pub command_id: CommandId,
+    pub seat: SeatId,
+    pub created: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct StoredNativeSeatReceipt {
+    command_id: CommandId,
+    first_cursor: Option<EventCursor>,
+    last_cursor: Option<EventCursor>,
+    task: Option<TaskId>,
+    queue_item: Option<hull_core::QueueItemId>,
+    seat: SeatId,
+    created: bool,
+}
+
+/// Input for a receipt-backed, project-scoped native seat selection or creation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct EnsureNativeSeatInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    /// Frozen candidate ID used only if no eligible seat is available.
+    pub candidate: SeatId,
+    /// Set only when the user explicitly chose a seat. Auto mode must pass `None`.
+    pub explicitly_selected: Option<SeatId>,
+    /// Cursor of the complete roster used for advisory selection.
+    pub expected_cursor: EventCursor,
+}
+
 type SeatControlSessionRow = (
     String,
     Option<i64>,
@@ -556,50 +588,78 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let project_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !project_exists {
-                return Err(StoreError::ProjectNotFound);
-            }
-            let cursor = current_event_cursor(&transaction, project)?;
-            let count: i64 = transaction.query_row(
-                "SELECT COUNT(*) FROM seats WHERE project_id=?1",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            let seat_count = usize::try_from(count).map_err(|_| StoreError::MalformedRecord)?;
-            if seat_count > limit {
-                return Err(StoreError::LimitExceeded);
-            }
-            let observed_at = Timestamp::now();
-            let mut statement = transaction
-                .prepare("SELECT id,name FROM seats WHERE project_id=?1 ORDER BY created_at,id")?;
-            let rows = statement.query_map([project.to_string()], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            let mut seats = Vec::with_capacity(seat_count);
-            for row in rows {
-                let (seat_text, name) = row?;
-                let seat = parse_id::<SeatId>(&seat_text)?;
-                seats.push(project_seat_view(
-                    &transaction,
-                    project,
-                    seat,
-                    name,
-                    observed_at,
-                )?);
-            }
-            drop(statement);
+            let snapshot = seat_view_snapshot_in_transaction(&transaction, project, limit)?;
             transaction.commit()?;
-            Ok(SeatViewSnapshot {
-                project,
-                cursor,
-                observed_at,
-                availability: ViewAvailability::Available(()),
-                seats,
+            Ok(snapshot)
+        })
+    }
+
+    /// Reuses an eligible project seat or creates a native assistant when the complete roster is
+    /// empty or every seat is known to be running. The request command ID is the idempotency key.
+    /// The selected seat is stored in the existing receipt JSON payload and returned on replay.
+    ///
+    /// # Errors
+    /// Returns an error for an unavailable or changed roster, an ineligible explicit seat, a
+    /// blocked project policy, a conflicting command receipt, or persistence failure.
+    pub fn ensure_native_seat_for_start(
+        &self,
+        input: EnsureNativeSeatInput,
+    ) -> Result<EnsureNativeSeatReceipt, StoreError> {
+        let hash = payload_hash(
+            "ensure_native_seat_for_start",
+            &(input.project, input.candidate, input.explicitly_selected),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) =
+                replay_receipt::<StoredNativeSeatReceipt>(&transaction, input.command_id, &hash)?
+            {
+                return Ok(EnsureNativeSeatReceipt {
+                    command_id: receipt.command_id,
+                    seat: receipt.seat,
+                    created: receipt.created,
+                });
+            }
+            ensure_project_active(&transaction, input.project)?;
+
+            let snapshot = seat_view_snapshot_in_transaction(
+                &transaction,
+                input.project,
+                MAX_SEAT_VIEW_LIMIT,
+            )?;
+            if snapshot.cursor != input.expected_cursor {
+                return Err(StoreError::RevisionConflict);
+            }
+            let selected = select_seat_for_start(&snapshot, input.explicitly_selected)?;
+            let (seat, created, cursor) = if let Some(seat) = selected {
+                (seat, false, None)
+            } else {
+                if !can_provision_native_seat(&transaction, &snapshot)? {
+                    return Err(StoreError::LifecycleBlocked);
+                }
+                create_native_assistant(
+                    &transaction,
+                    input.project,
+                    input.candidate,
+                    input.command_id,
+                )?
+            };
+            let stored = StoredNativeSeatReceipt {
+                command_id: input.command_id,
+                first_cursor: cursor,
+                last_cursor: cursor,
+                task: None,
+                queue_item: None,
+                seat,
+                created,
+            };
+            save_receipt(&transaction, &hash, &stored)?;
+            transaction.commit()?;
+            Ok(EnsureNativeSeatReceipt {
+                command_id: input.command_id,
+                seat,
+                created,
             })
         })
     }
@@ -1526,6 +1586,230 @@ fn project_seat_view(
     })
 }
 
+fn seat_view_snapshot_in_transaction(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    limit: usize,
+) -> Result<SeatViewSnapshot, StoreError> {
+    if limit == 0 || limit > MAX_SEAT_VIEW_LIMIT {
+        return Err(StoreError::LimitExceeded);
+    }
+    let project_exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+        [project.to_string()],
+        |row| row.get(0),
+    )?;
+    if !project_exists {
+        return Err(StoreError::ProjectNotFound);
+    }
+    let cursor = current_event_cursor(transaction, project)?;
+    let count: i64 = transaction.query_row(
+        "SELECT COUNT(*) FROM seats WHERE project_id=?1",
+        [project.to_string()],
+        |row| row.get(0),
+    )?;
+    let seat_count = usize::try_from(count).map_err(|_| StoreError::MalformedRecord)?;
+    if seat_count > limit {
+        return Err(StoreError::LimitExceeded);
+    }
+    let observed_at = Timestamp::now();
+    let mut statement = transaction
+        .prepare("SELECT id,name FROM seats WHERE project_id=?1 ORDER BY created_at,id")?;
+    let rows = statement.query_map([project.to_string()], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut seats = Vec::with_capacity(seat_count);
+    for row in rows {
+        let (seat_text, name) = row?;
+        let seat = parse_id::<SeatId>(&seat_text)?;
+        seats.push(project_seat_view(
+            transaction,
+            project,
+            seat,
+            name,
+            observed_at,
+        )?);
+    }
+    Ok(SeatViewSnapshot {
+        project,
+        cursor,
+        observed_at,
+        availability: ViewAvailability::Available(()),
+        seats,
+    })
+}
+
+fn select_seat_for_start(
+    snapshot: &SeatViewSnapshot,
+    explicitly_selected: Option<SeatId>,
+) -> Result<Option<SeatId>, StoreError> {
+    if let Some(seat_id) = explicitly_selected {
+        return snapshot
+            .seats
+            .iter()
+            .find(|seat| seat.seat == seat_id && seat_is_start_eligible(seat))
+            .map(|seat| Some(seat.seat))
+            .ok_or(StoreError::LifecycleBlocked);
+    }
+    if let Some(seat) = snapshot
+        .seats
+        .iter()
+        .filter(|seat| seat_is_start_eligible(seat))
+        .min_by_key(|seat| {
+            let lifecycle_rank = match seat.lifecycle {
+                ViewAvailability::Available(
+                    hull_core::SeatLifecycleState::Awake
+                    | hull_core::SeatLifecycleState::IdlePending,
+                ) => 0,
+                ViewAvailability::Available(hull_core::SeatLifecycleState::Dormant) => 1,
+                ViewAvailability::Unknown => 2,
+                ViewAvailability::Unavailable | ViewAvailability::Unsupported => 3,
+            };
+            (lifecycle_rank, seat.seat)
+        })
+    {
+        return Ok(Some(seat.seat));
+    }
+    Ok(None)
+}
+
+fn seat_is_start_eligible(seat: &SeatView) -> bool {
+    seat.attention == SeatAttention::None
+        && matches!(seat.current_run, ViewAvailability::Available(None))
+        && matches!(
+            seat.delivery.desired_policy,
+            ViewAvailability::Available(DeliveryPolicy::Automatic)
+        )
+        && matches!(
+            seat.lifecycle,
+            ViewAvailability::Available(
+                hull_core::SeatLifecycleState::Awake
+                    | hull_core::SeatLifecycleState::IdlePending
+                    | hull_core::SeatLifecycleState::Dormant
+            ) | ViewAvailability::Unknown
+        )
+}
+
+fn can_provision_native_seat(
+    transaction: &Transaction<'_>,
+    snapshot: &SeatViewSnapshot,
+) -> Result<bool, StoreError> {
+    if snapshot.seats.is_empty() {
+        return Ok(!project_has_active_human_control(
+            transaction,
+            snapshot.project,
+        )?);
+    }
+    let all_known_busy = snapshot.seats.iter().all(|seat| {
+        seat.attention == SeatAttention::None
+            && matches!(seat.current_run, ViewAvailability::Available(Some(_)))
+            && matches!(
+                seat.delivery.desired_policy,
+                ViewAvailability::Available(DeliveryPolicy::Automatic)
+            )
+            && matches!(
+                seat.lifecycle,
+                ViewAvailability::Available(_) | ViewAvailability::Unknown
+            )
+    });
+    Ok(all_known_busy && !project_has_active_human_control(transaction, snapshot.project)?)
+}
+
+fn project_has_active_human_control(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<bool, StoreError> {
+    let now = timestamp_text(Timestamp::now());
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM human_control_leases WHERE project_id=?1 AND expires_at>?2)",
+            params![project.to_string(), now],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
+fn ensure_project_active(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<(), StoreError> {
+    let archived_at: Option<Option<String>> = transaction
+        .query_row(
+            "SELECT archived_at FROM projects WHERE id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match archived_at {
+        None => Err(StoreError::ProjectNotFound),
+        Some(Some(_)) => Err(StoreError::ProjectArchived),
+        Some(None) => Ok(()),
+    }
+}
+
+fn create_native_assistant(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+    command_id: CommandId,
+) -> Result<(SeatId, bool, Option<EventCursor>), StoreError> {
+    let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
+    let existing_names = statement
+        .query_map([project.to_string()], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
+    let name = next_native_assistant_name(&existing_names);
+    let role = "assistant";
+    let created_at = timestamp_text(Timestamp::now());
+    transaction.execute(
+        "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,?3,?4,?5)",
+        params![
+            seat.to_string(),
+            project.to_string(),
+            name,
+            role,
+            created_at
+        ],
+    )?;
+    transaction.execute(
+        "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
+        params![project.to_string(), seat.to_string()],
+    )?;
+    let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+    let cursor = append_event(
+        transaction,
+        &scope,
+        AggregateId::Seat(seat),
+        1,
+        command_id,
+        Actor::User,
+        DomainEvent::SeatCreated {
+            seat,
+            name: name.clone(),
+            role: role.to_owned(),
+        },
+    )?;
+    Ok((seat, true, Some(cursor)))
+}
+
+fn next_native_assistant_name(existing_names: &[String]) -> String {
+    let candidate = |index: usize| {
+        if index == 0 {
+            "Builder".to_owned()
+        } else {
+            format!("Builder {}", index.saturating_add(1))
+        }
+    };
+    (0..=existing_names.len())
+        .map(candidate)
+        .find(|candidate| {
+            !existing_names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(candidate))
+        })
+        .unwrap_or_else(|| format!("Builder {}", existing_names.len().saturating_add(2)))
+}
+
 type RunProjection = (
     SeatAttention,
     ViewAvailability<Option<RunId>>,
@@ -1844,5 +2128,27 @@ fn add_cache_write_details(
             cache_write_12h: sum(first_long_window, second_long_window)?,
         })),
         _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod native_assistant_name_tests {
+    use super::next_native_assistant_name;
+
+    #[test]
+    fn native_assistant_names_are_distinct_within_a_project() {
+        assert_eq!(next_native_assistant_name(&[]), "Builder");
+        assert_eq!(
+            next_native_assistant_name(&["Builder".to_owned()]),
+            "Builder 2"
+        );
+        assert_eq!(
+            next_native_assistant_name(&[
+                "Builder".to_owned(),
+                "builder 2".to_owned(),
+                "Seat".to_owned(),
+            ]),
+            "Builder 3"
+        );
     }
 }
