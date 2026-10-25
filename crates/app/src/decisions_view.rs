@@ -647,37 +647,36 @@ impl DecisionsView {
             format!("{requester} · {summary}")
         };
         Some(
-            div()
-                .id(("decision", index))
-                .h(px(58.))
-                .px_3()
-                .py_1()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .overflow_hidden()
-                .bg(if self.state.selected == Some(id) {
-                    theme.selected
-                } else {
-                    theme.bg
-                })
-                .hover(|s| s.bg(theme.hover))
-                .child(
+            theme
+                .list_row(
                     div()
-                        .text_size(px(13.))
-                        .truncate()
-                        .child(request.question.clone()),
+                        .id(("decision", index))
+                        .w_full()
+                        .h(px(58.))
+                        .px_3()
+                        .py_1()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .truncate()
+                                .child(request.question.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.text_muted)
+                                .truncate()
+                                .child(subtitle),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select(id, window, cx);
+                        })),
+                    self.state.selected == Some(id),
                 )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme.text_muted)
-                        .truncate()
-                        .child(subtitle),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select(id, window, cx);
-                }))
                 .into_any_element(),
         )
     }
