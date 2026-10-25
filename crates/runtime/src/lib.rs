@@ -15,6 +15,7 @@ mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
 mod seat_view;
+pub mod skills;
 pub mod terminal;
 mod todo;
 mod tool_schema;
@@ -92,6 +93,7 @@ use hull_store::{
     StoreError, WakeClaim, WakeFailure, WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
+use skills::SkillRegistry;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
@@ -3267,6 +3269,19 @@ impl Runtime {
             let mut committed_turn = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
+                if has_tools
+                    && tool_dispatch != ToolDispatchMode::Disabled
+                    && let Some(index) = self.skill_model_index(project).await
+                {
+                    conversation.insert(
+                        1,
+                        Message::new(
+                            MessageId::new(),
+                            Role::System,
+                            vec![ContentBlock::Text { text: index }],
+                        ),
+                    );
+                }
                 loop {
                     if let Some(pin) = &rewrite_pin {
                         self.validate_user_model_rewrite_pin(pin).await?;
@@ -4034,6 +4049,22 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::Skill { user_root } = &registration.backend {
+            let roster = self.project_roster(project, 1).await?;
+            let project_root = roster.project.root.as_deref().map(Path::new);
+            let registry = SkillRegistry::discover(project_root, Some(user_root));
+            let name = call.arguments()["name"].as_str().unwrap_or_default();
+            match registry.load_for_model(name) {
+                Ok(skill) => ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: format!("# {}\n\n{}", skill.metadata.name, skill.body),
+                    }],
+                },
+                Err(_) => ToolOutcome::Error {
+                    code: "skill_unavailable".into(),
+                    message: "skill is unavailable or cannot be loaded".into(),
+                },
+            }
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
             if let Some(root) = project_shell_root {
                 let command = call.arguments()["command"].as_str().unwrap_or_default();
@@ -4153,6 +4184,16 @@ impl Runtime {
         .await
         .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
         Ok(hull_core::ToolResult::new(call_id, effect, outcome))
+    }
+
+    async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
+        let registration = self.inner.tools.get(&(None, "skill".to_owned()))?;
+        let ToolBackend::Skill { user_root } = &registration.backend else {
+            return None;
+        };
+        let roster = self.project_roster(project, 1).await.ok()?;
+        let project_root = roster.project.root.as_deref().map(Path::new);
+        Some(SkillRegistry::discover(project_root, Some(user_root)).model_index())
     }
 
     #[allow(
@@ -4749,7 +4790,7 @@ fn validate_tool_backend(
         };
     }
     let (project, is_write) = match backend {
-        ToolBackend::Host(_) => return Ok(()),
+        ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
         ToolBackend::ProjectShell => return Err(RuntimeError::InvalidToolArguments),
         ToolBackend::Mcp { project, .. } => {
             return if context.scope.project() == *project {
