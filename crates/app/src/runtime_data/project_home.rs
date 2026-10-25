@@ -2,7 +2,7 @@
 //! represented honestly instead of turning a failed query into an empty section.
 
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
-use hull_core::{ProjectId, SeatViewSnapshot, Timestamp};
+use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
 use hull_store::ProjectRoster;
 
@@ -11,7 +11,13 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub roster: Result<ProjectRoster, ProjectLoadError>,
     pub seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
+    pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     pub observed_at: Timestamp,
+}
+
+pub(crate) struct ProjectHomeTodo {
+    pub seat_name: String,
+    pub plan: Result<TodoPlan, ProjectLoadError>,
 }
 
 impl RuntimeProjectData {
@@ -52,13 +58,54 @@ async fn load_project_home_sources(
             .await
     };
     let (roster, seat_view, needs_you) = tokio::join!(roster, seat_view, needs_you);
+    let todo_plans = match &seat_view {
+        Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
+            load_todo_plans(runtime, project, &snapshot.seats).await
+        }
+        Ok(_) | Err(_) => Err(ProjectLoadError::Runtime),
+    };
     ProjectHomeLoadOutcome {
         selection,
         roster: roster.map_err(ProjectLoadError::from),
         seat_view: seat_view.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::from),
+        todo_plans,
         observed_at: Timestamp::now(),
     }
+}
+
+async fn load_todo_plans(
+    runtime: Runtime,
+    project: ProjectId,
+    seats: &[hull_core::SeatView],
+) -> Result<Vec<ProjectHomeTodo>, ProjectLoadError> {
+    let context =
+        DecisionReadContext::for_local_user(vec![project]).map_err(ProjectLoadError::from)?;
+    let mut todos = Vec::with_capacity(seats.len());
+    for (batch_index, batch) in seats.chunks(8).enumerate() {
+        let batch_start = batch_index * 8;
+        let mut tasks = tokio::task::JoinSet::new();
+        for (offset, seat) in batch.iter().enumerate() {
+            let runtime = runtime.clone();
+            let context = context.clone();
+            let seat_id = seat.seat;
+            let seat_name = seat.display_name.clone();
+            tasks.spawn(async move {
+                let plan = runtime
+                    .seat_todo_plan_for_user(&context, project, seat_id)
+                    .await
+                    .map_err(ProjectLoadError::from);
+                (batch_start + offset, ProjectHomeTodo { seat_name, plan })
+            });
+        }
+        let mut results = Vec::with_capacity(batch.len());
+        while let Some(result) = tasks.join_next().await {
+            results.push(result.map_err(|_| ProjectLoadError::ExecutorStopped)?);
+        }
+        results.sort_by_key(|(index, _)| *index);
+        todos.extend(results.into_iter().map(|(_, todo)| todo));
+    }
+    Ok(todos)
 }
 
 impl ProjectHomeLoadOutcome {
@@ -68,6 +115,7 @@ impl ProjectHomeLoadOutcome {
             roster: Err(ProjectLoadError::Busy),
             seat_view: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
+            todo_plans: Err(ProjectLoadError::Busy),
             observed_at: Timestamp::now(),
         }
     }
@@ -78,6 +126,7 @@ impl ProjectHomeLoadOutcome {
             roster: Err(ProjectLoadError::ExecutorStopped),
             seat_view: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
+            todo_plans: Err(ProjectLoadError::ExecutorStopped),
             observed_at: Timestamp::now(),
         }
     }
@@ -111,6 +160,7 @@ mod tests {
             outcome.needs_you.unwrap().decisions,
             Vec::<hull_core::DecisionSnapshot>::new()
         );
+        assert!(outcome.todo_plans.unwrap().is_empty());
         host.shutdown_and_join();
         let _ = fs::remove_dir_all(root);
     }

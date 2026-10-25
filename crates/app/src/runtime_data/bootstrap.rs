@@ -10,13 +10,16 @@ pub(crate) mod routines;
 mod seat_control;
 #[path = "terminal.rs"]
 pub(crate) mod terminal;
+#[path = "todo.rs"]
+pub(crate) mod todo;
 #[path = "transcript.rs"]
 mod transcript;
 #[path = "user_model.rs"]
 pub(crate) mod user_model;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
-pub(crate) use project_home::ProjectHomeLoadOutcome;
+pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub(crate) use seat_control::SeatControlRequest;
+pub(crate) use todo::TodoPlanLoadState;
 
 use hull_core::{
     Actor, AttemptId, CommandId, Message, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
@@ -102,7 +105,7 @@ impl ProjectSelectionEpoch {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectLoadError {
     Busy,
     Runtime,
