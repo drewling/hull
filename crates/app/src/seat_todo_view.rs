@@ -1,8 +1,8 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
 use gpui::{
-    Context, MouseButton, Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div,
-    prelude::*, px,
+    Context, FocusHandle, MouseButton, Render, ScrollHandle, StatefulInteractiveElement, Task,
+    Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
@@ -23,6 +23,9 @@ pub(crate) struct SeatTodoView {
     plan_scroll: ScrollHandle,
     theme: Theme,
     load_task: Option<Task<()>>,
+    header_focus: FocusHandle,
+    refresh_focus: FocusHandle,
+    cue_measure_scheduled: bool,
 }
 
 impl SeatTodoView {
@@ -40,6 +43,9 @@ impl SeatTodoView {
             plan_scroll: ScrollHandle::new(),
             theme: *theme,
             load_task: None,
+            header_focus: cx.focus_handle().tab_stop(true),
+            refresh_focus: cx.focus_handle().tab_stop(true),
+            cue_measure_scheduled: false,
         };
         view.load(cx);
         view
@@ -59,6 +65,7 @@ impl SeatTodoView {
         self.state = TodoPlanLoadState::Loading;
         self.expanded = false;
         self.plan_scroll = ScrollHandle::new();
+        self.cue_measure_scheduled = false;
         self.load(cx);
     }
 
@@ -71,6 +78,7 @@ impl SeatTodoView {
         let data = self.data.clone();
         let target = self.target;
         self.state = TodoPlanLoadState::Loading;
+        self.cue_measure_scheduled = false;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_todo_plan(target.seat).await;
             let _ = this.update(cx, |this, cx| {
@@ -94,7 +102,7 @@ impl SeatTodoView {
         cx.notify();
     }
 
-    fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (summary, error) = match &self.state {
             TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
             TodoPlanLoadState::Failed(error) => (String::new(), Some(error)),
@@ -112,7 +120,7 @@ impl SeatTodoView {
             .items_center()
             .gap(px(spacing::SM))
             .child(
-                div().flex_1().min_w_0().child(
+                div().flex_1().min_w_0().child(focus_ring(
                     Button::new("toggle-seat-todo-plan")
                         .secondary()
                         .small()
@@ -122,6 +130,7 @@ impl SeatTodoView {
                         } else {
                             "Expand work plan"
                         })
+                        .tab_stop(false)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.expanded = !this.expanded;
                             cx.notify();
@@ -162,26 +171,28 @@ impl SeatTodoView {
                                     .text_color(self.theme.text_muted),
                                 ),
                         ),
-                ),
+                    &self.header_focus,
+                    window,
+                    &self.theme,
+                )),
             )
-            .child(
+            .child(focus_ring(
                 Button::new("refresh-seat-todo-plan")
                     .label(todo_plan_refresh_label(&self.state))
                     .small()
                     .outline()
                     .flex_shrink_0()
+                    .tab_stop(false)
                     .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
-            )
+                &self.refresh_focus,
+                window,
+                &self.theme,
+            ))
     }
 
     fn render_expanded_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let max_scroll = self.plan_scroll.max_offset().y;
-        let item_count = match &self.state {
-            TodoPlanLoadState::Ready(plan) => plan.items.len(),
-            _ => 0,
-        };
-        let has_more_steps =
-            should_show_more_steps(item_count, self.plan_scroll.offset().y, max_scroll);
+        let has_more_steps = should_show_more_steps(self.plan_scroll.offset().y, max_scroll);
         div()
             .w_full()
             .flex()
@@ -207,8 +218,23 @@ impl SeatTodoView {
                     .id("seat-todo-plan-scroll")
                     .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT))
                     .track_scroll(&self.plan_scroll)
+                    .focusable()
+                    .tab_stop(true)
                     .overflow_y_scrollbar()
                     .on_scroll_wheel(cx.listener(|_this, _, _, cx| cx.notify()))
+                    .on_key_down(cx.listener(|_this, event: &gpui::KeyDownEvent, _, cx| {
+                        if matches!(
+                            event.keystroke.key.as_str(),
+                            "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "space"
+                        ) {
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(|_this, event: &gpui::MouseMoveEvent, _, cx| {
+                        if event.dragging() {
+                            cx.notify();
+                        }
+                    }))
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|_this, _, _, cx| cx.notify()),
@@ -234,8 +260,36 @@ impl SeatTodoView {
     }
 }
 
+fn focus_ring(
+    child: impl IntoElement,
+    focus: &FocusHandle,
+    window: &Window,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .track_focus(focus)
+        .tab_stop(true)
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(if focus.is_focused(window) {
+            theme.focus
+        } else {
+            gpui::rgba(0x0000_0000)
+        })
+        .child(child)
+}
+
 impl Render for SeatTodoView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.expanded
+            && matches!(&self.state, TodoPlanLoadState::Ready(plan) if !plan.items.is_empty())
+            && !self.cue_measure_scheduled
+        {
+            self.cue_measure_scheduled = true;
+            cx.on_next_frame(window, |_, _, cx| {
+                cx.notify();
+            });
+        }
         let mut panel = div()
             .w_full()
             .flex()
@@ -245,7 +299,7 @@ impl Render for SeatTodoView {
             .bg(self.theme.surface)
             .border_b_1()
             .border_color(self.theme.border);
-        panel = panel.child(self.render_header(cx));
+        panel = panel.child(self.render_header(window, cx));
         if self.expanded {
             panel = panel.child(self.render_expanded_plan(cx));
         }
@@ -384,12 +438,8 @@ fn todo_plan_refresh_label(state: &TodoPlanLoadState) -> &'static str {
     }
 }
 
-fn should_show_more_steps(
-    item_count: usize,
-    offset: gpui::Pixels,
-    max_offset: gpui::Pixels,
-) -> bool {
-    item_count > 5 && max_offset > px(0.) && offset > -max_offset
+fn should_show_more_steps(offset: gpui::Pixels, max_offset: gpui::Pixels) -> bool {
+    max_offset > px(0.) && offset > -max_offset
 }
 
 #[cfg(test)]
@@ -398,10 +448,9 @@ mod tests {
 
     #[test]
     fn scroll_cue_hides_at_bottom_and_requires_overflow() {
-        assert!(should_show_more_steps(12, px(-90.), px(100.)));
-        assert!(!should_show_more_steps(12, px(-100.), px(100.)));
-        assert!(!should_show_more_steps(12, px(0.), px(0.)));
-        assert!(!should_show_more_steps(5, px(0.), px(100.)));
+        assert!(should_show_more_steps(px(-90.), px(100.)));
+        assert!(!should_show_more_steps(px(-100.), px(100.)));
+        assert!(!should_show_more_steps(px(0.), px(0.)));
     }
 
     #[test]

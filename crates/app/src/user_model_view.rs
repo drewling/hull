@@ -330,6 +330,7 @@ pub(crate) struct UserModelView {
     loading: bool,
     failed: bool,
     notice: Option<String>,
+    notice_is_error: bool,
     notice_revision: u64,
     notice_fading_revision: Option<u64>,
     expanded: Option<hull_core::EvidenceEpisodeId>,
@@ -381,6 +382,7 @@ impl UserModelView {
             loading: false,
             failed: false,
             notice: None,
+            notice_is_error: false,
             notice_revision: 0,
             notice_fading_revision: None,
             expanded: None,
@@ -546,6 +548,7 @@ impl UserModelView {
                 }
                 this.activity = UserModelActivity::Idle;
                 if outcome.result.is_err() {
+                    this.notice_is_error = false;
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
                 this.reload(cx);
@@ -631,6 +634,7 @@ impl UserModelView {
         let data = self.data.clone();
         self.activity = UserModelActivity::Updating;
         self.notice = None;
+        self.notice_is_error = false;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let outcome = data.update_user_model(model, scope, expected_state).await;
@@ -639,12 +643,14 @@ impl UserModelView {
                     return;
                 }
                 this.activity = UserModelActivity::Idle;
+                this.notice_is_error = outcome.result.is_err();
                 this.notice = Some(match outcome.result {
                     Ok(_) => "Updated. Hull will use this from now on.".to_owned(),
                     Err(error) if outcome.task.is_some() => {
-                        format!("The rebuild task could not finish. {error}")
+                        format!("The rebuild task could not finish. {error} Check the project, then try Update now again.")
                     }
-                    Err(error) => error,
+                    Err(error) if error.contains("Check that the project is available") => error,
+                    Err(error) => format!("{error} Check the project, then try Update now again."),
                 });
                 this.reload(cx);
             });
@@ -679,6 +685,7 @@ impl UserModelView {
             .find(|source| source.id() == original.source())
             .cloned()
         else {
+            self.notice_is_error = false;
             self.notice = Some("This choice's source is no longer available.".into());
             cx.notify();
             return;
@@ -706,6 +713,7 @@ impl UserModelView {
             occurred_at: Some(now),
             recorded_at: now,
         }) else {
+            self.notice_is_error = false;
             self.notice = Some("That correction is too long. Shorten it and try again.".into());
             cx.notify();
             return;
@@ -733,6 +741,7 @@ impl UserModelView {
                     this.correcting = None;
                     this.pending_list_focus_restore = Some(this.list_focus.clone());
                 } else {
+                    this.notice_is_error = false;
                     this.notice = Some(
                         "Could not save this correction. Your text is still here. Try again."
                             .into(),
@@ -745,6 +754,7 @@ impl UserModelView {
     }
 
     fn show_saved_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice_is_error = false;
         self.notice = Some("Saved. Hull will use it from the next update.".into());
         self.notice_revision = self.notice_revision.wrapping_add(1);
         self.notice_fading_revision = None;
@@ -769,6 +779,7 @@ impl UserModelView {
                     && this.notice_fading_revision == Some(notice_revision)
                 {
                     this.notice = None;
+                    this.notice_is_error = false;
                     this.notice_fading_revision = None;
                     cx.notify();
                 }
@@ -836,6 +847,7 @@ impl UserModelView {
                 }
                 this.activity = UserModelActivity::Idle;
                 if outcome.result.is_err() {
+                    this.notice_is_error = false;
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
                 this.reload(cx);
@@ -1381,7 +1393,11 @@ impl Render for UserModelView {
             .w_full()
             .min_h(px(META_SIZE + spacing::XS))
             .text_size(px(META_SIZE))
-            .text_color(theme.text_muted);
+            .text_color(if self.notice_is_error {
+                theme.status_error
+            } else {
+                theme.text_muted
+            });
         let notice_element = if let Some(notice) = &self.notice {
             let notice_element = notice_element.child(notice.clone());
             if self.notice_fading_revision == Some(self.notice_revision) {

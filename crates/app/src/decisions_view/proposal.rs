@@ -123,7 +123,11 @@ fn proposal_actions(
                 .h(px(28.))
                 .bg(theme.accent)
                 .text_color(theme.on_accent)
-                .disabled(this.state.answer_in_flight || this.proposal_transition_in_flight)
+                .disabled(
+                    this.state.answer_in_flight
+                        || this.proposal_transition_in_flight
+                        || this.proposal_transition.is_some(),
+                )
                 .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
         )
         .child(
@@ -136,7 +140,11 @@ fn proposal_actions(
                 .border_color(theme.border_strong)
                 .bg(theme.surface)
                 .text_color(theme.text)
-                .disabled(this.state.answer_in_flight || this.proposal_transition_in_flight)
+                .disabled(
+                    this.state.answer_in_flight
+                        || this.proposal_transition_in_flight
+                        || this.proposal_transition.is_some(),
+                )
                 .on_click(cx.listener(|this, _, _, cx| this.reject_model_proposal(cx))),
         )
         .child(

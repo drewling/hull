@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{Context, Entity, Render, Task, Window, div, prelude::*, px};
+use gpui::{Context, Entity, FocusHandle, Render, Task, Window, div, prelude::*, px};
 use hull_core::{
     CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
     SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
@@ -61,6 +61,8 @@ pub(crate) struct SeatView {
     target: SeatViewTarget,
     seat: RuntimeSeatView,
     tab: SeatViewTab,
+    transcript_tab_focus: FocusHandle,
+    terminal_tab_focus: FocusHandle,
     control: ControlPresentation,
     control_request: Option<PendingControlRequest>,
     control_lease: Option<ControlLease>,
@@ -130,6 +132,8 @@ impl SeatView {
             target,
             seat,
             tab: SeatViewTab::Transcript,
+            transcript_tab_focus: cx.focus_handle().tab_stop(true),
+            terminal_tab_focus: cx.focus_handle().tab_stop(true),
             control: ControlPresentation::Observing,
             control_request: None,
             control_lease: None,
@@ -584,7 +588,7 @@ impl SeatView {
         cost_label(&self.seat.usage)
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(px(36.))
             .px(px(16.))
@@ -598,6 +602,8 @@ impl SeatView {
                 SeatViewTab::Transcript,
                 self.tab,
                 &self.theme,
+                &self.transcript_tab_focus,
+                window,
                 cx.listener(|this, _, _, cx| {
                     this.set_tab(SeatViewTab::Transcript, cx);
                 }),
@@ -607,6 +613,8 @@ impl SeatView {
                 SeatViewTab::Terminal,
                 self.tab,
                 &self.theme,
+                &self.terminal_tab_focus,
+                window,
                 cx.listener(|this, _, _, cx| {
                     this.set_tab(SeatViewTab::Terminal, cx);
                 }),
@@ -672,7 +680,7 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 }
 
 impl Render for SeatView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut properties = vec![
             self.seat.display_name.clone(),
             self.data.project_name().to_owned(),
@@ -717,7 +725,7 @@ impl Render for SeatView {
             .bg(self.theme.bg)
             .child(header)
             .child(self.todo_view.clone())
-            .child(self.render_tabs(cx))
+            .child(self.render_tabs(window, cx))
             .child(if self.tab == SeatViewTab::Terminal {
                 crate::terminal::render(
                     &self.terminal,
@@ -746,6 +754,8 @@ fn tab_button(
     tab: SeatViewTab,
     active: SeatViewTab,
     theme: &Theme,
+    focus: &FocusHandle,
+    window: &Window,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -762,7 +772,14 @@ fn tab_button(
             theme.text_muted
         })
         .when(tab == active, |element| element.bg(theme.selected))
-        .focusable()
+        .track_focus(focus)
+        .tab_stop(true)
+        .border_1()
+        .border_color(if focus.is_focused(window) {
+            theme.focus
+        } else {
+            gpui::rgba(0x0000_0000)
+        })
         .on_click(on_click)
         .child(label)
 }

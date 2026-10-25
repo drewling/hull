@@ -14,18 +14,10 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
 - Capture-only forced-hover hook so row hover can be captured without a real pointer. #465, ui-impl, not UI (capture tooling).
-- Inbox retry: put Retry inline next to the "retry" message (it renders below the answer options, off screen at 900 tall) and add it to the key hint, for example R. #458 (comment 6394944481), core-impl, UI.
-- Inbox retry copy says "Retry" twice. Use one sentence, for example "Couldn't confirm the result. Retry is safe and won't answer twice." #458, core-impl, UI.
-- Inbox: disable Accept and Reject while a retry is pending, or make them retry, so a second answer cannot race it. #458, core-impl, UI.
-- Inbox "Accepted:" banner never clears. Fade it or clear it on the next action, like the Saved notice nit. #458, core-impl, UI.
 - README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
 - README lists routine catch-up as "not there yet" while the code is on main. Re-check when slice 05 PROGRESS is refreshed. #476, design-designer, not UI.
-- Home seat plan summary row label sits about 8px right of the Seats rows above it, and is 57pt tall against 36pt. Build it from the same full-width row with the status dot. #520, design-designer, UI.
-- Seat plan "More steps below" cue is missing on the first frame after opening a seat, and refreshes only on wheel scroll, so scrollbar drag and keyboard leave it stale. Recompute on render or on any scroll. #520, review-reviewer, UI.
-- Seat view: Tab from the sidebar shows no focus ring on the Work plan header, Refresh or the tab buttons (frames identical across Tab and Enter, same before #514). Give the seat view a visible keyboard path. Found reviewing #514, UI.
 - Seat control drain watch: a failing snapshot load retries forever with no user feedback, and the 100ms full `load_project` poll should back off. #513, ui-impl, not UI (logic).
-- Update now (learned screen): style the update error as an error with a next step, and drop the "project seat" wording in "A project seat could not be prepared for the update." #500, core-impl, UI.
 - Seat control from the palette: Cmd-Shift-T on project home gives no feedback because `palette_notice` renders only inside the palette. "Enable runtime actions" is jargon, "Confirm takeover" reads like an error, and the "Open selected seat" detail line repeats itself. Check that "Taking control..." settles to the controlling state or an error. Also prove a successful Hand back. #506, ui-impl, UI.
 - Project shell passes the host HOME through to commands. Decide whether a seat shell should get a project-scoped HOME. #521, core-impl-3, not UI.
 - The seat skill tool is registered only when HOME is set, so a missing HOME silently removes skills. Return an honest unavailable reason instead. #518, core-impl, not UI.

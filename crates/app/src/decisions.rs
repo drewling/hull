@@ -94,6 +94,7 @@ impl Default for InboxState {
 }
 impl InboxState {
     pub fn begin_load(&mut self, filter: DecisionInboxFilter) -> CommandId {
+        self.answer_confirmation = None;
         self.filter = filter;
         self.request = CommandId::new();
         self.status = InboxStatus::Loading;
@@ -111,6 +112,7 @@ impl InboxState {
         {
             return false;
         }
+        self.answer_confirmation = None;
         if self.selected == selected {
             return true;
         }
@@ -601,11 +603,9 @@ pub(crate) mod tests {
             Some("Accepted: Choose a route")
         );
         let refresh = s.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert_eq!(s.answer_confirmation, None);
         assert!(s.finish_load(refresh, Ok(page(vec![])), false));
-        assert_eq!(
-            s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route")
-        );
+        assert_eq!(s.answer_confirmation, None);
         s.status = InboxStatus::Disconnected;
         assert!(!s.can_answer());
     }

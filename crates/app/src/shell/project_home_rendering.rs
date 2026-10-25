@@ -569,7 +569,17 @@ fn project_home_todos(
             for (index, plan) in plans.iter().enumerate() {
                 if let Ok(todo_plan) = &plan.plan {
                     list = list.child(project_home_seat_plan_row(
-                        plan, todo_plan, index, theme, shell,
+                        plan,
+                        todo_plan,
+                        index,
+                        match &model.seats {
+                            ProjectHomeSection::Ready(seats) => {
+                                seats.iter().find(|seat| seat.view.seat == plan.seat)
+                            }
+                            _ => None,
+                        },
+                        theme,
+                        shell,
                     ));
                 }
             }
@@ -585,31 +595,41 @@ fn project_home_seat_plan_row(
     plan: &runtime_data::ProjectHomeTodo,
     todo_plan: &hull_core::TodoPlan,
     index: usize,
+    seat: Option<&crate::project_home::ProjectHomeSeat>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let seat_id = plan.seat.to_string();
     let weak = shell.clone();
+    let status = seat.map_or(AppSeatStatus::Idle, home_seat_status);
     div()
         .w_full()
+        .h(px(PROJECT_HOME_ROW_HEIGHT))
         .px(px(spacing::MD))
-        .py(px(spacing::SM))
         .when(index > 0, |this| {
             this.border_t_1().border_color(theme.border)
         })
         .child(
             Button::new(("project-home-seat-plan", index))
+                .text()
+                .h_full()
                 .w_full()
-                .ghost()
+                .min_w_0()
+                .px(px(0.))
+                .justify_start()
                 .accessibility_label(format!("Open {} work plan", plan.seat_name))
                 .child(
                     h_flex()
                         .w_full()
                         .min_w_0()
                         .items_center()
-                        .gap(px(spacing::MD))
+                        .gap(px(spacing::SM))
+                        .child(status_dot(status, theme))
                         .child(
                             div()
+                                .max_w(px(160.))
+                                .min_w_0()
+                                .truncate()
                                 .flex_none()
                                 .text_size(px(BODY_SIZE))
                                 .font_weight(FontWeight::MEDIUM)
@@ -617,6 +637,9 @@ fn project_home_seat_plan_row(
                         )
                         .child(
                             div()
+                                .max_w(px(100.))
+                                .min_w_0()
+                                .truncate()
                                 .flex_none()
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text_muted)
