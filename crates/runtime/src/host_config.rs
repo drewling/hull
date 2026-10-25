@@ -151,7 +151,11 @@ pub fn open_host_runtime(data_dir: &Path) -> Result<OpenHostRuntime, OpenHostRun
 }
 
 fn host_tool_registrations() -> Vec<ToolRegistration> {
-    vec![ToolRegistration::project_shell()]
+    let mut tools = vec![ToolRegistration::project_shell()];
+    if let Some(user_root) = std::env::var_os("HOME") {
+        tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
+    }
+    tools
 }
 
 /// Optional generation defaults for one configured provider route.
@@ -597,8 +601,10 @@ mod tests {
     #[test]
     fn host_runtime_registers_the_project_shell_tool() {
         let tools = super::host_tool_registrations();
-        assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].schema().name, "shell");
+        if std::env::var_os("HOME").is_some() {
+            assert_eq!(tools[1].schema().name, "skill");
+        }
     }
 
     #[test]

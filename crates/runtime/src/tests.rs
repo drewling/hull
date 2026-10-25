@@ -318,6 +318,72 @@ struct ConfigurableToolProvider {
     fragment: String,
 }
 
+struct SkillToolProvider {
+    calls: Arc<AtomicUsize>,
+    saw_metadata_only_index: Arc<AtomicBool>,
+    saw_loaded_body: Arc<AtomicBool>,
+}
+
+impl Provider for SkillToolProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        if invocation == 0 {
+            let index = request.messages().iter().any(|message| {
+                message.role() == Role::System
+                    && message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("review-diff") && !text.contains("PRIVATE_SKILL_BODY"))
+                    })
+            });
+            self.saw_metadata_only_index.store(index, Ordering::SeqCst);
+            return Box::pin(async move {
+                let provider_call_id = ProviderCallId::new("skill-call-1").unwrap();
+                let arguments = serde_json::json!({"name": "review-diff"});
+                let fragment = serde_json::to_string(&arguments).unwrap();
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "skill".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "skill".into(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            });
+        }
+        let body_loaded = request.messages().iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::ToolResult(result)
+                    if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                        if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("PRIVATE_SKILL_BODY"))))
+                )
+            })
+        });
+        self.saw_loaded_body.store(body_loaded, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta("skill loaded".into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
 struct DetachedChildCleanup(std::path::PathBuf);
 
 impl Drop for DetachedChildCleanup {
@@ -2679,6 +2745,73 @@ async fn public_project_read_returns_bounded_project_content_to_next_turn() {
         .unwrap();
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("workspace");
+    let user_root = root.path().join("user");
+    let skill_dir = project_root.join(".agents/skills/review-diff");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: review-diff\ndescription: Review project changes.\n---\nPRIVATE_SKILL_BODY",
+    )
+    .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_index = Arc::new(AtomicBool::new(false));
+    let saw_body = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(SkillToolProvider {
+            calls: calls.clone(),
+            saw_metadata_only_index: saw_index.clone(),
+            saw_loaded_body: saw_body.clone(),
+        }),
+        vec![ToolRegistration::skill(user_root)],
+    );
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "skill fixture".into(),
+            root: Some(project_root),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "load skill".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Use the review-diff skill",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(saw_index.load(Ordering::SeqCst));
+    assert!(saw_body.load(Ordering::SeqCst));
 }
 
 #[cfg(unix)]
