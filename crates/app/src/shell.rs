@@ -2715,7 +2715,7 @@ fn narrow_sidebar(
                             .id(("seat-rail", index))
                             .focusable()
                             .size(px(crate::sidebar::RAIL_BUTTON))
-                            .rounded(px(SURFACE_RADIUS))
+                            .rounded(px(CONTROL_RADIUS))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2779,7 +2779,7 @@ fn rail_destination_button(
                 })
                 .focusable()
                 .size(px(crate::sidebar::RAIL_BUTTON))
-                .rounded(px(SURFACE_RADIUS))
+                .rounded(px(CONTROL_RADIUS))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2799,31 +2799,36 @@ fn rail_destination_button(
 }
 
 fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
-    let muted = theme.text_muted;
-    theme.list_row(
-        div()
-            .h(px(SEAT_ROW_HEIGHT))
-            .w(px(SIDEBAR_RAIL_WIDTH))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("rail-inbox")
-                    .size(px(crate::sidebar::RAIL_BUTTON))
-                    .rounded(px(SURFACE_RADIUS))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(IconName::Inbox).size(px(16.)).text_color(muted))
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
-                    })
-                    .tooltip(|window, cx| Tooltip::new("Inbox").build(window, cx)),
-            ),
-        active,
-    )
+    let theme = *theme;
+    div()
+        .h(px(SEAT_ROW_HEIGHT))
+        .w(px(SIDEBAR_RAIL_WIDTH))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id("rail-inbox")
+                .focusable()
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .rounded(px(CONTROL_RADIUS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(active, |this| this.bg(theme.selected))
+                .when(!active, |this| this.hover(|style| style.bg(theme.hover)))
+                .focus(|style| style.border_1().border_color(theme.focus))
+                .child(
+                    Icon::new(IconName::Inbox)
+                        .size(px(16.))
+                        .text_color(theme.text_muted),
+                )
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+                })
+                .tooltip(|window, cx| Tooltip::new("Inbox").build(window, cx)),
+        )
 }
 
 fn loading_sidebar(theme: &Theme) -> impl IntoElement {
