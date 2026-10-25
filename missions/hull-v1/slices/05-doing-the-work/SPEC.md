@@ -17,13 +17,19 @@ Phase 3: Doing the work from GOAL.md, working end to end and verified before the
 
 ## Mini-requirements
 
-1. Projects, optional missions and slices, and ad-hoc work routed to the right seat.
+1. Projects, optional missions and slices, and ad-hoc work routed to the right seat. Team composition includes project-local pod creation and seat assign/move/unassign, shared by manual composition and the pick/generate seats flow.
 2. Decision inbox: questions escalate seat to lead to advisor to user; each item shows who asks, what is blocked and a suggested answer; one-tap answer routes back.
 3. Routines (recurring) and one-off schedules that wake dormant seats and deliver results to the inbox or briefing.
 4. Inbox and notifications designed so remote delivery can be added later.
 5. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
 
+## Team composition ownership
+
+Slice 05 owns creating named pods and assigning seats, rather than leaving these as display-only fields in slice 04. The pick/generate seats flow (the Instant-SME-inspired team generation) uses the same Runtime commands as manual composition. The seat view offers a keyboard-accessible Pod control with existing project pods, New pod and Ungrouped. A seat belongs to at most one pod. Pods are optional labels or filters, never a sidebar navigation level or a second runtime.
+
+Store persists membership and command receipts, Runtime validates the project and exposes commands/reads, and App renders confirmed membership or a retryable error. Assignment does not wake, restart or change ownership of a seat. This is planned work, not a claim that composition or seat generation exists. Finish the preceding slice 05 work first, then this composition capability before slice 06 acceptance. Current PRs continue.
+
 ## Proof contract
 
-- [ ] End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time. CI green.
+- [ ] End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time; project pods can be created and seats assigned, moved and unassigned with retry and restart persistence. CI green.
 - [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.
