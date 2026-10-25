@@ -1266,7 +1266,36 @@ pub async fn run_pipe_prompt(
     artifact_root: &Path,
     prompt: &str,
 ) -> Result<Value, CliError> {
-    let seat = pipe_seat(runtime, project, data_dir).await?;
+    let route_config = crate::load_host_provider_routes(data_dir)
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let default_route = route_config.default_route.as_ref().ok_or_else(|| {
+        CliError("send needs a default route in provider-routes.json or --route ID".into())
+    })?;
+    let summary = route_config
+        .route_summaries
+        .iter()
+        .find(|summary| &summary.id == default_route)
+        .ok_or_else(|| CliError("the default provider route is not available".into()))?;
+    if !summary.has_credential_metadata {
+        return Err(CliError(format!(
+            "Sign in to {} to start work.",
+            summary.provider_name
+        )));
+    }
+    if route_config.route_source.is_none() {
+        return Err(CliError(
+            "send needs a default route source in provider-routes.json or --source FILE".into(),
+        ));
+    }
+    let receipt = runtime
+        .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
+            request_id: CommandId::new(),
+            project,
+            candidate_seat: SeatId::new(),
+            explicitly_selected_seat: None,
+        })
+        .await?;
+    let seat = receipt.seat;
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
     let submitted = send(
         runtime,
@@ -1292,6 +1321,27 @@ pub async fn run_pipe_prompt(
             .ok_or_else(|| CliError("pipe run did not return a run ID".into()))?,
         "run",
     )?;
+    let (answer, assistant_messages) = pipe_assistant_transcript(runtime, project, run).await?;
+    let after_usage = pipe_seat_usage(runtime, project, seat).await?;
+    let usage = usage_delta(&before_usage, &after_usage);
+    let provider_usage = provider_usage_events(runtime.provider_usage_snapshot()?);
+    let mut events = vec![json!({"type": "turn.started", "run": run})];
+    events.extend(assistant_messages);
+    events.push(json!({
+        "type": "turn.completed",
+        "run": run,
+        "usage": usage["tokens"],
+        "cost": usage["costs"],
+        "provider_usage": provider_usage,
+    }));
+    Ok(json!({"run": run, "answer": answer, "usage": usage, "events": events}))
+}
+
+async fn pipe_assistant_transcript(
+    runtime: &Runtime,
+    project: ProjectId,
+    run: RunId,
+) -> Result<(String, Vec<Value>), CliError> {
     let mut cursor = None;
     let mut assistant_messages = Vec::new();
     for _ in 0..TRANSCRIPT_MAX_PAGES {
@@ -1336,19 +1386,7 @@ pub async fn run_pipe_prompt(
         .and_then(|event| event["text"].as_str())
         .ok_or_else(|| CliError("the run completed without an assistant text response".into()))?
         .to_owned();
-    let after_usage = pipe_seat_usage(runtime, project, seat).await?;
-    let usage = usage_delta(&before_usage, &after_usage);
-    let provider_usage = provider_usage_events(runtime.provider_usage_snapshot()?);
-    let mut events = vec![json!({"type": "turn.started", "run": run})];
-    events.extend(assistant_messages);
-    events.push(json!({
-        "type": "turn.completed",
-        "run": run,
-        "usage": usage["tokens"],
-        "cost": usage["costs"],
-        "provider_usage": provider_usage,
-    }));
-    Ok(json!({"run": run, "answer": answer, "usage": usage, "events": events}))
+    Ok((answer, assistant_messages))
 }
 
 /// Process-wide guard for the one-shot `hull -p` command.
@@ -1389,65 +1427,6 @@ impl Drop for PipeRunLock {
     fn drop(&mut self) {
         let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
     }
-}
-
-async fn pipe_seat(
-    runtime: &Runtime,
-    project: ProjectId,
-    data_dir: &Path,
-) -> Result<SeatId, CliError> {
-    let seat_file = data_dir.join("pipe-seat-id");
-    if let Ok(value) = fs::read_to_string(&seat_file) {
-        let seat = parse_id::<SeatId>(value.trim(), "pipe seat")?;
-        if runtime
-            .seat_view_snapshot(project, ROSTER_LIMIT)
-            .await?
-            .seats
-            .iter()
-            .any(|item| item.seat == seat)
-        {
-            return Ok(seat);
-        }
-    }
-    let seat = SeatId::new();
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Hull CLI".into(),
-            role: "assistant".into(),
-        })
-        .await?;
-    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let created = snapshot
-        .seats
-        .iter()
-        .find(|item| item.seat == seat)
-        .ok_or_else(|| CliError("the Hull CLI seat could not be read after creation".into()))?;
-    let ViewAvailability::Available(generation) = created.generation else {
-        return Err(CliError(
-            "the Hull CLI seat generation is unknown after creation".into(),
-        ));
-    };
-    let ViewAvailability::Available(control_revision) = created.delivery.control_revision else {
-        return Err(CliError(
-            "the Hull CLI seat control revision is unknown after creation".into(),
-        ));
-    };
-    runtime
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            generation,
-            control_revision,
-            DeliveryPolicy::Automatic,
-        )
-        .await?;
-    fs::write(&seat_file, seat.to_string())
-        .map_err(|error| CliError(format!("save pipe seat identity: {error}")))?;
-    Ok(seat)
 }
 
 async fn pipe_seat_usage(
@@ -1774,7 +1753,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn new_pipe_seat_is_ready_for_one_shot_delivery() {
+    async fn pipe_start_ensures_native_seat_for_one_shot_delivery() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             crate::host_provider_routes_path(directory.path()),
@@ -1783,9 +1762,16 @@ mod tests {
         .unwrap();
         let (runtime, project) = open_runtime(directory.path()).await.unwrap();
 
-        let seat = pipe_seat(&runtime, project, directory.path())
+        let seat = runtime
+            .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
+                request_id: CommandId::new(),
+                project,
+                candidate_seat: SeatId::new(),
+                explicitly_selected_seat: None,
+            })
             .await
-            .unwrap();
+            .unwrap()
+            .seat;
         let snapshot = runtime
             .seat_view_snapshot(project, ROSTER_LIMIT)
             .await
