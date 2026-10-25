@@ -25,6 +25,7 @@ use hull_store::{AnswerDecisionInput, DecisionInboxFilter, ProposalTerminalTrans
 
 use crate::{
     decisions::{InboxState, InboxStatus},
+    hull_row::HullRow,
     notices::Notices,
     shell::runtime_data::{
         AnswerSubmissionError, ProjectLoadError, ProjectSelection, ProposalTransitionError,
@@ -966,8 +967,9 @@ impl DecisionsView {
             format!("{requester} · {summary}")
         };
         let selected = self.state.selected == Some(id);
-        let row = div()
-            .id(("decision", index))
+        let row = HullRow::new(("decision", index), theme)
+            .selected(selected)
+            .accessibility_label(request.question.clone())
             .w_full()
             .h(px(if snapshot.model_proposal.is_some() {
                 68.
@@ -1038,7 +1040,7 @@ impl DecisionsView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.select(id, window, cx);
             }));
-        Some(theme.list_row(row, selected).into_any_element())
+        Some(row.into_any_element())
     }
 
     fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
