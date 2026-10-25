@@ -454,7 +454,7 @@ impl Provider for ToolLoopProvider {
         Box::pin(async move {
             let invocation = calls.fetch_add(1, Ordering::SeqCst);
             if invocation == 0 {
-                assert_eq!(request.tools().len(), 1);
+                assert!(request.tools().iter().any(|tool| tool.name == "echo"));
                 let provider_call_id = ProviderCallId::new("provider-call-1").unwrap();
                 let events = vec![
                     Ok(ProviderEvent::ToolCallStarted {
