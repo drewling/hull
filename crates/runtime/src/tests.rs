@@ -10,7 +10,7 @@ use hull_providers::{
 };
 use std::{
     collections::BTreeSet,
-    sync::{Arc, atomic::AtomicUsize},
+    sync::{Arc, Mutex, atomic::AtomicUsize},
 };
 use tokio::sync::Notify;
 
@@ -316,6 +316,86 @@ struct ConfigurableToolProvider {
     saw_tool_result: Arc<AtomicBool>,
     arguments: serde_json::Value,
     fragment: String,
+}
+
+struct SkillToolProvider {
+    calls: Arc<AtomicUsize>,
+    saw_metadata_only_index: Arc<AtomicBool>,
+    saw_loaded_body: Arc<AtomicBool>,
+    loaded_bodies: Arc<Mutex<Vec<String>>>,
+}
+
+impl Provider for SkillToolProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        if invocation.is_multiple_of(2) {
+            let index = request.messages().iter().any(|message| {
+                message.role() == Role::System
+                    && message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("review-diff") && !text.contains("PRIVATE_SKILL_BODY"))
+                    })
+            });
+            self.saw_metadata_only_index.store(index, Ordering::SeqCst);
+            return Box::pin(async move {
+                let provider_call_id =
+                    ProviderCallId::new(format!("skill-call-{}", invocation / 2 + 1)).unwrap();
+                let arguments = serde_json::json!({"name": "review-diff"});
+                let fragment = serde_json::to_string(&arguments).unwrap();
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "skill".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "skill".into(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            });
+        }
+        let body = request
+            .messages()
+            .iter()
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    hull_core::ToolOutcome::Success { content } => {
+                        content.iter().find_map(|block| match block {
+                            ContentBlock::Text { text } => Some(text.clone()),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                },
+                _ => None,
+            });
+        let body_loaded = body.is_some();
+        if let Some(body) = body {
+            self.loaded_bodies.lock().unwrap().push(body);
+        }
+        self.saw_loaded_body.store(body_loaded, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta("skill loaded".into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
 }
 
 struct DetachedChildCleanup(std::path::PathBuf);
@@ -2679,6 +2759,133 @@ async fn public_project_read_returns_bounded_project_content_to_next_turn() {
         .unwrap();
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
+}
+
+async fn transcript_path_for_run(
+    runtime: &Runtime,
+    project: ProjectId,
+    run: RunId,
+    artifact_root: &std::path::Path,
+) -> std::path::PathBuf {
+    let artifact = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events
+        .into_iter()
+        .find_map(|event| match event.event {
+            hull_core::DomainEvent::TranscriptCommitted {
+                run: committed_run,
+                artifact,
+                sequence: 2,
+            } if committed_run == run => Some(artifact),
+            _ => None,
+        })
+        .unwrap();
+    artifact_root.join("artifacts").join(artifact.path.as_str())
+}
+
+#[tokio::test]
+async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("workspace");
+    let user_root = root.path().join("user");
+    let skill_dir = project_root.join(".agents/skills/review-diff");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: review-diff\ndescription: Review project changes.\n---\nPRIVATE_SKILL_BODY",
+    )
+    .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_index = Arc::new(AtomicBool::new(false));
+    let saw_body = Arc::new(AtomicBool::new(false));
+    let loaded_bodies = Arc::new(Mutex::new(Vec::new()));
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(SkillToolProvider {
+            calls: calls.clone(),
+            saw_metadata_only_index: saw_index.clone(),
+            saw_loaded_body: saw_body.clone(),
+            loaded_bodies: loaded_bodies.clone(),
+        }),
+        vec![ToolRegistration::skill(user_root)],
+    );
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "skill fixture".into(),
+            root: Some(project_root),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "load skill".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let first_run = RunId::new();
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            first_run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Use the review-diff skill",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(saw_index.load(Ordering::SeqCst));
+    assert!(saw_body.load(Ordering::SeqCst));
+
+    let transcript_path = transcript_path_for_run(&runtime, project, first_run, root.path()).await;
+    let transcript_before_refresh = fs::read(&transcript_path).unwrap();
+    assert!(String::from_utf8_lossy(&transcript_before_refresh).contains("PRIVATE_SKILL_BODY"));
+
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: review-diff\ndescription: Review refreshed project changes.\n---\nUPDATED_SKILL_BODY",
+    )
+    .unwrap();
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Use the refreshed review-diff skill",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    let loaded_bodies = loaded_bodies.lock().unwrap();
+    assert!(loaded_bodies[0].contains("PRIVATE_SKILL_BODY"));
+    assert!(loaded_bodies[1].contains("UPDATED_SKILL_BODY"));
+    assert_eq!(
+        fs::read(transcript_path).unwrap(),
+        transcript_before_refresh
+    );
 }
 
 #[cfg(unix)]
