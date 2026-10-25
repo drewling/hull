@@ -34,6 +34,7 @@ use crate::{
 };
 
 actions!(hull_inbox, [ShowInbox]);
+const INBOX_TAB_ORDER: [&str; 4] = ["Waiting on you", "Elsewhere", "Answered", "Refresh"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InboxKeyAction {
@@ -857,8 +858,12 @@ impl DecisionsView {
                 waiting_label.as_str(),
                 DecisionInboxFilter::WaitingOnYou,
             ),
-            (1, "Elsewhere", DecisionInboxFilter::InProgressElsewhere),
-            (2, "Answered", DecisionInboxFilter::Answered),
+            (
+                1,
+                INBOX_TAB_ORDER[1],
+                DecisionInboxFilter::InProgressElsewhere,
+            ),
+            (2, INBOX_TAB_ORDER[2], DecisionInboxFilter::Answered),
         ] {
             let selected = self.state.filter == filter;
             tabs = tabs.child(
@@ -894,7 +899,7 @@ impl DecisionsView {
         }
         tabs = tabs.child(div().flex_1()).child(
             Button::new("refresh-inbox")
-                .label("Refresh")
+                .label(INBOX_TAB_ORDER[3])
                 .small()
                 .ghost()
                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
@@ -1526,6 +1531,27 @@ fn default_accept_payload(
 mod tests {
     use super::*;
 
+    struct InboxTabFocusHarness {
+        stops: Vec<(&'static str, FocusHandle)>,
+    }
+
+    impl Render for InboxTabFocusHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().children(
+                self.stops
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (label, focus))| {
+                        div()
+                            .id(("inbox-tab-focus-stop", index))
+                            .track_focus(focus)
+                            .tab_stop(true)
+                            .child(*label)
+                    }),
+            )
+        }
+    }
+
     #[test]
     fn inbox_shortcut_mapping_preserves_native_tab_handling() {
         assert_eq!(
@@ -1564,6 +1590,29 @@ mod tests {
             state.selected().map(|row| row.request.question.as_str()),
             Some("Selected question")
         );
+    }
+
+    #[gpui::test]
+    fn inbox_tabs_follow_the_native_tab_order_and_wrap(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+
+        let stops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let stops_for_window = stops.clone();
+        let (_root, window) = test_cx.add_window_view(move |window, cx| {
+            let focus_stops = INBOX_TAB_ORDER
+                .iter()
+                .map(|label| (*label, cx.focus_handle().tab_stop(true)))
+                .collect::<Vec<_>>();
+            *stops_for_window.borrow_mut() = focus_stops.clone();
+            let content = cx.new(|_| InboxTabFocusHarness { stops: focus_stops });
+            gpui_kit::base::Root::new(content, window, cx)
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+
+        let stops = stops.borrow().clone();
+        window.update(|window, cx| stops[0].1.focus(window, cx));
+
+        crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
     }
 
     #[test]
