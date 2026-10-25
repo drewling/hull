@@ -2,6 +2,9 @@
 
 State 2026-10-24: in progress.
 
+## Current state
+Release-app takeover and handback follow-up waits on ui-impl's Take control/Hand back palette dispatch, then core-qa's re-proof; scheduler catch-up and Schedule remain separate gaps.
+
 ## Built
 
 - Core and Store: work, decisions, routine definitions, immutable revisions and occurrences, execution admission, replay and fencing.

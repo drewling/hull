@@ -2,6 +2,9 @@
 
 State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../docs/design/ia.md).
 
+## Current state
+Release-app takeover and handback proof waits on ui-impl's Take control/Hand back palette path, then core-qa's re-proof.
+
 ## Built
 
 - App shell on gpui-pre 0.3.9 and gpui-kit 0.8, Hull theme driving the kit, light and dark.
