@@ -173,13 +173,21 @@ fn proposal_actions(
                 .px_1()
                 .rounded(px(CONTROL_RADIUS))
                 .border_1()
-                .border_color(if actionable { theme.border } else { theme.bg })
-                .bg(if actionable { theme.surface } else { theme.bg })
+                .border_color(if actionable {
+                    theme.border
+                } else {
+                    theme.disabled_border
+                })
+                .bg(if actionable {
+                    theme.surface
+                } else {
+                    theme.disabled_surface
+                })
                 .text_size(px(9.))
                 .text_color(if actionable {
                     theme.text_muted
                 } else {
-                    theme.text_faint
+                    theme.disabled_text
                 })
                 .child("X"),
         )
