@@ -78,9 +78,12 @@ async fn run() -> Result<(), (String, bool)> {
         return run_pipe(&data_dir, prompt.as_deref(), *output_format).await;
     }
     let artifact_root = data_dir.join("artifacts");
-    let (runtime, project) = cli::open_runtime(&data_dir)
-        .await
-        .map_err(|error| (error.to_string(), json_output))?;
+    let opened = if matches!(&request.command, CliCommand::WorkCreate { .. }) {
+        cli::open_runtime_for_work_create(&data_dir).await
+    } else {
+        cli::open_runtime(&data_dir).await
+    };
+    let (runtime, project) = opened.map_err(|error| (error.to_string(), json_output))?;
 
     if let CliCommand::Run { idle_after_seconds } = request.command {
         cli::run_foreground(&runtime, project, &data_dir, idle_after_seconds)
