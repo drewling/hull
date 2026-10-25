@@ -658,28 +658,31 @@ impl RoutinesView {
             .get(&routine.target)
             .map_or("Seat removed", String::as_str);
         let next = next_run_label(routine, self.state.previews.get(&routine.id));
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_center()
-            .gap(px(12.))
-            .px(px(16.))
-            .py(px(12.))
-            .id(format!("routine-row-{}", routine.id))
-            .focusable()
-            .focus(|style| style.border_1().border_color(theme.focus))
-            .hover(|style| style.bg(theme.hover))
-            .when(has_bottom_border, |row| {
-                row.border_b_1().border_color(theme.border)
-            })
-            .child(
-                div()
+        theme
+            .list_row(
+                h_flex()
+                    .w_full()
                     .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .when(!routine.enabled, |title| title.text_color(theme.text_muted))
-                    .child(routine.work.outcome.clone()),
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(16.))
+                    .py(px(12.))
+                    .id(format!("routine-row-{}", routine.id))
+                    .focusable()
+                    .focus(|style| style.border_1().border_color(theme.focus))
+                    .when(has_bottom_border, |row| {
+                        row.border_b_1().border_color(theme.border)
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .when(!routine.enabled, |title| title.text_color(theme.text_muted))
+                            .child(routine.work.outcome.clone()),
+                    ),
+                false,
             )
             .child(
                 div()

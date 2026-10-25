@@ -6,7 +6,7 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 
 - `GOAL.md` is the source of truth. `PRODUCT.md` is the product shape.
 - `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
-- The mission is `missions/hull-v1`, with 10 slices accepted in numeric order: 01 research and spec, 02 architecture, 03 foundation (done), then 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools. Start at `missions/hull-v1/NOTES.md`. Each slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built, what is next, in order).
+- The mission is `missions/hull-v1`, with 11 slices accepted in numeric order: 01 research and spec, 02 architecture, 03 foundation (done), then 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass. Start at `missions/hull-v1/NOTES.md`. Each slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built, what is next, in order).
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app`.
 
@@ -54,6 +54,8 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 ## UI work
 
 Start from the user's job in ia.md, then the proven pattern it names (Linear, Zed, Codex, Conductor, Cursor, Mobbin). gpui-component and gpui-kit are our UI library. Screenshots come from `scripts/ui-capture` and stay out of git. The designer grades the running release build against Zed and Zeron.
+
+Screenshots are window-only (scripts/ui-capture or screencapture -l <window id>), never full screen, so nothing outside Hull is captured.
 
 UI quality, kept light (no extra gates, tests or lints):
 

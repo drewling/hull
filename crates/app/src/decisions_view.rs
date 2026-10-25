@@ -903,82 +903,80 @@ impl DecisionsView {
         } else {
             format!("{requester} · {summary}")
         };
-        Some(
-            div()
-                .id(("decision", index))
-                .h(px(68.))
-                .px_3()
-                .py_1()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .overflow_hidden()
-                .bg(if self.state.selected == Some(id) {
-                    theme.selected
-                } else {
-                    theme.bg
-                })
-                .hover(|s| s.bg(theme.hover))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .truncate()
-                        .child(request.question.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme.text_muted)
-                        .truncate()
-                        .child(subtitle),
-                )
-                .when_some(snapshot.model_proposal.as_ref(), |row, proposal| {
-                    let status = match (&proposal.content, &proposal.status) {
-                        (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed)
-                            if proposal.request_revision == request.revision =>
-                        {
-                            "✦ Suggested"
-                        }
-                        (
-                            _,
-                            ModelProposalStatus::Expired { .. }
-                            | ModelProposalStatus::Invalidated { .. }
-                            | ModelProposalStatus::Superseded { .. },
-                        )
-                        | (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed) => {
-                            "Suggestion out of date"
-                        }
-                        _ => "",
-                    };
-                    if status.is_empty() {
-                        row
-                    } else if status == "✦ Suggested" {
-                        row.child(
-                            div().flex().child(
-                                div()
-                                    .px_1()
-                                    .rounded_sm()
-                                    .border_1()
-                                    .border_color(theme.accent)
-                                    .text_size(px(10.))
-                                    .text_color(theme.accent)
-                                    .child(status),
-                            ),
-                        )
-                    } else {
-                        row.child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(theme.text_faint)
-                                .child(status),
-                        )
+        let selected = self.state.selected == Some(id);
+        let row = div()
+            .id(("decision", index))
+            .w_full()
+            .h(px(if snapshot.model_proposal.is_some() {
+                68.
+            } else {
+                58.
+            }))
+            .px_3()
+            .py_1()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .overflow_hidden()
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .truncate()
+                    .child(request.question.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child(subtitle),
+            )
+            .when_some(snapshot.model_proposal.as_ref(), |row, proposal| {
+                let status = match (&proposal.content, &proposal.status) {
+                    (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed)
+                        if proposal.request_revision == request.revision =>
+                    {
+                        "✦ Suggested"
                     }
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select(id, window, cx);
-                }))
-                .into_any_element(),
-        )
+                    (
+                        _,
+                        ModelProposalStatus::Expired { .. }
+                        | ModelProposalStatus::Invalidated { .. }
+                        | ModelProposalStatus::Superseded { .. },
+                    )
+                    | (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed) => {
+                        "Suggestion out of date"
+                    }
+                    _ => "",
+                };
+                if status.is_empty() {
+                    row
+                } else if status == "✦ Suggested" {
+                    row.child(
+                        div().flex().child(
+                            div()
+                                .px_1()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(theme.accent)
+                                .text_size(px(10.))
+                                .text_color(theme.accent)
+                                .child(status),
+                        ),
+                    )
+                } else {
+                    row.child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme.text_faint)
+                            .child(status),
+                    )
+                }
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select(id, window, cx);
+            }));
+        Some(theme.list_row(row, selected).into_any_element())
     }
 
     fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
