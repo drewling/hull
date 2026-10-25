@@ -1012,11 +1012,12 @@ impl Runtime {
                 .map_err(|_| RuntimeError::InvalidToolRegistration)?;
             let name = schema.name.clone();
             let key = (tool.project_scope(), name.clone());
+            let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()
-                || !tool_schema::supported_tool_schema(&schema.schema)
+                || (!mcp_tool && !tool_schema::supported_host_tool_schema(&schema.schema))
                 || tool_map.insert(key, tool).is_some()
             {
                 return Err(RuntimeError::InvalidToolRegistration);
@@ -3951,8 +3952,13 @@ impl Runtime {
             }
             return Err(RuntimeError::UnknownTool);
         };
+        let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
-            || !tool_schema::tool_arguments_match(&registration.schema().schema, call.arguments())
+            || (!is_mcp
+                && !tool_schema::tool_arguments_match(
+                    &registration.schema().schema,
+                    call.arguments(),
+                ))
         {
             return Err(RuntimeError::InvalidToolArguments);
         }
@@ -3991,7 +3997,6 @@ impl Runtime {
         let fence = context.owner;
         let call_id = call.id();
         let tool_name = call.name().to_owned();
-        let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if !is_mcp {
             let arguments_hash = arguments_hash.clone();
             self.store_call(move |store| {

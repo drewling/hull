@@ -431,6 +431,26 @@ impl NewWorkComposer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(data, shell, window, cx, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_closed_for_test(
+        data: RuntimeProjectData,
+        shell: gpui::WeakEntity<AppShell>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(data, shell, window, cx, false)
+    }
+
+    fn build(
+        data: RuntimeProjectData,
+        shell: gpui::WeakEntity<AppShell>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        load_projects: bool,
+    ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work…"));
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if is_submit_press_enter(event) {
@@ -466,13 +486,15 @@ impl NewWorkComposer {
             sample_voice: SampleVoiceState::Idle,
             sample_voice_previous_text: None,
         };
-        composer.select_project(
-            composer.data.project(),
-            composer.data.project_name().to_owned(),
-            window,
-            cx,
-        );
-        composer.load_projects(cx);
+        if load_projects {
+            composer.select_project(
+                composer.data.project(),
+                composer.data.project_name().to_owned(),
+                window,
+                cx,
+            );
+            composer.load_projects(cx);
+        }
         composer
     }
 
