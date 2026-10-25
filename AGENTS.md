@@ -21,7 +21,8 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 ### Worktrees
 
 - One worktree per seat, named for the seat. Never create others (no per-slice, per-task, scratch or /tmp ones).
-- Keep `.worktrees/` clean. After a merge, remove any extra folder you made.
+- Your seat folder `.worktrees/<seat>` is permanent. Never remove it, not after a merge and not to tidy up. After a merge, delete only the merged branch (local and remote) and switch to a new branch inside the same folder.
+- Keep `.worktrees/` clean. Remove only extra folders you made that are not named for a seat.
 - Never delete another seat's folder or anything with uncommitted work.
 
 ### Building
