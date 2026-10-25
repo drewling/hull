@@ -1,7 +1,8 @@
 use gpui::{
     Anchor, AnyElement, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
-    HighlightStyle, InteractiveElement, Keystroke, MouseButton, Render, ScrollHandle, StyledText,
-    Subscription, Task, Window, WindowAppearance, div, prelude::*, px, svg, uniform_list,
+    HighlightStyle, InteractiveElement, Keystroke, MouseButton, PathPromptOptions, Render,
+    ScrollHandle, StyledText, Subscription, Task, Window, WindowAppearance, div, prelude::*, px,
+    svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -15,7 +16,7 @@ use std::time::Duration;
 use std::{rc::Rc, sync::Arc};
 
 #[cfg(target_os = "macos")]
-use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSWorkspace};
+use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, ProjectId};
 use hull_runtime::RuntimeCommand;
@@ -87,6 +88,25 @@ fn selected_seat_position(
     previously_selected.and_then(|id| seats.iter().position(|seat| seat.id == id))
 }
 
+fn project_creation_from_root(root: std::path::PathBuf) -> (RuntimeCommand, (ProjectId, String)) {
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("Project")
+        .to_owned();
+    let project = ProjectId::new();
+    (
+        RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: name.clone(),
+            root: Some(root),
+        },
+        (project, name),
+    )
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
@@ -112,6 +132,7 @@ pub struct AppShell {
     project_list_loading: bool,
     project_list_error: bool,
     project_list_task: Option<Task<()>>,
+    project_picker_task: Option<Task<()>>,
     inbox_count: crate::decisions::InboxCountState,
     inbox_count_task: Option<Task<()>>,
     inbox_count_epoch: u64,
@@ -490,6 +511,7 @@ impl AppShell {
             project_list_loading: false,
             project_list_error: false,
             project_list_task: None,
+            project_picker_task: None,
             inbox_count: crate::decisions::InboxCountState::Loading,
             inbox_count_task: None,
             inbox_count_epoch: 0,
@@ -633,33 +655,44 @@ impl AppShell {
     }
 
     fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
+        if self.project_picker_task.is_some() {
+            return;
+        }
         self.project_notice = None;
-        let root = match pick_workspace_root() {
-            Ok(Some(root)) => root,
-            Ok(None) => return,
-            Err(error) => {
-                self.project_notice = Some(error);
+        let response = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add project".into()),
+        });
+        self.project_picker_task = Some(cx.spawn(async move |this, cx| {
+            let response = response.await;
+            let _ = this.update(cx, |shell, cx| {
+                shell.project_picker_task = None;
+                match response {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(root) = paths.into_iter().next() {
+                            shell.create_project_from_root(root, cx);
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => {
+                        shell.project_notice =
+                            Some(format!("Could not open folder picker: {error}"));
+                    }
+                    Err(_) => {
+                        shell.project_notice =
+                            Some("Folder picker stopped before returning a selection".to_owned());
+                    }
+                }
                 cx.notify();
-                return;
-            }
-        };
-        let name = root
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or("Project")
-            .to_owned();
-        let project = ProjectId::new();
-        self.submit_project_command(
-            RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project,
-                name: name.clone(),
-                root: Some(root),
-            },
-            Some((project, name)),
-            cx,
-        );
+            });
+        }));
+    }
+
+    fn create_project_from_root(&mut self, root: std::path::PathBuf, cx: &mut Context<Self>) {
+        let (command, selection) = project_creation_from_root(root);
+        self.submit_project_command(command, Some(selection), cx);
     }
 
     fn switch_project(&mut self, project: ProjectId, name: String, cx: &mut Context<Self>) {
@@ -2594,31 +2627,6 @@ fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
         .child(text.to_owned())
-}
-
-fn pick_workspace_root() -> Result<Option<std::path::PathBuf>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let marker = objc2::MainThreadMarker::new()
-            .ok_or_else(|| "Folder picker must be opened on the main thread".to_owned())?;
-        let panel = NSOpenPanel::openPanel(marker);
-        panel.setCanChooseDirectories(true);
-        panel.setCanChooseFiles(false);
-        panel.setAllowsMultipleSelection(false);
-        match panel.runModal() {
-            response if response == NSModalResponseOK => panel
-                .URL()
-                .and_then(|url| url.path())
-                .map(|path| Some(std::path::PathBuf::from(path.to_string())))
-                .ok_or_else(|| "Could not read the selected folder".to_owned()),
-            response if response == objc2_app_kit::NSModalResponseCancel => Ok(None),
-            _ => Err("Folder picker could not be opened".to_owned()),
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err("Folder selection is available on macOS".to_owned())
-    }
 }
 
 fn project_rename_overlay(
