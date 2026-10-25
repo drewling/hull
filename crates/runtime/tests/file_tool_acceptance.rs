@@ -5,9 +5,9 @@ use hull_core::{
     TaskId, TokenUsage,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
+    RouteCapabilities, RouteId,
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
 use hull_store::Store;
@@ -289,7 +289,6 @@ fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
                 Capability::ToolCalls,
             ]),
         },
-        DisclosureApprovals::from_iter([DisclosureCategory::Project]),
     )
 }
 

@@ -23,9 +23,9 @@ use hull_core::{
     SourceRevision, TaskId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
+    Route, RouteCapabilities, RouteId,
     adapters::{
         AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, OpenAiAdapter,
         OpenAiSiwcError, OpenAiSiwcSessionManager,
@@ -674,7 +674,6 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             Capability::ToolCalls,
         ]),
     };
-    let approvals = DisclosureApprovals::from_iter([DisclosureCategory::Project]);
     let routes = if options.fallback_proof {
         vec![
             Route::new(
@@ -684,7 +683,6 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
                 model,
                 Some(credential.clone()),
                 route_capabilities.clone(),
-                approvals.clone(),
             ),
             Route::new(
                 secondary_route_id.clone(),
@@ -693,7 +691,6 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
                 model,
                 Some(credential),
                 route_capabilities,
-                approvals,
             ),
         ]
     } else {
@@ -704,7 +701,6 @@ async fn run(options: &Options) -> Result<ProofSummary, Failure> {
             model,
             Some(credential),
             route_capabilities,
-            approvals,
         )]
     };
     let adapter = if options.fallback_proof {

@@ -7,9 +7,9 @@ use hull_core::{
     RunId, Scope, SeatControlOutcome, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
+    RouteCapabilities, RouteId,
 };
 use hull_runtime::{
     HeldDeliveryInput, ProviderRegistration, RetireHeldDeliveryInput, Runtime, RuntimeCommand,
@@ -84,7 +84,6 @@ fn test_route() -> Route {
             required: CapabilityRequirements::from_iter([Capability::Streaming]),
             available: CapabilityAvailability::from_iter([Capability::Streaming]),
         },
-        DisclosureApprovals::from_iter([DisclosureCategory::Project]),
     )
 }
 

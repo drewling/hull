@@ -247,20 +247,17 @@ These are now public provider-crate types, with boxed futures keeping the trait 
 
 `Route.available_capabilities` is the validated catalog snapshot used to approve and order routes. `Provider::capabilities(route)` reports adapter support for that selected route. Runtime must require both to satisfy the request and fail closed if they disagree. Provider `RateLimited.retry_after` preserves the server's requested delay without pre-clamping; `FallbackPolicy::decide` applies the configured retry budget and uses an eligible approved route or stops when the delay exceeds that budget. It never shortens an over-budget delay into an early retry.
 
-`Route` pins provider kind, endpoint, model, credential reference/revision, capability requirements and allowed disclosure scope. Seat default and optional task-type route override produce an approved ordered route list. Fallback cannot silently send context to a destination outside that list.
+`Route` pins the configured provider, endpoint, model, credential reference/revision, and capability requirements. Seat defaults and optional task-type overrides produce the configured ordered route list. Fallback remains within that list, so ordinary in-project use needs no separate disclosure approval and cannot silently send to an unconfigured destination.
 
-The merged PR #35 refinement (candidate `4c15ecf`, merge `f2b0c01`) exposes these concrete routing signatures. This work's follow-up makes disclosure categories typed and prevents inconsistent fallback routes. The Provider trait below is the public provider boundary added in this increment.
+This work removes route-level disclosure approvals. Configured routes remain the boundary for provider destinations; fallback may only use routes explicitly present in the configured route list. The Provider trait below is the public provider boundary added in this increment.
 
 ```rust
 impl Route {
     pub fn new(id: RouteId, provider: ProviderId, endpoint: impl Into<String>,
                model: impl Into<String>, credential: Option<CredentialRef>,
-               capabilities: RouteCapabilities,
-               allowed_disclosures: DisclosureApprovals) -> Self;
+               capabilities: RouteCapabilities) -> Self;
     pub fn endpoint(&self) -> &str; // explicit transport use, do not log
 }
-#[non_exhaustive]
-pub enum DisclosureCategory { Project, Private }
 pub struct RouteCapabilities {
     pub required: CapabilityRequirements,
     pub available: CapabilityAvailability,
@@ -284,7 +281,7 @@ impl FallbackPolicy {
 pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration>;
 ```
 
-Failure classification is carried on each `Attempt`, not a separate `decide` error argument. `decide` takes the approved ordered routes and injected clock/jitter values rather than reading time, sleeping or dispatching. The policy compares a fallback's validated availability against the request's requirements, verifies that the candidate itself can satisfy its configured requirements, and requires the candidate to represent the same request requirements. Its typed disclosure approvals must be a subset of the primary route's approved categories. Provider-owned `Capability::{Streaming, ToolCalls}` and `DisclosureCategory::{Project, Private}` are non-exhaustive enums. Configuration owners supply verified adapter availability and policy approvals: constructors do not discover capabilities or grant authorization. The endpoint is private and available only through an explicit `endpoint()` accessor for transport construction; `Debug` redacts it, but callers must still avoid logging the accessor result. Runtime captures a validated route snapshot per attempt. `AttemptId` in a policy value does not establish database durability. Runtime must persist the decision and next AttemptId before dispatch, using the final reviewed policy and committed route snapshot. Generation retry validates approved-route membership too, not only fallback selection. PR #32 checks current-route membership before either branch. `parse_retry_after` preserves the requested delay rather than shortening it to a configured cap; when that delay exceeds `RetryBudget`'s `max_retry_after`, the policy chooses an eligible approved fallback or stops, never retries the same route early merely to fit the cap.
+Failure classification is carried on each `Attempt`, not a separate `decide` error argument. `decide` takes the configured ordered routes and injected clock/jitter values rather than reading time, sleeping or dispatching. The policy compares a fallback's validated availability against the request's requirements, verifies that the candidate itself can satisfy its configured requirements, and requires the candidate to represent the same request requirements. Provider-owned `Capability::{Streaming, ToolCalls}` is a non-exhaustive enum. Configuration owners supply verified adapter availability; constructors do not discover capabilities. The endpoint is private and available only through an explicit `endpoint()` accessor for transport construction; `Debug` redacts it, but callers must still avoid logging the accessor result. Runtime captures a validated route snapshot per attempt. `AttemptId` in a policy value does not establish database durability. Runtime must persist the decision and next AttemptId before dispatch, using the final reviewed policy and committed route snapshot. Generation retry validates configured-route membership too, not only fallback selection. PR #32 checks current-route membership before either branch. `parse_retry_after` preserves the requested delay rather than shortening it to a configured cap; when that delay exceeds `RetryBudget`'s `max_retry_after`, the policy chooses an eligible configured fallback or stops, never retries the same route early merely to fit the cap.
 
 Classify rate limit with Retry-After, transient transport/5xx, authentication, invalid request, unsupported capability and cancellation separately. Use bounded attempt/deadline budgets and jitter for transient retry. Auth failure quarantines the credential across sibling models; bad input is not an endless fallback loop. Failed/partial generations are separate attempts. Uncommitted partial text may be discarded or visibly marked interrupted, never merged into a fabricated completion.
 

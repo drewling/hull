@@ -157,30 +157,18 @@ impl Runtime {
             .get(&input.route)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        if !route
-            .allowed_disclosures
-            .contains(hull_providers::DisclosureCategory::Project)
-        {
-            return Err(RuntimeError::DisclosureNotApproved);
-        }
         let provider = self
             .inner
             .providers
             .get(&route.provider)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        let route_name = input.route.as_str();
         if sources.iter().any(|source| {
             source.status() != hull_core::SourceStatus::Active
                 || !source.permissions().learn()
                 || !source.permissions().use_for_model()
-                || !source
-                    .permissions()
-                    .disclose_to()
-                    .iter()
-                    .any(|approved| approved == route_name)
         }) {
-            return Err(RuntimeError::DisclosureNotApproved);
+            return Err(RuntimeError::UserModelRewriteStale);
         }
         let (episodes, evidence_cursor) = self
             .load_selected_evidence(&input, &initial, &sources)
@@ -203,7 +191,6 @@ impl Runtime {
             state_revision: initial.state_revision,
             evidence_cursor,
             source_set_revision,
-            route: input.route.clone(),
             sources,
         };
         self.validate_user_model_rewrite_pin(&pin).await?;
@@ -387,7 +374,7 @@ impl Runtime {
         last_assistant.ok_or(RuntimeError::InvalidUserModelRewriteOutput)
     }
 
-    /// Rechecks the exact source, model state and route-disclosure pins immediately before dispatch.
+    /// Rechecks the selected sources and model state immediately before dispatch.
     pub(crate) async fn validate_user_model_rewrite_pin(
         &self,
         pin: &UserModelRewriteDispatchPin,
@@ -413,7 +400,6 @@ impl Runtime {
             .into_iter()
             .map(|source| (source.id(), source))
             .collect();
-        let route_name = pin.route.as_str();
         for source in &pin.sources {
             let Some(now) = current.get(&source.id()) else {
                 return Err(RuntimeError::UserModelRewriteStale);
@@ -422,11 +408,6 @@ impl Runtime {
                 || now.status() != hull_core::SourceStatus::Active
                 || !now.permissions().learn()
                 || !now.permissions().use_for_model()
-                || !now
-                    .permissions()
-                    .disclose_to()
-                    .iter()
-                    .any(|id| id == route_name)
             {
                 return Err(RuntimeError::UserModelRewriteStale);
             }
