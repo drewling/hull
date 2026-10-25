@@ -16,6 +16,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
 2. **Seat view and lead visibility.**
    - Files: new `crates/app/src/runtime_data/todo.rs` and the actual adapter registration in `crates/app/src/runtime_data/bootstrap.rs` / `mod.rs`; `crates/app/src/seat_view.rs`, `crates/app/src/project_home.rs` and `crates/app/src/runtime_data/project_home.rs` for the existing seat/lead presentation. Extract a focused todo view module rather than growing the seat view file.
    - Build: consume step 1's projection for current item, completed/total progress and blocker. Lead reads use the same Runtime projection, never a copied authoritative list. Keep empty/loading/error states explicit and use existing theme/reference patterns.
+   - Step 2 foundation: Runtime now exposes a trusted local-user read for one seat plan, scoped by the host-authorized project context. Seat and project-home presentation remain pending.
    - Done check: update a real seat plan and see the same saved items in that seat's view and lead oversight, including after restart. Capture populated, empty and failed-read states in the running app; mouse and keyboard paths follow the normal designer review.
 3. **Open-todos nudge and resume context.**
    - Files: new `crates/runtime/src/todo.rs` helper, the provider completion/tool loop in `crates/runtime/src/lib.rs`, and existing context assembly using `crates/core/src/context.rs`. Use the same persisted projection from step 1.
@@ -32,7 +33,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
 
 ## Acceptance gaps
 
-- Durable seat todo plans and the Runtime seat-scoped read/replace tool are implemented and tested. Seat/lead presentation and open-todos nudge are still pending.
+- Durable seat todo plans and the Runtime seat-scoped read/replace tool are implemented and tested. A trusted host-scoped Runtime read for lead oversight is implemented; seat/lead presentation and open-todos nudge are still pending.
 - Ordinary shell/background status, cancellation and restart behavior still need public-path evidence. Existing and in-flight implementations must be checked before assigning duplicate work.
 - Shared app/CLI reachability for the essential built-ins and a configured MCP tool has not been shown as a complete flow.
 - Every SPEC proof box remains unchecked until its running behavior is evidenced.
