@@ -144,6 +144,10 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
+    ProjectApplyPatch {
+        project: ProjectId,
+        root: PathBuf,
+    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -181,6 +185,7 @@ impl ToolRegistration {
             ToolBackend::Host(_) | ToolBackend::ProjectShell | ToolBackend::Skill { .. } => None,
             ToolBackend::ProjectFileRead { project, .. }
             | ToolBackend::ProjectFileWrite { project, .. }
+            | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
@@ -250,6 +255,27 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectFileWrite {
+                project,
+                root: root.into(),
+            },
+            schema,
+        }
+    }
+
+    /// Registers a patch-application tool bound to one project root.
+    #[must_use]
+    pub fn project_apply_patch(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+        let schema = schema(
+            "project.apply_patch",
+            serde_json::json!({
+                "type": "object",
+                "properties": {"patch": {"type": "string"}},
+                "required": ["patch"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectApplyPatch {
                 project,
                 root: root.into(),
             },
@@ -407,5 +433,33 @@ fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {
         version: 1,
         schema,
         schema_hash,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ToolBackend, ToolRegistration};
+    use hull_core::ProjectId;
+    use std::path::PathBuf;
+
+    #[test]
+    fn project_apply_patch_registration_requires_patch_and_keeps_project_scope() {
+        let project = ProjectId::new();
+        let root = PathBuf::from("/fixture/project");
+        let registration = ToolRegistration::project_apply_patch(project, root.clone());
+
+        assert_eq!(registration.schema().name, "project.apply_patch");
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["patch"])
+        );
+        assert_eq!(registration.project_scope(), Some(project));
+        assert!(matches!(
+            &registration.backend,
+            ToolBackend::ProjectApplyPatch {
+                project: registered_project,
+                root: registered_root
+            } if *registered_project == project && registered_root == &root
+        ));
     }
 }
