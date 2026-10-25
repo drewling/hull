@@ -817,27 +817,30 @@ mod tests {
         assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
 
         let requests = provider.observed_messages.lock().unwrap().clone();
-        assert_unfinished_plan_nudge(&requests, &active_item.title, &pending_item.title);
-        let nudge_requests = requests
-            .iter()
-            .filter(|request| {
-                request.iter().any(|(role, blocks)| {
+        let nudge_count = |request: &[(Role, Vec<String>)]| {
+            request
+                .iter()
+                .filter(|(role, blocks)| {
                     *role == Role::System
                         && blocks.iter().any(|text| {
-                            text.contains(&active_item.title) && text.contains(&pending_item.title)
+                            text.contains(&active_item.title)
+                                && text.contains(&pending_item.title)
+                                && text.to_ascii_lowercase().contains("continue")
+                                && text.to_ascii_lowercase().contains("blocker")
                         })
                 })
-            })
-            .count();
-        assert_eq!(nudge_requests, 1);
-        assert!(
-            !requests[2].iter().any(|(role, blocks)| {
-                *role == Role::System
-                    && blocks.iter().any(|text| {
-                        text.contains(&active_item.title) || text.contains(&pending_item.title)
-                    })
-            }),
-            "a finished plan is no longer included in the harness nudge"
+                .count()
+        };
+        assert_eq!(
+            nudge_count(&requests[0]),
+            0,
+            "the plan is created on the first call"
+        );
+        assert_eq!(nudge_count(&requests[1]), 1, "the open plan gets one nudge");
+        assert_eq!(
+            nudge_count(&requests[2]),
+            1,
+            "the earlier nudge stays in conversation history but is not added again after completion"
         );
 
         let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
