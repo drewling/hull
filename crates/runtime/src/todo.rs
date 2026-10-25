@@ -208,7 +208,7 @@ fn store_error(error: &StoreError) -> ToolOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ProviderRegistration, Runtime, RuntimeCommand};
+    use crate::{ProviderRegistration, Runtime, RuntimeCommand, SeatTurnLimit};
     use futures_util::stream;
     use hull_core::{
         AttemptId, ContentBlock, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId,
@@ -228,6 +228,7 @@ mod tests {
         observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
         observed_messages: Arc<std::sync::Mutex<Vec<Vec<(Role, Vec<String>)>>>>,
         items: Vec<TodoItem>,
+        block_second_call: Option<Arc<tokio::sync::Notify>>,
     }
 
     impl Provider for TodoToolProvider {
@@ -240,7 +241,7 @@ mod tests {
         fn stream(
             &self,
             request: ProviderRequest,
-            _cancellation: CancellationToken,
+            cancellation: CancellationToken,
         ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
             let call_number = self.calls.fetch_add(1, Ordering::SeqCst);
             let messages = request
@@ -291,6 +292,13 @@ mod tests {
                 })
             } else {
                 let observed_outcomes = self.observed_outcomes.clone();
+                if let Some(started) = self.block_second_call.clone() {
+                    return Box::pin(async move {
+                        started.notify_one();
+                        cancellation.cancelled().await;
+                        Err(ProviderError::Cancelled)
+                    });
+                }
                 Box::pin(async move {
                     let outcomes = request
                         .messages()
@@ -344,6 +352,84 @@ mod tests {
             .unwrap();
     }
 
+    fn todo_runtime(root: &std::path::Path, provider: Arc<TodoToolProvider>) -> (Runtime, RouteId) {
+        let route_id = RouteId::from("todo-test-route");
+        let provider_id = ProviderId::from("todo-test-provider");
+        let route = Route::new(
+            route_id.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "fixture-model",
+            None,
+            RouteCapabilities {
+                required: BTreeSet::from([Capability::Streaming]).into(),
+                available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
+            },
+        );
+        let runtime = Runtime::new(
+            Store::open(root.join("store.sqlite")).unwrap(),
+            root.join("artifacts"),
+            vec![route],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Todo test provider".into(),
+                adapter: provider,
+            }],
+        )
+        .unwrap();
+        (runtime, route_id)
+    }
+
+    fn todo_provider(
+        items: Vec<TodoItem>,
+        observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
+        observed_messages: Arc<std::sync::Mutex<Vec<Vec<(Role, Vec<String>)>>>>,
+        block_second_call: Option<Arc<tokio::sync::Notify>>,
+    ) -> Arc<TodoToolProvider> {
+        Arc::new(TodoToolProvider {
+            calls: AtomicUsize::new(0),
+            observed_outcomes,
+            observed_messages,
+            items,
+            block_second_call,
+        })
+    }
+
+    async fn generate_todo_run(
+        runtime: &Runtime,
+        route: RouteId,
+        project: ProjectId,
+        seat: SeatId,
+        task: TaskId,
+        run: RunId,
+    ) -> Result<(), RuntimeError> {
+        runtime
+            .submit(RuntimeCommand::Generate {
+                command_id: CommandId::new(),
+                run,
+                attempt: AttemptId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                owner: seat,
+                route,
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"todo route"),
+                ),
+                messages: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Save this todo item".into(),
+                    }],
+                )],
+                effort: None,
+                max_output_tokens: Some(32),
+            })
+            .await
+            .map(|_| ())
+    }
+
     async fn assert_host_read_is_project_scoped(
         runtime: &Runtime,
         project: ProjectId,
@@ -365,6 +451,49 @@ mod tests {
                 .await,
             Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
         ));
+    }
+
+    fn has_nudge_for_titles(messages: &[Vec<(Role, Vec<String>)>], titles: &[&str]) -> bool {
+        messages.iter().any(|request| {
+            request.iter().any(|(role, blocks)| {
+                *role == Role::System
+                    && blocks.iter().any(|text| {
+                        titles.iter().all(|title| text.contains(title))
+                            && text.to_ascii_lowercase().contains("continue")
+                    })
+            })
+        })
+    }
+
+    async fn assert_terminal_plan_does_not_nudge(status: TodoStatus) {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let title = format!("Terminal {status:?} plan");
+        let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let provider = todo_provider(
+            vec![TodoItem {
+                id: hull_core::TodoItemId::new(),
+                title: title.clone(),
+                status,
+                blocked_reason: None,
+            }],
+            outcomes,
+            messages.clone(),
+            None,
+        );
+        let (runtime, route) = todo_runtime(root.path(), provider.clone());
+        create_todo_work(&runtime, project, seat, task).await;
+        generate_todo_run(&runtime, route, project, seat, task, RunId::new())
+            .await
+            .unwrap();
+        assert!(
+            !has_nudge_for_titles(&messages.lock().unwrap(), &[&title]),
+            "finished or cancelled plans do not receive an open-todos nudge"
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
@@ -406,6 +535,7 @@ mod tests {
             observed_outcomes: observed_outcomes.clone(),
             observed_messages: observed_messages.clone(),
             items: vec![active_item.clone(), remaining_item.clone()],
+            block_second_call: None,
         });
         let runtime = Runtime::new(
             store,
@@ -448,15 +578,19 @@ mod tests {
             .unwrap();
 
         assert!(provider.calls.load(Ordering::SeqCst) >= 2);
-        assert!(
-            observed_outcomes
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|outcome| { matches!(outcome, ToolOutcome::Success { .. }) }),
-            "the provider should receive the successful persisted todo result: {:?}",
-            observed_outcomes.lock().unwrap().as_slice()
-        );
+        let outcomes = observed_outcomes.lock().unwrap();
+        let seat_plan = outcomes
+            .iter()
+            .find_map(|outcome| match outcome {
+                ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
+                    ContentBlock::Text { text } => {
+                        serde_json::from_str::<hull_core::TodoPlan>(text).ok()
+                    }
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the seat receives its saved plan through the todo tool result");
         let plan = runtime
             .inner
             .store
@@ -470,6 +604,10 @@ mod tests {
         assert_eq!(
             plan.items,
             vec![active_item.clone(), remaining_item.clone()]
+        );
+        assert_eq!(
+            seat_plan, plan,
+            "seat and lead read the same saved projection"
         );
         assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
 
@@ -519,6 +657,152 @@ mod tests {
                 .flat_map(|(_, blocks)| blocks)
                 .any(|text| text == "Save this todo item"),
             "the original user message remains the only user message"
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn finished_todo_plan_does_not_receive_an_open_todos_nudge() {
+        assert_terminal_plan_does_not_nudge(TodoStatus::Completed).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_todo_plan_does_not_receive_an_open_todos_nudge() {
+        assert_terminal_plan_does_not_nudge(TodoStatus::Cancelled).await;
+    }
+
+    #[tokio::test]
+    async fn restarting_a_runtime_with_an_open_todo_plan_does_not_repeat_a_wake() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let item = TodoItem {
+            id: hull_core::TodoItemId::new(),
+            title: "Resume the saved step".into(),
+            status: TodoStatus::InProgress,
+            blocked_reason: None,
+        };
+        let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let provider = todo_provider(vec![item.clone()], outcomes, messages, None);
+        let (runtime, route) = todo_runtime(root.path(), provider.clone());
+        create_todo_work(&runtime, project, seat, task).await;
+        generate_todo_run(&runtime, route, project, seat, task, RunId::new())
+            .await
+            .unwrap();
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+
+        let restarted_provider = todo_provider(
+            Vec::new(),
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            None,
+        );
+        let (restarted, _) = todo_runtime(root.path(), restarted_provider.clone());
+        let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+        assert_eq!(
+            restarted
+                .seat_todo_plan_for_user(&context, project, seat)
+                .await
+                .unwrap()
+                .items,
+            vec![item]
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        assert_eq!(
+            restarted_provider.calls.load(Ordering::SeqCst),
+            0,
+            "opening a saved plan must not initiate a repeated model wake"
+        );
+        restarted
+            .shutdown(crate::ShutdownMode::Drain)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancellation_stops_open_todo_continuation_before_another_model_call() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let provider = todo_provider(
+            vec![TodoItem {
+                id: hull_core::TodoItemId::new(),
+                title: "Keep working until cancelled".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: None,
+            }],
+            outcomes,
+            messages.clone(),
+            Some(started.clone()),
+        );
+        let (runtime, route) = todo_runtime(root.path(), provider.clone());
+        create_todo_work(&runtime, project, seat, task).await;
+        let generation = {
+            let runtime = runtime.clone();
+            tokio::spawn(async move {
+                generate_todo_run(&runtime, route, project, seat, task, run).await
+            })
+        };
+        started.notified().await;
+        runtime
+            .submit(RuntimeCommand::Cancel {
+                command_id: CommandId::new(),
+                run,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            generation.await.unwrap(),
+            Err(RuntimeError::Provider(ProviderError::Cancelled))
+        ));
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+        assert!(
+            !has_nudge_for_titles(&messages.lock().unwrap(), &["Keep working until cancelled"]),
+            "cancellation must not be followed by a todo-driven model call"
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_todo_nudge_cannot_exceed_the_seat_turn_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let provider = todo_provider(
+            vec![TodoItem {
+                id: hull_core::TodoItemId::new(),
+                title: "Continue only within budget".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: None,
+            }],
+            outcomes,
+            messages.clone(),
+            None,
+        );
+        let (runtime, route) = todo_runtime(root.path(), provider.clone());
+        create_todo_work(&runtime, project, seat, task).await;
+        runtime
+            .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
+            .await
+            .unwrap();
+        assert!(matches!(
+            generate_todo_run(&runtime, route, project, seat, task, RunId::new()).await,
+            Err(RuntimeError::ToolRoundLimit)
+        ));
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+        assert!(
+            !has_nudge_for_titles(&messages.lock().unwrap(), &["Continue only within budget"]),
+            "the nudge cannot trigger another model call beyond the configured turn limit"
         );
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
