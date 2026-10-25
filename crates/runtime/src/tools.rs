@@ -268,10 +268,14 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
+                    "action": {"type": "string", "enum": ["run", "start", "read", "cancel"]},
                     "command": {"type": "string"},
-                    "timeout_seconds": {"type": "integer"}
+                    "timeout_seconds": {"type": "integer"},
+                    "task_id": {"type": "string"},
+                    "after_offset": {"type": "integer"},
+                    "max_bytes": {"type": "integer"}
                 },
-                "required": ["command"],
+                "required": [],
                 "additionalProperties": false
             }),
         );

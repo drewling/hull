@@ -10,7 +10,7 @@ use hull_providers::{
 };
 use std::{
     collections::BTreeSet,
-    sync::{Arc, atomic::AtomicUsize},
+    sync::{Arc, Mutex, atomic::AtomicUsize},
 };
 use tokio::sync::Notify;
 
@@ -4672,3 +4672,6 @@ async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
         "scheduler durably admitted the one-off occurrence"
     );
 }
+
+#[cfg(unix)]
+mod shell_background;
