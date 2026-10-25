@@ -1,6 +1,6 @@
 //! Host-owned provider route configuration loaded from the private Runtime data directory.
 
-use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
+use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SourceRevision};
 use hull_providers::{
     Capability, CredentialRef, ProviderEffort, ProviderId, Route, RouteCapabilities, RouteId,
     adapters::{
@@ -23,6 +23,8 @@ use std::{
 use thiserror::Error;
 
 use crate::auth::{self, AuthProvider};
+pub use crate::project_mcp_config::HostMcpConfigError;
+use crate::project_mcp_config::load_project_mcp_servers;
 use crate::{ProviderRegistration, Runtime, RuntimeError, ToolRegistration};
 
 const CONFIG_FILE: &str = "provider-routes.json";
@@ -108,6 +110,10 @@ pub enum OpenHostRuntimeError {
     Store(#[source] hull_store::StoreError),
     #[error("provider route configuration could not be loaded")]
     ProviderConfig(#[source] HostProviderConfigError),
+    #[error("project MCP configuration could not be loaded")]
+    McpConfig(#[source] HostMcpConfigError),
+    #[error("project root is unavailable")]
+    ProjectRoot(#[source] std::io::Error),
     #[error("could not start the Hull Runtime")]
     Runtime(#[source] RuntimeError),
 }
@@ -121,8 +127,26 @@ pub enum OpenHostRuntimeError {
 /// # Errors
 /// Returns an error if the Store cannot be opened, provider route configuration is invalid, or
 /// Runtime initialization fails.
-pub fn open_host_runtime(data_dir: &Path) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
+pub async fn open_host_runtime(
+    data_dir: &Path,
+    project: ProjectId,
+    fallback_project_root: &Path,
+) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     let store = Store::open(data_dir.join("hull.sqlite")).map_err(OpenHostRuntimeError::Store)?;
+    let project_root = match store.project_roster(project, 1) {
+        Ok(roster) => roster
+            .project
+            .root
+            .unwrap_or_else(|| fallback_project_root.to_path_buf()),
+        Err(hull_store::StoreError::ProjectNotFound) => fallback_project_root.to_path_buf(),
+        Err(error) => return Err(OpenHostRuntimeError::Store(error)),
+    };
+    let project_root = fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
+    if !project_root.is_dir() {
+        return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+            "not a directory",
+        )));
+    }
     let host_routes =
         load_host_provider_routes(data_dir).map_err(OpenHostRuntimeError::ProviderConfig)?;
     let route_settings = HostProviderRouteSettings {
@@ -136,13 +160,18 @@ pub fn open_host_runtime(data_dir: &Path) -> Result<OpenHostRuntime, OpenHostRun
             .collect(),
         route_summaries: host_routes.route_summaries,
     };
-    let runtime = Runtime::new_with_tools(
+    let tools = host_tool_registrations(project, &project_root);
+    let servers = load_project_mcp_servers(project, &project_root)
+        .map_err(OpenHostRuntimeError::McpConfig)?;
+    let runtime = Runtime::new_with_mcp_servers(
         store,
         data_dir.join("artifacts"),
         host_routes.routes,
         host_routes.providers,
-        host_tool_registrations(),
+        tools,
+        servers,
     )
+    .await
     .map_err(OpenHostRuntimeError::Runtime)?;
     Ok(OpenHostRuntime {
         runtime,
@@ -150,8 +179,12 @@ pub fn open_host_runtime(data_dir: &Path) -> Result<OpenHostRuntime, OpenHostRun
     })
 }
 
-fn host_tool_registrations() -> Vec<ToolRegistration> {
-    let mut tools = vec![ToolRegistration::project_shell()];
+fn host_tool_registrations(project: ProjectId, project_root: &Path) -> Vec<ToolRegistration> {
+    let mut tools = vec![
+        ToolRegistration::project_shell(),
+        ToolRegistration::project_file_read(project, project_root),
+        ToolRegistration::project_file_write(project, project_root),
+    ];
     if let Some(user_root) = std::env::var_os("HOME") {
         tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
     }
@@ -496,7 +529,7 @@ fn valid_token(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
-fn valid_endpoint(value: &str) -> bool {
+pub(crate) fn valid_endpoint(value: &str) -> bool {
     let Some((scheme, remainder)) = value.split_once("://") else {
         return false;
     };
@@ -585,6 +618,7 @@ mod tests {
         HostProviderConfigError, configured_oauth_profiles, host_provider_routes_path,
         initialize_host_provider_routes, load_host_provider_routes,
     };
+    use hull_core::ProjectId;
     use hull_providers::ProviderEffort;
     use std::fs;
 
@@ -599,11 +633,14 @@ mod tests {
     }
 
     #[test]
-    fn host_runtime_registers_the_project_shell_tool() {
-        let tools = super::host_tool_registrations();
+    fn host_runtime_registers_project_tools_for_the_selected_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let tools = super::host_tool_registrations(ProjectId::new(), directory.path());
         assert_eq!(tools[0].schema().name, "shell");
+        assert_eq!(tools[1].schema().name, "project.read_file");
+        assert_eq!(tools[2].schema().name, "project.write_file");
         if std::env::var_os("HOME").is_some() {
-            assert_eq!(tools[1].schema().name, "skill");
+            assert_eq!(tools[3].schema().name, "skill");
         }
     }
 
