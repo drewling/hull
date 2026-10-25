@@ -114,7 +114,7 @@ impl Styled for HullRow {
 impl RenderOnce for HullRow {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let theme = self.theme;
-        let mut row = theme.list_row(div().id(self.id).flex(), self.selected);
+        let mut row = theme.list_row(div().id(self.id).flex().items_start(), self.selected);
         if let Some(group) = self.group {
             row = row.group(group);
         }
