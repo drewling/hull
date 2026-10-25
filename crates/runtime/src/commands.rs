@@ -1,0 +1,871 @@
+//! Project-scoped discovery and deterministic expansion for prompt-backed slash commands.
+//!
+//! Built-ins take precedence over custom commands, which take precedence over skill shortcuts.
+//! Command bodies are read only when invoked, and file references are resolved beneath the active
+//! project root. This module never evaluates shell substitutions or executes commands.
+
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+use crate::skills::{SkillMetadata, SkillRegistry, SkillScope};
+use thiserror::Error;
+
+const MAX_COMMANDS: usize = 384;
+const MAX_COMMAND_BYTES: u64 = 128 * 1024;
+const MAX_COMMAND_METADATA_BYTES: u64 = 8 * 1024;
+const MAX_CONTEXT_FILE_BYTES: u64 = 64 * 1024;
+const MAX_ARGUMENTS: usize = 64;
+const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
+const MAX_CONTEXT_BYTES: usize = 256 * 1024;
+
+const BUILT_INS: &[(&str, &str)] = &[
+    (
+        "clear",
+        "Clear the current view while keeping durable history",
+    ),
+    ("compact", "Compact the current conversation"),
+    ("help", "Show available commands and shortcuts"),
+    (
+        "init",
+        "Preview project instructions without overwriting files",
+    ),
+    ("model", "Choose the model for the current work"),
+    ("undo", "Undo the last supported operation"),
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommandScope {
+    Project,
+    User,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommandKind {
+    BuiltIn,
+    Custom,
+    Skill,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommandEntry {
+    pub name: String,
+    pub description: String,
+    pub source: Option<PathBuf>,
+    pub kind: CommandKind,
+    pub scope: Option<CommandScope>,
+    /// Lower-priority definitions that lose this name are retained for honest discovery.
+    pub shadowed_sources: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommandDiagnostic {
+    pub source: PathBuf,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CommandRegistry {
+    entries: Vec<CommandEntry>,
+    diagnostics: Vec<CommandDiagnostic>,
+    skills: SkillRegistry,
+    project_root: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommandInvocation {
+    pub entry: CommandEntry,
+    pub arguments: Vec<String>,
+    pub original_message: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExpandedCommand {
+    pub entry: CommandEntry,
+    pub original_message: String,
+    /// This labeled prompt layer is intended to be prepended to the original user message.
+    pub instruction_layer: String,
+}
+
+#[derive(Debug, Error, Eq, PartialEq)]
+pub enum CommandError {
+    #[error("command is not available")]
+    NotFound,
+    #[error("built-in command is not a prompt template")]
+    BuiltIn,
+    #[error("command arguments are malformed")]
+    InvalidArguments,
+    #[error("command content is missing or changed")]
+    Changed,
+    #[error("command content could not be read")]
+    Read,
+    #[error("command context file is unsafe or unavailable")]
+    ContextFile,
+    #[error("command context exceeds the size limit")]
+    TooLarge,
+}
+
+struct Candidate {
+    entry: CommandEntry,
+    priority: usize,
+}
+
+impl CommandRegistry {
+    /// Discover prompt commands in precedence order and combine them with built-ins and skills.
+    ///
+    /// A project `.agents` command wins over project `.claude`, followed by user `.agents` and
+    /// user `.claude`. Built-ins always win over custom commands, and custom commands win over
+    /// skill shortcuts. Losing paths remain on the winning entry for palette diagnostics.
+    #[must_use]
+    pub fn discover(
+        project_root: Option<&Path>,
+        user_root: Option<&Path>,
+        skills: &SkillRegistry,
+    ) -> Self {
+        let mut candidates = Vec::new();
+        let mut diagnostics = Vec::new();
+        for (scope, root) in [
+            (CommandScope::Project, project_root),
+            (CommandScope::User, user_root),
+        ] {
+            let Some(root) = root else { continue };
+            for (folder_priority, folder) in [".agents/commands", ".claude/commands"]
+                .into_iter()
+                .enumerate()
+            {
+                let directory = root.join(folder);
+                discover_directory(
+                    &directory,
+                    scope,
+                    (usize::from(scope == CommandScope::User) * 2) + folder_priority,
+                    &mut candidates,
+                    &mut diagnostics,
+                );
+            }
+        }
+
+        candidates.sort_by(|left, right| {
+            left.priority
+                .cmp(&right.priority)
+                .then_with(|| left.entry.name.cmp(&right.entry.name))
+                .then_with(|| left.entry.source.cmp(&right.entry.source))
+        });
+
+        let builtins = BUILT_INS
+            .iter()
+            .map(|(name, description)| {
+                (
+                    (*name).to_owned(),
+                    CommandEntry {
+                        name: (*name).to_owned(),
+                        description: (*description).to_owned(),
+                        source: None,
+                        kind: CommandKind::BuiltIn,
+                        scope: None,
+                        shadowed_sources: Vec::new(),
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut chosen = builtins;
+        for candidate in candidates {
+            let name = candidate.entry.name.clone();
+            if let Some(winner) = chosen.get_mut(&name) {
+                if winner.kind == CommandKind::BuiltIn {
+                    if let Some(source) = candidate.entry.source {
+                        winner.shadowed_sources.push(source.clone());
+                        diagnostics.push(CommandDiagnostic {
+                            source,
+                            message: format!("custom command `/{name}` is shadowed by a built-in"),
+                        });
+                    }
+                } else if let Some(source) = candidate.entry.source {
+                    winner.shadowed_sources.push(source.clone());
+                    diagnostics.push(CommandDiagnostic {
+                        source,
+                        message: format!(
+                            "duplicate command `/{name}` is shadowed by a higher-priority source"
+                        ),
+                    });
+                }
+            } else {
+                chosen.insert(name, candidate.entry);
+            }
+        }
+
+        for skill in skills.entries() {
+            let name = skill.name.clone();
+            let skill_entry = skill_entry(skill);
+            if let Some(winner) = chosen.get_mut(&name) {
+                if let Some(source) = skill_entry.source {
+                    winner.shadowed_sources.push(source.clone());
+                    diagnostics.push(CommandDiagnostic {
+                        source,
+                        message: format!(
+                            "skill shortcut `/{name}` is shadowed by a higher-priority command"
+                        ),
+                    });
+                }
+            } else {
+                chosen.insert(name, skill_entry);
+            }
+        }
+
+        let mut entries = chosen.into_values().collect::<Vec<_>>();
+        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        Self {
+            entries,
+            diagnostics,
+            skills: skills.clone(),
+            project_root: project_root.map(Path::to_path_buf),
+        }
+    }
+
+    #[must_use]
+    pub fn project_root(&self) -> Option<&Path> {
+        self.project_root.as_deref()
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[CommandEntry] {
+        &self.entries
+    }
+
+    #[must_use]
+    pub fn diagnostics(&self) -> &[CommandDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// Resolve a slash invocation using the longest registered name before parsing its arguments.
+    ///
+    /// # Errors
+    /// Returns [`CommandError::NotFound`] for an unknown slash command and
+    /// [`CommandError::InvalidArguments`] for malformed quoting or argument limits.
+    pub fn parse(&self, original_message: &str) -> Result<Option<CommandInvocation>, CommandError> {
+        let text = original_message.trim_start();
+        if !text.starts_with('/') {
+            return Ok(None);
+        }
+        let Some((entry, rest)) = self
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                let rest = text.strip_prefix('/')?.strip_prefix(&entry.name)?;
+                if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                    return None;
+                }
+                Some((entry, rest.trim_start()))
+            })
+            .max_by_key(|(entry, _)| entry.name.len())
+        else {
+            return Err(CommandError::NotFound);
+        };
+        Ok(Some(CommandInvocation {
+            entry: entry.clone(),
+            arguments: parse_arguments(rest).ok_or(CommandError::InvalidArguments)?,
+            original_message: original_message.to_owned(),
+        }))
+    }
+
+    /// Expand a command or skill shortcut into a labeled instruction layer.
+    ///
+    /// Built-ins are deliberately not expanded as prompt templates. Skills are loaded through the
+    /// same `SkillRegistry` used by model tool calls.
+    ///
+    /// # Errors
+    /// Returns a [`CommandError`] when command content changed, arguments are missing, or a
+    /// referenced project file is unavailable or unsafe.
+    pub fn expand(
+        &self,
+        invocation: &CommandInvocation,
+        project_root: Option<&Path>,
+    ) -> Result<ExpandedCommand, CommandError> {
+        let source = invocation.entry.source.as_deref();
+        let body = match invocation.entry.kind {
+            CommandKind::BuiltIn => return Err(CommandError::BuiltIn),
+            CommandKind::Custom => {
+                let source = source.ok_or(CommandError::Changed)?;
+                let command_root = source.parent().ok_or(CommandError::Changed)?;
+                let canonical_root =
+                    fs::canonicalize(command_root).map_err(|_| CommandError::Changed)?;
+                let canonical_source = fs::canonicalize(source).map_err(|_| CommandError::Read)?;
+                if !canonical_source.starts_with(&canonical_root) || !canonical_source.is_file() {
+                    return Err(CommandError::Changed);
+                }
+                read_bounded(&canonical_source, MAX_COMMAND_BYTES)?
+            }
+            CommandKind::Skill => {
+                self.skills
+                    .load(&invocation.entry.name)
+                    .map_err(|_| CommandError::Changed)?
+                    .body
+            }
+        };
+        let expanded = if invocation.entry.kind == CommandKind::Custom {
+            expand_arguments(&body, &invocation.arguments)?
+        } else {
+            body
+        };
+        let expanded = expand_context_files(&expanded, project_root)?;
+        if expanded.len() > MAX_CONTEXT_BYTES {
+            return Err(CommandError::TooLarge);
+        }
+        Ok(ExpandedCommand {
+            entry: invocation.entry.clone(),
+            original_message: invocation.original_message.clone(),
+            instruction_layer: format!(
+                "<hull-command name=\"/{}\" source=\"{}\">\n{}\n</hull-command>",
+                invocation.entry.name,
+                match invocation.entry.scope {
+                    Some(CommandScope::Project) => "project",
+                    Some(CommandScope::User) => "user",
+                    None => "built-in",
+                },
+                expanded.trim()
+            ),
+        })
+    }
+}
+
+fn skill_entry(skill: &SkillMetadata) -> CommandEntry {
+    CommandEntry {
+        name: skill.name.clone(),
+        description: skill.description.clone(),
+        source: Some(skill.source.clone()),
+        kind: CommandKind::Skill,
+        scope: Some(match skill.scope {
+            SkillScope::Project => CommandScope::Project,
+            SkillScope::User => CommandScope::User,
+        }),
+        shadowed_sources: skill.shadowed_sources.clone(),
+    }
+}
+
+fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandError> {
+    let mut expanded = String::with_capacity(body.len());
+    let mut chars = body.char_indices().peekable();
+    while let Some((_, character)) = chars.next() {
+        if character != '$' {
+            expanded.push(character);
+            continue;
+        }
+        let Some(&(start, next)) = chars.peek() else {
+            expanded.push('$');
+            continue;
+        };
+        if next == 'A' && body[start..].starts_with("ARGUMENTS") {
+            for _ in "ARGUMENTS".chars() {
+                chars.next();
+            }
+            expanded.push_str(&arguments.join(" "));
+        } else if next.is_ascii_digit() {
+            let mut digits = String::new();
+            while let Some((_, digit)) = chars.peek().copied() {
+                if !digit.is_ascii_digit() {
+                    break;
+                }
+                digits.push(digit);
+                chars.next();
+            }
+            let index = digits
+                .parse::<usize>()
+                .map_err(|_| CommandError::InvalidArguments)?;
+            if index == 0 {
+                expanded.push('$');
+                expanded.push_str(&digits);
+            } else {
+                let argument = arguments
+                    .get(index - 1)
+                    .ok_or(CommandError::InvalidArguments)?;
+                expanded.push_str(argument);
+            }
+        } else {
+            expanded.push('$');
+        }
+        if expanded.len() > MAX_CONTEXT_BYTES {
+            return Err(CommandError::TooLarge);
+        }
+    }
+    Ok(expanded)
+}
+
+fn discover_directory(
+    directory: &Path,
+    scope: CommandScope,
+    priority: usize,
+    candidates: &mut Vec<Candidate>,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) {
+    let Ok(mut files) = fs::read_dir(directory).map(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>()
+    }) else {
+        return;
+    };
+    files.sort();
+    for path in files {
+        if candidates.len() >= MAX_COMMANDS {
+            break;
+        }
+        if path.extension().is_none_or(|extension| extension != "md") {
+            continue;
+        }
+        let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+            diagnostics.push(CommandDiagnostic {
+                source: path,
+                message: "command filename is not valid UTF-8".to_owned(),
+            });
+            continue;
+        };
+        if !valid_name(name) {
+            diagnostics.push(CommandDiagnostic {
+                source: path,
+                message:
+                    "command filename must use lowercase letters, digits, hyphens or underscores"
+                        .to_owned(),
+            });
+            continue;
+        }
+        let description = command_description(&path, name, diagnostics);
+        candidates.push(Candidate {
+            entry: CommandEntry {
+                name: name.to_owned(),
+                description,
+                source: Some(path),
+                kind: CommandKind::Custom,
+                scope: Some(scope),
+                shadowed_sources: Vec::new(),
+            },
+            priority,
+        });
+    }
+}
+
+fn command_description(
+    path: &Path,
+    name: &str,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) -> String {
+    let fallback = format!("/{name} prompt command");
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return fallback;
+    };
+    if !metadata.file_type().is_file() {
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: "command must be a regular file".to_owned(),
+        });
+        return fallback;
+    }
+    let Ok(file) = File::open(path) else {
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: "command metadata could not be read".to_owned(),
+        });
+        return fallback;
+    };
+    let mut prefix = String::new();
+    if file
+        .take(MAX_COMMAND_METADATA_BYTES)
+        .read_to_string(&mut prefix)
+        .is_err()
+    {
+        return fallback;
+    }
+    let mut lines = prefix.lines();
+    if lines.next().is_none_or(|line| line.trim() != "---") {
+        return fallback;
+    }
+    let mut parsed_description = None;
+    let mut closed = false;
+    for line in lines {
+        if line.trim() == "---" {
+            closed = true;
+            break;
+        }
+        if let Some(value) = line.strip_prefix("description:") {
+            let value = value.trim().trim_matches(['"', '\'']);
+            if !value.is_empty() {
+                parsed_description = Some(value.chars().take(160).collect());
+            }
+        }
+    }
+    if closed {
+        parsed_description.unwrap_or(fallback)
+    } else {
+        fallback
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+        })
+}
+
+fn parse_arguments(text: &str) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    let mut started = false;
+    for character in text.chars() {
+        if escaped {
+            current.push(character);
+            escaped = false;
+            started = true;
+            continue;
+        }
+        match (quote, character) {
+            (_, '\\') => {
+                escaped = true;
+                started = true;
+            }
+            (Some(active), character) if active == character => quote = None,
+            (Some(_), character) => current.push(character),
+            (None, '\'' | '"') => {
+                quote = Some(character);
+                started = true;
+            }
+            (None, character) if character.is_whitespace() => {
+                if started {
+                    args.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            (None, character) => {
+                current.push(character);
+                started = true;
+            }
+        }
+        if args.len() > MAX_ARGUMENTS || current.len() > MAX_ARGUMENT_BYTES {
+            return None;
+        }
+    }
+    if escaped || quote.is_some() {
+        return None;
+    }
+    if started {
+        args.push(current);
+    }
+    let total_bytes = args.iter().map(String::len).sum::<usize>();
+    (args.len() <= MAX_ARGUMENTS && total_bytes <= MAX_ARGUMENT_BYTES).then_some(args)
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<String, CommandError> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| CommandError::Read)?;
+    if !metadata.file_type().is_file() || metadata.len() > limit {
+        return Err(CommandError::TooLarge);
+    }
+    let bytes = fs::read(path).map_err(|_| CommandError::Read)?;
+    if bytes.len() as u64 > limit {
+        return Err(CommandError::TooLarge);
+    }
+    String::from_utf8(bytes).map_err(|_| CommandError::Read)
+}
+
+fn expand_context_files(body: &str, project_root: Option<&Path>) -> Result<String, CommandError> {
+    let root = project_root
+        .map(fs::canonicalize)
+        .transpose()
+        .map_err(|_| CommandError::ContextFile)?;
+    let mut output = String::with_capacity(body.len());
+    let mut pending = body;
+    while let Some(start) = pending.find('@') {
+        output.push_str(&pending[..start]);
+        let after = &pending[start + 1..];
+        let end = after
+            .find(|character: char| {
+                character.is_whitespace() || matches!(character, ')' | ']' | ',')
+            })
+            .unwrap_or(after.len());
+        if end == 0 {
+            output.push('@');
+            pending = after;
+            continue;
+        }
+        let root = root.as_deref().ok_or(CommandError::ContextFile)?;
+        let mut reference_end = end;
+        let canonical = loop {
+            let candidate = root.join(&after[..reference_end]);
+            if let Ok(canonical) = fs::canonicalize(&candidate)
+                && canonical.starts_with(root)
+                && canonical.is_file()
+            {
+                break canonical;
+            }
+            let Some(last) = after[..reference_end].chars().next_back() else {
+                return Err(CommandError::ContextFile);
+            };
+            if !matches!(last, '.' | '!' | '?' | ':' | ';') {
+                return Err(CommandError::ContextFile);
+            }
+            reference_end -= last.len_utf8();
+        };
+        let reference = &after[..reference_end];
+        let contents = read_bounded(&canonical, MAX_CONTEXT_FILE_BYTES)?;
+        output.push_str("\n<context-file path=");
+        output.push_str(&serde_json::to_string(reference).map_err(|_| CommandError::ContextFile)?);
+        output.push_str(">\n");
+        output.push_str(&contents);
+        output.push_str("\n</context-file>\n");
+        pending = &after[reference_end..];
+        if output.len().saturating_add(pending.len()) > MAX_CONTEXT_BYTES {
+            return Err(CommandError::TooLarge);
+        }
+    }
+    output.push_str(pending);
+    if output.len() > MAX_CONTEXT_BYTES {
+        return Err(CommandError::TooLarge);
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skills::SkillRegistry;
+
+    fn write(root: &Path, relative: &str, body: &str) -> PathBuf {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn builtins_then_custom_commands_then_skills_resolve_name_collisions() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let user = temp.path().join("user");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../missions/hull-v2/slices/01-skills-and-commands/fixtures");
+        let project_fixture = fixture.join("project");
+        let user_fixture = fixture.join("user");
+        write(
+            &project,
+            ".agents/commands/review-diff.md",
+            "Project command wins.",
+        );
+        write(
+            &project,
+            ".claude/commands/help.md",
+            "Shadowed by built-in.",
+        );
+        write(
+            &user,
+            ".agents/commands/review-diff.md",
+            "User command loses.",
+        );
+        let skills = SkillRegistry::discover(Some(&project_fixture), Some(&user_fixture));
+        let registry = CommandRegistry::discover(Some(&project), Some(&user), &skills);
+
+        let review = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.name == "review-diff")
+            .unwrap();
+        assert_eq!(review.kind, CommandKind::Custom);
+        assert_eq!(
+            review.source.as_deref(),
+            Some(project.join(".agents/commands/review-diff.md").as_path())
+        );
+        assert!(
+            review
+                .shadowed_sources
+                .iter()
+                .any(|path| path.ends_with(".agents/skills/review-diff/SKILL.md"))
+        );
+        assert!(
+            registry
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("built-in"))
+        );
+        assert_eq!(
+            registry
+                .entries()
+                .iter()
+                .find(|entry| entry.name == "help")
+                .unwrap()
+                .kind,
+            CommandKind::BuiltIn
+        );
+
+        let invocation = registry
+            .parse("/review-diff inspect \"safe argument\"")
+            .unwrap()
+            .unwrap();
+        assert_eq!(invocation.arguments, ["inspect", "safe argument"]);
+        assert_eq!(
+            registry.parse("/review-diffish no-match"),
+            Err(CommandError::NotFound)
+        );
+    }
+
+    #[test]
+    fn custom_command_expands_arguments_and_checked_context_without_changing_original() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let user = temp.path().join("user");
+        let source = write(
+            &project,
+            ".agents/commands/triage.md",
+            "Triage $1 for $2. Full request: $ARGUMENTS. Notes: @context.md. Again @context.md.",
+        );
+        write(&project, "context.md", "Only trusted project context.");
+        let registry =
+            CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
+        let invocation = registry
+            .parse("/triage \"login failure\" api original request")
+            .unwrap()
+            .unwrap();
+        let expanded = registry.expand(&invocation, Some(&project)).unwrap();
+
+        assert_eq!(
+            expanded.original_message,
+            "/triage \"login failure\" api original request"
+        );
+        assert_eq!(expanded.entry.source.as_deref(), Some(source.as_path()));
+        assert!(
+            expanded
+                .instruction_layer
+                .contains("Triage login failure for api.")
+        );
+        assert!(
+            expanded
+                .instruction_layer
+                .contains("Full request: login failure api original request.")
+        );
+        assert!(
+            expanded
+                .instruction_layer
+                .contains("Only trusted project context.")
+        );
+        assert_eq!(
+            expanded
+                .instruction_layer
+                .matches("Only trusted project context.")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn malformed_quotes_missing_arguments_and_escaping_context_files_fail_closed() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let outside = temp.path().join("outside.md");
+        let user = temp.path().join("user");
+        let source = write(
+            &project,
+            ".agents/commands/triage.md",
+            "Need $2 and @../outside.md",
+        );
+        fs::write(outside, "not allowed").unwrap();
+        let registry =
+            CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
+
+        assert_eq!(
+            registry.parse("/triage 'unterminated"),
+            Err(CommandError::InvalidArguments)
+        );
+        let missing = registry.parse("/triage only-one").unwrap().unwrap();
+        assert_eq!(
+            registry.expand(&missing, Some(&project)),
+            Err(CommandError::InvalidArguments)
+        );
+        write(
+            &project,
+            ".agents/commands/triage.md",
+            "Read @../outside.md",
+        );
+        let refreshed =
+            CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
+        let invocation = refreshed.parse("/triage ok value").unwrap().unwrap();
+        assert_eq!(
+            refreshed.expand(&invocation, Some(&project)),
+            Err(CommandError::ContextFile)
+        );
+        assert!(source.exists());
+    }
+
+    #[test]
+    fn placeholder_expansion_is_single_pass_and_handles_multi_digit_positions() {
+        let expanded = expand_arguments(
+            "$1 $10 $ARGUMENTS $0",
+            &(1..=10)
+                .map(|value| format!("arg{value}"))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert_eq!(
+            expanded,
+            "arg1 arg10 arg1 arg2 arg3 arg4 arg5 arg6 arg7 arg8 arg9 arg10 $0"
+        );
+
+        let injected = expand_arguments("$1 then literal", &["$2".to_owned()]).unwrap();
+        assert_eq!(injected, "$2 then literal");
+    }
+
+    #[test]
+    fn skill_shortcut_loads_its_body_from_the_shared_skill_registry() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../missions/hull-v2/slices/01-skills-and-commands/fixtures");
+        let project = fixtures.join("project");
+        let user = fixtures.join("user");
+        let skills = SkillRegistry::discover(Some(&project), Some(&user));
+        let registry = CommandRegistry::discover(Some(&project), Some(&user), &skills);
+        let invocation = registry
+            .parse("/plan-small-task improve logs")
+            .unwrap()
+            .unwrap();
+        assert_eq!(invocation.entry.kind, CommandKind::Skill);
+        let expanded = registry.expand(&invocation, Some(&project)).unwrap();
+        assert!(
+            expanded
+                .instruction_layer
+                .contains("<hull-command name=\"/plan-small-task\"")
+        );
+        assert!(
+            expanded
+                .instruction_layer
+                .contains("Given a task with a clear outcome")
+        );
+        assert_eq!(expanded.original_message, "/plan-small-task improve logs");
+    }
+
+    #[test]
+    fn command_discovery_reads_only_bounded_description_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let user = temp.path().join("user");
+        let command = project.join(".agents/commands/inspect.md");
+        fs::create_dir_all(command.parent().unwrap()).unwrap();
+        let mut contents =
+            String::from("---\ndescription: Inspect focused evidence\n---\nDo detailed work.\n");
+        contents.push_str(&"x".repeat(usize::try_from(MAX_COMMAND_BYTES).unwrap()));
+        fs::write(&command, contents).unwrap();
+
+        let registry =
+            CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
+        let entry = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.name == "inspect")
+            .unwrap();
+        assert_eq!(entry.description, "Inspect focused evidence");
+        let invocation = registry.parse("/inspect").unwrap().unwrap();
+        assert_eq!(
+            registry.expand(&invocation, Some(&project)),
+            Err(CommandError::TooLarge)
+        );
+    }
+}
