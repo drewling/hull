@@ -8,13 +8,12 @@ use gpui_component::{
 };
 use hull_runtime::ProviderUsageSnapshot;
 
-use crate::theme::Theme;
+use crate::theme::{CONTROL_RADIUS, Theme};
 
 const WARNING_THRESHOLD: f32 = 0.8;
 const ERROR_THRESHOLD: f32 = 0.95;
 const CHIP_HEIGHT: f32 = 24.0;
 const CHIP_PADDING_X: f32 = 6.0;
-const CHIP_RADIUS: f32 = 6.0;
 const RING_SIZE: f32 = 16.0;
 const RING_STROKE: f32 = 1.8;
 const RING_RADIUS: f32 = 6.0;
@@ -164,7 +163,7 @@ pub fn provider_chip(provider: &ProviderUsage, theme: &Theme) -> impl IntoElemen
     .gap(px(5.0))
     .h(px(CHIP_HEIGHT))
     .px(px(CHIP_PADDING_X))
-    .rounded(px(CHIP_RADIUS))
+    .rounded(px(CONTROL_RADIUS))
     .text_size(px(11.0))
     .font_weight(FontWeight::MEDIUM)
     .text_color(theme.text_muted)
