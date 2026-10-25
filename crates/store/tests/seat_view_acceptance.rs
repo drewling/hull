@@ -938,6 +938,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
         connection
             .execute_batch(
                 "PRAGMA foreign_keys=OFF;
+             DROP TABLE seat_turn_limits;
              DROP TABLE held_deliveries;
              DROP TABLE seat_delivery_controls;
              DROP TABLE seat_control_sessions;

@@ -1,16 +1,25 @@
 # Slice 10 progress
 
+## Built
+
+- The Runtime now defaults unattended generations to 20 tool rounds and supports explicit per-seat limited or unlimited settings persisted in Store. Interactive user-to-seat messages remain unlimited. At the cap, Runtime makes one bounded tools-off landing call and then stops with `ToolRoundLimit`. UI/CLI configuration, the two-turn soft reminder, repeated-failure detection, and stuck-inbox integration remain follow-up work.
+
 ## Acceptance gaps
 
 - The end-to-end real-app and `hull` proof for editing, searching, directory mapping, compaction, loop-protection stop, and visible cache hit rate has not been demonstrated.
 - Required real-cheap-model coverage for model-path tests has not been recorded.
 
 ## Next
-1. Loop protection and turn cap (smallest, protects unattended seats), with the stuck item in the inbox.
+1. Loop protection and the stuck item in the inbox, then demonstrate the cap through the app and `hull` acceptance paths.
 2. Atomic editing (`edit`, read-before-edit, `apply_patch`, undo snapshots).
 3. `grep`, `glob`, `list_dir`.
 4. Layered system prompt and `/context`.
 5. Context compaction, then prompt caching with per-seat hit rate.
+
+## Undo snapshot design
+
+- Store before-images for Runtime-managed `edit` and `write` changes, grouped by seat and tool round. `/undo` checks the project root and current hashes before restoring. If some paths changed since the snapshot, report them and let the user choose which unchanged paths to restore. Keep at most the latest 50 rounds per seat or 256 MiB, whichever limit is reached first. Shell side effects are not undoable.
+- This is approved design, not implemented yet. Add user-facing copy that clearly limits `/undo` to `edit` and `write` tools.
 
 ## Follow-ups
 
