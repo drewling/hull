@@ -1,5 +1,6 @@
 //! Headless command surface over the public Runtime facade.
 
+use crate::SeatTurnLimit;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
@@ -95,6 +96,10 @@ pub enum CliCommand {
     },
     SeatUndo {
         seat: String,
+    },
+    SeatTurnLimit {
+        seat: String,
+        limit: Option<SeatTurnLimit>,
     },
     Projects,
     MissionCreate {
@@ -202,6 +207,30 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
             ["seat", seat, "undo"] => CliCommand::SeatUndo {
                 seat: (*seat).to_owned(),
             },
+            ["seat", seat, "turn-limit", "unlimited"] => CliCommand::SeatTurnLimit {
+                seat: (*seat).to_owned(),
+                limit: Some(SeatTurnLimit::Unlimited),
+            },
+            ["seat", seat, "turn-limit", "default"] => CliCommand::SeatTurnLimit {
+                seat: (*seat).to_owned(),
+                limit: None,
+            },
+            ["seat", seat, "turn-limit", rounds] => {
+                let rounds = rounds
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|rounds| *rounds > 0)
+                    .ok_or_else(|| {
+                        CliError(
+                            "turn-limit must be a positive integer, `unlimited`, or `default`"
+                                .into(),
+                        )
+                    })?;
+                CliCommand::SeatTurnLimit {
+                    seat: (*seat).to_owned(),
+                    limit: Some(SeatTurnLimit::Limited(rounds)),
+                }
+            }
             ["seat", seat, "send", rest @ ..] => parse_seat_send(seat, rest)?,
             _ => return Err(CliError(usage().to_owned())),
         }
@@ -350,7 +379,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | seat ID undo | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
+    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | seat ID undo | seat ID turn-limit N|unlimited|default | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
 }
 
 /// Resolves the same per-user data directory used by the app host.
@@ -467,6 +496,9 @@ pub async fn execute(
         }
         CliCommand::SeatStop { seat } => stop(runtime, project, seat).await,
         CliCommand::SeatUndo { seat } => undo(runtime, project, artifact_root, seat).await,
+        CliCommand::SeatTurnLimit { seat, limit } => {
+            set_seat_turn_limit(runtime, project, seat, *limit).await
+        }
         CliCommand::Projects => projects(runtime).await,
         CliCommand::MissionCreate { name } => mission_create(runtime, project, name).await,
         CliCommand::MissionList => mission_list(runtime, project).await,
@@ -862,6 +894,31 @@ async fn undo(
         .undo_latest_project_turn(project, seat, fallback_root.to_path_buf())
         .await?;
     serde_json::to_value(result).map_err(json_error)
+}
+
+async fn set_seat_turn_limit(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: &str,
+    limit: Option<SeatTurnLimit>,
+) -> Result<Value, CliError> {
+    let seat = parse_id::<SeatId>(seat, "seat")?;
+    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    if !snapshot.seats.iter().any(|entry| entry.seat == seat) {
+        return Err(CliError("seat was not found in this project".into()));
+    }
+    if let Some(limit) = limit {
+        runtime.set_seat_turn_limit(seat, limit).await?;
+    } else {
+        runtime.clear_seat_turn_limit(seat).await?;
+    }
+    let effective = runtime.seat_turn_limit(seat).await?;
+    let setting = match effective {
+        Some(SeatTurnLimit::Limited(rounds)) => json!({ "mode": "limited", "rounds": rounds }),
+        Some(SeatTurnLimit::Unlimited) => json!({ "mode": "unlimited" }),
+        None => json!({ "mode": "default", "rounds": 20 }),
+    };
+    Ok(json!({ "seat": seat, "turn_limit": setting }))
 }
 
 async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Value, CliError> {
@@ -1724,6 +1781,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cli_seat_turn_limit_updates_and_clears_durable_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        let run = |value: &'static str| {
+            let runtime = runtime.clone();
+            let seat = seat.to_string();
+            let artifact_root = directory.path().join("artifacts");
+            async move {
+                execute(
+                    &runtime,
+                    project,
+                    &artifact_root,
+                    &CliCommand::SeatTurnLimit {
+                        seat,
+                        limit: match value {
+                            "default" => None,
+                            "unlimited" => Some(SeatTurnLimit::Unlimited),
+                            _ => Some(SeatTurnLimit::Limited(value.parse().unwrap())),
+                        },
+                    },
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        assert_eq!(run("7").await["turn_limit"]["rounds"], 7);
+        assert_eq!(run("unlimited").await["turn_limit"]["mode"], "unlimited");
+        assert_eq!(run("default").await["turn_limit"]["mode"], "default");
+        assert_eq!(runtime.seat_turn_limit(seat).await.unwrap(), None);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() {
         let data_dir = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
@@ -1758,6 +1860,46 @@ mod tests {
             ContentBlock::Text { text } if text == "/review inspect logging"
         ));
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[test]
+    fn parser_accepts_seat_turn_limit_modes_and_rejects_zero() {
+        let parse = |limit: &str| {
+            parse_args(&[
+                "seat".into(),
+                "seat-id".into(),
+                "turn-limit".into(),
+                limit.into(),
+            ])
+            .unwrap()
+            .command
+        };
+        assert_eq!(
+            parse("7"),
+            CliCommand::SeatTurnLimit {
+                seat: "seat-id".into(),
+                limit: Some(SeatTurnLimit::Limited(7)),
+            }
+        );
+        assert_eq!(
+            parse("unlimited"),
+            CliCommand::SeatTurnLimit {
+                seat: "seat-id".into(),
+                limit: Some(SeatTurnLimit::Unlimited),
+            }
+        );
+        assert_eq!(
+            parse("default"),
+            CliCommand::SeatTurnLimit {
+                seat: "seat-id".into(),
+                limit: None,
+            }
+        );
+        let zero = ["seat", "seat-id", "turn-limit", "0"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert!(parse_args(&zero).is_err());
     }
 
     #[test]

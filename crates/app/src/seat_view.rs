@@ -7,7 +7,7 @@ use hull_core::{
     CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
     SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
 };
-use hull_runtime::ControlLease;
+use hull_runtime::{ControlLease, SeatTurnLimit};
 
 use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
@@ -68,6 +68,15 @@ pub(crate) struct SeatView {
     control_lease: Option<ControlLease>,
     handback_command: Option<CommandId>,
     control_task: Option<Task<()>>,
+    turn_limit: Option<Option<SeatTurnLimit>>,
+    turn_limit_busy: bool,
+    turn_limit_error: Option<String>,
+    turn_limit_request: Option<CommandId>,
+    turn_limit_task: Option<Task<()>>,
+    turn_limit_decrease_focus: FocusHandle,
+    turn_limit_increase_focus: FocusHandle,
+    turn_limit_unlimited_focus: FocusHandle,
+    turn_limit_default_focus: FocusHandle,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
     terminal: crate::terminal::TerminalPanel,
@@ -127,7 +136,7 @@ impl SeatView {
         });
         let todo_view =
             cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx));
-        Self {
+        let mut view = Self {
             data,
             target,
             seat,
@@ -139,6 +148,15 @@ impl SeatView {
             control_lease: None,
             handback_command: None,
             control_task: None,
+            turn_limit: None,
+            turn_limit_busy: false,
+            turn_limit_error: None,
+            turn_limit_request: None,
+            turn_limit_task: None,
+            turn_limit_decrease_focus: cx.focus_handle().tab_stop(true),
+            turn_limit_increase_focus: cx.focus_handle().tab_stop(true),
+            turn_limit_unlimited_focus: cx.focus_handle().tab_stop(true),
+            turn_limit_default_focus: cx.focus_handle().tab_stop(true),
             transcript,
             todo_view,
             terminal: crate::terminal::TerminalPanel::default(),
@@ -148,6 +166,86 @@ impl SeatView {
             terminal_cursor: None,
             terminal_starting: false,
             theme: *theme,
+        };
+        view.load_turn_limit(cx);
+        view
+    }
+
+    fn load_turn_limit(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        let target = self.target;
+        self.turn_limit_busy = true;
+        self.turn_limit_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.seat_turn_limit(target.seat).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target {
+                    return;
+                }
+                match result {
+                    Ok(limit) => {
+                        this.turn_limit = Some(limit);
+                        this.turn_limit_error = None;
+                    }
+                    Err(error) => {
+                        this.turn_limit = Some(None);
+                        this.turn_limit_error = Some(error);
+                    }
+                }
+                this.turn_limit_busy = false;
+                this.turn_limit_task.take();
+                cx.notify();
+            });
+        }));
+    }
+
+    fn update_turn_limit(&mut self, limit: Option<SeatTurnLimit>, cx: &mut Context<Self>) {
+        if self.turn_limit_busy {
+            return;
+        }
+        let data = self.data.clone();
+        let target = self.target;
+        let request = CommandId::new();
+        self.turn_limit_busy = true;
+        self.turn_limit_error = None;
+        self.turn_limit_request = Some(request);
+        self.turn_limit_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.set_seat_turn_limit(target.seat, limit).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target || this.turn_limit_request != Some(request) {
+                    return;
+                }
+                match result {
+                    Ok(limit) => {
+                        this.turn_limit = Some(limit);
+                        this.turn_limit_error = None;
+                    }
+                    Err(error) => this.turn_limit_error = Some(error),
+                }
+                this.turn_limit_busy = false;
+                this.turn_limit_request = None;
+                this.turn_limit_task.take();
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn adjust_turn_limit(&mut self, increase: bool, cx: &mut Context<Self>) {
+        if self.turn_limit_busy {
+            return;
+        }
+        let rounds = match self.turn_limit.flatten() {
+            Some(SeatTurnLimit::Limited(rounds)) => rounds,
+            Some(SeatTurnLimit::Unlimited) => return,
+            None => 20,
+        };
+        let next = if increase {
+            rounds.checked_add(1)
+        } else {
+            rounds.checked_sub(1).filter(|rounds| *rounds > 0)
+        };
+        if let Some(rounds) = next {
+            self.update_turn_limit(Some(SeatTurnLimit::Limited(rounds)), cx);
         }
     }
 
@@ -174,6 +272,11 @@ impl SeatView {
             self.control_lease = None;
             self.handback_command = None;
             self.control_task = None;
+            self.turn_limit = None;
+            self.turn_limit_busy = false;
+            self.turn_limit_error = None;
+            self.turn_limit_request = None;
+            self.turn_limit_task = None;
             self.terminal = crate::terminal::TerminalPanel::default();
             self.terminal_task = None;
             self.terminal_start_task = None;
@@ -183,6 +286,9 @@ impl SeatView {
         }
         self.data = data;
         self.seat = seat;
+        if self.turn_limit.is_none() && !self.turn_limit_busy {
+            self.load_turn_limit(cx);
+        }
         self.refresh_control_presentation();
         if self.tab == SeatViewTab::Terminal && self.terminal_request_target != Some(self.target) {
             self.load_terminal(cx);
@@ -718,6 +824,7 @@ impl Render for SeatView {
                     .child(cost),
             );
         }
+        header = header.child(self.render_turn_limit(window, cx));
         div()
             .size_full()
             .flex()
@@ -746,6 +853,127 @@ impl Render for SeatView {
                     _ => this.take_control(cx),
                 }),
             ))
+    }
+}
+
+impl SeatView {
+    fn render_turn_limit(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.turn_limit_busy;
+        let theme = self.theme;
+        let current = match self.turn_limit.flatten() {
+            Some(SeatTurnLimit::Limited(rounds)) => format!("{rounds} rounds"),
+            Some(SeatTurnLimit::Unlimited) => "Unlimited".to_owned(),
+            None if busy => "Loading…".to_owned(),
+            None if self.turn_limit_error.is_some() => "Unavailable".to_owned(),
+            None => "20 rounds by default".to_owned(),
+        };
+        let can_adjust =
+            !busy && !matches!(self.turn_limit.flatten(), Some(SeatTurnLimit::Unlimited));
+        let mut row = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(11.))
+            .text_color(theme.text_muted)
+            .child("Unattended tool rounds")
+            .child(div().px(px(4.)).child(current));
+        row = row.child(seat_setting_button(
+            "Decrease",
+            "turn-limit-decrease",
+            !can_adjust,
+            &self.turn_limit_decrease_focus,
+            window,
+            theme,
+            cx.listener(|this, _, _, cx| this.adjust_turn_limit(false, cx)),
+        ));
+        row = row.child(seat_setting_button(
+            "Increase",
+            "turn-limit-increase",
+            !can_adjust,
+            &self.turn_limit_increase_focus,
+            window,
+            theme,
+            cx.listener(|this, _, _, cx| this.adjust_turn_limit(true, cx)),
+        ));
+        row = row.child(seat_setting_button(
+            "Unlimited",
+            "turn-limit-unlimited",
+            busy,
+            &self.turn_limit_unlimited_focus,
+            window,
+            theme,
+            cx.listener(|this, _, _, cx| {
+                this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
+            }),
+        ));
+        row = row.child(seat_setting_button(
+            "Default",
+            "turn-limit-default",
+            busy,
+            &self.turn_limit_default_focus,
+            window,
+            theme,
+            cx.listener(|this, _, _, cx| this.update_turn_limit(None, cx)),
+        ));
+        let note = if let Some(error) = &self.turn_limit_error {
+            div()
+                .text_size(px(10.))
+                .text_color(theme.status_error)
+                .child(format!("Turn limit unavailable: {error}"))
+        } else {
+            div()
+                .text_size(px(10.))
+                .text_color(theme.text_muted)
+                .child("Unattended work only. Interactive messages remain uncapped.")
+        };
+        div().flex().flex_col().gap(px(2.)).child(row).child(note)
+    }
+}
+
+fn seat_setting_button(
+    label: &'static str,
+    id: &'static str,
+    disabled: bool,
+    focus: &FocusHandle,
+    window: &Window,
+    theme: Theme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> gpui::AnyElement {
+    let button = div()
+        .id(id)
+        .px(px(7.))
+        .py(px(3.))
+        .rounded(px(CONTROL_RADIUS))
+        .border_1()
+        .border_color(if disabled {
+            theme.disabled_border
+        } else {
+            theme.border
+        })
+        .bg(if disabled {
+            theme.disabled_surface
+        } else {
+            theme.bg
+        })
+        .text_color(if disabled {
+            theme.disabled_text
+        } else {
+            theme.text
+        })
+        .hover(|style| {
+            style.bg(if disabled {
+                theme.disabled_surface
+            } else {
+                theme.hover
+            })
+        })
+        .child(label);
+    if disabled {
+        button.into_any_element()
+    } else {
+        crate::theme::focus_ring(button.on_click(on_click), focus, window, &theme)
+            .into_any_element()
     }
 }
 

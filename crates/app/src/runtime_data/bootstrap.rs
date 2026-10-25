@@ -8,6 +8,8 @@ mod project_home;
 pub(crate) mod routines;
 #[path = "seat_control.rs"]
 mod seat_control;
+#[path = "seat_turn_limit.rs"]
+mod seat_turn_limit;
 #[path = "terminal.rs"]
 pub(crate) mod terminal;
 #[path = "todo.rs"]
