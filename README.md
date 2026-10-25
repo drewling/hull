@@ -75,7 +75,7 @@ Hull is built in slices under [`missions/hull-v1`](missions/hull-v1/NOTES.md). E
 **Not there yet**
 
 - Taking control of a seat and handing it back still needs its final check in the release app.
-- Suggested answers in the inbox, the complete Away switch and return briefing, and end-to-end proof of autonomy guardrails. Unattended Runtime work currently has a fixed 20-tool-round ceiling followed by one tools-off final response; this is not a limit you set in an Away screen.
+- Suggested answers in the inbox, the complete Away switch and return briefing, and end-to-end proof of autonomy guardrails. Unattended work defaults to 20 tool rounds per seat followed by one tools-off final response. The limit is a saved per-seat Runtime setting; no app screen or CLI command changes it yet.
 - Catching up on routine runs missed while the Mac was asleep.
 - Voice input. The plumbing exists, real speech recognition does not.
 - Seat tools for editing, search, loop protection, context compaction and prompt caching.
