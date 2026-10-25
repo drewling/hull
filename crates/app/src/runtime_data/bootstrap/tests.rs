@@ -3,8 +3,14 @@ use super::{
     MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
     ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
 };
-use hull_core::{CommandId, ContentBlock, ProjectId, TaskId, ViewAvailability};
+use hull_core::{
+    Actor, CommandId, ContentBlock, ContentHash, EvidenceEpisode, EvidenceEpisodeId,
+    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
+    ModelStateRevision, ProjectId, ProjectRelativePath, SourcePermissions, SourceRevision,
+    SourceStatus, TaskId, Timestamp, UserModelId, ViewAvailability,
+};
 use hull_runtime::{RuntimeCommand, ShutdownMode};
+use hull_store::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
 use std::{fs, sync::Arc, thread, time::Duration};
 use uuid::Uuid;
 
@@ -58,6 +64,166 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
         .unwrap();
     assert_eq!(snapshot.seats, Vec::default());
 
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(fixture.data);
+    drop(fixture.runtime);
+    drop(fixture.executor);
+    fs::remove_dir_all(fixture.root).unwrap();
+}
+
+#[test]
+fn unavailable_model_update_is_project_only_and_creates_no_task() {
+    let mut fixture = ComposerStartFixture::new();
+    let model = UserModelId::new();
+
+    let owner_global = fixture.executor.block_on(fixture.data.update_user_model(
+        model,
+        ModelScope::OwnerGlobal,
+        ModelStateRevision::new(0),
+    ));
+    assert!(owner_global.task.is_none());
+    assert_eq!(
+        match owner_global.result {
+            Err(error) => error,
+            Ok(_) => panic!("owner-global models are not rebuilt through this action"),
+        },
+        "Rebuilding is available for this project only."
+    );
+
+    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+    let missing_auth = fixture.executor.block_on(fixture.data.update_user_model(
+        model,
+        ModelScope::Project(fixture.project),
+        ModelStateRevision::new(0),
+    ));
+    assert!(missing_auth.task.is_none());
+    assert_eq!(
+        match missing_auth.result {
+            Err(error) => error,
+            Ok(_) => panic!("missing route credentials must prevent a rebuild"),
+        },
+        "Sign in to OpenAI to start work."
+    );
+
+    let tasks = fixture
+        .executor
+        .block_on(fixture.runtime.snapshot(fixture.project))
+        .unwrap()
+        .tasks;
+    let seats = fixture
+        .executor
+        .block_on(fixture.runtime.seat_view_snapshot(fixture.project, 10))
+        .unwrap()
+        .seats;
+    assert!(tasks.is_empty(), "rejected updates leave no orphan task");
+    assert!(seats.is_empty(), "rejected updates do not create a seat");
+
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(fixture.data);
+    drop(fixture.runtime);
+    drop(fixture.executor);
+    fs::remove_dir_all(fixture.root).unwrap();
+}
+
+#[test]
+fn configured_route_update_creates_exactly_one_rebuild_task() {
+    let fixture = ComposerStartFixture::new();
+    let model = UserModelId::new();
+    let scope = ModelScope::Project(fixture.project);
+    fixture.executor.block_on(async {
+        fixture
+            .runtime
+            .set_user_model_controls(
+                CommandId::new(),
+                model,
+                scope.clone(),
+                ModelStateRevision::new(0),
+                LearningControls::new(true, true),
+            )
+            .await
+            .unwrap();
+        let snapshot = fixture
+            .runtime
+            .user_model_snapshot(model, scope.clone())
+            .await
+            .unwrap();
+        let source_id = ModelSourceId::new();
+        let source_revision = SourceRevision::new(
+            ProjectRelativePath::new("imports/update-proof.jsonl").unwrap(),
+            ContentHash::sha256(b"update proof evidence"),
+        );
+        let source = ModelSource::new(
+            source_id,
+            scope.clone(),
+            source_revision.clone(),
+            "decision-jsonl-v1".to_owned(),
+            SourcePermissions::new(true, true),
+            SourceStatus::Active,
+            Timestamp::now(),
+        )
+        .unwrap();
+        let episode = EvidenceEpisode::new_imported_attributed(EvidenceEpisodeInput {
+            id: EvidenceEpisodeId::new(),
+            source: source_id,
+            source_revision,
+            origin_event: None,
+            dedup_key: "update-proof-choice".into(),
+            scope: scope.clone(),
+            actor: Actor::System,
+            trust: EvidenceTrust::ImportedAttributed,
+            situation: "Choose a reversible next step".into(),
+            options: vec!["reversible".into(), "permanent".into()],
+            selection_or_correction: "reversible".into(),
+            rationale: None,
+            supersedes: None,
+            occurred_at: None,
+            recorded_at: Timestamp::now(),
+        })
+        .unwrap();
+        fixture
+            .store
+            .adopt_imported_evidence(AdoptImportedEvidenceInput {
+                command_id: CommandId::new(),
+                model,
+                scope: scope.clone(),
+                expected_state: snapshot.state_revision,
+                sources: vec![ImportedEvidenceSource {
+                    source,
+                    episodes: vec![episode],
+                }],
+            })
+            .unwrap();
+        let snapshot = fixture
+            .runtime
+            .user_model_snapshot(model, scope.clone())
+            .await
+            .unwrap();
+        let outcome = fixture
+            .data
+            .update_user_model(model, scope, snapshot.state_revision)
+            .await;
+        let task = outcome
+            .task
+            .expect("configured route admits the rebuild task");
+        let tasks = fixture
+            .runtime
+            .snapshot(fixture.project)
+            .await
+            .unwrap()
+            .tasks;
+        let rebuilds = tasks
+            .iter()
+            .filter(|entry| entry.title == "Rebuild the user model")
+            .collect::<Vec<_>>();
+        assert_eq!(rebuilds.len(), 1);
+        assert_eq!(rebuilds[0].id, task);
+    });
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
