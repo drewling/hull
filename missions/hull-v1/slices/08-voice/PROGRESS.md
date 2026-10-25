@@ -2,6 +2,10 @@
 
 State 2026-10-24: in progress. Design: [docs/architecture/voice.md](../../../../docs/architecture/voice.md).
 
+## Current state
+
+Slice 08 waits on transcription-to-draft and the signed-bundle microphone check.
+
 ## Built
 
 - Core voice contract and `Transcriber` seam.

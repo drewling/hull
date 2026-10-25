@@ -11,3 +11,8 @@
 3. `grep`, `glob`, `list_dir`.
 4. Layered system prompt and `/context`.
 5. Context compaction, then prompt caching with per-seat hit rate.
+
+## Follow-ups
+
+- Add a seat tool to create routines safely with an explicit project, target, schedule and instruction, saved with command receipts. Creating an ordinary in-project routine needs no per-action approval. Its execution follows the one-switch autonomy contract: ask only for spending money, client-facing sends or irreversible harm outside the project, and keep project-root checks. The Routines editor handoff (#459) is the safe first step.
+- Composer modes are visible, removable chips. Schedule is the first mode. Turning it on adds a separate mode layer to the harness prompt sent with that message, alongside the base, seat, tool and `AGENTS.md` layers. It never inserts hidden instructions into the user's words. Removing the chip before sending removes that mode layer. The Schedule layer instructs the seat to set up a routine from the user's words using the create-routine tool, with the same command receipts and three ask-first limits, not a separate mode permission gate.

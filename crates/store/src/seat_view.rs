@@ -75,6 +75,16 @@ pub struct HeldDeliveryInput {
     pub expected_control_revision: u64,
 }
 
+/// Immutable message artifact and expected control pins for one user-initiated seat message.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatMessageAdmissionInput {
+    pub delivery: HeldDeliveryId,
+    pub expected_generation: Option<Generation>,
+    pub expected_control_revision: u64,
+    pub source: HeldDeliverySource,
+    pub payload: ArtifactRef,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RetireHeldDeliveryInput {
     pub command_id: CommandId,
@@ -1379,6 +1389,57 @@ pub(super) fn ensure_automatic_admission(
         return Err(StoreError::HumanControlActive);
     }
     Ok(())
+}
+
+pub(super) fn seat_message_hold_reason(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+    expected_generation: Option<Generation>,
+    now: Timestamp,
+) -> Result<Option<HeldDeliveryReason>, StoreError> {
+    if current_occupant_generation(transaction, seat, now)? != expected_generation {
+        return Ok(Some(HeldDeliveryReason::GenerationChanged));
+    }
+
+    let policy: Option<String> = transaction
+        .query_row(
+            "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
+            params![project.to_string(), seat.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(policy) = policy else {
+        return Ok(Some(HeldDeliveryReason::ControlStateUnknown));
+    };
+    match parse_policy(&policy)? {
+        DeliveryPolicy::Paused => return Ok(Some(HeldDeliveryReason::DeliveryPaused)),
+        DeliveryPolicy::Automatic => {}
+    }
+
+    let human_controlled: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2 AND outcome='acquired')
+         OR EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
+        params![project.to_string(), seat.to_string(), now.as_utc().to_rfc3339()],
+        |row| row.get(0),
+    )?;
+    if human_controlled {
+        return Ok(Some(HeldDeliveryReason::HumanControlActive));
+    }
+
+    let run_active: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running')
+         OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id
+                   WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.state='running')",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if run_active {
+        return Ok(Some(HeldDeliveryReason::SeatBusy));
+    }
+
+    Ok(None)
 }
 
 fn store_quiescence_blocker(
