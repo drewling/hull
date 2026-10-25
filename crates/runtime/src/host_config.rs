@@ -193,12 +193,12 @@ fn host_tool_registrations(
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
         crate::web_search::registration(data_dir),
-        crate::web_fetch::registration(),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
         ToolRegistration::project_list_dir(project, project_root),
         ToolRegistration::project_apply_patch(project, project_root),
+        crate::web_fetch::registration(),
     ];
     if let Some(user_root) = std::env::var_os("HOME") {
         tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
