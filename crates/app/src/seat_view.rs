@@ -954,6 +954,11 @@ mod tests {
             quiescent.seats[0].current_run,
             ViewAvailability::Available(None)
         ));
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::ControlReady
+            })
+            .await;
         view.update_in(test_cx, |view, window, cx| {
             view.set_target(data.clone(), target, quiescent.seats[0].clone(), window, cx);
         });
