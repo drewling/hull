@@ -19,7 +19,7 @@
 ## Undo snapshot design
 
 - Store before-images for Runtime-managed `edit` and `write` changes, grouped by seat and tool round. `/undo` checks the project root and current hashes before restoring. If some paths changed since the snapshot, report them and let the user choose which unchanged paths to restore. Keep at most the latest 50 rounds per seat or 256 MiB, whichever limit is reached first. Shell side effects are not undoable.
-- This is approved design, not implemented yet. Add user-facing copy that clearly limits `/undo` to `edit` and `write` tools.
+- Shared Store capture and Runtime staged-write integration now persist the first before-image for `project.write_file`, keyed by seat, run, and one-based tool round. Retention is enforced per seat across projects; evicted history is recorded, and an oversized current round remains writable but is marked unavailable. `/undo` and edit-tool integration are not implemented yet. Add user-facing copy that clearly limits `/undo` to `edit` and `write` tools.
 
 ## Follow-ups
 
