@@ -2,6 +2,10 @@
 
 Status: slice 03 implementation contract proposal, 2026-10-21. Read with [domain](domain.md), [durability](durability-and-events.md), [ADRs](../adr/) and [implementation plan](../../missions/hull-v1/slices/03-foundation/PLAN.md). Rust signatures describe ownership and ordering, not an already implemented SDK or new dependency requirements. Implementers may simplify names together before their first dependent PR. No product UI, scheduler, user model, away policy or voice implementation belongs here.
 
+## Current autonomy clarification
+
+The dated interfaces below record foundation work, not a new permission system. The 2026-10-25 [autonomy contract](autonomy.md) supersedes disclosure allowlists, per-action approval pins and policy revision rechecks as permission gates for ordinary work. Shell and MCP are ordinary tools. Keep project-root checks, caller identity, run ownership, receipts and recovery ordering.
+
 ## Inspected implementation status
 
 Checked main `5b5aa23` on 2026-10-21: F1 core values, F2a's synchronous Store facade, provider routing/SSE primitives including PR #35's typed capability refinements, and PR #27's concrete MCP facade are merged. The provider policy exposes both `next_route` and budget/deadline-aware `decide`, detailed in section 3. It is still not a network provider stream, a persisted Runtime fallback decision or a completed provider portfolio.

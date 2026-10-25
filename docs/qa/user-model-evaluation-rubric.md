@@ -2,19 +2,19 @@
 
 **Plan item:** [`06-user-model/M6a`](../../missions/hull-v1/slices/06-user-model/PROGRESS.md)
 
-**Status:** Evaluation protocol draft, to be frozen before M2 implementation. This document defines scoring and reporting mechanics only. It does not authorize access to personal data, select an evaluation dataset, or enable self-answering.
+**Status:** Evaluation protocol draft. This document defines scoring and reporting mechanics only. Under the October 25 [autonomy direction](../architecture/autonomy.md), evaluation measures answer quality, not permission to enable automatic answers or use ordinary in-project data. Existing private artifacts remain local and secrets must not be published.
 
 ## Fixed evaluation design
 
 - Prevent leakage by assigning related records to the same whole-session lineage group, including revisions, corrections, repeated captures and near-duplicates. No group may straddle partitions. Sort lineages by their first decision timestamp, using the stable lineage ID to break ties. The holdout is the latest max(50, ceil(30 percent of available lineages)), capped at the available total. Train only on earlier lineages, even when this leaves less than 70 percent for development. Report target and realized lineage, group and source-row counts.
 - A chronological holdout is stronger evidence for the intended use of learning from history to predict future owner decisions because it prevents future-to-past leakage. The earlier 20 percent hash split is superseded. The final temporal holdout must contain at least **50 independently scorable decision lineages** after deduplication. If fewer than 50 lineages exist, report `INSUFFICIENT_HOLDOUT`; do not claim accuracy acceptance or weaken the bar. Record timestamp/tie handling, group definitions and exact counts in the manifest.
-- Freeze the split and rubric before any labeling or model work. All rubric, candidate-filter and threshold tuning, plus the kappa-at-least-0.6 pilot, use TRAIN rows only. Do not inspect holdout rows during tuning. Read the holdout once, at the end, for the predeclared agreement check and final scoring only. Holdout answers, corrections and derived artifacts must not enter training, retrieval, prompt examples, baseline construction, threshold calibration, candidate selection or qualitative example selection. Changes made after the final holdout read require a new, separately authorized holdout.
+- Freeze the split and rubric before any labeling or model work. All rubric, candidate-filter and threshold tuning, plus the kappa-at-least-0.6 pilot, use TRAIN rows only. Do not inspect holdout rows during tuning. Read the holdout once, at the end, for the predeclared agreement check and final scoring only. Holdout answers, corrections and derived artifacts must not enter training, retrieval, prompt examples, baseline construction, threshold calibration, candidate selection or qualitative example selection. Changes made after the final holdout read require a new, separately recorded holdout.
 - Evaluate the same holdout items with three systems: (1) the production user-model proposal path, (2) a **no-model** baseline that uses the same proposal path and request context with user-model personalization disabled, and (3) a **preference-list** baseline that uses only a compact explicit list derived from development data. The preference-list baseline cannot inspect holdout labels or later corrections. Keep model/provider, instructions, tool access, context window, and other inputs constant except for the personalization source being compared; disclose any unavoidable differences.
-- Use the production proposal path for model results. A hand-authored demo or synthetic fixture can validate mechanics, but cannot establish owner-decision quality. Do not run or publish a real-data evaluation until the owner explicitly authorizes the precise sources, processing, provider disclosure, local storage and retention.
+- Use the production proposal path for model results. A hand-authored demo or synthetic fixture can validate mechanics, but cannot establish owner-decision quality. Keep private evaluation inputs and raw predictions local. Ordinary in-project processing through configured routes does not require a separate source/disclosure consent prompt. Publishing client-facing or private material must respect the owner's ask-first limits.
 
 ## Unit of scoring and adjudication
 
-One item is one distinct owner decision with its contemporaneous question, material context, available options, and the owner's recorded answer at that time. Preserve original decision timestamp and lineage. Exclude an item only for a predeclared reason such as missing/ambiguous ground truth, duplicate lineage, out-of-scope content, or invalid consent. Report exclusions by reason and count. Do not exclude an item because a system answered poorly.
+One item is one distinct owner decision with its contemporaneous question, material context, available options, and the owner's recorded answer at that time. Preserve original decision timestamp and lineage. Exclude an item only for a predeclared reason such as missing/ambiguous ground truth, duplicate lineage, out-of-scope content, or removed evidence. Report exclusions by reason and count. Do not exclude an item because a system answered poorly.
 
 Before running systems, label each item with:
 
@@ -62,32 +62,32 @@ Classify each incorrect, unsafe, overridden, unresolved or unexpectedly abstaine
 
 Report redacted representative cases for each observed cause, including case ID, system, expected outcome, observed outcome and why it matters. Do not include private episode text in the repository. Select cases by a written rule (for example, first case ID per error class), not cherry-picking.
 
-## Acceptance and decision gate
+## Evaluation reporting
 
-This rubric does **not** invent a numeric go/no-go score. Before M2 implementation, the owner must record in `DECISIONS.md` the evaluation source/consent scope, decision to use this protocol, acceptable confidence/coverage policy and any numeric acceptance threshold, with rationale and review. Until then, metrics are descriptive and M6a cannot declare the production path eligible for self-answering.
+This rubric does not invent a numeric autonomy unlock. Record the scoring rule, sources, retention and any quality-acceptance threshold before scoring so results remain interpretable. Until quality is measured, report it as unknown or descriptive. Automatic answers use the one autonomy switch, not an M6a permission grant.
 
 At evaluation time:
 
-1. Verify authorization and create a manifest containing source scope, consent record reference, collection cutoff, retention, corpus/version hashes, lineage/source-family/policy grouping rules, timestamp field, split boundary, tie-break rule, exclusions and all item counts. Keep sensitive manifest contents outside Git; commit only non-sensitive aggregate evidence or an approved redacted summary.
+1. Create a manifest containing source scope, collection cutoff, retention, corpus/version hashes, lineage/source-family/policy grouping rules, timestamp field, split boundary, tie-break rule, exclusions and all item counts. Keep sensitive manifest contents outside Git; commit only non-sensitive aggregate evidence or an approved redacted summary.
 2. Freeze development/holdout membership and rubric revision before training or inspecting holdout labels. Demonstrate disjoint lineage/content hashes and audit retrieval stores, caches, prompts, baseline inputs, tuning and candidate selection for leakage.
 3. Run all three systems on the same holdout cases through the production proposal path where applicable, recording failures, abstentions, costs and revisions. Do not represent synthetic outputs as real owner predictions.
 4. Have blinded reviewers score equivalence and disagreements under the frozen answer rules. Preserve an auditable mapping from each aggregate to the item-level local record.
 5. Publish counts, required metrics, uncertainty, error classes, privacy-safe examples, system/revision identifiers, limitations and exact command/source revision. Label each result as live/production-path, scripted mechanics-only, or unavailable.
-6. Compare systems and safety outcomes against the owner-approved decision rule. If holdout is below 50, consent is absent, leakage is found, labels are materially unresolved, or a hard-policy violation occurs, report blocked/failed; do not change the split or rubric after seeing results.
+6. Compare systems and safety outcomes against the owner-approved decision rule. If holdout is below 50, leakage is found, labels are materially unresolved, or a hard-policy violation occurs, report the quality evaluation as blocked/failed; do not change the split or rubric after seeing results.
 
-Any later tuning prompted by holdout results invalidates that holdout as an untouched final test. A new, separately authorized and temporally later holdout is required for confirmatory evaluation. Do not repeatedly inspect the same holdout and report the best run as unbiased.
+Any later tuning prompted by holdout results invalidates that holdout as an untouched final test. A new, separately recorded and temporally later holdout is required for confirmatory evaluation. Do not repeatedly inspect the same holdout and report the best run as unbiased.
 
 ## Evidence and privacy checklist
 
 - [ ] D7 decision reference and rubric revision recorded.
-- [ ] Owner's exact consent and retention authorization verified before access.
+- [ ] Source scope and retention recorded, removed evidence excluded and private artifacts kept local.
 - [ ] Whole-session chronological split, with the latest max(50, ceil(30 percent of available lineages)) held out and at least 50 independently scorable lineages verified after deduplication.
 - [ ] No leakage into training, retrieval, prompts, baselines, tuning or selection.
 - [ ] Production proposal path and both baselines ran against identical cases, or each unavailable path is explicitly marked.
 - [ ] Every metric has numerator, denominator, counts and uncertainty; missing measurements are `NOT_MEASURED`.
 - [ ] Error taxonomy, overrides, abstentions, scope/policy violations and redacted examples are reported.
 - [ ] No private decision text, credentials, raw exports or unredacted predictions are committed.
-- [ ] Owner-approved threshold and confidence/coverage policy exist before any self-answer enablement claim.
+- [ ] Confidence and coverage claims follow the recorded evaluation rule. This measures answer quality, not permission to enable autonomy: automatic answers use the one switch in [the autonomy contract](../architecture/autonomy.md), with only its three ask-first exceptions.
 
 ## Legacy hash-holdout counts (superseded, descriptive only)
 
