@@ -9,18 +9,16 @@ In progress, following V2 slice 01. Reconciled from [research #495](../../../../
    - Evidence: parser tests cover source order, duplicate suppression, malformed/unsupported entries, and valid-entry retention. Runtime journeys verify provider context, audit filtering, and that recorded SessionStart context is not replayed when a Runtime reopens.
    - Remaining proof: verify configured host-runtime behavior through both app and CLI. No detached observer-only audit claim.
 
-## Current: Step 2, prompt and tool admission
+## Current: Step 3, PostToolUse and bounded Stop (partial)
 
-2. **Prompt and tool lifecycle behavior.**
-   - Implemented in this change: UserPromptSubmit can veto before any provider call or append bounded/redacted additional context; PreToolUse can deny before dispatch or replace tool input only after validation against the selected tool schema. Both use the existing bounded owned process and transcript/effect paths. PostToolUse remains for a later step.
-   - Evidence: focused tests cover exit-2 prompt veto with zero provider requests, SessionStart restart/reopen behavior, and prompt/tool output contracts. Code path check confirms a prompt veto returns before `run_provider` and cannot meet the transient/rate-limit error requirement for route fallback.
-   - Remaining: acceptance coverage for transformed tool input reaching native and configured MCP dispatch, and shared app/CLI journeys. Do not infer completion of the six-event contract.
+3. **Post-effect feedback, compaction, bounded Stop and owned recovery.**
+   - Implemented in this change: PostToolUse handlers run after a settled, persisted tool result and may add bounded feedback to the next provider request. Stop handlers can request at most one continuation using their authored bounded reason. Exit-2 output is preserved within the process output cap and redacted before persistence. Continuation reserves an existing tool-enabled turn round, carries forward the same token accounting and deadline, and is refused before the tools-off landing or when cancelled or out of turn budget.
+   - Evidence: runtime tests verify PostToolUse feedback reaches the provider only after its tool result is recorded, Stop exit-2 output yields one continuation with the authored reason, missing reasons fail closed as diagnostics, and the turn-loop reservation respects finite and unlimited bounds.
+   - Remaining: PreCompact behavior, complete recovery/cancel/control-fence proof, and shared app/CLI plus real-model acceptance. Do not mark the slice proof complete.
 
 ## Next, in order
 
-3. **Post-effect feedback, compaction, bounded Stop and owned recovery.**
-   - Files: `crates/runtime/src/hooks.rs`, Generate/terminal handling in `crates/runtime/src/lib.rs`, existing `crates/core/src/context.rs` resume context, and existing process shutdown/cancellation implementation reused from `crates/runtime/src/tools.rs`.
-   - Build: PreCompact keep/resume context and Stop continuation within the original remaining budget; timeout/default configuration, output bounds and recursion suppression. Save invocation identity/outcome through existing persistence before treating an interrupted event as retryable. Never replay an uncertain effect blindly or reset the run to honor Stop.
+4. **PreCompact and remaining event behavior.** Continue with the remaining lifecycle events and owned recovery, without replaying uncertain external effects. Save invocation identity/outcome through existing persistence before treating an interrupted event as retryable. Never reset the run to honor Stop.
    - Done check: timeout/cancel terminates owned work, restart shows interruption instead of rerunning an uncertain effect, config edits affect only the next event, and Stop cannot cross turn/cost/control/cancel limits. Show all six event contracts through public app/CLI paths, reusing worthwhile behavior checks and tiny real model evidence per AGENTS.md. Normal review/UI evidence applies, no new suite or gate.
 
 ## Acceptance gaps

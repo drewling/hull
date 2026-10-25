@@ -5,12 +5,12 @@ use super::{
     consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
     disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
     increase_contrast_override, is_schedule_shortcut, is_seat_control_shortcut,
-    keyboard_row_is_focused, move_narrow_focus_for_tab, seat_accessibility_label,
-    seat_name_has_id_suffix, selected_seat_position, selected_seat_unavailability,
-    set_keyboard_navigation_active, sidebar_is_visible, status_mark_path, step_roster_index,
-    step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
-    toggle_sidebar_state, truncate_palette_query, truncate_seat_name, visible_inbox_count,
-    wide_focus_target_is_visible,
+    keyboard_row_is_focused, move_narrow_focus_for_tab, roster_handles_vertical_navigation,
+    seat_accessibility_label, seat_name_has_id_suffix, selected_seat_position,
+    selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
+    status_mark_path, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
+    titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+    visible_inbox_count, wide_focus_target_is_visible,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::{PaletteState, app_palette_results};
@@ -457,6 +457,18 @@ fn wide_focus_traversal_cycles_project_roster_detail_and_reverses() {
 }
 
 #[test]
+fn detail_focus_ring_is_visible_in_wide_keyboard_navigation() {
+    let roster = RosterUiState {
+        keyboard_navigation_active: true,
+        wide_focus_target: Some(WideFocusTarget::Detail),
+        ..RosterUiState::default()
+    };
+
+    assert_eq!(focus_ring_visibility(&roster, false), (false, false, true));
+    assert_eq!(focus_ring_visibility(&roster, true), (false, true, false));
+}
+
+#[test]
 fn wide_tab_then_down_keeps_a_visible_roster_focus_target() {
     let mut roster = RosterUiState::default();
     let mut rail_index = 0;
@@ -479,6 +491,30 @@ fn wide_tab_then_down_keeps_a_visible_roster_focus_target() {
     assert_eq!(rail_index, 1);
     assert!(focus_ring_visibility(&roster, false).1);
     assert!(keyboard_row_is_focused(true, rail_index, rail_index));
+}
+
+#[test]
+fn wide_down_only_moves_roster_while_focus_is_not_in_detail() {
+    assert!(roster_handles_vertical_navigation(
+        true,
+        WideSidebarVisibility::Visible,
+        Some(WideFocusTarget::Roster),
+    ));
+    assert!(!roster_handles_vertical_navigation(
+        true,
+        WideSidebarVisibility::Visible,
+        Some(WideFocusTarget::Detail),
+    ));
+    assert!(!roster_handles_vertical_navigation(
+        true,
+        WideSidebarVisibility::Hidden,
+        Some(WideFocusTarget::Roster),
+    ));
+    assert!(roster_handles_vertical_navigation(
+        false,
+        WideSidebarVisibility::Visible,
+        Some(WideFocusTarget::Detail),
+    ));
 }
 
 #[test]
