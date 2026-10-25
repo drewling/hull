@@ -4923,7 +4923,26 @@ async fn public_project_apply_patch_dispatch_installs_validated_file() {
     );
     let seat = SeatId::new();
     let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "fixture".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "generate".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
 
     runtime
         .submit(generate_command(
@@ -4953,7 +4972,8 @@ async fn public_project_apply_patch_dispatch_installs_validated_file() {
         .unwrap();
     assert_eq!(
         undo.restored_paths,
-        vec![ProjectRelativePath::new("created.txt").unwrap()]
+        vec![ProjectRelativePath::new("created.txt").unwrap()],
+        "undo result: {undo:?}"
     );
     assert!(!project_root.join("created.txt").exists());
 }
