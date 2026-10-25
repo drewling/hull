@@ -415,6 +415,14 @@ fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
 }
 
 impl AppShell {
+    pub(crate) fn restore_focus_after_new_work(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_handle.focus(window, cx);
+    }
+
     #[allow(clippy::too_many_lines)]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         let snapshot = launch
