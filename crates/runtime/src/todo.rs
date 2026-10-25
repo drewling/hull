@@ -278,6 +278,7 @@ mod tests {
         observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
         observed_messages: ObservedRequests,
         items: Vec<TodoItem>,
+        finish_after_nudge: bool,
         block_second_call: Option<Arc<tokio::sync::Notify>>,
     }
 
@@ -318,6 +319,45 @@ mod tests {
                     let arguments = json!({
                         "action": "replace",
                         "expected_revision": 0,
+                        "items": items
+                    });
+                    let events = vec![
+                        Ok(ProviderEvent::ToolCallStarted {
+                            index: 0,
+                            provider_call_id: provider_call_id.clone(),
+                            name: TOOL_NAME.to_owned(),
+                        }),
+                        Ok(ProviderEvent::ToolCallArgumentsDelta {
+                            index: 0,
+                            fragment: serde_json::to_string(&arguments).unwrap(),
+                        }),
+                        Ok(ProviderEvent::ToolCallComplete {
+                            index: 0,
+                            provider_call_id,
+                            name: TOOL_NAME.to_owned(),
+                            arguments,
+                        }),
+                        Ok(ProviderEvent::Completed),
+                    ];
+                    Ok(Box::pin(stream::iter(events)) as ProviderStream)
+                })
+            } else if call_number == 1 && self.finish_after_nudge {
+                let items = self
+                    .items
+                    .iter()
+                    .cloned()
+                    .map(|mut item| {
+                        item.status = TodoStatus::Completed;
+                        item.blocked_reason = None;
+                        item
+                    })
+                    .collect::<Vec<_>>();
+                Box::pin(async move {
+                    let provider_call_id =
+                        hull_core::ProviderCallId::new("todo-finish-call").unwrap();
+                    let arguments = json!({
+                        "action": "replace",
+                        "expected_revision": 1,
                         "items": items
                     });
                     let events = vec![
@@ -441,6 +481,7 @@ mod tests {
             observed_outcomes,
             observed_messages,
             items,
+            finish_after_nudge: false,
             block_second_call,
         })
     }
@@ -622,6 +663,20 @@ mod tests {
         TodoItem,
         TodoItem,
     ) {
+        run_plan_fixture(false).await
+    }
+
+    async fn run_plan_fixture(
+        finish_after_nudge: bool,
+    ) -> (
+        tempfile::TempDir,
+        Runtime,
+        ProjectId,
+        SeatId,
+        Arc<TodoToolProvider>,
+        TodoItem,
+        TodoItem,
+    ) {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
@@ -652,12 +707,15 @@ mod tests {
                 available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
             },
         );
-        let provider = todo_provider(
+        let mut provider = todo_provider(
             vec![active_item.clone(), pending_item.clone()],
             Arc::new(std::sync::Mutex::new(Vec::new())),
             Arc::new(std::sync::Mutex::new(Vec::new())),
             None,
         );
+        Arc::get_mut(&mut provider)
+            .expect("the new provider has no other owners")
+            .finish_after_nudge = finish_after_nudge;
         let runtime = Runtime::new(
             store,
             root.path().join("artifacts"),
@@ -749,6 +807,67 @@ mod tests {
 
         let messages = provider.observed_messages.lock().unwrap().clone();
         assert_unfinished_plan_nudge(&messages, &active_item.title, &pending_item.title);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
+        let (root, runtime, project, seat, provider, active_item, pending_item) =
+            run_plan_fixture(true).await;
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
+
+        let requests = provider.observed_messages.lock().unwrap().clone();
+        assert_unfinished_plan_nudge(&requests, &active_item.title, &pending_item.title);
+        let nudge_requests = requests
+            .iter()
+            .filter(|request| {
+                request.iter().any(|(role, blocks)| {
+                    *role == Role::System
+                        && blocks.iter().any(|text| {
+                            text.contains(&active_item.title) && text.contains(&pending_item.title)
+                        })
+                })
+            })
+            .count();
+        assert_eq!(nudge_requests, 1);
+        assert!(
+            !requests[2].iter().any(|(role, blocks)| {
+                *role == Role::System
+                    && blocks.iter().any(|text| {
+                        text.contains(&active_item.title) || text.contains(&pending_item.title)
+                    })
+            }),
+            "a finished plan is no longer included in the harness nudge"
+        );
+
+        let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+        let plan = runtime
+            .seat_todo_plan_for_user(&context, project, seat)
+            .await
+            .unwrap();
+        assert_eq!(plan.revision, 2);
+        assert!(
+            plan.items
+                .iter()
+                .all(|item| item.status == TodoStatus::Completed)
+        );
+
+        let transcript = crate::cli::execute(
+            &runtime,
+            project,
+            root.path(),
+            &crate::cli::CliCommand::SeatTranscript {
+                seat: seat.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        let transcript = serde_json::to_string(&transcript).unwrap();
+        assert!(transcript.contains(&active_item.title));
+        assert!(transcript.contains(&pending_item.title));
+        assert!(transcript.contains("completed"));
+        assert!(transcript.contains("todo saved"));
+
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 

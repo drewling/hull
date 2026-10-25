@@ -37,3 +37,103 @@ impl RuntimeProjectData {
             .map_err(super::map_join_error)?
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::RuntimeHost;
+    use super::super::tests::block_on_without_tokio;
+    use super::*;
+    use hull_core::{
+        Actor, CommandId, ContentHash, OwnerFence, ProjectRelativePath, RunContext, RunId, Scope,
+        SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+    };
+    use hull_store::{ReplaceSeatTodoPlanInput, Store};
+    use std::{fs, path::PathBuf};
+    use uuid::Uuid;
+
+    #[test]
+    fn seat_view_data_reads_the_saved_plan_that_cli_and_lead_can_share() {
+        let root: PathBuf = std::env::temp_dir().join(format!("hull-seat-todo-{}", Uuid::now_v7()));
+        fs::create_dir_all(&root).unwrap();
+        let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+        let data = host.data();
+        let project = data.project();
+        let seat = SeatId::new();
+        let store = Store::open(root.join("hull.sqlite")).unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
+            .unwrap();
+        let fence = store
+            .acquire_owner(
+                seat,
+                "seat-todo-view-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
+            )
+            .unwrap()
+            .fence;
+        let task = TaskId::new();
+        store
+            .create_task(
+                CommandId::new(),
+                project,
+                task,
+                "Finish the saved plan",
+                hull_core::QueueItemId::new(),
+                seat,
+            )
+            .unwrap();
+        let run = RunId::new();
+        store
+            .begin_run(
+                CommandId::new(),
+                RunContext::new(
+                    run,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    fence,
+                    vec![SourceRevision::new(
+                        ProjectRelativePath::new("plan.md").unwrap(),
+                        ContentHash::sha256(b"saved plan"),
+                    )],
+                ),
+            )
+            .unwrap();
+        let items = vec![
+            TodoItem {
+                id: TodoItemId::new(),
+                title: "Complete the active step".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: None,
+            },
+            TodoItem {
+                id: TodoItemId::new(),
+                title: "Verify the result".into(),
+                status: TodoStatus::Pending,
+                blocked_reason: None,
+            },
+        ];
+        let saved = store
+            .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                run,
+                actor: Actor::Seat(seat),
+                fence: OwnerFence::new(seat, fence.generation),
+                expected_revision: 0,
+                content: TodoPlanContent {
+                    items: items.clone(),
+                },
+            })
+            .unwrap()
+            .plan;
+
+        let seat_plan = block_on_without_tokio(data.load_seat_todo_plan(seat))
+            .expect("seat view reads the saved plan through Runtime");
+        assert_eq!(seat_plan, saved);
+        assert_eq!(seat_plan.items, items);
+
+        host.shutdown_and_join();
+        let _ = fs::remove_dir_all(root);
+    }
+}
