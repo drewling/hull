@@ -295,10 +295,6 @@ impl FallbackPolicy {
                     .0
                     .is_superset(&candidate.required_capabilities.0)
                 || candidate.required_capabilities != primary.required_capabilities
-                || !candidate
-                    .allowed_disclosures
-                    .0
-                    .is_subset(&primary.allowed_disclosures.0)
             {
                 return false;
             }
