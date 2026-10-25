@@ -2,6 +2,9 @@
 
 State 2026-10-24: in progress.
 
+## Current state
+Release-app takeover and handback follow-up waits on ui-impl's Take control/Hand back palette dispatch, then core-qa's re-proof; scheduler catch-up and Schedule remain separate gaps.
+
 ## Built
 
 - Core and Store: work, decisions, routine definitions, immutable revisions and occurrences, execution admission, replay and fencing. Store lifecycle history includes each routine's latest terminal success or failure timestamp, while uncertain and interrupted outcomes remain excluded from that summary.
@@ -17,6 +20,7 @@ State 2026-10-24: in progress.
 - The Schedule handoff/control is implemented on routines-pr-b but still needs its exact-head UI acceptance capture. The real Luna CLI demo used a newly created one-shot CLI seat whose lifecycle was Unknown before and after the scheduled run. This does not prove a real Dormant-seat wake. The fake-provider Runtime acceptance proves the Dormant-seat wake path.
 - Missed-window catch-up with coalesced history and the last-run projection are implemented in routines-pr-b and have focused Store/Runtime tests. The scheduler and last-run read changes are not yet merged to main.
 - Mission and routine CLI management now exists, including `hull work create`, `hull work list`, and `hull work status`. Ad-hoc work creation follows the New Work composer's Auto seat eligibility and is reported as queued. Composer Start dispatches the authored prompt through the configured text-only provider route, streams provisional transcript output, refreshes current-run state, and refuses a second start on an occupied seat; fake-provider Start and Runtime kill/restart recovery checks pass. On 2026-10-24, the current-main release build displayed configured `gpt-6-luna` and an enabled Start button after a prompt was typed. A Cmd+Enter fix has since landed in PR #453; repeat the release proof on the merged build. Tab navigation, streaming takeover, typing guard, handback, and held replay remain unproven by that release capture. No Keychain or permission prompt reappeared. These release-app gaps do not invalidate the real Luna CLI/provider proof recorded above or in PR #436.
+- The exact merged-main release app was run against isolated Northstar data with the loopback fake provider. Cmd+N opened New Work and Cmd+Enter created and selected Builder, ran the authored task, and displayed the mock's `OK` response. The Start captures and provider POST log are recorded in Slice 04. An empty no-route launch correctly refused Cmd+Enter with `No available seat. Choose a seat or try again later.` The command palette has New Work and Start actions, but Take control and Hand back are not dispatched by `activate_palette_selection` in `crates/app/src/shell.rs`; both fall through to `This action is not available yet.` Tab navigation beyond the workspace switcher is unproven. Typing guard and held-message replay remain without a production app path. These app control gaps do not invalidate the real Luna CLI/provider proof recorded above or in PR #436.
 - Real-provider verification for provider controls passed through the Hull CLI on 2026-10-24 for both configured OAuth routes. The test is opt-in with `HULL_RUN_REAL_PROVIDER_ACCEPTANCE=1` and `HULL_REAL_PROVIDER_AUTH_DIR` pointing to a Hull data directory containing `provider-routes.json` and `provider-auth.json`; test records and transcripts use a disposable directory.
 
 ## Next, in order

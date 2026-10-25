@@ -994,18 +994,20 @@ impl RoutinesView {
         } else {
             wide_routine_row_content(title, schedule, status, next, last_run, actions)
         };
-        let row = div()
-            .w_full()
-            .min_w_0()
-            .px(px(if compact { 12. } else { 16. }))
-            .py(px(12.))
-            .id(format!("routine-row-{}", routine.id))
-            .focusable()
-            .focus(|style| style.border_1().border_color(theme.focus))
-            .hover(|style| style.bg(theme.hover))
-            .when(has_bottom_border, |row| {
-                row.border_b_1().border_color(theme.border)
-            });
+        let row = theme.list_row(
+            div()
+                .w_full()
+                .min_w_0()
+                .px(px(if compact { 12. } else { 16. }))
+                .py(px(12.))
+                .id(format!("routine-row-{}", routine.id))
+                .focusable()
+                .focus(|style| style.border_1().border_color(theme.focus))
+                .when(has_bottom_border, |row| {
+                    row.border_b_1().border_color(theme.border)
+                }),
+            false,
+        );
         row.child(content)
     }
 

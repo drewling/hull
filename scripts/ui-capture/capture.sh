@@ -9,8 +9,10 @@
 #
 # Usage: capture.sh <out-dir> <light|dark> <width>x<height> <scenario-file> [ENV=VALUE ...] [-- APP_ARGS ...]
 #   scenario-file: one step per line. `shot <name>` captures, any other line is passed to `keys`
-#   (cmd+k, down, tab, shift+tab, enter, esc, text:<s>, sleep:<ms>). Lines starting with # are ignored.
+#   (cmd+k, down, tab, shift+tab, enter, esc, text:<s>, sleep:<ms>, move:x,y). Lines starting with # are ignored.
 # Env: HULL_APP_BIN (default target/debug/hull-app under the repo root).
+#   HULL_CAPTURE_ORIGIN=x,y keeps the window visible for pointer-hover evidence. Without it,
+#   the existing off-screen behavior is unchanged.
 #
 # Requirements: the owner's screen must be unlocked (window buffers are not composited while locked)
 # and the calling terminal needs Accessibility permission for System Events. No idle wait.
@@ -59,8 +61,13 @@ for _ in $(seq 50); do
 done
 [ -n "${WIN:-}" ] || { echo "no window for pid $PID" >&2; exit 4; }
 
-# Park off screen and size it through the Accessibility API. This never activates the app.
-"$TOOLS/park" "$PID" "$W" "$H" || exit 5
+# Size and position the window through Accessibility. It remains in the background.
+if [ -n "${HULL_CAPTURE_ORIGIN:-}" ]; then
+  IFS=, read -r CAPTURE_X CAPTURE_Y <<<"$HULL_CAPTURE_ORIGIN"
+  "$TOOLS/park" "$PID" "$W" "$H" "$CAPTURE_X" "$CAPTURE_Y" || exit 5
+else
+  "$TOOLS/park" "$PID" "$W" "$H" || exit 5
+fi
 sleep 1.5
 
 while IFS= read -r line || [ -n "$line" ]; do
