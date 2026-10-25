@@ -682,10 +682,9 @@ mod tests {
     use futures_util::stream;
     use gpui::Modifiers;
     use hull_core::{
-        Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DeliveryGuardState,
-        DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
-        HeldDeliverySource, Message, MessageId, ProjectRelativePath, QueueItemId, Role, Scope,
-        SourceRevision, ViewAvailability,
+        Actor, AttemptId, ContentBlock, ContentHash, DeliveryGuardState, DeliveryPolicy,
+        HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, Message, MessageId,
+        ProjectRelativePath, QueueItemId, Role, Scope, SourceRevision, ViewAvailability,
     };
     use hull_providers::{
         Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
@@ -693,8 +692,8 @@ mod tests {
         ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
     };
     use hull_runtime::{
-        HeldDeliveryInput, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
-        SubmitHeldDeliveryInput,
+        DeliverSeatMessageInput, ProviderRegistration, Runtime, RuntimeCommand,
+        SeatMessageDelivery, SeatMessageExecution, ShutdownMode, SubmitHeldDeliveryInput,
     };
     use hull_store::Store;
     use std::sync::{
@@ -834,40 +833,6 @@ mod tests {
                 DeliveryPolicy::Paused,
             ))
             .unwrap();
-        let held_message = Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "send after handback".into(),
-            }],
-        );
-        let held_bytes = serde_json::to_vec(&held_message).unwrap();
-        let held_path = ProjectRelativePath::new("held/input.json").unwrap();
-        let held_file = artifact_root.join(held_path.as_str());
-        std::fs::create_dir_all(held_file.parent().unwrap()).unwrap();
-        std::fs::write(&held_file, &held_bytes).unwrap();
-        tokio_runtime
-            .block_on(runtime.record_held_delivery(
-                CommandId::new(),
-                HeldDeliveryInput {
-                    id: delivery,
-                    project,
-                    seat: seat_id,
-                    expected_generation: None,
-                    source: HeldDeliverySource {
-                        actor: Actor::User,
-                        command: CommandId::new(),
-                    },
-                    payload: ArtifactRef {
-                        path: held_path,
-                        content_hash: ContentHash::sha256(&held_bytes),
-                        media_type: Some("application/json".into()),
-                    },
-                    reason: HeldDeliveryReason::DeliveryPaused,
-                    expected_control_revision: 1,
-                },
-            ))
-            .unwrap();
         tokio_runtime
             .block_on(runtime.set_seat_delivery_policy(
                 CommandId::new(),
@@ -948,14 +913,6 @@ mod tests {
             DeliveryGuardState::Protected,
             "the rendered takeover request immediately protects delivery"
         );
-        assert!(matches!(
-            store
-                .held_delivery(project, seat_id, delivery)
-                .unwrap()
-                .disposition,
-            HeldDeliveryDisposition::Held
-        ));
-
         provider_release.notify_one();
         tokio_runtime.block_on(initial_generate).unwrap().unwrap();
         let quiescent = tokio_runtime
@@ -1001,12 +958,51 @@ mod tests {
         else {
             panic!("control lease persists a control revision");
         };
+        let held_record = match tokio_runtime
+            .block_on(runtime.deliver_seat_message(DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                delivery,
+                project,
+                seat: seat_id,
+                expected_generation: None,
+                expected_control_revision: control_revision,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "send after handback".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: hull_core::RunId::new(),
+                    attempt: AttemptId::new(),
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    route: RouteId::from("seat-takeover-test-route"),
+                    route_source: SourceRevision::new(
+                        ProjectRelativePath::new("routes/takeover.toml").unwrap(),
+                        ContentHash::sha256(b"seat takeover fixture route"),
+                    ),
+                    max_output_tokens: Some(32),
+                },
+            }))
+            .unwrap()
+        {
+            SeatMessageDelivery::Held { record, .. } => record,
+            SeatMessageDelivery::Submitted { .. } => {
+                panic!("message sent while the user controls the seat must be held")
+            }
+        };
+        assert_eq!(held_record.id, delivery);
+        assert_eq!(held_record.reason, HeldDeliveryReason::DeliveryPaused);
+        assert_eq!(held_record.disposition, HeldDeliveryDisposition::Held);
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
         let submit_command = CommandId::new();
         let submit = SubmitHeldDeliveryInput {
             command_id: submit_command,
-            delivery,
+            delivery: held_record.id,
             seat: seat_id,
-            expected_delivery_revision: 1,
+            expected_delivery_revision: held_record.revision,
             expected_generation: None,
             expected_control_revision: control_revision,
             actor: Actor::User,
