@@ -17,7 +17,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Radius note 15: square full-width Routines rows, `SURFACE_RADIUS` for editor and delete confirm (comment 6392727093). #459, ui-impl-2, UI (slice 11).
 - Routine editor: attach a window-only row hover crop. #459, ui-impl-2, UI.
 - Capture-only forced-hover hook so row hover can be captured without a real pointer. #465, ui-impl, not UI (capture tooling).
-- Command palette with a running seat lists only Toggle sidebar and Switch project, while its placeholder says "Search seats and actions". List the running seat and its actions (Open, Take control). Fold into the palette Take/Hand back work. #482 (design regrade at ed6c7fe), ui-impl, UI.
 - Inbox retry: put Retry inline next to the "retry" message (it renders below the answer options, off screen at 900 tall) and add it to the key hint, for example R. #458 (comment 6394944481), core-impl, UI.
 - Inbox retry copy says "Retry" twice. Use one sentence, for example "Couldn't confirm the result. Retry is safe and won't answer twice." #458, core-impl, UI.
 - Inbox: disable Accept and Reject while a retry is pending, or make them retry, so a second answer cannot race it. #458, core-impl, UI.
@@ -25,5 +24,8 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
 - README lists routine catch-up as "not there yet" while the code is on main. Re-check when slice 05 PROGRESS is refreshed. #476, design-designer, not UI.
+- Update now (learned screen): style the update error as an error with a next step, and drop the "project seat" wording in "A project seat could not be prepared for the update." #500, core-impl, UI.
+- Learned screen: the "Show all 5" label starts 8pt right of the evidence text (ghost button x padding). When the Saved notice clears, the list jumps up one line, so reserve the line or fade in place. #511, ui-impl-2, UI.
+- Seat control from the palette: Cmd-Shift-T on project home gives no feedback because `palette_notice` renders only inside the palette. "Enable runtime actions" is jargon, "Confirm takeover" reads like an error, and the "Open selected seat" detail line repeats itself. Check that "Taking control..." settles to the controlling state or an error. Also prove a successful Hand back. #506, ui-impl, UI.
 
 Not on the list: #439 left no open nits (its last-run display shipped in #459).
