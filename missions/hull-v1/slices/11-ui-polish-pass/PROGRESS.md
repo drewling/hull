@@ -2,7 +2,7 @@
 
 ## Current state
 
-Shared UI tokens are defined: `SURFACE_RADIUS` replaces `POPOVER_RADIUS` and the project-home/rail-specific aliases, and `Theme::list_row` applies square full-width interaction fills. The reusable `HullRow` now backs Inbox decision rows, and routine-editor Tab/Shift-Tab cycling uses the shared focus helper. The token baseline and shared primitives are in place, not Slice 11 completion.
+Shared UI tokens are defined: `SURFACE_RADIUS` replaces `POPOVER_RADIUS` and the project-home/rail-specific aliases, and `Theme::list_row` applies square full-width interaction fills. Routines and learned/user-model surfaces use shared radius tokens. The reusable `HullRow` backs Inbox decision rows, and routine-editor Tab/Shift-Tab cycling uses the shared focus helper. This is the shared foundation, not Slice 11 completion.
 
 ## Next
 

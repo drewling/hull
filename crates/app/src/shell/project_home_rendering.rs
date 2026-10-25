@@ -719,7 +719,11 @@ fn project_home_section_heading(
 fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
     project_home_section(
         title,
-        div().h(px(36.)).w(px(180.)).rounded(px(6.)).bg(theme.hover),
+        div()
+            .h(px(36.))
+            .w(px(180.))
+            .rounded(px(CONTROL_RADIUS))
+            .bg(theme.hover),
         theme,
     )
 }
