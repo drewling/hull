@@ -335,6 +335,16 @@ struct PromptCaptureProvider {
     requests: Arc<Mutex<Vec<Vec<Message>>>>,
 }
 
+struct PostToolFeedbackProvider {
+    calls: Arc<AtomicUsize>,
+    saw_feedback: Arc<AtomicBool>,
+}
+
+struct StopContinuationProvider {
+    calls: Arc<AtomicUsize>,
+    saw_reason: Arc<AtomicBool>,
+}
+
 impl Provider for PromptCaptureProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
         [Capability::Streaming].into_iter().collect()
@@ -351,6 +361,93 @@ impl Provider for PromptCaptureProvider {
             requests.lock().unwrap().push(messages);
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::TextDelta("command accepted".into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+impl Provider for StopContinuationProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        if invocation > 0 {
+            self.saw_reason.store(
+                request.messages().iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("Finish the acceptance test."))
+                    })
+                }),
+                Ordering::SeqCst,
+            );
+        }
+        let text = if invocation == 0 {
+            "Initial answer"
+        } else {
+            "Finished after the requested check"
+        };
+        Box::pin(async move {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta(text.into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+impl Provider for PostToolFeedbackProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        if invocation == 0 {
+            let provider_call_id = ProviderCallId::new("post-tool-call").unwrap();
+            return Box::pin(async move {
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "echo".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 0,
+                        fragment: r#"{"text":"hello"}"#.into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "echo".into(),
+                        arguments: serde_json::json!({"text":"hello"}),
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            });
+        }
+        let saw_feedback = request.messages().iter().any(|message| {
+            message.role() == Role::System
+                && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("POST_TOOL_FEEDBACK"))
+                })
+        });
+        self.saw_feedback.store(saw_feedback, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta("done".into())),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
         })
@@ -965,11 +1062,6 @@ async fn test_runtime_with_hooks_and_tools(
     let store = Store::open(root.join("store.sqlite")).unwrap();
     let route_id = RouteId::from("scripted-route");
     let provider_id = ProviderId::from("scripted");
-    let available = if tools.is_empty() {
-        BTreeSet::from([Capability::Streaming])
-    } else {
-        BTreeSet::from([Capability::Streaming, Capability::ToolCalls])
-    };
     let route = Route::new(
         route_id,
         provider_id.clone(),
@@ -978,7 +1070,7 @@ async fn test_runtime_with_hooks_and_tools(
         None,
         RouteCapabilities {
             required: BTreeSet::from([Capability::Streaming]).into(),
-            available: available.into(),
+            available: BTreeSet::from([Capability::Streaming]).into(),
         },
     );
     Runtime::new_with_mcp_servers_and_hooks(
@@ -1016,11 +1108,10 @@ async fn run_hooked_project_write(
     let user_data_dir = root.join("user-data");
     fs::create_dir_all(&project_root).unwrap();
     fs::create_dir_all(&user_data_dir).unwrap();
-    let command = hook_command.to_owned();
     let config = serde_json::json!({
         "hooks": {
             "PreToolUse": [{
-                "hooks": [{"type": "command", "command": command}]
+                "hooks": [{"type": "command", "command": hook_command}]
             }]
         }
     });
@@ -5781,7 +5872,6 @@ async fn pre_tool_use_transform_reaches_file_write_after_schema_and_path_checks(
         submission.is_ok(),
         "safe transformed input should dispatch: {submission:?}"
     );
-
     assert_eq!(
         fs::read_to_string(project_root.join("rewritten.txt")).unwrap(),
         "rewritten by hook"
@@ -5799,12 +5889,12 @@ async fn pre_tool_use_transform_reaches_file_write_after_schema_and_path_checks(
 
 #[tokio::test]
 async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error() {
-    let root = tempfile::tempdir().unwrap();
     let initial = serde_json::json!({
         "path": "original.txt",
         "content": "original",
         "expected_hash": null
     });
+    let root = tempfile::tempdir().unwrap();
     let invalid = serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -5821,15 +5911,12 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
         "schema rejection should be returned as a tool result: {submission:?}"
     );
     let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(
-        transcript.iter().any(|message| {
-            message.content().iter().any(|block| {
-                matches!(block, ContentBlock::ToolResult(result)
-                    if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_hook_input"))
-            })
-        }),
-        "transcript should record schema rejection of transformed input: {transcript:?}"
-    );
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_hook_input"))
+        })
+    }));
     assert!(!project_root.join("missing-content.txt").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
@@ -5959,4 +6046,228 @@ async fn user_prompt_submit_is_not_replayed_when_same_run_reopens() {
     );
     assert_eq!(requests.lock().unwrap().len(), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let hooks_config = serde_json::json!({
+        "hooks": {
+            "Stop": [{
+                "hooks": [{
+                    "type": "command",
+                    "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}'; exit 2"
+                }]
+            }]
+        }
+    });
+    std::fs::write(
+        project_root.join("hooks.json"),
+        serde_json::to_vec(&hooks_config).unwrap(),
+    )
+    .unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_reason = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(StopContinuationProvider {
+            calls: provider_calls.clone(),
+            saw_reason: saw_reason.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Run the requested check",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    let transcript_text = runtime
+        .inner
+        .store
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .transcripts_for_run(run)
+        .unwrap()
+        .iter()
+        .filter_map(|record| {
+            let path = root
+                .path()
+                .join("artifacts")
+                .join(record.artifact.path.as_str());
+            std::fs::read(path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Message>(&bytes).ok())
+        })
+        .flat_map(|message| message.content().to_vec())
+        .map(|block| format!("{block:?}"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        provider_calls.load(Ordering::SeqCst),
+        2,
+        "transcript: {transcript_text:?}"
+    );
+    assert!(
+        saw_reason.load(Ordering::SeqCst),
+        "transcript: {transcript_text:?}"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This public Runtime journey proves PostToolUse sees and follows a persisted real tool result."
+)]
+async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let hooks_config = serde_json::json!({
+        "hooks": {
+            "PostToolUse": [{
+                "matcher": "echo",
+                "hooks": [{
+                    "type": "command",
+                    "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"POST_TOOL_FEEDBACK\"}}'"
+                }]
+            }]
+        }
+    });
+    std::fs::write(
+        project_root.join("hooks.json"),
+        serde_json::to_vec(&hooks_config).unwrap(),
+    )
+    .unwrap();
+    let schema_value = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let tool = ToolRegistration::new(Arc::new(EchoTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+            schema: schema_value,
+        },
+        calls: tool_calls.clone(),
+    }));
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_feedback = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PostToolFeedbackProvider {
+            calls: provider_calls.clone(),
+            saw_feedback: saw_feedback.clone(),
+        }),
+        vec![tool],
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Call echo",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    let records = runtime
+        .inner
+        .store
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .transcripts_for_run(run)
+        .unwrap();
+    let messages = records
+        .iter()
+        .map(|record| {
+            let bytes = std::fs::read(
+                root.path()
+                    .join("artifacts")
+                    .join(record.artifact.path.as_str()),
+            )
+            .unwrap();
+            serde_json::from_slice::<Message>(&bytes).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        messages.iter().any(|message| {
+            message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolCall(call) if call.name() == "hull_hook.PostToolUse")
+        })
+        }),
+        "PostToolUse handler invocation was not recorded"
+    );
+    assert!(
+        saw_feedback.load(Ordering::SeqCst),
+        "provider did not receive feedback; transcript: {messages:#?}"
+    );
+    let result_index = messages
+        .iter()
+        .position(|message| {
+            message
+                .content()
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+        })
+        .unwrap();
+    let feedback_index = messages
+        .iter()
+        .position(|message| {
+            message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("POST_TOOL_FEEDBACK"))
+        })
+        })
+        .unwrap();
+    assert!(result_index < feedback_index);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

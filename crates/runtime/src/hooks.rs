@@ -358,6 +358,68 @@ pub(crate) fn pre_tool_use_decision(
     })
 }
 
+pub(crate) fn post_tool_use_feedback(
+    outcome: &ToolOutcome,
+) -> Result<Option<String>, &'static str> {
+    let output = parse_event_output(outcome, HookEvent::PostToolUse)?;
+    parse_additional_context(output)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum StopDecision {
+    Complete,
+    Continue { reason: String },
+}
+
+pub(crate) fn stop_decision(outcome: &ToolOutcome) -> Result<StopDecision, &'static str> {
+    let output =
+        match outcome {
+            ToolOutcome::Success { .. } => parse_event_output(outcome, HookEvent::Stop)?,
+            ToolOutcome::Error { code, message } if code == "process_exit_2" => {
+                let (_, output) = message
+                    .split_once("\nstdout:\n")
+                    .ok_or("Stop hook output was unavailable")?;
+                let stdout = output
+                    .split_once("\nstderr:")
+                    .map_or(output, |(stdout, _)| stdout);
+                let value: Value = serde_json::from_str(stdout.trim())
+                    .map_err(|_| "Stop hook output was not valid JSON")?;
+                Some(value.get("hookSpecificOutput").cloned().ok_or(
+                    "Stop exit status 2 requires a hookSpecificOutput continuation reason",
+                )?)
+            }
+            _ => return Err("Stop hook process did not return a supported result"),
+        };
+    let Some(output) = output else {
+        return Ok(StopDecision::Complete);
+    };
+    if output
+        .get("hookEventName")
+        .and_then(Value::as_str)
+        .ok_or("Stop hook output did not identify its event")?
+        != HookEvent::Stop.as_str()
+    {
+        return Err("Stop hook output used an unsupported event contract");
+    }
+    match output.get("decision").and_then(Value::as_str) {
+        None | Some("complete") => Ok(StopDecision::Complete),
+        Some("continue") => {
+            let reason = output
+                .get("reason")
+                .and_then(Value::as_str)
+                .ok_or("Stop continuation requires an authored reason")?
+                .trim();
+            if reason.is_empty() || reason.len() > 4 * 1024 {
+                return Err("Stop continuation reason is empty or exceeds the size limit");
+            }
+            Ok(StopDecision::Continue {
+                reason: reason.to_owned(),
+            })
+        }
+        Some(_) => Err("Stop hook output used an unsupported decision"),
+    }
+}
+
 fn parse_event_output(
     outcome: &ToolOutcome,
     expected_event: HookEvent,
@@ -394,7 +456,7 @@ fn process_stdout(text: &str) -> Result<&str, &'static str> {
         .strip_prefix("stdout:\n")
         .ok_or("hook process output could not be read")?;
     Ok(text
-        .split_once("\nstderr:\n")
+        .split_once("\nstderr:")
         .map_or(text, |(stdout, _)| stdout))
 }
 
@@ -506,8 +568,8 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 mod tests {
     use super::{
         BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookFile, HookSource,
-        load_hook_files, pre_tool_use_decision, redact_hook_outcome, redact_sensitive_text,
-        session_start_context, user_prompt_submit_decision,
+        load_hook_files, post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome,
+        redact_sensitive_text, session_start_context, stop_decision, user_prompt_submit_decision,
     };
     use hull_core::{ContentBlock, ToolOutcome};
     use std::{fs, time::Duration};
@@ -668,5 +730,45 @@ mod tests {
         assert!(
             matches!(redacted_error, ToolOutcome::Error { message, .. } if message.contains("[redacted sensitive hook output]"))
         );
+    }
+
+    #[test]
+    fn stop_requires_an_authored_reason_for_exit_two_continuation() {
+        let continuation = ToolOutcome::Error {
+            code: "process_exit_2".into(),
+            message: "exit_status: Some(2)\nstdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the requested test.\"}}\nstderr:\n".into(),
+        };
+        assert_eq!(
+            stop_decision(&continuation).unwrap(),
+            super::StopDecision::Continue {
+                reason: "Finish the requested test.".into()
+            }
+        );
+
+        let missing_reason = ToolOutcome::Error {
+            code: "process_exit_2".into(),
+            message: "exit_status: Some(2)\nstdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\"}}\nstderr:\n".into(),
+        };
+        assert!(stop_decision(&missing_reason).is_err());
+    }
+
+    #[test]
+    fn post_tool_use_accepts_bounded_feedback_and_rejects_other_event_output() {
+        let output = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Recorded result checked\"}}\nstderr:\n".into(),
+            }],
+        };
+        assert_eq!(
+            post_tool_use_feedback(&output).unwrap().as_deref(),
+            Some("Recorded result checked")
+        );
+
+        let wrong_event = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"ignored\"}}\nstderr:\n".into(),
+            }],
+        };
+        assert!(post_tool_use_feedback(&wrong_event).is_err());
     }
 }
