@@ -413,7 +413,7 @@ fn seed_transcript(
             fence,
         )?;
     }
-    let items = seed_transcript_todo_items(stress_fixture);
+    let items = capture_seed_todo_items(stress_fixture);
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
         command_id: CommandId::new(),
         project,
@@ -427,7 +427,7 @@ fn seed_transcript(
     Ok(())
 }
 
-fn seed_transcript_todo_items(stress_fixture: bool) -> Vec<TodoItem> {
+fn capture_seed_todo_items(stress_fixture: bool) -> Vec<TodoItem> {
     if stress_fixture {
         (0..12)
             .map(|index| TodoItem {
