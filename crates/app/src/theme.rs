@@ -76,7 +76,7 @@ impl Theme {
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
                 status_human: rgb(0x00c4_a5ff),
-                overlay_scrim: rgba(0x0000_0033),
+                overlay_scrim: rgba(0x0000_0066),
             }
         } else {
             Self {
@@ -229,6 +229,7 @@ pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const PROJECT_HOME_DECISION_ROW_HEIGHT: f32 = 52.0;
 pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 pub const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;
+pub const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;
 
 pub mod spacing {
     pub const XXXS: f32 = 2.0;

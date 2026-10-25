@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::{CommandError, CommandKind, CommandScope};
 use futures_util::stream;
 use hull_core::{
     ContentHash, EffectId, HeldDeliveryId, MessageId, ProjectRelativePath, ProviderCallId,
@@ -328,6 +329,32 @@ struct SkillToolProvider {
     saw_metadata_only_index: Arc<AtomicBool>,
     saw_loaded_body: Arc<AtomicBool>,
     loaded_bodies: Arc<Mutex<Vec<String>>>,
+}
+
+struct PromptCaptureProvider {
+    requests: Arc<Mutex<Vec<Vec<Message>>>>,
+}
+
+impl Provider for PromptCaptureProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let requests = self.requests.clone();
+        let messages = request.messages().to_vec();
+        Box::pin(async move {
+            requests.lock().unwrap().push(messages);
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta("command accepted".into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
 }
 
 impl Provider for SkillToolProvider {
@@ -3083,6 +3110,204 @@ async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
         fs::read(transcript_path).unwrap(),
         transcript_before_refresh
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn runtime_command_registry_expands_context_safely_and_reports_name_collisions() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("workspace");
+    let user_root = root.path().join("user");
+    let commands_root = project_root.join(".agents/commands");
+    let skills_root = project_root.join(".agents/skills");
+    fs::create_dir_all(&commands_root).unwrap();
+    fs::create_dir_all(skills_root.join("review-diff")).unwrap();
+    fs::create_dir_all(user_root.join(".claude/commands")).unwrap();
+
+    fs::write(
+        skills_root.join("review-diff/SKILL.md"),
+        "---\nname: review-diff\ndescription: Review project changes.\n---\nSkill shortcut body.",
+    )
+    .unwrap();
+    fs::write(
+        commands_root.join("review-diff.md"),
+        "---\ndescription: Review a request with bounded project context.\n---\nReview $1 in $2. Request: $ARGUMENTS. Notes: @notes.md",
+    )
+    .unwrap();
+    fs::write(
+        user_root.join(".claude/commands/review-diff.md"),
+        "Lower-priority user command.",
+    )
+    .unwrap();
+    fs::write(
+        commands_root.join("help.md"),
+        "---\ndescription: Conflicts with a built-in.\n---\nNot a replacement for the built-in.",
+    )
+    .unwrap();
+    fs::write(commands_root.join("unsafe-context.md"), "Read @external.md").unwrap();
+    fs::write(commands_root.join("large-context.md"), "Read @large.md").unwrap();
+    fs::write(project_root.join("notes.md"), "SAFE_CONTEXT_MARKER").unwrap();
+    let outside_file = root.path().join("outside.md");
+    fs::write(&outside_file, "OUTSIDE_CONTEXT_MARKER").unwrap();
+    std::os::unix::fs::symlink(&outside_file, project_root.join("external.md")).unwrap();
+    fs::write(project_root.join("large.md"), "x".repeat(64 * 1024 + 1)).unwrap();
+    std::os::unix::fs::symlink(&outside_file, commands_root.join("linked-command.md")).unwrap();
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Command acceptance".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Exercise project command".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let registry = runtime
+        .command_registry(project, Some(&user_root))
+        .await
+        .unwrap();
+    let review = registry
+        .entries()
+        .iter()
+        .find(|entry| entry.name == "review-diff")
+        .unwrap();
+    assert_eq!(review.kind, CommandKind::Custom);
+    assert_eq!(review.scope, Some(CommandScope::Project));
+    assert_eq!(
+        review.source.as_deref(),
+        Some(commands_root.join("review-diff.md").as_path())
+    );
+    assert!(
+        review
+            .shadowed_sources
+            .iter()
+            .any(|source| { source.ends_with(".agents/skills/review-diff/SKILL.md") })
+    );
+    assert!(
+        review
+            .shadowed_sources
+            .iter()
+            .any(|source| { source.ends_with(".claude/commands/review-diff.md") })
+    );
+    let help = registry
+        .entries()
+        .iter()
+        .find(|entry| entry.name == "help")
+        .unwrap();
+    assert_eq!(help.kind, CommandKind::BuiltIn);
+    assert!(
+        help.shadowed_sources
+            .iter()
+            .any(|source| source.ends_with(".agents/commands/help.md"))
+    );
+
+    let original = "/review-diff \"login failure\" api additional context";
+    let invocation = registry.parse(original).unwrap().unwrap();
+    let expanded = registry.expand(&invocation, Some(&project_root)).unwrap();
+    assert_eq!(expanded.original_message, original);
+    assert!(
+        expanded
+            .instruction_layer
+            .contains("Review login failure in api.")
+    );
+    assert!(
+        expanded
+            .instruction_layer
+            .contains("Request: login failure api additional context.")
+    );
+    assert!(expanded.instruction_layer.contains("SAFE_CONTEXT_MARKER"));
+    assert_eq!(
+        registry.expand(
+            &registry.parse("/unsafe-context").unwrap().unwrap(),
+            Some(&project_root)
+        ),
+        Err(CommandError::ContextFile)
+    );
+    assert_eq!(
+        registry.expand(
+            &registry.parse("/large-context").unwrap().unwrap(),
+            Some(&project_root)
+        ),
+        Err(CommandError::TooLarge)
+    );
+    assert_eq!(
+        registry.expand(
+            &registry.parse("/linked-command").unwrap().unwrap(),
+            Some(&project_root)
+        ),
+        Err(CommandError::Changed)
+    );
+
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![
+            ContentBlock::Text {
+                text: expanded.instruction_layer,
+            },
+            ContentBlock::Text {
+                text: expanded.original_message,
+            },
+        ],
+    );
+    let run = RunId::new();
+    runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run,
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: RouteId::from("scripted-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"route"),
+            ),
+            messages: vec![message],
+            max_output_tokens: Some(64),
+            effort: None,
+        })
+        .await
+        .unwrap();
+
+    let requests = requests.lock().unwrap();
+    let user_message = requests[0]
+        .iter()
+        .find(|message| message.role() == Role::User)
+        .unwrap();
+    assert!(matches!(
+        &user_message.content()[0],
+        ContentBlock::Text { text }
+            if text.contains("SAFE_CONTEXT_MARKER") && text.contains("<hull-command name=\"/review-diff\"")
+    ));
+    assert!(matches!(
+        &user_message.content()[1],
+        ContentBlock::Text { text } if text == original
+    ));
 }
 
 #[cfg(unix)]
