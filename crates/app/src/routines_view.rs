@@ -1339,26 +1339,10 @@ impl RoutinesView {
                     })),
             )
     }
-}
 
-impl Render for RoutinesView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.focus_title_after_open {
-            self.focus_title_after_open = false;
-            cx.on_next_frame(window, |this, window, cx| {
-                this.outcome_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
-            });
-        }
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
-        let content_max_width = (window.bounds().size.width - px(96.)).min(px(ROUTINES_MAX_WIDTH));
+    fn render_page_header(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let weak_shell = self.shell.clone();
-        let header = div()
+        div()
             .w_full()
             .min_w_0()
             .flex()
@@ -1423,7 +1407,33 @@ impl Render for RoutinesView {
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
                     .child("Work that runs on a schedule"),
-            );
+            )
+            .into_any_element()
+    }
+
+    fn schedule_title_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus_title_after_open {
+            return;
+        }
+        self.focus_title_after_open = false;
+        cx.on_next_frame(window, |this, window, cx| {
+            this.outcome_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+        });
+    }
+}
+
+impl Render for RoutinesView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.schedule_title_focus(window, cx);
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
+        let content_max_width = (window.bounds().size.width - px(96.)).min(px(ROUTINES_MAX_WIDTH));
+        let header = self.render_page_header(&theme, cx);
         let compact = window.bounds().size.width < px(1_000.);
         let content = self.render_content(compact, &theme, cx);
         let editor = self.render_editor(&theme, cx);
