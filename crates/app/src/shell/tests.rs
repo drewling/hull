@@ -18,54 +18,7 @@ use crate::theme::{
     TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
     TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
 };
-use gpui::{AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render};
-
-struct FocusRestoreHarness {
-    shell: gpui::Entity<super::AppShell>,
-    escaped_focus: FocusHandle,
-}
-
-impl Render for FocusRestoreHarness {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        gpui::div()
-            .child(self.shell.clone())
-            .child(gpui::div().track_focus(&self.escaped_focus))
-    }
-}
-
-#[gpui::test]
-fn successful_new_work_submit_restores_focus_to_shell(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
-    let (harness, window) = test_cx.add_window_view(|window, cx| FocusRestoreHarness {
-        shell: cx.new(|cx| {
-            super::AppShell::new(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    provider_usage_fixture: None,
-                },
-            )
-        }),
-        escaped_focus: cx.focus_handle(),
-    });
-
-    window.update(|window, cx| {
-        let (shell, escaped_focus) = {
-            let harness = harness.read(cx);
-            (harness.shell.clone(), harness.escaped_focus.clone())
-        };
-        window.focus(&escaped_focus, cx);
-        assert!(!shell.read(cx).focus_handle.contains_focused(window, cx));
-
-        shell.update(cx, |shell, cx| {
-            shell.restore_focus_after_new_work(window, cx);
-        });
-
-        assert!(shell.read(cx).focus_handle.contains_focused(window, cx));
-    });
-}
+use gpui::{AppContext as _, IntoElement, Render};
 
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,

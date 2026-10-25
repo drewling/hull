@@ -63,7 +63,6 @@ use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
     ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun,
 };
-
 #[allow(clippy::wildcard_imports)]
 use sidebar_rows::*;
 

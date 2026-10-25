@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, Render, Subscription, Window, div, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, MouseButton, Render, Subscription, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
@@ -502,9 +503,12 @@ impl NewWorkComposer {
         self.open_for_project(project, project_name, window, cx);
     }
 
-    pub(crate) fn close(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
         self.status.error = None;
+        let _ = self.shell.update(cx, |shell, cx| {
+            shell.restore_focus_after_new_work(window, cx);
+        });
         cx.notify();
     }
 
@@ -566,7 +570,7 @@ impl NewWorkComposer {
         });
         match opened {
             Ok(true) => {
-                self.open = false;
+                self.close(window, cx);
                 self.status.error = None;
                 self.submit_attempted = false;
             }
@@ -828,7 +832,6 @@ impl NewWorkComposer {
             );
         let (seat_ready_tx, seat_ready_rx) = tokio::sync::oneshot::channel();
         let window_handle = self.window_handle;
-        let shell = self.shell.clone();
         cx.spawn(async move |this, cx| {
             let mut start = Box::pin(data.start_work_with_progress(plan, Some(seat_ready_tx)));
             let result_before_progress = tokio::select! {
@@ -849,40 +852,39 @@ impl NewWorkComposer {
                 None => start.await,
             };
             let _ = cx.update_window(window_handle, |_, window, app| {
-                let started = this.update(app, |this, app| {
-                    this.status.submitting = false;
-                    this.status.progress = None;
-                    let started = match result {
-                        Ok(run) if run.task == task => {
-                            this.status.pending = None;
-                            this.status.seat_ready_for_pending = false;
-                            this.status.started_work = Some(StartedWork { project_name, run });
-                            this.open = false;
-                            true
-                        }
-                        Err(error) => {
-                            this.status.error = Some(error);
-                            false
-                        }
-                        Ok(_) => {
-                            this.status.error = Some(
-                                "The run started for a different work item. Reload the project."
-                                    .to_owned(),
-                            );
-                            false
-                        }
-                    };
-                    app.notify();
-                    started
+                let _ = this.update(app, |this, cx| {
+                    this.complete_start(result, task, project_name, window, cx);
                 });
-                if started.is_ok_and(|started| started) {
-                    let _ = shell.update(app, |shell, cx| {
-                        shell.restore_focus_after_new_work(window, cx);
-                    });
-                }
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    fn complete_start(
+        &mut self,
+        result: Result<StartedRun, String>,
+        task: TaskId,
+        project_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.status.submitting = false;
+        self.status.progress = None;
+        match result {
+            Ok(run) if run.task == task => {
+                self.status.pending = None;
+                self.status.seat_ready_for_pending = false;
+                self.status.started_work = Some(StartedWork { project_name, run });
+                self.close(window, cx);
+            }
+            Err(error) => self.status.error = Some(error),
+            Ok(_) => {
+                self.status.error = Some(
+                    "The run started for a different work item. Reload the project.".to_owned(),
+                );
+            }
+        }
         cx.notify();
     }
 
@@ -1073,7 +1075,23 @@ impl Render for NewWorkComposer {
             .pt(px(56.))
             .bg(theme.overlay_scrim)
             .occlude()
-            .child(div().w(px(640.)).flex().flex_col().child(pill))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.close(window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .w(px(640.))
+                    .flex()
+                    .flex_col()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx: &mut gpui::App| {
+                        cx.stop_propagation();
+                    })
+                    .child(pill),
+            )
             .into_any_element()
     }
 }
@@ -1081,6 +1099,176 @@ impl Render for NewWorkComposer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct ComposerCloseHarness {
+        shell: Entity<AppShell>,
+        composer: Entity<NewWorkComposer>,
+    }
+
+    impl Render for ComposerCloseHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(self.shell.clone())
+                .child(self.composer.clone())
+        }
+    }
+
+    fn close_test_data() -> (
+        tempfile::TempDir,
+        tokio::runtime::Runtime,
+        RuntimeProjectData,
+    ) {
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime executor");
+        let runtime = hull_runtime::Runtime::new(
+            hull_store::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let project = ProjectId::new();
+        let data =
+            RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Focus test");
+        (root, executor, data)
+    }
+
+    fn close_test_harness<'a>(
+        test_cx: &'a mut gpui::TestAppContext,
+        data: &RuntimeProjectData,
+    ) -> (
+        Entity<ComposerCloseHarness>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        test_cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| {
+                AppShell::new(
+                    window,
+                    cx,
+                    crate::launch::AppLaunch {
+                        data_dir: None,
+                        fixture: Some(crate::fixtures::fixture_snapshot(
+                            crate::fixtures::AppScreen::NoSeats,
+                        )),
+                        provider_usage_fixture: None,
+                    },
+                )
+            });
+            let shell_ref = shell.downgrade();
+            let editor = cx.new(|cx| TextareaState::new(window, cx));
+            editor.read(cx).focus_handle(cx).focus(window, cx);
+            let editor_subscription = cx.subscribe(&editor, |_, _, _, _| {});
+            let schedule_focus = cx.focus_handle();
+            let composer = cx.new(|_| NewWorkComposer {
+                data: data.clone(),
+                shell: shell_ref,
+                editor,
+                window_handle: window.window_handle(),
+                schedule_focus,
+                _editor_subscription: editor_subscription,
+                status: ComposerStatus::default(),
+                open: true,
+                submit_attempted: false,
+                drafts: BTreeMap::new(),
+                requested_seat: None,
+                sample_voice: SampleVoiceState::Idle,
+                sample_voice_previous_text: None,
+            });
+            ComposerCloseHarness { shell, composer }
+        })
+    }
+
+    #[gpui::test]
+    fn escape_closes_composer_and_restores_shell_focus(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.simulate_keystrokes("escape");
+
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.composer.read(cx).is_open());
+            assert!(
+                harness
+                    .shell
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn successful_submit_completion_restores_shell_focus(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.update(|window, cx| {
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                let task = TaskId::new();
+                let (provisional_tx, provisional) = tokio::sync::broadcast::channel(1);
+                drop(provisional_tx);
+                let (_completion_tx, completion) = tokio::sync::oneshot::channel();
+                let (finished_tx, finished) = tokio::sync::watch::channel(false);
+                drop(finished_tx);
+                composer.complete_start(
+                    Ok(StartedRun {
+                        project: ProjectId::new(),
+                        task,
+                        owner: SeatId::new(),
+                        run: RunId::new(),
+                        attempt: AttemptId::new(),
+                        provisional,
+                        completion,
+                        finished,
+                    }),
+                    task,
+                    "Focus test".to_owned(),
+                    window,
+                    cx,
+                );
+            });
+            let harness = harness.read(cx);
+            assert!(!harness.composer.read(cx).is_open());
+            assert!(
+                harness
+                    .shell
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn clicking_outside_composer_closes_it_and_restores_shell_focus(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.simulate_click(gpui::point(px(12.), px(700.)), gpui::Modifiers::default());
+
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.composer.read(cx).is_open());
+            assert!(
+                harness
+                    .shell
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx)
+            );
+        });
+    }
 
     fn visible_error_after_attempt(
         attempted: bool,
