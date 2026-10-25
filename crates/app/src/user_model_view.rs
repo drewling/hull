@@ -117,6 +117,24 @@ fn belief_escape_target(correcting: bool, forgetting: bool) -> BeliefEscapeTarge
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CorrectionKeyChord {
+    Plain,
+    Platform,
+    OtherModified,
+}
+
+fn correction_key_chord(event: &gpui::KeyDownEvent) -> CorrectionKeyChord {
+    let modifiers = &event.keystroke.modifiers;
+    if modifiers.shift || modifiers.control || modifiers.alt || modifiers.function {
+        CorrectionKeyChord::OtherModified
+    } else if modifiers.platform {
+        CorrectionKeyChord::Platform
+    } else {
+        CorrectionKeyChord::Plain
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CorrectionKeyAction {
     Save,
     Cancel,
@@ -126,7 +144,7 @@ enum CorrectionKeyAction {
 fn correction_key_action(
     key: &str,
     is_held: bool,
-    modified: bool,
+    chord: CorrectionKeyChord,
     focused_input: bool,
 ) -> CorrectionKeyAction {
     if is_held {
@@ -134,7 +152,9 @@ fn correction_key_action(
     }
     match key {
         "escape" => CorrectionKeyAction::Cancel,
-        "enter" if focused_input && !modified => CorrectionKeyAction::Save,
+        "enter" if focused_input && chord != CorrectionKeyChord::OtherModified => {
+            CorrectionKeyAction::Save
+        }
         _ => CorrectionKeyAction::Ignore,
     }
 }
@@ -747,11 +767,7 @@ impl UserModelView {
         let action = correction_key_action(
             event.keystroke.key.as_str(),
             event.is_held,
-            event.keystroke.modifiers.shift
-                || event.keystroke.modifiers.control
-                || event.keystroke.modifiers.alt
-                || event.keystroke.modifiers.platform
-                || event.keystroke.modifiers.function,
+            correction_key_chord(event),
             focused_input,
         );
         if action == CorrectionKeyAction::Ignore {
@@ -1755,12 +1771,12 @@ impl Render for UserModelView {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionTarget,
+        BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionKeyChord, CorrectionTarget,
         ForgetConfirmationKeyAction, ModelDimension, UserModelTabStop, belief_element_id,
         belief_escape_target, choice_count_label, correction_form_belongs_to_belief,
-        correction_key_action, forget_confirmation_key_action, move_belief_selection,
-        next_user_model_tab_stop, schedule_list_focus_restore, selected_belief_action,
-        selected_belief_forget_evidence, toggle_selected_belief_expansion,
+        correction_key_action, correction_key_chord, forget_confirmation_key_action,
+        move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
+        selected_belief_action, selected_belief_forget_evidence, toggle_selected_belief_expansion,
     };
     use gpui::{IntoElement, Render, div, prelude::*};
     use std::collections::HashSet;
@@ -1786,11 +1802,7 @@ mod tests {
                     let action = correction_key_action(
                         event.keystroke.key.as_str(),
                         event.is_held,
-                        event.keystroke.modifiers.shift
-                            || event.keystroke.modifiers.control
-                            || event.keystroke.modifiers.alt
-                            || event.keystroke.modifiers.platform
-                            || event.keystroke.modifiers.function,
+                        correction_key_chord(event),
                         this.correction_focus.is_focused(window),
                     );
                     if action == CorrectionKeyAction::Ignore {
@@ -1900,25 +1912,45 @@ mod tests {
     }
 
     #[test]
-    fn correction_escape_closes_even_when_focus_has_left_the_inputs() {
+    fn correction_key_actions_preserve_escape_and_focus_behavior() {
         assert_eq!(
-            correction_key_action("escape", false, false, false),
+            correction_key_action("escape", false, CorrectionKeyChord::Plain, false),
             CorrectionKeyAction::Cancel
         );
         assert_eq!(
-            correction_key_action("escape", true, false, true),
+            correction_key_action("escape", true, CorrectionKeyChord::Plain, true),
             CorrectionKeyAction::Ignore
         );
         assert_eq!(
-            correction_key_action("enter", false, false, true),
+            correction_key_action("enter", false, CorrectionKeyChord::Plain, true),
             CorrectionKeyAction::Save
         );
         assert_eq!(
-            correction_key_action("enter", false, true, true),
+            correction_key_action("enter", false, CorrectionKeyChord::Platform, true),
+            CorrectionKeyAction::Save
+        );
+        assert_eq!(
+            correction_key_action("enter", false, CorrectionKeyChord::OtherModified, true),
             CorrectionKeyAction::Ignore
         );
         assert_eq!(
-            correction_key_action("enter", false, false, false),
+            correction_key_action("enter", false, CorrectionKeyChord::Plain, false),
+            CorrectionKeyAction::Ignore
+        );
+    }
+
+    #[test]
+    fn enter_and_command_enter_save_while_shift_enter_remains_unhandled() {
+        assert_eq!(
+            correction_key_action("enter", false, CorrectionKeyChord::Plain, true),
+            CorrectionKeyAction::Save
+        );
+        assert_eq!(
+            correction_key_action("enter", false, CorrectionKeyChord::Platform, true),
+            CorrectionKeyAction::Save
+        );
+        assert_eq!(
+            correction_key_action("enter", false, CorrectionKeyChord::OtherModified, true),
             CorrectionKeyAction::Ignore
         );
     }
