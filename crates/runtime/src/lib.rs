@@ -13,8 +13,6 @@ mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
-// The tool registration and dispatch arm are being added in the coordinated follow-up.
-#[allow(dead_code)]
 mod project_apply_patch;
 mod project_mcp_config;
 mod project_mutation;
@@ -4248,6 +4246,16 @@ impl Runtime {
             }
         } else if let ToolBackend::ProjectFileWrite { project, root } = &registration.backend {
             self.project_file_write(
+                *project,
+                root.clone(),
+                &ProjectMutationContext::new(context.clone(), tool_round)
+                    .ok_or(RuntimeError::InvalidToolArguments)?,
+                &call,
+                cancellation.clone(),
+            )
+            .await
+        } else if let ToolBackend::ProjectApplyPatch { project, root } = &registration.backend {
+            self.apply_project_patch(
                 *project,
                 root.clone(),
                 &ProjectMutationContext::new(context.clone(), tool_round)

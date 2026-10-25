@@ -322,7 +322,8 @@ impl Store {
     }
 
     /// Marks a batch of installed file states in one Store transaction. A missing after hash
-    /// represents a successfully deleted file.
+    /// represents a successfully deleted file. If any path lacks a pending before-image, no path
+    /// in the batch is marked installed.
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, any snapshot is missing, or persistence fails.
