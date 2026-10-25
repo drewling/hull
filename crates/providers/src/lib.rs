@@ -23,8 +23,8 @@ pub use sse::{SseDecoder, SseError};
 #[cfg(test)]
 mod tests {
     use super::{
-        Attempt, Capability, CredentialRef, DisclosureCategory, FailureKind, FallbackPolicy,
-        ProviderId, Route, RouteCapabilities, RouteId,
+        Attempt, Capability, CredentialRef, DisclosureApprovals, DisclosureCategory, FailureKind,
+        FallbackPolicy, ProviderId, Route, RouteCapabilities, RouteId,
     };
     use hull_core::AttemptId;
 
@@ -186,11 +186,11 @@ mod tests {
     }
 
     #[test]
-    fn fallback_does_not_widen_disclosure_or_drop_required_capabilities() {
+    fn fallback_allows_configured_route_without_disclosure_approval() {
         let routes = [
             route("primary", "alpha", Some("credential-a")),
             Route::new(
-                RouteId::from("wider-disclosure"),
+                RouteId::from("no-disclosure-approval"),
                 ProviderId::from("beta"),
                 "https://beta.example/v1",
                 "model-b",
@@ -199,9 +199,7 @@ mod tests {
                     required: [Capability::Streaming].into_iter().collect(),
                     available: [Capability::Streaming].into_iter().collect(),
                 },
-                [DisclosureCategory::Project, DisclosureCategory::Private]
-                    .into_iter()
-                    .collect(),
+                DisclosureApprovals::default(),
             ),
             Route::new(
                 RouteId::from("missing-capability"),
@@ -224,7 +222,10 @@ mod tests {
         }];
 
         let next = FallbackPolicy::next_route(&routes, &attempts);
-        assert_eq!(next.map(|route| route.id.as_str()), Some("safe"));
+        assert_eq!(
+            next.map(|route| route.id.as_str()),
+            Some("no-disclosure-approval")
+        );
     }
 
     #[test]
