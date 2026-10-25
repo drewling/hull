@@ -135,6 +135,7 @@ impl AppShell {
             && let Some(reason) = selected_seat_unavailability(&self.snapshot, seat_id)
         {
             self.palette_notice = Some(reason.to_owned());
+            self.focus_handle.focus(window, cx);
             cx.notify();
             return;
         }
@@ -143,7 +144,10 @@ impl AppShell {
         };
         match effect {
             PaletteEffect::Close => self.close_palette(window, cx),
-            PaletteEffect::Unavailable(reason) => self.palette_notice = Some(reason),
+            PaletteEffect::Unavailable(reason) => {
+                self.palette_notice = Some(reason);
+                self.focus_handle.focus(window, cx);
+            }
             PaletteEffect::Execute(id) => {
                 self.execute_palette_result(id, window, cx, keyboard_navigation);
             }

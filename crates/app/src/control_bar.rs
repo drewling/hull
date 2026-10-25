@@ -19,9 +19,10 @@ pub(crate) fn render(
     let (status, action) = match presentation {
         ControlPresentation::Observing => ("Observing · read-only", Some("Take control")),
         ControlPresentation::TakingControl => ("Taking control...", None),
-        ControlPresentation::ControlReady => {
-            ("Seat stopped · confirm takeover", Some("Take control"))
-        }
+        ControlPresentation::ControlReady => (
+            "Seat stopped. Select Take control to confirm.",
+            Some("Take control"),
+        ),
         ControlPresentation::YouHaveControl => (
             "You have control · automatic delivery paused",
             Some("Hand back"),

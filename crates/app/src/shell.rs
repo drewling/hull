@@ -1681,7 +1681,13 @@ impl Render for AppShell {
             let key = event.keystroke.key.as_str();
             let palette_shortcut =
                 event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k");
-            if this.palette.is_open() || palette_shortcut {
+            let seat_control_shortcut = is_seat_control_shortcut(
+                event.keystroke.modifiers.platform,
+                event.keystroke.modifiers.shift,
+                key,
+                event.is_held,
+            );
+            if this.palette.is_open() || palette_shortcut || seat_control_shortcut {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
             }
@@ -2207,20 +2213,20 @@ fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
 }
 
 fn palette_footer(palette: &PaletteState, notice: Option<&str>, theme: &Theme) -> impl IntoElement {
-    let footer_status = match palette.selected_result() {
-        Some(result) => match &result.availability {
-            Availability::Unavailable(_) => "Unavailable".to_owned(),
-            Availability::Available => notice.map_or_else(
-                || match &result.id {
+    let footer_status = notice.map_or_else(
+        || match palette.selected_result() {
+            Some(result) => match &result.availability {
+                Availability::Unavailable(_) => "Unavailable".to_owned(),
+                Availability::Available => match &result.id {
                     PaletteResultId::Seat(_) => "Open".to_owned(),
                     PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
                     PaletteResultId::Command(_) => "Run".to_owned(),
                 },
-                str::to_owned,
-            ),
+            },
+            None => "Run".to_owned(),
         },
-        None => notice.map_or_else(|| "Run".to_owned(), str::to_owned),
-    };
+        str::to_owned,
+    );
     let result_count = palette.result_count();
     let count_label = if result_count == 1 {
         "1 result".to_owned()

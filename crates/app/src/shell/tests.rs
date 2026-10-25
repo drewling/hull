@@ -13,12 +13,13 @@ use super::{
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::{PaletteState, app_palette_results};
+use crate::seat_view::{ControlActionState, ControlPresentation};
 use crate::theme::{
     SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
     TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
     TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
 };
-use gpui::{AppContext as _, IntoElement, Render};
+use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
 
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
@@ -26,8 +27,81 @@ struct PaletteActivationHarness {
 
 impl Render for PaletteActivationHarness {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        gpui::div()
+        gpui::div().size_full().child(self.shell.clone())
     }
+}
+
+#[gpui::test]
+fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.destination = super::AppDestination::Seats;
+            shell.focus_handle.focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("cmd-shift-t");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        assert_eq!(
+            shell.read(cx).palette_notice.as_deref(),
+            Some("Select an available seat to control")
+        );
+        shell.update(cx, |shell, cx| {
+            let seat_id = shell.snapshot.seats[0].id.clone();
+            shell.snapshot.seats[0].status = AppSeatStatus::Running;
+            shell
+                .palette
+                .replace_items(crate::palette::app_palette_results_with_control(
+                    &shell.snapshot,
+                    Some(&seat_id),
+                    None,
+                    Some(ControlActionState {
+                        presentation: ControlPresentation::TakingControl,
+                        can_take_control: false,
+                        can_hand_back_control: false,
+                    }),
+                ));
+            shell.palette.set_query("hand");
+            shell.palette.open();
+            shell.focus_handle.focus(window, cx);
+        });
+    });
+
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        assert!(shell.read(cx).palette.is_open());
+        assert_eq!(
+            shell.read(cx).palette_notice.as_deref(),
+            Some("You don't have control yet")
+        );
+        assert!(shell.read(cx).focus_handle.contains_focused(window, cx));
+    });
+    window.simulate_keystrokes("escape cmd-k");
+    window.update(|_, cx| {
+        assert!(harness.read(cx).shell.read(cx).palette.is_open());
+    });
 }
 
 #[gpui::test]

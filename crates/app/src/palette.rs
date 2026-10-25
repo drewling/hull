@@ -131,7 +131,11 @@ pub(crate) fn app_palette_results_with_control(
         control_state,
     );
     results.extend(project_actions(snapshot));
-    results.extend(navigation_actions(snapshot, selected_seat_exists));
+    results.extend(navigation_actions(
+        snapshot,
+        selected_seat_exists,
+        selected_seat,
+    ));
     results.extend(work_actions(start_work_reason));
     if crate::shell::runtime_data::new_work::sample_voice_preview_enabled() {
         results.insert(
@@ -326,9 +330,7 @@ fn take_control_availability(
             Some(_) => {
                 Availability::Unavailable("Seat control is not available right now".to_owned())
             }
-            None => Availability::Unavailable(
-                "Open the selected seat to enable runtime actions".to_owned(),
-            ),
+            None => Availability::Unavailable("Open this seat first".to_owned()),
         },
     }
 }
@@ -386,7 +388,11 @@ fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
     ]
 }
 
-fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec<PaletteResult> {
+fn navigation_actions(
+    snapshot: &AppSnapshot,
+    selected_seat_exists: bool,
+    selected_seat: Option<&AppSeat>,
+) -> Vec<PaletteResult> {
     let mut actions = vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenInbox),
@@ -455,8 +461,8 @@ fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat),
             "Actions",
-            "Open selected seat".to_owned(),
-            "Open the currently selected seat".to_owned(),
+            "Open seat".to_owned(),
+            selected_seat.map_or_else(|| "Selected seat".to_owned(), |seat| seat.name.clone()),
             &["selected", "detail"],
             None,
             if selected_seat_exists {
@@ -476,10 +482,15 @@ fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec
 }
 
 fn palette_seat_result(seat: &AppSeat) -> PaletteResult {
-    let detail = match seat.pod.as_deref() {
-        Some(pod) => format!("{} · {pod} · {}", seat.status.label(), seat.age),
-        None => format!("{} · {}", seat.status.label(), seat.age),
-    };
+    let detail = [
+        Some(seat.status.label()),
+        seat.pod.as_deref(),
+        nonempty(&seat.age),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     PaletteResult::new(
         PaletteResultId::Seat(seat.id.clone()),
         "Seats",
@@ -493,6 +504,10 @@ fn palette_seat_result(seat: &AppSeat) -> PaletteResult {
         None,
         Availability::Available,
     )
+}
+
+fn nonempty(value: &str) -> Option<&str> {
+    (!value.trim().is_empty()).then_some(value)
 }
 
 pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> {
@@ -1208,12 +1223,27 @@ mod tests {
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
             .expect("Take control stays discoverable for the selected running seat");
         assert_eq!(open.availability, Availability::Available);
+        assert_eq!(open.detail, snapshot.seats[0].name);
         assert_eq!(
             take.availability,
-            Availability::Unavailable(
-                "Open the selected seat to enable runtime actions".to_owned()
-            )
+            Availability::Unavailable("Open this seat first".to_owned())
         );
+        assert_eq!(take.detail, snapshot.seats[0].name);
+    }
+
+    #[test]
+    fn running_seat_detail_omits_separator_when_age_is_empty() {
+        let mut snapshot = fixture_snapshot(AppScreen::Populated);
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
+        snapshot.seats[0].age.clear();
+        snapshot.seats[0].pod = None;
+
+        let result = app_palette_results(&snapshot, None, None)
+            .into_iter()
+            .find(|item| item.id == PaletteResultId::Seat(snapshot.seats[0].id.clone()))
+            .expect("running seat is listed");
+
+        assert_eq!(result.detail, "Running");
     }
 
     #[test]
