@@ -307,6 +307,105 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
 }
 
 #[test]
+fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    create_roster(&store, project, &[seat]);
+    let lease = store
+        .acquire_owner(
+            seat,
+            "busy-seat-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+        )
+        .unwrap();
+    let fence = lease.fence;
+    start_usage_attempt(&store, project, seat, fence);
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            Some(fence.generation),
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .unwrap();
+
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Message to a busy seat",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    let command = CommandId::new();
+    let proposed_run = RunId::new();
+    let proposed_attempt = AttemptId::new();
+    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"busy seat message"));
+    let message = SeatMessageAdmissionInput {
+        delivery: HeldDeliveryId::new(),
+        expected_generation: Some(fence.generation),
+        expected_control_revision: 1,
+        source: HeldDeliverySource {
+            actor: Actor::User,
+            command,
+        },
+        payload: payload(),
+    };
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("route.json").unwrap(),
+        ContentHash::sha256(b"busy seat route"),
+    );
+    let admission = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
+            proposed_run,
+            proposed_attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![route_source],
+            seat,
+            "busy-seat-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &message,
+        )
+        .unwrap();
+    let SeatMessageAdmission::Held { record, .. } = admission else {
+        panic!("a busy seat should hold the message instead of starting a run");
+    };
+    assert_eq!(record.reason, HeldDeliveryReason::SeatBusy);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let runs: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM runs WHERE project_id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let proposed_run_exists: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
+            [proposed_run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(runs, 1, "only the already-running run should exist");
+    assert!(
+        !proposed_run_exists,
+        "held admission must not create its run row"
+    );
+}
+
+#[test]
 fn held_delivery_pages_keep_the_initial_sequence_boundary() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
