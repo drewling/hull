@@ -163,13 +163,17 @@ pub async fn open_host_runtime(
     let tools = host_tool_registrations(project, &project_root);
     let servers = load_project_mcp_servers(project, &project_root)
         .map_err(OpenHostRuntimeError::McpConfig)?;
-    let runtime = Runtime::new_with_mcp_servers(
+    let runtime = Runtime::new_with_mcp_servers_and_hooks(
         store,
         data_dir.join("artifacts"),
         host_routes.routes,
         host_routes.providers,
         tools,
         servers,
+        Some(crate::hooks::HookConfigPaths {
+            user_data_dir: data_dir.to_path_buf(),
+            project_root,
+        }),
     )
     .await
     .map_err(OpenHostRuntimeError::Runtime)?;

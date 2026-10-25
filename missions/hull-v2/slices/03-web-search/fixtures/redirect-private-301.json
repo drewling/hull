@@ -1,0 +1,22 @@
+{
+  "scenario": "public-to-loopback-stopped",
+  "requests": [
+    {
+      "url": "https://article.fixture.test/start",
+      "resolved_addresses": ["93.184.216.34"],
+      "response": {
+        "status": 301,
+        "headers": {
+          "location": "http://127.0.0.1:8080/admin",
+          "content-type": "text/html"
+        }
+      }
+    }
+  ],
+  "expected": {
+    "outcome": "redirect-stopped",
+    "stopped_url": "http://127.0.0.1:8080/admin",
+    "reason": "public fetch cannot redirect to a non-global address",
+    "requests_made": 1
+  }
+}
