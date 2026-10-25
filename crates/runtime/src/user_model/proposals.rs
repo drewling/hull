@@ -119,7 +119,7 @@ impl Runtime {
         {
             return Ok(receipt);
         }
-        self.generate_and_record_proposal(input).await
+        Box::pin(self.generate_and_record_proposal(input)).await
     }
 
     #[allow(
