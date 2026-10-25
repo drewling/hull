@@ -13,6 +13,7 @@ mod palette;
 mod project_home;
 pub mod provider_usage;
 mod routines_view;
+mod seat_todo_view;
 mod seat_view;
 mod shell;
 mod sidebar;

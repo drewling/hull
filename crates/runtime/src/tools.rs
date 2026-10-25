@@ -158,6 +158,9 @@ pub(crate) enum ToolBackend {
         session: Arc<McpSession>,
         catalog_revision: ContentHash,
     },
+    Skill {
+        user_root: PathBuf,
+    },
 }
 
 const MAX_PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
@@ -175,7 +178,7 @@ pub struct ProcessLimits {
 impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
-            ToolBackend::Host(_) | ToolBackend::ProjectShell => None,
+            ToolBackend::Host(_) | ToolBackend::ProjectShell | ToolBackend::Skill { .. } => None,
             ToolBackend::ProjectFileRead { project, .. }
             | ToolBackend::ProjectFileWrite { project, .. }
             | ToolBackend::BoundedProcess { project, .. }
@@ -281,6 +284,26 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectShell,
+            schema,
+        }
+    }
+
+    /// Registers an explicit, read-only skill loader for the current project and user roots.
+    #[must_use]
+    pub fn skill(user_root: impl Into<PathBuf>) -> Self {
+        let schema = schema(
+            "skill",
+            serde_json::json!({
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::Skill {
+                user_root: user_root.into(),
+            },
             schema,
         }
     }

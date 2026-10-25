@@ -16,6 +16,7 @@ mod routine_scheduler_task;
 mod routines;
 mod seat_view;
 mod shell;
+pub mod skills;
 pub mod terminal;
 mod todo;
 mod tool_schema;
@@ -93,6 +94,7 @@ use hull_store::{
     StoreError, WakeClaim, WakeFailure, WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
+use skills::SkillRegistry;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
@@ -2585,7 +2587,7 @@ impl Runtime {
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<UserModelRewriteDispatchPin>,
     ) -> Result<CommandReceipt, RuntimeError> {
-        match self
+        let result = self
             .generate_inner(
                 command_id,
                 run,
@@ -2606,8 +2608,9 @@ impl Runtime {
                 rewrite_pin,
                 None,
             )
-            .await?
-        {
+            .await;
+        self.inner.shell_tasks.finish_run(run).await;
+        match result? {
             GenerateOutcome::Submitted(receipt) => Ok(receipt),
             GenerateOutcome::Held { .. } => Err(StoreError::InvalidTransition.into()),
         }
@@ -2619,7 +2622,9 @@ impl Runtime {
         seat_message: hull_store::SeatMessageAdmissionInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
         let execution = input.execution;
-        self.generate_inner(
+        let run = execution.run;
+        let result = self
+            .generate_inner(
             input.command_id,
             execution.run,
             execution.attempt,
@@ -2638,8 +2643,10 @@ impl Runtime {
             ToolDispatchMode::Enabled,
             None,
             Some(seat_message),
-        )
-        .await
+            )
+            .await;
+        self.inner.shell_tasks.finish_run(run).await;
+        result
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -3271,6 +3278,19 @@ impl Runtime {
             let mut committed_turn = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
+                if has_tools
+                    && tool_dispatch != ToolDispatchMode::Disabled
+                    && let Some(index) = self.skill_model_index(project).await
+                {
+                    conversation.insert(
+                        1,
+                        Message::new(
+                            MessageId::new(),
+                            Role::System,
+                            vec![ContentBlock::Text { text: index }],
+                        ),
+                    );
+                }
                 loop {
                     if let Some(pin) = &rewrite_pin {
                         self.validate_user_model_rewrite_pin(pin).await?;
@@ -4044,6 +4064,22 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::Skill { user_root } = &registration.backend {
+            let roster = self.project_roster(project, 1).await?;
+            let project_root = roster.project.root.as_deref().map(Path::new);
+            let registry = SkillRegistry::discover(project_root, Some(user_root));
+            let name = call.arguments()["name"].as_str().unwrap_or_default();
+            match registry.load_for_model(name) {
+                Ok(skill) => ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: format!("# {}\n\n{}", skill.metadata.name, skill.body),
+                    }],
+                },
+                Err(_) => ToolOutcome::Error {
+                    code: "skill_unavailable".into(),
+                    message: "skill is unavailable or cannot be loaded".into(),
+                },
+            }
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
             self.execute_project_shell(project_shell_root, context, &call, cancellation.clone())
                 .await
@@ -4212,7 +4248,7 @@ impl Runtime {
                         .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
                 );
                 let manager = self.inner.shell_tasks.clone();
-                let handle = match manager.start(project, context.owner) {
+                let handle = match manager.start(project, context.owner, context.run) {
                     Ok(handle) => handle,
                     Err(()) => {
                         return ToolOutcome::Error {
@@ -4300,6 +4336,7 @@ impl Runtime {
                     &id,
                     project,
                     context.owner,
+                    context.run,
                     0,
                     shell::MAX_READ_BYTES,
                 ))
@@ -4314,13 +4351,14 @@ impl Runtime {
                 let result = if action == "cancel" {
                     self.inner
                         .shell_tasks
-                        .cancel(id, project, context.owner)
+                        .cancel(id, project, context.owner, context.run)
                         .await
                 } else {
                     self.inner.shell_tasks.read(
                         id,
                         project,
                         context.owner,
+                        context.run,
                         arguments
                             .get("after_offset")
                             .and_then(serde_json::Value::as_u64)
@@ -4338,6 +4376,16 @@ impl Runtime {
                 message: "unsupported shell action".into(),
             },
         }
+    }
+
+    async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
+        let registration = self.inner.tools.get(&(None, "skill".to_owned()))?;
+        let ToolBackend::Skill { user_root } = &registration.backend else {
+            return None;
+        };
+        let roster = self.project_roster(project, 1).await.ok()?;
+        let project_root = roster.project.root.as_deref().map(Path::new);
+        Some(SkillRegistry::discover(project_root, Some(user_root)).model_index())
     }
 
     #[allow(
@@ -4977,7 +5025,7 @@ fn validate_tool_backend(
         };
     }
     let (project, is_write) = match backend {
-        ToolBackend::Host(_) => return Ok(()),
+        ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
         ToolBackend::ProjectShell => return Err(RuntimeError::InvalidToolArguments),
         ToolBackend::Mcp { project, .. } => {
             return if context.scope.project() == *project {

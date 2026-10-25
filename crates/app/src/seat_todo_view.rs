@@ -1,0 +1,380 @@
+//! Compact presentation of the persisted plan shared by a seat and its project lead.
+
+use gpui::{Context, Render, Task, Window, div, prelude::*, px};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::scroll::ScrollableElement;
+use gpui_component::{Icon, IconName, Sizable, h_flex};
+use hull_core::{TodoItem, TodoPlan, TodoStatus};
+
+use crate::{
+    seat_view::SeatViewTarget,
+    shell::runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
+    theme::{BODY_SIZE, META_SIZE, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing},
+};
+
+pub(crate) struct SeatTodoView {
+    data: RuntimeProjectData,
+    target: SeatViewTarget,
+    state: TodoPlanLoadState,
+    expanded: bool,
+    theme: Theme,
+    load_task: Option<Task<()>>,
+}
+
+impl SeatTodoView {
+    pub(crate) fn new(
+        data: RuntimeProjectData,
+        target: SeatViewTarget,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self {
+            data,
+            target,
+            state: TodoPlanLoadState::Loading,
+            expanded: false,
+            theme: *theme,
+            load_task: None,
+        };
+        view.load(cx);
+        view
+    }
+
+    pub(crate) fn set_target(
+        &mut self,
+        data: RuntimeProjectData,
+        target: SeatViewTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target == target {
+            return;
+        }
+        self.data = data;
+        self.target = target;
+        self.state = TodoPlanLoadState::Loading;
+        self.expanded = false;
+        self.load(cx);
+    }
+
+    pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
+        self.theme = *theme;
+        cx.notify();
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        let target = self.target;
+        self.state = TodoPlanLoadState::Loading;
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.load_seat_todo_plan(target.seat).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target {
+                    return;
+                }
+                this.state = match result {
+                    Ok(plan) => {
+                        this.expanded = !plan.items.is_empty();
+                        TodoPlanLoadState::Ready(plan)
+                    }
+                    Err(error) => {
+                        this.expanded = true;
+                        TodoPlanLoadState::Failed(error)
+                    }
+                };
+                this.load_task.take();
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (summary, error) = match &self.state {
+            TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
+            TodoPlanLoadState::Failed(error) => {
+                ("Couldn't read saved steps".to_owned(), Some(error))
+            }
+            TodoPlanLoadState::Ready(plan) => (plan_summary(plan), None),
+        };
+        let summary_color = if error.is_some() {
+            self.theme.status_error
+        } else {
+            self.theme.text_muted
+        };
+        let expanded = self.expanded;
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Button::new("toggle-seat-todo-plan")
+                        .secondary()
+                        .small()
+                        .w_full()
+                        .accessibility_label(if expanded {
+                            "Collapse work plan"
+                        } else {
+                            "Expand work plan"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.expanded = !this.expanded;
+                            cx.notify();
+                        }))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(spacing::SM))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(BODY_SIZE))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child("Work plan"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_ellipsis()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(summary_color)
+                                        .child(summary),
+                                )
+                                .child(
+                                    Icon::new(if expanded {
+                                        IconName::ChevronUp
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .xsmall()
+                                    .flex_none()
+                                    .text_color(self.theme.text_muted),
+                                ),
+                        ),
+                ),
+            )
+            .child(
+                Button::new("refresh-seat-todo-plan")
+                    .label(if error.is_some() { "Retry" } else { "Refresh" })
+                    .small()
+                    .outline()
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+            )
+    }
+
+    fn render_expanded_plan(&self) -> impl IntoElement {
+        let mut content = div().w_full().flex().flex_col().child(match &self.state {
+            TodoPlanLoadState::Loading => div()
+                .py(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(self.theme.text_muted)
+                .child("Reading the saved plan")
+                .into_any_element(),
+            TodoPlanLoadState::Failed(error) => div()
+                .py(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(self.theme.status_error)
+                .child(todo_load_error(error))
+                .into_any_element(),
+            TodoPlanLoadState::Ready(plan) if !plan.items.is_empty() => div()
+                .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT))
+                .overflow_y_scrollbar()
+                .child(render_plan(plan, None, &self.theme))
+                .into_any_element(),
+            TodoPlanLoadState::Ready(_) => div()
+                .py(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(self.theme.text_muted)
+                .child("No saved steps yet")
+                .into_any_element(),
+        });
+        if let TodoPlanLoadState::Ready(plan) = &self.state
+            && plan.items.len() > 4
+        {
+            content = content.child(
+                div()
+                    .w_full()
+                    .pt(px(spacing::XS))
+                    .border_t_1()
+                    .border_color(self.theme.border)
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.text_muted)
+                    .child(format!("Scroll to see {} more steps", plan.items.len() - 4)),
+            );
+        }
+        content
+    }
+}
+
+impl Render for SeatTodoView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut panel = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .px(px(spacing::MD))
+            .py(px(spacing::XS))
+            .bg(self.theme.surface)
+            .border_b_1()
+            .border_color(self.theme.border);
+        panel = panel.child(self.render_header(cx));
+        if self.expanded {
+            panel = panel.child(self.render_expanded_plan());
+        }
+        panel
+    }
+}
+
+pub(crate) fn render_project_todo(
+    seat_name: &str,
+    plan: &Result<TodoPlan, ProjectLoadError>,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    match plan {
+        Ok(plan) => render_plan(plan, Some(seat_name), theme).into_any_element(),
+        Err(error) => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(todo_heading(seat_name, "Unavailable", theme))
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(todo_load_error(error)),
+            )
+            .into_any_element(),
+    }
+}
+
+fn render_plan(plan: &TodoPlan, seat_name: Option<&str>, theme: &Theme) -> impl IntoElement {
+    if plan.items.is_empty() {
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(todo_heading(
+                seat_name.unwrap_or("Work plan"),
+                "No saved steps yet",
+                theme,
+            ));
+    }
+    let mut content = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
+    if let Some(seat_name) = seat_name {
+        content = content.child(todo_heading(seat_name, &plan_summary(plan), theme));
+    }
+    for (index, item) in plan.items.iter().enumerate() {
+        content = content.child(todo_item_row(index, item, theme));
+    }
+    content
+}
+
+fn plan_summary(plan: &TodoPlan) -> String {
+    if plan.items.is_empty() {
+        return "No saved steps".to_owned();
+    }
+    let completed = plan
+        .items
+        .iter()
+        .filter(|item| item.status == TodoStatus::Completed)
+        .count();
+    let blocked = plan.items.iter().any(|item| item.blocked_reason.is_some());
+    let mut summary = format!("{completed} of {} complete", plan.items.len());
+    if blocked {
+        summary.push_str(" · Blocked");
+    }
+    summary
+}
+
+fn todo_heading(title: &str, summary: &str, theme: &Theme) -> impl IntoElement {
+    h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(px(spacing::SM))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(BODY_SIZE))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(title.to_owned()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(summary.to_owned()),
+        )
+}
+
+fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoElement {
+    let (status, color) = if item.blocked_reason.is_some() {
+        ("Blocked", theme.status_waiting)
+    } else {
+        match item.status {
+            TodoStatus::Pending => ("Next", theme.text_muted),
+            TodoStatus::InProgress => ("In progress", theme.status_running),
+            TodoStatus::Completed => ("Done", theme.text_muted),
+            TodoStatus::Cancelled => ("Cancelled", theme.text_faint),
+        }
+    };
+    let title_color = if item.status == TodoStatus::Completed {
+        theme.text_muted
+    } else {
+        theme.text
+    };
+    let mut row = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXXS))
+        .when(index > 0, |this| {
+            this.border_t_1().border_color(theme.border)
+        })
+        .pt(px(spacing::XXXS))
+        .child(
+            div()
+                .w_full()
+                .text_size(px(META_SIZE))
+                .text_color(color)
+                .child(status),
+        )
+        .child(
+            div()
+                .w_full()
+                .text_size(px(BODY_SIZE))
+                .text_color(title_color)
+                .whitespace_normal()
+                .child(item.title.clone()),
+        );
+    if let Some(reason) = &item.blocked_reason {
+        row = row.child(
+            div()
+                .w_full()
+                .text_size(px(META_SIZE))
+                .text_color(theme.status_waiting)
+                .child(format!("Blocked: {reason}")),
+        );
+    }
+    row
+}
+
+fn todo_load_error(error: &ProjectLoadError) -> &'static str {
+    match error {
+        ProjectLoadError::Busy => "Runtime is busy. Try again shortly.",
+        ProjectLoadError::Runtime => "The saved plan could not be read.",
+        ProjectLoadError::ExecutorStopped => "Runtime is stopping. Reopen the project to retry.",
+    }
+}

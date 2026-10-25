@@ -1,7 +1,9 @@
 mod bootstrap;
 pub(crate) use bootstrap::AnswerSubmissionError;
 pub(crate) use bootstrap::ProjectHomeLoadOutcome;
+pub(crate) use bootstrap::ProjectHomeTodo;
 pub(crate) use bootstrap::ProposalTransitionError;
+pub(crate) use bootstrap::TodoPlanLoadState;
 pub(crate) use bootstrap::new_work;
 pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
 #[expect(
