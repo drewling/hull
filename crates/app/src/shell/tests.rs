@@ -33,6 +33,124 @@ impl Render for PaletteActivationHarness {
 }
 
 #[gpui::test]
+fn add_project_picker_cancellation_leaves_project_state_unchanged(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, super::AppShell::create_project_from_picker);
+    });
+
+    assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(|options| {
+        assert!(!options.files);
+        assert!(options.directories);
+        assert!(!options.multiple);
+        None
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.project_picker_task.is_none());
+        assert!(shell.project_command_task.is_none());
+        assert!(shell.project_notice.is_none());
+    });
+}
+
+#[gpui::test]
+fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let selected_root = tempfile::tempdir().expect("selected workspace directory");
+    let selected_path = selected_root.path().to_path_buf();
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, super::AppShell::create_project_from_picker);
+    });
+    assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(|options| {
+        assert!(!options.files);
+        assert!(options.directories);
+        assert!(!options.multiple);
+        assert_eq!(options.prompt.as_deref(), Some("Add project"));
+        Some(vec![selected_path])
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.project_picker_task.is_none());
+        assert!(shell.project_command_task.is_none());
+        assert_eq!(
+            shell.project_notice.as_deref(),
+            Some("Runtime is not connected")
+        );
+    });
+}
+
+#[test]
+fn project_creation_command_preserves_the_selected_folder() {
+    let selected_root = tempfile::tempdir().expect("selected workspace directory");
+    let selected_path = selected_root.path().to_path_buf();
+    let expected_name = selected_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("temporary directory name");
+
+    let (command, (selected_project, selected_name)) =
+        super::project_creation_from_root(selected_path.clone());
+    assert_eq!(selected_name, expected_name);
+    match command {
+        hull_runtime::RuntimeCommand::CreateProject {
+            project,
+            name,
+            root,
+            ..
+        } => {
+            assert_eq!(project, selected_project);
+            assert_eq!(name, expected_name);
+            assert_eq!(root.as_deref(), Some(selected_path.as_path()));
+        }
+        _ => panic!("expected project creation command"),
+    }
+}
+
+#[gpui::test]
 fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
     test_cx: &mut gpui::TestAppContext,
 ) {

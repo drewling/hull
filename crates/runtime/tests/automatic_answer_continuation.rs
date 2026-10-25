@@ -22,6 +22,7 @@ use hull_store::{
 };
 use std::{
     fs,
+    io::Write,
     path::Path,
     process::{Command, Stdio},
     sync::{
@@ -400,7 +401,7 @@ async fn optional_saved_oauth_luna_resumes_away_auto_answered_work() {
             .expect("start the signed Hull CLI child"),
     ));
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
     let mut interrupted_at_deadline = false;
     let status = loop {
         if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
@@ -417,9 +418,37 @@ async fn optional_saved_oauth_luna_resumes_away_auto_answered_work() {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     };
     let output = child.0.take().unwrap().wait_with_output().unwrap();
+    let stderr_path = scratch.join(format!(
+        "real-provider-stderr-{}-{}.log",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    #[cfg(unix)]
+    let mut stderr_file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&stderr_path)
+            .expect("create private child stderr log in scratch")
+    };
+    #[cfg(not(unix))]
+    let mut stderr_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&stderr_path)
+        .expect("create child stderr log in scratch");
+    stderr_file
+        .write_all(&output.stderr)
+        .expect("persist signed CLI child stderr");
     assert!(
         status.success(),
-        "signed Hull CLI exited unsuccessfully ({status})"
+        "signed Hull CLI exited unsuccessfully ({status}); stderr saved at {}",
+        stderr_path.display()
     );
     assert!(
         !output.stdout.is_empty(),
@@ -433,36 +462,51 @@ async fn optional_saved_oauth_luna_resumes_away_auto_answered_work() {
     )
     .unwrap();
     let snapshot = observer.startup_snapshot(project, 16).await.unwrap();
-    let mut response = None;
-    for run in snapshot.runs.iter().filter(|run| run.context.task == task) {
+    let run = snapshot
+        .runs
+        .iter()
+        .find(|record| record.context.task == task)
+        .expect("saved run for the continued task")
+        .context
+        .run;
+    let mut cursor = None;
+    let mut blocks = Vec::new();
+    for _ in 0..16 {
         let transcript = observer
-            .transcript_content_page(project, run.context.run, None, 8, 4096)
+            .transcript_content_page(project, run, cursor, 8, 65_536)
             .await
             .unwrap();
-        response = transcript.blocks.iter().rev().find_map(|block| {
-            (block.message.role() == Role::Assistant)
-                .then(|| {
-                    block
-                        .message
-                        .content()
-                        .iter()
-                        .find_map(|content| match content {
-                            ContentBlock::Text { text } if !text.trim().is_empty() => {
-                                Some(text.clone())
-                            }
-                            _ => None,
-                        })
-                })
-                .flatten()
-        });
-        if response.is_some() {
+        cursor = transcript.next_cursor;
+        blocks.extend(transcript.blocks);
+        if cursor.is_none() {
             break;
         }
     }
+    let rendered = serde_json::to_string(&blocks).unwrap_or_default();
+    assert!(
+        rendered.contains("hull_hook.UserPromptSubmitComplete: accepted"),
+        "signed CLI transcript omitted the UserPromptSubmit hook marker"
+    );
+    let response = blocks.iter().rev().find_map(|block| {
+        (block.message.role() == Role::Assistant)
+            .then(|| {
+                block
+                    .message
+                    .content()
+                    .iter()
+                    .find_map(|content| match content {
+                        ContentBlock::Text { text } if !text.trim().is_empty() => {
+                            Some(text.clone())
+                        }
+                        _ => None,
+                    })
+            })
+            .flatten()
+    });
     let response = response.unwrap_or_default();
     assert!(
         !response.trim().is_empty(),
-        "signed CLI recorded no continuation answer within the 60-second proof window (interrupted_at_deadline={interrupted_at_deadline})"
+        "signed CLI recorded no continuation answer within the 90-second proof window (interrupted_at_deadline={interrupted_at_deadline})"
     );
     observer
         .shutdown(hull_runtime::ShutdownMode::Drain)
