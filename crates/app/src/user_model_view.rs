@@ -24,6 +24,79 @@ enum UserModelTabStop {
     Beliefs,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum UserModelActivity {
+    #[default]
+    Idle,
+    Mutating,
+    Updating,
+}
+
+impl UserModelActivity {
+    fn is_busy(self) -> bool {
+        self != Self::Idle
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UpdateKeyAction {
+    Activate,
+    Ignore,
+}
+
+fn update_key_action(
+    key: &str,
+    is_held: bool,
+    chord: CorrectionKeyChord,
+    disabled: bool,
+) -> UpdateKeyAction {
+    if disabled || is_held || chord != CorrectionKeyChord::Plain {
+        return UpdateKeyAction::Ignore;
+    }
+    match key {
+        "enter" | "space" => UpdateKeyAction::Activate,
+        _ => UpdateKeyAction::Ignore,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UpdateReadiness {
+    Loading,
+    Ready,
+    MissingRoute,
+}
+
+fn update_disabled_reason(
+    activity: UserModelActivity,
+    scope: &ModelScope,
+    learning: bool,
+    use_model: bool,
+    readiness: UpdateReadiness,
+) -> Option<&'static str> {
+    if activity == UserModelActivity::Updating {
+        return None;
+    }
+    if activity == UserModelActivity::Mutating {
+        return Some("Wait for the current change to finish before rebuilding.");
+    }
+    if !matches!(scope, ModelScope::Project(_)) {
+        return Some("Switch to This project to rebuild the model.");
+    }
+    if !learning {
+        return Some("Turn on Learn to rebuild your model.");
+    }
+    if !use_model {
+        return Some("Turn on Suggest answers to rebuild your model.");
+    }
+    match readiness {
+        UpdateReadiness::Loading => Some("Wait for the model to finish loading before rebuilding."),
+        UpdateReadiness::MissingRoute => {
+            Some("Connect or sign in to a provider to rebuild your model.")
+        }
+        UpdateReadiness::Ready => None,
+    }
+}
+
 fn next_user_model_tab_stop(
     current: UserModelTabStop,
     backwards: bool,
@@ -259,7 +332,7 @@ pub(crate) struct UserModelView {
     correcting: Option<CorrectionTarget>,
     pending_list_focus_restore: Option<FocusHandle>,
     forgetting: Option<hull_core::ModelSourceId>,
-    busy: bool,
+    activity: UserModelActivity,
     correction_input: Entity<InputState>,
     why_input: Entity<InputState>,
     _correction_subscription: gpui::Subscription,
@@ -310,7 +383,7 @@ impl UserModelView {
             correcting: None,
             pending_list_focus_restore: None,
             forgetting: None,
-            busy: false,
+            activity: UserModelActivity::Idle,
             correction_input,
             why_input,
             _correction_subscription: correction_subscription,
@@ -345,7 +418,7 @@ impl UserModelView {
         self.show_all_evidence = None;
         self.selected_belief = None;
         self.correcting = None;
-        self.busy = false;
+        self.activity = UserModelActivity::Idle;
         self.reload(cx);
     }
 
@@ -433,7 +506,7 @@ impl UserModelView {
         self.show_all_evidence = None;
         self.selected_belief = None;
         self.correcting = None;
-        self.busy = false;
+        self.activity = UserModelActivity::Idle;
         self.reload(cx);
     }
 
@@ -441,7 +514,7 @@ impl UserModelView {
         let Some(bundle) = &self.bundle else {
             return;
         };
-        if self.busy {
+        if self.activity.is_busy() {
             return;
         }
         let snapshot = &bundle.snapshot;
@@ -456,7 +529,7 @@ impl UserModelView {
         let scope = self.scope.clone();
         let selection = self.selection;
         let state = snapshot.state_revision;
-        self.busy = true;
+        self.activity = UserModelActivity::Mutating;
         cx.spawn(async move |this, cx| {
             let outcome = data
                 .set_user_model_controls(model, scope, state, next)
@@ -465,10 +538,108 @@ impl UserModelView {
                 if this.selection != selection {
                     return;
                 }
-                this.busy = false;
+                this.activity = UserModelActivity::Idle;
                 if outcome.result.is_err() {
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
+                this.reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn can_update_user_model(&self) -> bool {
+        if self.activity.is_busy() || !matches!(self.scope, ModelScope::Project(_)) {
+            return false;
+        }
+        let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
+            return false;
+        };
+        snapshot.controls.learn_enabled()
+            && snapshot.controls.use_enabled()
+            && self
+                .data
+                .default_route_presentation()
+                .disabled_reason
+                .is_none()
+    }
+
+    fn update_reason(&self) -> Option<&'static str> {
+        let has_route = self
+            .data
+            .default_route_presentation()
+            .disabled_reason
+            .is_none();
+        let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
+            return update_disabled_reason(
+                self.activity,
+                &self.scope,
+                false,
+                false,
+                UpdateReadiness::Loading,
+            );
+        };
+        update_disabled_reason(
+            self.activity,
+            &self.scope,
+            snapshot.controls.learn_enabled(),
+            snapshot.controls.use_enabled(),
+            if has_route {
+                UpdateReadiness::Ready
+            } else {
+                UpdateReadiness::MissingRoute
+            },
+        )
+    }
+
+    fn handle_update_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if update_key_action(
+            event.keystroke.key.as_str(),
+            event.is_held,
+            correction_key_chord(event),
+            !self.can_update_user_model(),
+        ) == UpdateKeyAction::Activate
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            self.update_user_model(cx);
+        }
+    }
+
+    fn update_user_model(&mut self, cx: &mut Context<Self>) {
+        if !self.can_update_user_model() {
+            return;
+        }
+        let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
+            return;
+        };
+        let model = snapshot.model;
+        let expected_state = snapshot.state_revision;
+        let scope = self.scope.clone();
+        let selection = self.selection;
+        let data = self.data.clone();
+        self.activity = UserModelActivity::Updating;
+        self.notice = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = data.update_user_model(model, scope, expected_state).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.selection != selection {
+                    return;
+                }
+                this.activity = UserModelActivity::Idle;
+                this.notice = Some(match outcome.result {
+                    Ok(_) => "Updated. Hull will use this from now on.".to_owned(),
+                    Err(error) if outcome.task.is_some() => {
+                        format!("The rebuild task could not finish. {error}")
+                    }
+                    Err(error) => error,
+                });
                 this.reload(cx);
             });
         })
@@ -480,7 +651,7 @@ impl UserModelView {
         episode_id: hull_core::EvidenceEpisodeId,
         cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        if self.activity.is_busy() {
             return;
         }
         let Some(bundle) = &self.bundle else {
@@ -543,14 +714,14 @@ impl UserModelView {
         };
         let data = self.data.clone();
         let selection = self.selection;
-        self.busy = true;
+        self.activity = UserModelActivity::Mutating;
         cx.spawn(async move |this, cx| {
             let outcome = data.correct_user_model(input).await;
             let _ = this.update(cx, |this, cx| {
                 if this.selection != selection {
                     return;
                 }
-                this.busy = false;
+                this.activity = UserModelActivity::Idle;
                 if outcome.result.is_ok() {
                     this.notice = Some("Saved. Hull will use it from the next update.".into());
                     this.correcting = None;
@@ -603,7 +774,7 @@ impl UserModelView {
     }
 
     fn confirm_forget(&mut self, source: hull_core::ModelSourceId, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.activity.is_busy() {
             return;
         }
         let Some(bundle) = &self.bundle else {
@@ -614,7 +785,7 @@ impl UserModelView {
         let model = bundle.snapshot.model;
         let selection = self.selection;
         let state = bundle.snapshot.state_revision;
-        self.busy = true;
+        self.activity = UserModelActivity::Mutating;
         self.forgetting = None;
         cx.spawn(async move |this, cx| {
             let outcome = data
@@ -624,7 +795,7 @@ impl UserModelView {
                 if this.selection != selection {
                     return;
                 }
-                this.busy = false;
+                this.activity = UserModelActivity::Idle;
                 if outcome.result.is_err() {
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
@@ -869,6 +1040,20 @@ impl Render for UserModelView {
         let bundle = self.bundle.as_ref();
         let weak = cx.entity().downgrade();
         let mut page = div()
+            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key == "tab"
+                    && !event.is_held
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && !modifiers.function
+                    && view.focus_tab_stop(modifiers.shift, window, cx)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .flex()
             .flex_col()
             .w_full()
@@ -919,6 +1104,10 @@ impl Render for UserModelView {
         let snapshot = bundle.map(|bundle| &bundle.snapshot);
         let learning = snapshot.is_some_and(|snapshot| snapshot.controls.learn_enabled());
         let use_model = snapshot.is_some_and(|snapshot| snapshot.controls.use_enabled());
+        let update_reason = self.update_reason();
+        let update_disabled = self.activity.is_busy() || update_reason.is_some();
+        let update_tooltip =
+            update_reason.unwrap_or("Rebuild the project model from active sources.");
         let updated = snapshot
             .and_then(|snapshot| snapshot.active_revision.as_ref())
             .map(|revision| {
@@ -961,6 +1150,7 @@ impl Render for UserModelView {
         let scope_weak = weak.clone();
         let learn_weak = weak.clone();
         let use_weak = weak.clone();
+        let update_weak = weak.clone();
         let control_bar = div()
             .w_full()
             .flex()
@@ -1066,7 +1256,7 @@ impl Render for UserModelView {
                                     .child(
                                         Switch::new("user-model-learn")
                                             .checked(learning)
-                                            .disabled(self.busy || snapshot.is_none())
+                                            .disabled(self.activity.is_busy() || snapshot.is_none())
                                             .tab_stop(false)
                                             .label("Learn")
                                             .on_change(move |_, _, cx| {
@@ -1088,7 +1278,7 @@ impl Render for UserModelView {
                                     .child(
                                         Switch::new("user-model-suggest")
                                             .checked(use_model)
-                                            .disabled(self.busy || snapshot.is_none())
+                                            .disabled(self.activity.is_busy() || snapshot.is_none())
                                             .tab_stop(false)
                                             .label("Suggest answers")
                                             .on_change(move |_, _, cx| {
@@ -1108,23 +1298,43 @@ impl Render for UserModelView {
                     .text_color(theme.text_muted)
                     .child(choice_summary)
                     .child(
-                        div()
-                            .track_focus(&self.update_focus)
-                            .tab_stop(true)
-                            .when(self.update_focus.is_focused(window), |this| {
-                                this.rounded(px(CONTROL_RADIUS))
-                                    .border_1()
-                                    .border_color(theme.focus)
-                            })
+                        h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(spacing::SM))
                             .child(
-                                Button::new("user-model-update")
-                                    .label("Update now")
-                                    .small()
-                                    .outline()
-                                    .tab_stop(false)
-                                    .disabled(true)
-                                    .tooltip("Available when model updates ship."),
-                            ),
+                                div()
+                                    .track_focus(&self.update_focus)
+                                    .tab_stop(true)
+                                    .rounded(px(CONTROL_RADIUS))
+                                    .border_1()
+                                    .border_color(if self.update_focus.is_focused(window) {
+                                        theme.focus
+                                    } else {
+                                        gpui::rgba(0x0000_0000)
+                                    })
+                                    .on_key_down(cx.listener(
+                                        |view, event: &gpui::KeyDownEvent, window, cx| {
+                                            view.handle_update_key(event, window, cx);
+                                        },
+                                    ))
+                                    .child(
+                                        Button::new("user-model-update")
+                                            .label("Update now")
+                                            .small()
+                                            .outline()
+                                            .tab_stop(false)
+                                            .disabled(update_disabled)
+                                            .loading(self.activity == UserModelActivity::Updating)
+                                            .tooltip(update_tooltip)
+                                            .on_click(move |_, _, cx| {
+                                                let _ = update_weak.update(cx, |view, cx| {
+                                                    view.update_user_model(cx);
+                                                });
+                                            }),
+                                    ),
+                            )
+                            .when_some(update_reason, gpui::prelude::ParentElement::child),
                     ),
             );
         content = content.child(control_bar);
@@ -1198,7 +1408,7 @@ impl Render for UserModelView {
                                     .label("Cancel")
                                     .small()
                                     .ghost()
-                                    .disabled(self.busy)
+                                    .disabled(self.activity.is_busy())
                                     .on_click(move |_, _, cx| {
                                         let _ = cancel_weak.update(cx, |view, cx| {
                                             view.forgetting = None;
@@ -1210,7 +1420,7 @@ impl Render for UserModelView {
                                 Button::new("confirm-forget-source")
                                     .label("Forget")
                                     .small()
-                                    .disabled(self.busy)
+                                    .disabled(self.activity.is_busy())
                                     .on_click(move |_, _, cx| {
                                         let _ = confirm_weak.update(cx, |view, cx| {
                                             view.confirm_forget(source, cx);
@@ -1429,7 +1639,7 @@ impl Render for UserModelView {
                             let menu_row_id = row_id.clone();
                             let remove_weak = weak.clone();
                             let selected = self.selected_belief.as_ref() == Some(&row_id);
-                            let busy = self.busy;
+                            let busy = self.activity.is_busy();
                             let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).px(px(spacing::SM)).py(px(spacing::SM))
                                 .when(belief_index > 0, |this| this.border_t_1().border_color(theme.border))
                                 .hover(|style| style.bg(theme.hover))
@@ -1501,7 +1711,7 @@ impl Render for UserModelView {
                                                         .label("Cancel")
                                                         .small()
                                                         .ghost()
-                                                        .disabled(self.busy)
+                                                        .disabled(self.activity.is_busy())
                                                         .on_click(move |_, window, cx| {
                                                             let _ = cancel_weak.update(
                                                                 cx,
@@ -1518,7 +1728,7 @@ impl Render for UserModelView {
                                                         .label("Save correction")
                                                         .small()
                                                         .disabled(
-                                                            self.busy
+                                                            self.activity.is_busy()
                                                                 || self
                                                                     .correction_input
                                                                     .read(cx)
@@ -1645,7 +1855,7 @@ impl Render for UserModelView {
                                         .label("Correct")
                                         .small()
                                         .ghost()
-                                        .disabled(self.busy)
+                                        .disabled(self.activity.is_busy())
                                         .on_click(move |_, window, cx| {
                                             let _ = correct_weak.update(cx, |view, cx| {
                                                 view.begin_correction(id, None, window, cx);
@@ -1657,7 +1867,7 @@ impl Render for UserModelView {
                                         .label("Forget source")
                                         .small()
                                         .ghost()
-                                        .disabled(self.busy)
+                                        .disabled(self.activity.is_busy())
                                         .on_click(move |_, _, cx| {
                                             let _ = forget_weak.update(cx, |view, cx| {
                                                 view.forgetting = Some(source);
@@ -1727,7 +1937,7 @@ impl Render for UserModelView {
                                                 .label("Cancel")
                                                 .small()
                                                 .ghost()
-                                                .disabled(self.busy)
+                                                .disabled(self.activity.is_busy())
                                                 .on_click({
                                                     let weak = weak.clone();
                                                     move |_, window, cx| {
@@ -1742,7 +1952,7 @@ impl Render for UserModelView {
                                                 .label("Save correction")
                                                 .small()
                                                 .disabled(
-                                                    self.busy
+                                                    self.activity.is_busy()
                                                         || self
                                                             .correction_input
                                                             .read(cx)
@@ -1772,14 +1982,107 @@ impl Render for UserModelView {
 mod tests {
     use super::{
         BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionKeyChord, CorrectionTarget,
-        ForgetConfirmationKeyAction, ModelDimension, UserModelTabStop, belief_element_id,
-        belief_escape_target, choice_count_label, correction_form_belongs_to_belief,
-        correction_key_action, correction_key_chord, forget_confirmation_key_action,
-        move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
-        selected_belief_action, selected_belief_forget_evidence, toggle_selected_belief_expansion,
+        ForgetConfirmationKeyAction, ModelDimension, ModelScope, UpdateKeyAction, UpdateReadiness,
+        UserModelActivity, UserModelTabStop, belief_element_id, belief_escape_target,
+        choice_count_label, correction_form_belongs_to_belief, correction_key_action,
+        correction_key_chord, forget_confirmation_key_action, move_belief_selection,
+        next_user_model_tab_stop, schedule_list_focus_restore, selected_belief_action,
+        selected_belief_forget_evidence, toggle_selected_belief_expansion, update_disabled_reason,
+        update_key_action,
     };
-    use gpui::{IntoElement, Render, div, prelude::*};
+    use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
     use std::collections::HashSet;
+
+    struct UpdateKeyHarness {
+        before: FocusHandle,
+        update: FocusHandle,
+        after: FocusHandle,
+        enabled: bool,
+        activations: usize,
+    }
+
+    impl Render for UpdateKeyHarness {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .key_context("UpdateKeyHarness")
+                .tab_group()
+                .tab_stop(false)
+                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    let modifiers = event.keystroke.modifiers;
+                    if event.keystroke.key != "tab"
+                        || event.is_held
+                        || modifiers.control
+                        || modifiers.alt
+                        || modifiers.platform
+                        || modifiers.function
+                    {
+                        return;
+                    }
+                    let stops = [&this.before, &this.update, &this.after];
+                    let Some(current) = stops.iter().position(|focus| focus.is_focused(window))
+                    else {
+                        return;
+                    };
+                    let next = if modifiers.shift {
+                        (current + stops.len() - 1) % stops.len()
+                    } else {
+                        (current + 1) % stops.len()
+                    };
+                    stops[next].focus(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }))
+                .child(
+                    div()
+                        .track_focus(&self.before)
+                        .tab_stop(true)
+                        .child("Before"),
+                )
+                .child(
+                    div()
+                        .track_focus(&self.update)
+                        .tab_stop(true)
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                            if update_key_action(
+                                event.keystroke.key.as_str(),
+                                event.is_held,
+                                correction_key_chord(event),
+                                !this.enabled,
+                            ) == UpdateKeyAction::Activate
+                            {
+                                this.activations += 1;
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
+                        .child("Update"),
+                )
+                .child(div().track_focus(&self.after).tab_stop(true).child("After"))
+        }
+    }
+
+    fn update_key_harness(
+        window: &mut Window,
+        cx: &mut gpui::Context<UpdateKeyHarness>,
+        enabled: bool,
+    ) -> UpdateKeyHarness {
+        let before = cx.focus_handle().tab_stop(true);
+        let update = cx.focus_handle().tab_stop(true);
+        let after = cx.focus_handle().tab_stop(true);
+        before.focus(window, cx);
+        UpdateKeyHarness {
+            before,
+            update,
+            after,
+            enabled,
+            activations: 0,
+        }
+    }
 
     struct CorrectionFocusHarness {
         list_focus: gpui::FocusHandle,
@@ -1844,6 +2147,128 @@ mod tests {
             correction_open: true,
             pending_list_focus_restore: None,
         }
+    }
+
+    #[test]
+    fn update_key_action_only_accepts_unmodified_enter_and_space_when_enabled() {
+        for key in ["enter", "space"] {
+            assert_eq!(
+                update_key_action(key, false, CorrectionKeyChord::Plain, false),
+                UpdateKeyAction::Activate
+            );
+        }
+        assert_eq!(
+            update_key_action("enter", false, CorrectionKeyChord::Platform, false),
+            UpdateKeyAction::Ignore
+        );
+        assert_eq!(
+            update_key_action("space", true, CorrectionKeyChord::Plain, false),
+            UpdateKeyAction::Ignore
+        );
+        assert_eq!(
+            update_key_action("enter", false, CorrectionKeyChord::Plain, true),
+            UpdateKeyAction::Ignore
+        );
+    }
+
+    #[test]
+    fn disabled_update_reason_is_specific_to_scope_controls_and_route() {
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Idle,
+                &ModelScope::OwnerGlobal,
+                true,
+                true,
+                UpdateReadiness::Ready,
+            ),
+            Some("Switch to This project to rebuild the model.")
+        );
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Idle,
+                &ModelScope::Project(hull_core::ProjectId::new()),
+                false,
+                true,
+                UpdateReadiness::Ready,
+            ),
+            Some("Turn on Learn to rebuild your model.")
+        );
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Idle,
+                &ModelScope::Project(hull_core::ProjectId::new()),
+                true,
+                false,
+                UpdateReadiness::Ready,
+            ),
+            Some("Turn on Suggest answers to rebuild your model.")
+        );
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Idle,
+                &ModelScope::Project(hull_core::ProjectId::new()),
+                true,
+                true,
+                UpdateReadiness::MissingRoute,
+            ),
+            Some("Connect or sign in to a provider to rebuild your model.")
+        );
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Updating,
+                &ModelScope::Project(hull_core::ProjectId::new()),
+                true,
+                true,
+                UpdateReadiness::Ready,
+            ),
+            None
+        );
+    }
+
+    #[gpui::test]
+    fn update_is_in_tab_order_and_enter_or_space_activates_only_when_enabled(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| {
+            cx.bind_keys([
+                gpui::KeyBinding::new("tab", gpui::NoAction, Some("UpdateKeyHarness")),
+                gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("UpdateKeyHarness")),
+            ]);
+        });
+        let (harness, window) =
+            test_cx.add_window_view(|window, cx| update_key_harness(window, cx, true));
+        let stops = window.update(|_, cx| {
+            let harness = harness.read(cx);
+            vec![
+                ("Before", harness.before.clone()),
+                ("Update", harness.update.clone()),
+                ("After", harness.after.clone()),
+            ]
+        });
+        crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+        window.update(|window, cx| {
+            let focus = harness.read(cx).update.clone();
+            focus.focus(window, cx);
+        });
+        window.simulate_keystrokes("enter");
+        window.simulate_keystrokes("space");
+        window.run_until_parked();
+        assert_eq!(window.update(|_, cx| harness.read(cx).activations), 2);
+
+        let (disabled, disabled_window) =
+            test_cx.add_window_view(|window, cx| update_key_harness(window, cx, false));
+        disabled_window.update(|window, cx| {
+            let focus = disabled.read(cx).update.clone();
+            focus.focus(window, cx);
+        });
+        disabled_window.simulate_keystrokes("enter");
+        disabled_window.simulate_keystrokes("space");
+        disabled_window.run_until_parked();
+        assert_eq!(
+            disabled_window.update(|_, cx| disabled.read(cx).activations),
+            0
+        );
     }
 
     #[test]
