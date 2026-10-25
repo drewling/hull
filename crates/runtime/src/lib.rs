@@ -9,6 +9,7 @@ pub mod auth;
 mod auto_seat;
 pub mod cli;
 pub mod commands;
+mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
@@ -84,7 +85,7 @@ use hull_core::{
     ContentBlock, ContentHash, DecisionId, EffectId, EventCursor, McpCall, Message, MessageId,
     OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
     Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
@@ -828,6 +829,7 @@ type SeatControlObservation = (
 struct RuntimeInner {
     store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
+    hook_config_paths: Option<hooks::HookConfigPaths>,
     routes: HashMap<RouteId, Route>,
     providers: HashMap<ProviderId, ProviderRegistration>,
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
@@ -910,7 +912,15 @@ impl Runtime {
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
     ) -> Result<Self, RuntimeError> {
-        Self::build_with_sessions(store, artifact_root, routes, providers, tools, Vec::new())
+        Self::build_with_sessions(
+            store,
+            artifact_root,
+            routes,
+            providers,
+            tools,
+            Vec::new(),
+            None,
+        )
     }
 
     /// Connects project-scoped MCP servers and registers their discovered tools behind the
@@ -924,8 +934,29 @@ impl Runtime {
         artifact_root: impl Into<PathBuf>,
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
+        tools: Vec<ToolRegistration>,
+        servers: Vec<McpServerRegistration>,
+    ) -> Result<Self, RuntimeError> {
+        Self::new_with_mcp_servers_and_hooks(
+            store,
+            artifact_root,
+            routes,
+            providers,
+            tools,
+            servers,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn new_with_mcp_servers_and_hooks(
+        store: Store,
+        artifact_root: impl Into<PathBuf>,
+        routes: Vec<Route>,
+        providers: Vec<ProviderRegistration>,
         mut tools: Vec<ToolRegistration>,
         servers: Vec<McpServerRegistration>,
+        hook_config_paths: Option<hooks::HookConfigPaths>,
     ) -> Result<Self, RuntimeError> {
         let mut sessions = Vec::with_capacity(servers.len());
         let mut session_keys = HashSet::new();
@@ -981,6 +1012,7 @@ impl Runtime {
             providers,
             tools,
             sessions.clone(),
+            hook_config_paths,
         ) {
             Ok(runtime) => Ok(runtime),
             Err(error) => {
@@ -997,6 +1029,7 @@ impl Runtime {
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
         mcp_sessions: Vec<Arc<McpSession>>,
+        hook_config_paths: Option<hooks::HookConfigPaths>,
     ) -> Result<Self, RuntimeError> {
         let mut tools = tools;
         let store = Arc::new(Mutex::new(Some(store)));
@@ -1045,6 +1078,7 @@ impl Runtime {
             inner: Arc::new(RuntimeInner {
                 store,
                 artifact_root: artifact_root.into(),
+                hook_config_paths,
                 routes: route_map,
                 providers: provider_map,
                 provider_rate_limits: Mutex::new(HashMap::new()),
@@ -3035,157 +3069,157 @@ impl Runtime {
             .as_ref()
             .map_or_else(|| format!("hull-runtime:{run}"), |wake| wake.holder.clone());
         let hash_for_admission = external_payload_hash.clone();
-        let (admission, lease, transcript_history, prior_transcript_sequence) = if retry_interrupted
-        {
-            let project = scope.project();
-            let snapshot = self
-                .store_call(move |store| {
-                    store.startup_snapshot(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
-                })
-                .await?;
-            let run_record = snapshot
-                .runs
-                .iter()
-                .find(|record| record.context.run == run)
-                .ok_or(RuntimeError::StartupReconciliationRequired)?;
-            if run_record.state != RunState::Interrupted
-                || run_record.context.task != task
-                || run_record.context.scope != scope
-                || run_record.context.owner.seat != owner
-            {
-                return Err(RuntimeError::StartupReconciliationRequired);
-            }
-            let route_snapshot = AttemptRouteSnapshot {
-                provider: provider.name.clone(),
-                route: route.id.as_str().to_owned(),
-                model: route.model.clone(),
-                source_revision: route_source.clone(),
-                credential_ref: None,
-            };
-            let prior_attempt = snapshot
-                .attempts
-                .iter()
-                .rev()
-                .find(|record| record.run == run)
-                .ok_or(RuntimeError::StartupReconciliationRequired)?;
-            if prior_attempt.route != route_snapshot {
-                return Err(RuntimeError::StartupReconciliationRequired);
-            }
-            let transcript_history = self.load_transcript_history(run).await?;
-            let prior_transcript_sequence = self
-                .store_call(move |store| store.latest_transcript_sequence(run))
-                .await?
-                .unwrap_or_default();
-            let holder = admission_holder.clone();
-            let owner_lease = self
-                .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
-                .await?;
-            let admission = hull_store::GenerateAdmission {
-                receipt: CommitReceipt {
-                    command_id,
-                    first_cursor: None,
-                    last_cursor: None,
-                    task: Some(task),
-                    queue_item: None,
-                },
-                context: run_record.context.clone(),
-                attempt,
-                newly_admitted: true,
-            };
-            (
-                admission,
-                owner_lease,
-                transcript_history,
-                prior_transcript_sequence,
-            )
-        } else {
-            let holder_for_admission = admission_holder.clone();
-            let scope_for_admission = scope.clone();
-            let route_source_for_admission = route_source.clone();
-            let held_for_admission = held_submission;
-            let wake_for_admission = wake_admission.clone();
-            let seat_message_for_admission = seat_message.clone();
-            let admission_decision = self
-                .store_call(move |store| {
-                    let mut sources = vec![route_source_for_admission];
-                    if let Some(wake) = &wake_for_admission {
-                        sources.push(SourceRevision::new(
-                            wake.input.path.clone(),
-                            wake.input.content_hash.clone(),
-                        ));
-                    }
-                    if let Some(message) = seat_message_for_admission {
-                        return store.admit_seat_message(
-                            command_id,
-                            &hash_for_admission,
-                            run,
-                            attempt,
-                            task,
-                            &scope_for_admission,
-                            sources,
-                            owner,
-                            &holder_for_admission,
-                            expiry,
-                            &message,
-                        );
-                    }
-                    match (held_for_admission, wake_for_admission) {
-                        (_, Some(wake)) => store.admit_wake_generate(
-                            command_id,
-                            &hash_for_admission,
-                            run,
-                            attempt,
-                            task,
-                            &scope_for_admission,
-                            sources,
-                            owner,
-                            expiry,
-                            &wake,
-                        ),
-                        (Some(held), None) => store.admit_held_generate(
-                            command_id,
-                            &hash_for_admission,
-                            run,
-                            attempt,
-                            task,
-                            &scope_for_admission,
-                            sources,
-                            owner,
-                            &holder_for_admission,
-                            expiry,
-                            &held,
-                        ),
-                        (None, None) => store.admit_generate(
-                            command_id,
-                            &hash_for_admission,
-                            run,
-                            attempt,
-                            task,
-                            &scope_for_admission,
-                            sources,
-                            owner,
-                            &holder_for_admission,
-                            expiry,
-                        ),
-                    }
-                    .map(hull_store::SeatMessageAdmission::Admitted)
-                })
-                .await?;
-            let admission = match admission_decision {
-                hull_store::SeatMessageAdmission::Held { record, receipt } => {
-                    return Ok(GenerateOutcome::Held {
-                        record: Box::new(record),
-                        receipt,
-                    });
+        let (admission, lease, mut transcript_history, mut prior_transcript_sequence) =
+            if retry_interrupted {
+                let project = scope.project();
+                let snapshot = self
+                    .store_call(move |store| {
+                        store.startup_snapshot(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
+                    })
+                    .await?;
+                let run_record = snapshot
+                    .runs
+                    .iter()
+                    .find(|record| record.context.run == run)
+                    .ok_or(RuntimeError::StartupReconciliationRequired)?;
+                if run_record.state != RunState::Interrupted
+                    || run_record.context.task != task
+                    || run_record.context.scope != scope
+                    || run_record.context.owner.seat != owner
+                {
+                    return Err(RuntimeError::StartupReconciliationRequired);
                 }
-                hull_store::SeatMessageAdmission::Admitted(admission) => admission,
+                let route_snapshot = AttemptRouteSnapshot {
+                    provider: provider.name.clone(),
+                    route: route.id.as_str().to_owned(),
+                    model: route.model.clone(),
+                    source_revision: route_source.clone(),
+                    credential_ref: None,
+                };
+                let prior_attempt = snapshot
+                    .attempts
+                    .iter()
+                    .rev()
+                    .find(|record| record.run == run)
+                    .ok_or(RuntimeError::StartupReconciliationRequired)?;
+                if prior_attempt.route != route_snapshot {
+                    return Err(RuntimeError::StartupReconciliationRequired);
+                }
+                let transcript_history = self.load_transcript_history(run).await?;
+                let prior_transcript_sequence = self
+                    .store_call(move |store| store.latest_transcript_sequence(run))
+                    .await?
+                    .unwrap_or_default();
+                let holder = admission_holder.clone();
+                let owner_lease = self
+                    .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
+                    .await?;
+                let admission = hull_store::GenerateAdmission {
+                    receipt: CommitReceipt {
+                        command_id,
+                        first_cursor: None,
+                        last_cursor: None,
+                        task: Some(task),
+                        queue_item: None,
+                    },
+                    context: run_record.context.clone(),
+                    attempt,
+                    newly_admitted: true,
+                };
+                (
+                    admission,
+                    owner_lease,
+                    transcript_history,
+                    prior_transcript_sequence,
+                )
+            } else {
+                let holder_for_admission = admission_holder.clone();
+                let scope_for_admission = scope.clone();
+                let route_source_for_admission = route_source.clone();
+                let held_for_admission = held_submission;
+                let wake_for_admission = wake_admission.clone();
+                let seat_message_for_admission = seat_message.clone();
+                let admission_decision = self
+                    .store_call(move |store| {
+                        let mut sources = vec![route_source_for_admission];
+                        if let Some(wake) = &wake_for_admission {
+                            sources.push(SourceRevision::new(
+                                wake.input.path.clone(),
+                                wake.input.content_hash.clone(),
+                            ));
+                        }
+                        if let Some(message) = seat_message_for_admission {
+                            return store.admit_seat_message(
+                                command_id,
+                                &hash_for_admission,
+                                run,
+                                attempt,
+                                task,
+                                &scope_for_admission,
+                                sources,
+                                owner,
+                                &holder_for_admission,
+                                expiry,
+                                &message,
+                            );
+                        }
+                        match (held_for_admission, wake_for_admission) {
+                            (_, Some(wake)) => store.admit_wake_generate(
+                                command_id,
+                                &hash_for_admission,
+                                run,
+                                attempt,
+                                task,
+                                &scope_for_admission,
+                                sources,
+                                owner,
+                                expiry,
+                                &wake,
+                            ),
+                            (Some(held), None) => store.admit_held_generate(
+                                command_id,
+                                &hash_for_admission,
+                                run,
+                                attempt,
+                                task,
+                                &scope_for_admission,
+                                sources,
+                                owner,
+                                &holder_for_admission,
+                                expiry,
+                                &held,
+                            ),
+                            (None, None) => store.admit_generate(
+                                command_id,
+                                &hash_for_admission,
+                                run,
+                                attempt,
+                                task,
+                                &scope_for_admission,
+                                sources,
+                                owner,
+                                &holder_for_admission,
+                                expiry,
+                            ),
+                        }
+                        .map(hull_store::SeatMessageAdmission::Admitted)
+                    })
+                    .await?;
+                let admission = match admission_decision {
+                    hull_store::SeatMessageAdmission::Held { record, receipt } => {
+                        return Ok(GenerateOutcome::Held {
+                            record: Box::new(record),
+                            receipt,
+                        });
+                    }
+                    hull_store::SeatMessageAdmission::Admitted(admission) => admission,
+                };
+                let lease = OwnerLease {
+                    fence: admission.context.owner,
+                    expires_at: expiry,
+                };
+                (admission, lease, Vec::new(), 0)
             };
-            let lease = OwnerLease {
-                fence: admission.context.owner,
-                expires_at: expiry,
-            };
-            (admission, lease, Vec::new(), 0)
-        };
         let hull_store::GenerateAdmission {
             receipt: admission_receipt,
             context,
@@ -3310,6 +3344,49 @@ impl Runtime {
         let heartbeat =
             self.start_lease_heartbeat(lease.fence, holder_for_lease.clone(), cancellation.clone());
 
+        let prior_hook_calls = hook_audit_call_ids(&transcript_history);
+        let hooks_already_ran = !prior_hook_calls.is_empty();
+        if let Some(paths) = self.inner.hook_config_paths.clone()
+            && !hooks_already_ran
+        {
+            let event_matcher = if retry_interrupted {
+                "resume"
+            } else {
+                "startup"
+            };
+            let (hook_messages, next_sequence) = self
+                .run_session_start_hooks(
+                    paths,
+                    &context,
+                    attempt,
+                    event_matcher,
+                    prior_transcript_sequence,
+                    cancellation.clone(),
+                )
+                .await?;
+            prior_transcript_sequence = next_sequence;
+            transcript_history.extend(hook_messages);
+        } else if hooks_already_ran && !has_hook_completion(&transcript_history) {
+            let notice = Message::new(
+                MessageId::new(),
+                Role::System,
+                vec![ContentBlock::Text {
+                    text: "The SessionStart hook event was interrupted. Hull did not replay completed or remaining handlers because external outcomes may be uncertain.".to_owned(),
+                }],
+            );
+            prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
+            self.persist_transcript(
+                scope.project(),
+                run,
+                attempt,
+                prior_transcript_sequence,
+                notice.clone(),
+                lease.fence,
+            )
+            .await?;
+            transcript_history.push(notice);
+        }
+
         for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
             let attempt = *attempt;
             let route = route.clone();
@@ -3332,10 +3409,12 @@ impl Runtime {
             let mut tool_schemas = tool_schemas;
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = messages.clone();
+            let hook_call_ids = hook_audit_call_ids(&transcript_history);
             conversation.extend(
                 transcript_history
                     .iter()
                     .filter(|message| message.id() != default_system_message.id())
+                    .filter(|message| !is_hook_audit_message(message, &hook_call_ids))
                     .cloned(),
             );
             let mut transcript_sequence = prior_transcript_sequence;
@@ -4787,6 +4866,245 @@ impl Runtime {
         .await
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The ordered hook event persists invocation, effect, result, diagnostics, and context as one recovery-aware sequence."
+    )]
+    async fn run_session_start_hooks(
+        &self,
+        paths: hooks::HookConfigPaths,
+        context: &RunContext,
+        attempt: AttemptId,
+        matcher: &str,
+        mut sequence: u64,
+        cancellation: CancellationToken,
+    ) -> Result<(Vec<Message>, u64), RuntimeError> {
+        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let mut transcript = Vec::new();
+        for diagnostic in config.diagnostics {
+            sequence = sequence.saturating_add(1);
+            let message = Message::new(
+                MessageId::new(),
+                Role::System,
+                vec![ContentBlock::Text {
+                    text: format!(
+                        "Hook configuration diagnostic from {}: {}",
+                        diagnostic.source.label(),
+                        diagnostic.message
+                    ),
+                }],
+            );
+            self.persist_transcript(
+                context.scope.project(),
+                context.run,
+                attempt,
+                sequence,
+                message.clone(),
+                context.owner,
+            )
+            .await?;
+            transcript.push(message);
+        }
+
+        let applicable = config
+            .handlers
+            .into_iter()
+            .filter(|handler| {
+                handler.event == hooks::HookEvent::SessionStart
+                    && handler
+                        .matcher
+                        .as_deref()
+                        .is_none_or(|configured| configured == matcher)
+            })
+            .collect::<Vec<_>>();
+        let handler_count = applicable.len();
+        for handler in applicable {
+            let call_id = ToolCallId::new();
+            let effect_id = EffectId::new();
+            let command_hash = ContentHash::sha256(handler.command.as_bytes());
+            let input = serde_json::json!({
+                "session_id": context.run.to_string(),
+                "cwd": paths.project_root,
+                "hook_event_name": hooks::HookEvent::SessionStart.as_str(),
+                "source": handler.source.label(),
+                "order": handler.order,
+                "matcher": matcher,
+            });
+            let input_text =
+                serde_json::to_string(&input).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+            let call = ToolCall::new(
+                call_id,
+                "hull_hook.SessionStart",
+                serde_json::json!({
+                    "event": "SessionStart",
+                    "source": handler.source.label(),
+                    "order": handler.order,
+                    "effect_id": effect_id.to_string(),
+                    "arguments_hash": command_hash.as_str(),
+                }),
+            )
+            .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+            let call_message = Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call.clone())],
+            );
+            sequence = sequence.saturating_add(1);
+            self.persist_transcript(
+                context.scope.project(),
+                context.run,
+                attempt,
+                sequence,
+                call_message.clone(),
+                context.owner,
+            )
+            .await?;
+            let arguments_hash = ContentHash::sha256(
+                &serde_json::to_vec(call.arguments())
+                    .map_err(|_| RuntimeError::CommandPayloadEncoding)?,
+            );
+            let run = context.run;
+            let fence = context.owner;
+            let tool_name = call.name().to_owned();
+            self.store_call(move |store| {
+                store.record_effect_intent(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    effect_id,
+                    call_id,
+                    &tool_name,
+                    arguments_hash,
+                    fence,
+                )
+            })
+            .await?;
+            let effect_for_dispatch = effect_id;
+            self.store_call(move |store| {
+                store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
+                store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
+            })
+            .await?;
+
+            let outcome = run_bounded_process(
+                ProcessRunConfig {
+                    project: context.scope.project(),
+                    root: paths.project_root.clone(),
+                    executable: PathBuf::from("/bin/sh"),
+                    fixed_args: vec!["-c".to_owned(), handler.command],
+                    stdin_data: Some(input_text),
+                    timeout: handler.timeout,
+                    environment: project_shell_environment(std::env::vars_os()),
+                    max_input_bytes: 64 * 1024,
+                    max_output_bytes: 64 * 1024,
+                },
+                context,
+                cancellation.clone(),
+            )
+            .await;
+            let (additional_context, output_diagnostic) =
+                match hooks::session_start_context(&outcome) {
+                    Ok(context) => (
+                        context.map(|text| hooks::redact_sensitive_text(&text)),
+                        None,
+                    ),
+                    Err(message) => (None, Some(message)),
+                };
+            let outcome = hooks::redact_hook_outcome(outcome);
+            let settled = outcome.clone();
+            self.store_call(move |store| {
+                store.settle_effect(CommandId::new(), effect_id, settled, fence)
+            })
+            .await
+            .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
+
+            let result_message = Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(
+                    call_id,
+                    effect_id,
+                    outcome.clone(),
+                ))],
+            );
+            sequence = sequence.saturating_add(1);
+            self.persist_transcript(
+                context.scope.project(),
+                context.run,
+                attempt,
+                sequence,
+                result_message.clone(),
+                context.owner,
+            )
+            .await?;
+            transcript.push(call_message);
+            transcript.push(result_message);
+
+            if let Some(message) = output_diagnostic {
+                let diagnostic = Message::new(
+                    MessageId::new(),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: format!(
+                            "SessionStart hook output from {}: {message}",
+                            handler.source.label()
+                        ),
+                    }],
+                );
+                sequence = sequence.saturating_add(1);
+                self.persist_transcript(
+                    context.scope.project(),
+                    context.run,
+                    attempt,
+                    sequence,
+                    diagnostic.clone(),
+                    context.owner,
+                )
+                .await?;
+                transcript.push(diagnostic);
+            }
+
+            if let Some(additional_context) = additional_context {
+                let message = Message::new(
+                    MessageId::new(),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: additional_context,
+                    }],
+                );
+                sequence = sequence.saturating_add(1);
+                self.persist_transcript(
+                    context.scope.project(),
+                    context.run,
+                    attempt,
+                    sequence,
+                    message.clone(),
+                    context.owner,
+                )
+                .await?;
+                transcript.push(message);
+            }
+        }
+        sequence = sequence.saturating_add(1);
+        let completion = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: format!("hull_hook.SessionStartComplete: {handler_count} handler(s)"),
+            }],
+        );
+        self.persist_transcript(
+            context.scope.project(),
+            context.run,
+            attempt,
+            sequence,
+            completion,
+            context.owner,
+        )
+        .await?;
+        Ok((transcript, sequence))
+    }
+
     async fn load_transcript_history(&self, run: RunId) -> Result<Vec<Message>, RuntimeError> {
         let transcripts = self
             .store_call(move |store| store.transcripts_for_run(run))
@@ -5189,6 +5507,47 @@ fn project_shell_environment(
         }
     }
     environment
+}
+
+fn hook_audit_call_ids(messages: &[Message]) -> HashSet<ToolCallId> {
+    messages
+        .iter()
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall(call) if call.name() == "hull_hook.SessionStart" => {
+                Some(call.id())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_hook_audit_message(message: &Message, hook_call_ids: &HashSet<ToolCallId>) -> bool {
+    match message.role() {
+        Role::Assistant => message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolCall(call)
+                if call.name() == "hull_hook.SessionStart")
+        }),
+        Role::Tool => message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolResult(result)
+                if hook_call_ids.contains(&result.call_id()))
+        }),
+        Role::System => message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.starts_with("hull_hook.SessionStartComplete:"))
+        }),
+        Role::User => false,
+    }
+}
+
+fn has_hook_completion(messages: &[Message]) -> bool {
+    messages.iter().any(|message| {
+        message.role() == Role::System
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text }
+                    if text.starts_with("hull_hook.SessionStartComplete:"))
+            })
+    })
 }
 
 fn project_shell_timeout_seconds(arguments: &serde_json::Value) -> Option<u64> {
