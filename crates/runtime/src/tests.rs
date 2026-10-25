@@ -2423,12 +2423,22 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         .unwrap()
         .transcripts_for_run(run)
         .unwrap();
-    assert_eq!(records.len(), 3);
-    let proposal: Message = serde_json::from_slice(
+    assert_eq!(records.len(), 4);
+    let system_prompt: Message = serde_json::from_slice(
         &fs::read(
             root.path()
                 .join("artifacts")
                 .join(records[0].artifact.path.as_str()),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(system_prompt.role(), Role::System);
+    let proposal: Message = serde_json::from_slice(
+        &fs::read(
+            root.path()
+                .join("artifacts")
+                .join(records[1].artifact.path.as_str()),
         )
         .unwrap(),
     )
@@ -2449,7 +2459,7 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         &fs::read(
             root.path()
                 .join("artifacts")
-                .join(records[1].artifact.path.as_str()),
+                .join(records[2].artifact.path.as_str()),
         )
         .unwrap(),
     )
@@ -2737,6 +2747,89 @@ async fn public_bounded_process_uses_fixed_command_and_returns_bounded_output() 
                 ..
             } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("hello from stdin")))
         )));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn project_shell_runs_model_command_from_the_project_root() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let project_root = data_dir.path().join("workspace");
+    fs::create_dir_all(&project_root).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        data_dir.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            arguments: serde_json::json!({
+                "command": "printf 'ran in project' > shell-proof.txt && pwd"
+            }),
+            fragment: r#"{"command":"printf 'ran in project' > shell-proof.txt && pwd"}"#.into(),
+        }),
+        vec![ToolRegistration::project_shell()],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "shell fixture".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "run a project command".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Run this command in the project",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+    assert_eq!(
+        fs::read_to_string(project_root.join("shell-proof.txt")).unwrap(),
+        "ran in project"
+    );
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+            message.role() == Role::System
+                && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT)
+                })
+        }));
+}
+
+#[test]
+fn default_seat_system_prompt_contains_the_never_without_asking_list() {
+    assert_eq!(
+        DEFAULT_SEAT_SYSTEM_PROMPT,
+        "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure."
+    );
 }
 
 #[cfg(unix)]

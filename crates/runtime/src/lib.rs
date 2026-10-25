@@ -120,6 +120,7 @@ const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const MAX_TOOL_ROUNDS: usize = 16;
 const MAX_ROUTE_ATTEMPTS: usize = 4;
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 
 #[cfg(test)]
 mod fallback_shutdown_regression {
@@ -751,6 +752,7 @@ struct ProcessRunConfig {
     root: PathBuf,
     executable: PathBuf,
     fixed_args: Vec<String>,
+    stdin_data: Option<String>,
     timeout: std::time::Duration,
     max_input_bytes: usize,
     max_output_bytes: usize,
@@ -3128,6 +3130,27 @@ impl Runtime {
         if !newly_admitted {
             return Ok(GenerateOutcome::Submitted(admission_receipt));
         }
+        let default_system_message = transcript_history
+            .iter()
+            .find(|message| {
+                message.role() == Role::System
+                    && message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT)
+                    })
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                Message::new(
+                    MessageId::new(),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: DEFAULT_SEAT_SYSTEM_PROMPT.to_owned(),
+                    }],
+                )
+            });
+        let default_system_is_persisted = transcript_history
+            .iter()
+            .any(|message| message.id() == default_system_message.id());
         {
             let mut reservations = self
                 .inner
@@ -3244,7 +3267,12 @@ impl Runtime {
             let mut tool_schemas = tool_schemas;
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = messages.clone();
-            conversation.extend(transcript_history.clone());
+            conversation.extend(
+                transcript_history
+                    .iter()
+                    .filter(|message| message.id() != default_system_message.id())
+                    .cloned(),
+            );
             let mut transcript_sequence = prior_transcript_sequence;
             let mut tool_round = 0;
             let mut final_text = String::new();
@@ -3254,6 +3282,7 @@ impl Runtime {
             let mut provider_error = None;
             let mut committed_turn = false;
             let generation_result: Result<(), RuntimeError> = async {
+                conversation.insert(0, default_system_message.clone());
                 loop {
                     if let Some(pin) = &rewrite_pin {
                         self.validate_user_model_rewrite_pin(pin).await?;
@@ -3531,6 +3560,24 @@ impl Runtime {
                     completed = false;
                     finalization_error = Some(error);
                 }
+            }
+            if completed
+                && !was_cancelled
+                && finalization_error.is_none()
+                && !default_system_is_persisted
+                && let Err(error) = self
+                    .persist_transcript(
+                        project,
+                        run,
+                        attempt,
+                        0,
+                        default_system_message.clone(),
+                        lease.fence,
+                    )
+                    .await
+            {
+                completed = false;
+                finalization_error = Some(error);
             }
 
             let terminal_reason = if was_cancelled {
@@ -3923,6 +3970,20 @@ impl Runtime {
             ));
         }
         validate_tool_backend(&registration.backend, context, &call)?;
+        let project_shell_root = if matches!(&registration.backend, ToolBackend::ProjectShell) {
+            let roster = self.project_roster(project, 1).await?;
+            let root = match roster.project.root {
+                Some(root) => root,
+                None => std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?,
+            };
+            let root = fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+            if !root.is_dir() {
+                return Err(RuntimeError::InvalidProjectRoot);
+            }
+            Some(root)
+        } else {
+            None
+        };
 
         let arguments = serde_json::to_vec(call.arguments())
             .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
@@ -3985,6 +4046,30 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
+            if let Some(root) = project_shell_root {
+                let command = call.arguments()["command"].as_str().unwrap_or_default();
+                run_bounded_process(
+                    ProcessRunConfig {
+                        project,
+                        root,
+                        executable: PathBuf::from("/bin/sh"),
+                        fixed_args: vec!["-c".into(), command.to_owned()],
+                        stdin_data: None,
+                        timeout: std::time::Duration::from_secs(30),
+                        max_input_bytes: 0,
+                        max_output_bytes: 64 * 1024,
+                    },
+                    context,
+                    cancellation.clone(),
+                )
+                .await
+            } else {
+                ToolOutcome::Error {
+                    code: "project_root_unavailable".into(),
+                    message: "project root could not be resolved".into(),
+                }
+            }
         } else if let ToolBackend::BoundedProcess {
             project,
             root,
@@ -4001,12 +4086,17 @@ impl Runtime {
                     root: root.clone(),
                     executable: executable.clone(),
                     fixed_args: fixed_args.clone(),
+                    stdin_data: Some(
+                        call.arguments()["input"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
                     timeout: *timeout,
                     max_input_bytes: *max_input_bytes,
                     max_output_bytes: *max_output_bytes,
                 },
                 context,
-                &call,
                 cancellation.clone(),
             )
             .await
@@ -4029,27 +4119,30 @@ impl Runtime {
             )
             .await?
         } else {
-            let ToolBackend::Host(tool) = &registration.backend else {
-                unreachable!("all registered tool backends are handled above")
-            };
-            match tool
-                .invoke(
-                    ToolExecutionContext {
-                        run: context.clone(),
-                        attempt,
-                        effect,
+            match &registration.backend {
+                ToolBackend::Host(tool) => match tool
+                    .invoke(
+                        ToolExecutionContext {
+                            run: context.clone(),
+                            attempt,
+                            effect,
+                        },
+                        call.clone(),
+                        cancellation,
+                    )
+                    .await
+                {
+                    Ok(ToolOutcome::Cancelled) => ToolOutcome::Unknown {
+                        reason: "tool execution was cancelled after dispatch admission".into(),
                     },
-                    call.clone(),
-                    cancellation,
-                )
-                .await
-            {
-                Ok(ToolOutcome::Cancelled) => ToolOutcome::Unknown {
-                    reason: "tool execution was cancelled after dispatch admission".into(),
+                    Ok(outcome) => outcome,
+                    Err(ToolFailure) => ToolOutcome::Unknown {
+                        reason: "tool execution returned no definitive outcome".into(),
+                    },
                 },
-                Ok(outcome) => outcome,
-                Err(ToolFailure) => ToolOutcome::Unknown {
-                    reason: "tool execution returned no definitive outcome".into(),
+                _ => ToolOutcome::Error {
+                    code: "tool_backend_unavailable".into(),
+                    message: "registered tool backend could not be invoked".into(),
                 },
             }
         };
@@ -4654,8 +4747,16 @@ fn validate_tool_backend(
             Err(RuntimeError::InvalidToolArguments)
         };
     }
+    if matches!(backend, ToolBackend::ProjectShell) {
+        return if call.arguments()["command"].as_str().is_some() {
+            Ok(())
+        } else {
+            Err(RuntimeError::InvalidToolArguments)
+        };
+    }
     let (project, is_write) = match backend {
         ToolBackend::Host(_) => return Ok(()),
+        ToolBackend::ProjectShell => return Err(RuntimeError::InvalidToolArguments),
         ToolBackend::Mcp { project, .. } => {
             return if context.scope.project() == *project {
                 Ok(())
@@ -4717,7 +4818,6 @@ async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError
 async fn run_bounded_process(
     config: ProcessRunConfig,
     context: &RunContext,
-    call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     let ProcessRunConfig {
@@ -4725,13 +4825,14 @@ async fn run_bounded_process(
         root,
         executable,
         fixed_args,
+        stdin_data,
         timeout,
         max_input_bytes,
         max_output_bytes,
     } = config;
-    if call.arguments()["input"]
-        .as_str()
-        .is_none_or(|input| input.len() > max_input_bytes)
+    if stdin_data
+        .as_ref()
+        .is_some_and(|input| input.len() > max_input_bytes)
     {
         return ToolOutcome::Error {
             code: "process_input_limit".into(),
@@ -4752,6 +4853,7 @@ async fn run_bounded_process(
             fixed_args,
             timeout,
             max_output_bytes,
+            stdin_data,
         );
         ToolOutcome::Error {
             code: "process_platform_unsupported".into(),
@@ -4767,10 +4869,7 @@ async fn run_bounded_process(
                 reason: "process execution is not authorized for this project".into(),
             };
         }
-        let input = call.arguments()["input"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        let input = stdin_data.unwrap_or_default();
         let deadline = tokio::time::Instant::now() + timeout;
         let mut command = TokioCommand::new(executable);
         command

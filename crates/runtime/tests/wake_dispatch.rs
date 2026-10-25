@@ -287,7 +287,15 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
     let outcome = h.runtime.dispatch_wake(dispatch_input(&h)).await.unwrap();
     assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake.id));
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(h.provider.received.lock().unwrap().as_slice(), &[h.input]);
+    let received = h.provider.received.lock().unwrap().clone();
+    assert_eq!(received.len(), 2);
+    assert_eq!(received[1], h.input);
+    assert_eq!(received[0].role(), Role::System);
+    assert!(received[0].content().iter().any(|block| matches!(
+        block,
+        ContentBlock::Text { text }
+            if text.contains("Never do any of these without asking the user first")
+    )));
     let after = h
         .runtime
         .work_snapshot(h.project, h.task, 16)
