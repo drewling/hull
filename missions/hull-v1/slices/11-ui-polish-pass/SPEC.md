@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.17.10"]
 
 # Slice 11: UI polish pass
 
-Runs last in numeric order, after slice 10. Slices 01 to 10 keep their order. Tayo asked for this on 2026-10-25 after seeing rounded corners where there should be none (hover and selected fills) and a sidebar that still looks off.
+Runs after slice 10 and before slice 12 in numeric order. Slices 01 to 10 keep their order. Tayo asked for this on 2026-10-25 after seeing rounded corners where there should be none (hover and selected fills) and a sidebar that still looks off.
 
 Source of truth for scope: the designer's running list at https://github.com/tayoonabule/hull/pull/459#issuecomment-6392727093 (17 where, now, should-be lines, edited in place). Sidebar items 1 to 7 are slice 04 acceptance. Anything on that list already fixed under slice 04 drops out of this slice. This slice covers the rest, plus anything the designer finds later.
 
