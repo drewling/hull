@@ -27,6 +27,7 @@ portable-pty.workspace = true
 libc.workspace = true
 reqwest.workspace = true
 httpdate.workspace = true
+html2md-rs.workspace = true
 url.workspace = true
 
 [dev-dependencies]
