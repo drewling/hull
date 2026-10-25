@@ -31,6 +31,7 @@ mod todo;
 mod tool_schema;
 mod turn_loop;
 mod user_model;
+mod web_fetch;
 mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;

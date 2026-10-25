@@ -202,6 +202,7 @@ fn host_tool_registrations(
     if let Some(user_root) = std::env::var_os("HOME") {
         tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
     }
+    tools.push(crate::web_fetch::registration());
     tools
 }
 
