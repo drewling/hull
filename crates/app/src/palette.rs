@@ -45,6 +45,7 @@ pub enum PaletteCommandId {
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum PaletteResultId {
     Command(PaletteCommandId),
+    PromptCommand(String),
     Seat(String),
 }
 
@@ -153,6 +154,49 @@ pub(crate) fn app_palette_results_with_control(
     }
     results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
+}
+
+pub(crate) fn append_prompt_commands(
+    results: &mut Vec<PaletteResult>,
+    entries: &[hull_runtime::commands::CommandEntry],
+) {
+    use hull_runtime::commands::CommandKind;
+
+    for entry in entries
+        .iter()
+        .filter(|entry| matches!(entry.kind, CommandKind::Custom | CommandKind::Skill))
+    {
+        let source = match (entry.kind, entry.scope) {
+            (CommandKind::Custom, Some(hull_runtime::commands::CommandScope::Project)) => {
+                "Project command"
+            }
+            (CommandKind::Custom, Some(hull_runtime::commands::CommandScope::User)) => {
+                "User command"
+            }
+            (CommandKind::Skill, Some(hull_runtime::commands::CommandScope::Project)) => {
+                "Project skill"
+            }
+            (CommandKind::Skill, Some(hull_runtime::commands::CommandScope::User)) => "User skill",
+            _ => "Prompt command",
+        };
+        let shadowed = (!entry.shadowed_sources.is_empty())
+            .then(|| {
+                format!(
+                    " · {} lower-priority definition(s)",
+                    entry.shadowed_sources.len()
+                )
+            })
+            .unwrap_or_default();
+        results.push(PaletteResult::new(
+            PaletteResultId::PromptCommand(entry.name.clone()),
+            "Commands",
+            format!("/{}", entry.name),
+            format!("{source} · {}{shadowed}", entry.description),
+            &["command", "skill", "slash", "prompt"],
+            None,
+            Availability::Available,
+        ));
+    }
 }
 
 fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
@@ -523,31 +567,44 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
         .iter()
         .enumerate()
         .filter_map(|(order, item)| {
+            let direct_command_query = if let PaletteResultId::PromptCommand(name) = &item.id {
+                query
+                    .trim()
+                    .strip_prefix('/')
+                    .and_then(|query| query.strip_prefix(name))
+                    .is_some_and(|suffix| {
+                        suffix.is_empty() || suffix.starts_with(char::is_whitespace)
+                    })
+            } else {
+                false
+            };
             let label = item.label.to_lowercase();
             let detail = item.detail.to_lowercase();
-            let score = words.iter().try_fold(0, |total, word| {
-                let label_tier = if label == *word {
-                    Some(5)
-                } else if label.starts_with(word) {
-                    Some(4)
-                } else if label
-                    .split(|character: char| !character.is_alphanumeric())
-                    .any(|part| part.starts_with(word))
-                {
-                    Some(3)
-                } else if label.contains(word) {
-                    Some(2)
-                } else if detail.contains(word)
-                    || item.keywords.iter().any(|keyword| {
-                        let keyword = keyword.to_lowercase();
-                        keyword == *word || keyword.starts_with(word) || keyword.contains(word)
-                    })
-                {
-                    Some(1)
-                } else {
-                    None
-                }?;
-                Some(total + label_tier * 100)
+            let score = direct_command_query.then_some(1_000).or_else(|| {
+                words.iter().try_fold(0, |total, word| {
+                    let label_tier = if label == *word {
+                        Some(5)
+                    } else if label.starts_with(word) {
+                        Some(4)
+                    } else if label
+                        .split(|character: char| !character.is_alphanumeric())
+                        .any(|part| part.starts_with(word))
+                    {
+                        Some(3)
+                    } else if label.contains(word) {
+                        Some(2)
+                    } else if detail.contains(word)
+                        || item.keywords.iter().any(|keyword| {
+                            let keyword = keyword.to_lowercase();
+                            keyword == *word || keyword.starts_with(word) || keyword.contains(word)
+                        })
+                    {
+                        Some(1)
+                    } else {
+                        None
+                    }?;
+                    Some(total + label_tier * 100)
+                })
             })?;
             Some((
                 !item.availability.is_available(),
@@ -1060,10 +1117,12 @@ impl PaletteState {
 mod tests {
     use super::{
         Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
-        app_palette_results, app_palette_results_with_control, rank_results,
+        app_palette_results, app_palette_results_with_control, append_prompt_commands,
+        rank_results,
     };
     use crate::fixtures::{AppScreen, fixture_snapshot};
     use crate::seat_view::{ControlActionState, ControlPresentation};
+    use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
     fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
         PaletteResult::new(
@@ -1127,6 +1186,39 @@ mod tests {
 
         assert_eq!(rank_results(&[item.clone()], "take handoff").len(), 1);
         assert_eq!(rank_results(&[item], "take nonexistent").as_slice(), &[]);
+    }
+
+    #[test]
+    fn prompt_commands_show_source_description_and_accept_slash_arguments() {
+        let mut results = Vec::new();
+        append_prompt_commands(
+            &mut results,
+            &[
+                CommandEntry {
+                    name: "review".to_owned(),
+                    description: "Review the current change".to_owned(),
+                    source: Some(".agents/commands/review.md".into()),
+                    kind: CommandKind::Custom,
+                    scope: Some(CommandScope::Project),
+                    shadowed_sources: vec![".claude/commands/review.md".into()],
+                },
+                CommandEntry {
+                    name: "help".to_owned(),
+                    description: "Show available commands".to_owned(),
+                    source: None,
+                    kind: CommandKind::BuiltIn,
+                    scope: None,
+                    shadowed_sources: Vec::new(),
+                },
+            ],
+        );
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].label, "/review");
+        assert!(results[0].detail.contains("Project command"));
+        assert!(results[0].detail.contains("Review the current change"));
+        assert!(results[0].detail.contains("lower-priority"));
+        assert_eq!(rank_results(&results, "/review current diff").len(), 1);
     }
 
     #[test]

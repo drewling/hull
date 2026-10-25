@@ -43,6 +43,7 @@ pub(crate) struct WorkDraft {
     pub project: Option<ProjectId>,
     pub ask: String,
     pub seat: Option<SeatId>,
+    pub command_instruction: Option<String>,
 }
 
 impl WorkDraft {
@@ -148,9 +149,24 @@ fn work_start_plan(draft: &WorkDraft, owner: SeatId) -> Option<WorkStartPlan> {
         authored_message: Message::new(
             MessageId::new(),
             Role::User,
-            vec![ContentBlock::Text {
-                text: draft.ask.trim().to_owned(),
-            }],
+            draft
+                .command_instruction
+                .as_ref()
+                .map(|instruction| {
+                    vec![
+                        ContentBlock::Text {
+                            text: instruction.clone(),
+                        },
+                        ContentBlock::Text {
+                            text: draft.ask.trim().to_owned(),
+                        },
+                    ]
+                })
+                .unwrap_or_else(|| {
+                    vec![ContentBlock::Text {
+                        text: draft.ask.trim().to_owned(),
+                    }]
+                }),
         ),
         pin_command: CommandId::new(),
         run: RunId::new(),
@@ -462,6 +478,7 @@ impl NewWorkComposer {
                         ..WorkDraft::default()
                     });
                     draft.ask = editor.read(cx).value().to_string();
+                    draft.command_instruction = None;
                 }
                 this.status.pending = None;
                 this.status.error = None;
@@ -511,6 +528,27 @@ impl NewWorkComposer {
         self.submit_attempted = false;
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
         cx.notify();
+    }
+
+    pub(crate) fn open_for_prompt_command(
+        &mut self,
+        project: ProjectId,
+        project_name: impl Into<String>,
+        command_name: &str,
+        arguments: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_for_project(project, project_name, window, cx);
+        let Some(draft) = self.drafts.get_mut(&project) else {
+            return;
+        };
+        let command_text = format!("/{command_name} {arguments}");
+        draft.ask.clone_from(&command_text);
+        draft.command_instruction = None;
+        self.editor.update(cx, |editor, cx| {
+            editor.set_value(command_text, window, cx);
+        });
     }
 
     pub(crate) fn open_for_seat(
@@ -791,6 +829,10 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
+        if draft.ask.trim_start().starts_with('/') && draft.command_instruction.is_none() {
+            self.load_prompt_command(project, draft.ask, cx);
+            return;
+        }
         let plan = if let Some(plan) = self.status.pending.clone() {
             plan
         } else {
@@ -822,6 +864,43 @@ impl NewWorkComposer {
             plan
         };
         self.submit(plan, cx);
+    }
+
+    fn load_prompt_command(&mut self, project: ProjectId, ask: String, cx: &mut Context<Self>) {
+        self.status.submitting = true;
+        self.status.progress = Some("Loading command…".to_owned());
+        self.status.error = None;
+        let data = self
+            .data
+            .for_project(project, self.data.project_name().to_owned());
+        cx.spawn(async move |this, cx| {
+            let result = data.expand_prompt_command(&ask).await;
+            let _ = this.update(cx, |this, cx| {
+                this.status.submitting = false;
+                this.status.progress = None;
+                if !this.open || this.status.selected_project != Some(project) {
+                    return;
+                }
+                let Some(draft) = this.drafts.get_mut(&project) else {
+                    return;
+                };
+                if draft.ask != ask {
+                    return;
+                }
+                match result {
+                    Ok(expanded) => {
+                        draft.command_instruction = Some(expanded.instruction_layer);
+                        this.begin_submit(cx);
+                    }
+                    Err(reason) => {
+                        this.status.error = Some(reason);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn submit(&mut self, plan: WorkStartPlan, cx: &mut Context<Self>) {
@@ -1377,12 +1456,38 @@ mod tests {
             project: Some(ProjectId::new()),
             ask: ask.clone(),
             seat: None,
+            command_instruction: None,
         };
         let input = work_input(&draft, SeatId::new()).unwrap();
         assert_eq!(input.outcome, ask);
         assert_eq!(input.title.chars().count(), MAX_TITLE_CHARS + 1);
         assert!(input.title.ends_with('…'));
         assert_eq!(input.scope.mission(), None);
+    }
+
+    #[test]
+    fn prompt_command_work_keeps_expansion_and_original_message_as_separate_layers() {
+        let draft = WorkDraft {
+            project: Some(ProjectId::new()),
+            ask: "/review src/main.rs".to_owned(),
+            command_instruction: Some(
+                "<hull-command name=\"/review\" source=\"project\">Review this file</hull-command>"
+                    .to_owned(),
+            ),
+            ..WorkDraft::default()
+        };
+
+        let plan = work_start_plan(&draft, SeatId::new()).expect("nonempty prompt creates plan");
+        let content = plan.authored_message.content();
+        assert_eq!(content.len(), 2);
+        assert!(matches!(
+            &content[0],
+            ContentBlock::Text { text } if text.contains("Review this file")
+        ));
+        assert!(matches!(
+            &content[1],
+            ContentBlock::Text { text } if text == "/review src/main.rs"
+        ));
     }
 
     #[test]

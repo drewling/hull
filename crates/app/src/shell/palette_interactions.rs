@@ -167,6 +167,38 @@ impl AppShell {
         keyboard_navigation: bool,
     ) {
         match id {
+            PaletteResultId::PromptCommand(name) => {
+                let arguments = self
+                    .palette
+                    .query()
+                    .trim()
+                    .strip_prefix('/')
+                    .and_then(|query| query.strip_prefix(&name))
+                    .filter(|suffix| suffix.is_empty() || suffix.starts_with(char::is_whitespace))
+                    .map(str::trim_start)
+                    .unwrap_or_default()
+                    .to_owned();
+                self.close_palette(window, cx);
+                self.initialize_new_work(window, cx);
+                if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
+                    let project = data.project();
+                    let project_name = data.project_name().to_owned();
+                    composer.update(cx, |composer, cx| {
+                        composer.open_for_prompt_command(
+                            project,
+                            project_name,
+                            &name,
+                            &arguments,
+                            window,
+                            cx,
+                        );
+                    });
+                } else {
+                    self.new_work_notice =
+                        Some("Connect to Runtime before using project commands".to_owned());
+                    cx.notify();
+                }
+            }
             PaletteResultId::Seat(seat_id) => {
                 self.palette.remember_seat(&seat_id);
                 self.started_seat_to_select = None;
