@@ -64,6 +64,7 @@ pub(crate) struct RoutinesView {
     mutation_busy: bool,
     mutation_error: Option<&'static str>,
     editor_open: bool,
+    focus_title_after_open: bool,
     editing: Option<RoutineDefinition>,
     confirm_delete: Option<RoutineDefinition>,
     editor_error: Option<&'static str>,
@@ -156,6 +157,7 @@ impl RoutinesView {
             mutation_busy: false,
             mutation_error: None,
             editor_open: false,
+            focus_title_after_open: false,
             editing: None,
             confirm_delete: None,
             editor_error: None,
@@ -504,10 +506,7 @@ impl RoutinesView {
         self.instruction_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         self.editor_open = true;
-        self.outcome_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.focus_title_after_open = true;
         self.editor_error = if target.is_none() {
             Some("Add a seat to this project before creating a routine.")
         } else {
@@ -1344,6 +1343,15 @@ impl RoutinesView {
 
 impl Render for RoutinesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_title_after_open {
+            self.focus_title_after_open = false;
+            cx.on_next_frame(window, |this, window, cx| {
+                this.outcome_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
+            });
+        }
         let theme = Theme::for_appearance(
             crate::theme::effective_appearance(window.appearance()),
             false,
