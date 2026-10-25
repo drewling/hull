@@ -2,7 +2,7 @@
 
 ## Current state
 
-Slice 09 waits on slice 10's turn cap.
+Slice 09 still depends on Slice 10 cap integration and headless acceptance proof. The Runtime cap is implemented in the current work: unattended generations default to 20 rounds with a persisted per-seat limit and a bounded tools-off landing call; user-to-seat messages remain unlimited. CLI/UI configuration and the Slice 10 loop-protection follow-ups remain open.
 
 ## Built
 

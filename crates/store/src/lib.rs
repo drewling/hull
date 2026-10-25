@@ -26,6 +26,7 @@ mod lifecycle;
 mod persistence;
 mod project_work;
 mod routine;
+mod seat_turn;
 mod seat_view;
 mod staged_write;
 mod todo;
@@ -51,6 +52,7 @@ pub use routine::{
     RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
     ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
+pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
     EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
@@ -79,7 +81,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 23;
+pub const CURRENT_SCHEMA_VERSION: i64 = 24;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -130,6 +132,8 @@ pub enum StoreError {
     InvalidSeatRole,
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
+    #[error("seat turn limit must be greater than zero")]
+    InvalidSeatTurnLimit,
     #[error("mission does not belong to the requested project")]
     MissionNotFound,
     #[error("slice does not belong to the requested mission and project")]
@@ -5376,6 +5380,7 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     migrate_work_execution_inputs(connection)?;
     routine::migrate(connection)?;
     todo::migrate(connection)?;
+    seat_turn::migrate(connection)?;
     Ok(())
 }
 
