@@ -375,20 +375,21 @@ pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliEr
     fs::create_dir_all(data_dir)
         .map_err(|error| CliError(format!("create data directory: {error}")))?;
     let project = load_or_create_project_id(data_dir)?;
-    let opened = crate::open_host_runtime(data_dir)
+    let launch_root =
+        env::current_dir().map_err(|error| CliError(format!("read current directory: {error}")))?;
+    let opened = crate::open_host_runtime(data_dir, project, &launch_root)
+        .await
         .map_err(|error| CliError(format!("open Hull Runtime: {error}")))?;
     let runtime = opened.runtime;
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
         Err(crate::RuntimeError::Store(hull_store::StoreError::ProjectNotFound)) => {
-            let root = env::current_dir()
-                .map_err(|error| CliError(format!("read current directory: {error}")))?;
             runtime
                 .submit(RuntimeCommand::CreateProject {
                     command_id: CommandId::new(),
                     project,
                     name: "My workspace".to_owned(),
-                    root: Some(root),
+                    root: Some(launch_root),
                 })
                 .await?;
         }

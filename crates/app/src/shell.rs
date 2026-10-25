@@ -2198,7 +2198,7 @@ fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoElement {
         .right(px(20.0))
         .px(px(14.0))
         .py(px(10.0))
-        .rounded(px(8.0))
+        .rounded(px(SURFACE_RADIUS))
         .border_1()
         .border_color(theme.border)
         .bg(theme.raised)
@@ -2894,7 +2894,7 @@ fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
     div()
         .h(px(SEAT_ROW_HEIGHT))
         .w(px(width))
-        .rounded(px(6.))
+        .rounded(px(CONTROL_RADIUS))
         .bg(theme.hover)
 }
 

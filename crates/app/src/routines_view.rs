@@ -33,7 +33,7 @@ use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
         BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        ROUTINE_SEAT_MAX_WIDTH, TITLE_SIZE, Theme, spacing,
+        ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -609,7 +609,13 @@ impl RoutinesView {
 
     fn move_editor_focus(&mut self, previous: bool, window: &mut Window, cx: &mut Context<Self>) {
         let first_stop = self.outcome_input.read(cx).focus_handle(cx);
-        move_focus_in_editor(&self.editor_focus, &first_stop, previous, window, cx);
+        crate::focus_trap::cycle_focus_within(
+            &self.editor_focus,
+            &first_stop,
+            previous,
+            window,
+            cx,
+        );
     }
 
     fn cycle_target(&mut self, cx: &mut Context<Self>) {
@@ -883,8 +889,7 @@ impl RoutinesView {
             .w_full()
             .border_1()
             .border_color(theme.border)
-            .rounded(px(8.))
-            .overflow_hidden();
+            .rounded(px(SURFACE_RADIUS));
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
             rows = rows.child(self.render_row(
@@ -1175,7 +1180,7 @@ impl RoutinesView {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .rounded(px(12.))
+                    .rounded(px(SURFACE_RADIUS))
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.surface)
@@ -1229,7 +1234,7 @@ impl RoutinesView {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .rounded(px(8.))
+                    .rounded(px(SURFACE_RADIUS))
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.surface)
@@ -1864,40 +1869,6 @@ enum EditorKeyAction {
     Unhandled,
 }
 
-fn move_focus_in_editor(
-    group: &FocusHandle,
-    first_stop: &FocusHandle,
-    previous: bool,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
-    if previous {
-        window.focus_prev(cx);
-    } else {
-        window.focus_next(cx);
-    }
-    if group.contains_focused(window, cx) {
-        return;
-    }
-    if previous {
-        group.focus(window, cx);
-        window.focus_next(cx);
-        let mut last_stop = None;
-        while let Some(focused) = window.focused(cx) {
-            if !group.contains(&focused, window) {
-                break;
-            }
-            last_stop = Some(focused);
-            window.focus_next(cx);
-        }
-        if let Some(last_stop) = last_stop {
-            last_stop.focus(window, cx);
-        }
-    } else {
-        first_stop.focus(window, cx);
-    }
-}
-
 fn editor_key_action(key: &str, shift: bool, other_modifiers: bool) -> EditorKeyAction {
     if key.eq_ignore_ascii_case("escape") && !shift && !other_modifiers {
         EditorKeyAction::Close
@@ -2006,7 +1977,7 @@ fn clock_label(hour: i8, minute: i8) -> String {
 mod tests {
     use super::{
         EditorKeyAction, append_zone_label, clock_label, editor_key_action, last_run_display,
-        move_focus_in_editor, parse_clock, short_zone_label, unchanged_one_off, weekday_label,
+        parse_clock, short_zone_label, unchanged_one_off, weekday_label,
     };
     use chrono::{DateTime, FixedOffset};
     use gpui::{
@@ -2050,7 +2021,7 @@ mod tests {
                     match action {
                         EditorKeyAction::Next | EditorKeyAction::Previous => {
                             this.handled_tabs += 1;
-                            move_focus_in_editor(
+                            crate::focus_trap::cycle_focus_within(
                                 &this.group,
                                 &this.name,
                                 action == EditorKeyAction::Previous,

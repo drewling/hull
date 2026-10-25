@@ -925,16 +925,29 @@ fn initialize_runtime(
 ) -> Result<(Runtime, HostProviderRouteSettings, ProjectId, String), String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
     let project = load_or_create_project_id(root)?;
-    let opened = open_host_runtime(root).map_err(|error| {
-        match error {
-            hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
-            hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => {
-                "Provider route configuration could not be loaded"
+    let project_root =
+        std::env::current_dir().map_err(|_| "Project directory is unavailable".to_owned())?;
+    let opened = tokio
+        .block_on(open_host_runtime(root, project, &project_root))
+        .map_err(|error| {
+            match error {
+                hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
+                hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => {
+                    "Provider route configuration could not be loaded"
+                }
+                hull_runtime::OpenHostRuntimeError::McpConfig(_) => {
+                    "Project MCP configuration could not be loaded"
+                }
+                hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => {
+                    "Project directory could not be opened"
+                }
+                hull_runtime::OpenHostRuntimeError::Runtime(
+                    hull_runtime::RuntimeError::McpSetup,
+                ) => "A configured project MCP server could not connect",
+                hull_runtime::OpenHostRuntimeError::Runtime(_) => "Hull Runtime could not start",
             }
-            hull_runtime::OpenHostRuntimeError::Runtime(_) => "Hull Runtime could not start",
-        }
-        .to_owned()
-    })?;
+            .to_owned()
+        })?;
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
     let project_name = tokio
