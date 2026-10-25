@@ -25,7 +25,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
 - README lists routine catch-up as "not there yet" while the code is on main. Re-check when slice 05 PROGRESS is refreshed. #476, design-designer, not UI.
 - Update now (learned screen): style the update error as an error with a next step, and drop the "project seat" wording in "A project seat could not be prepared for the update." #500, core-impl, UI.
-- Routines row: "Last run ·" shows a double dot, and "No next run" must not look like a button. Re-check after #511. #501, ui-impl-2, UI.
 - Learned screen: the "Show all 5" label starts 8pt right of the evidence text (ghost button x padding). When the Saved notice clears, the list jumps up one line, so reserve the line or fade in place. #511, ui-impl-2, UI.
 - Seat control from the palette: Cmd-Shift-T on project home gives no feedback because `palette_notice` renders only inside the palette. "Enable runtime actions" is jargon, "Confirm takeover" reads like an error, and the "Open selected seat" detail line repeats itself. Check that "Taking control..." settles to the controlling state or an error. Also prove a successful Hand back. #506, ui-impl, UI.
 
