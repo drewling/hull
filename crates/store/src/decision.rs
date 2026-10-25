@@ -650,7 +650,7 @@ impl Store {
         })
     }
 
-    /// Records a manual decision answer and, for `ResolveBlock`, atomically unblocks and queues one wake intent.
+    /// Records a decision answer and, for `ResolveBlock`, atomically unblocks and queues one wake intent.
     ///
     /// # Errors
     ///
@@ -674,8 +674,14 @@ impl Store {
             {
                 return Err(StoreError::RevisionConflict);
             }
-            if answer.origin != AnswerOrigin::Manual {
-                return Err(StoreError::DecisionNotAuthorized);
+            match answer.origin {
+                AnswerOrigin::Automatic { .. } => {
+                    let (policy, _) = crate::away::load_presence(&transaction)?;
+                    if policy.mode != hull_core::PresenceMode::Away {
+                        return Err(StoreError::AutonomyNotEnabled);
+                    }
+                }
+                AnswerOrigin::Manual => {}
             }
             let current_holder = snapshot
                 .request
@@ -686,7 +692,13 @@ impl Store {
                     crate::validate_fence(&transaction, fence)?;
                     Some(fence.generation)
                 }
-                (Actor::User, None) if current_holder == Actor::User => None,
+                (Actor::User | Actor::System, None) if current_holder == Actor::User => None,
+                (Actor::System, Some(fence))
+                    if current_holder == Actor::Seat(fence.seat) =>
+                {
+                    crate::validate_fence(&transaction, fence)?;
+                    Some(fence.generation)
+                }
                 _ => return Err(StoreError::DecisionNotAuthorized),
             };
             answer
