@@ -18,6 +18,52 @@ use crate::theme::{
     TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
     TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
 };
+use gpui::{AppContext as _, IntoElement, Render};
+
+struct PaletteActivationHarness {
+    shell: gpui::Entity<super::AppShell>,
+}
+
+impl Render for PaletteActivationHarness {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::div()
+    }
+}
+
+#[gpui::test]
+fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell
+                .palette
+                .replace_items(app_palette_results(&shell.snapshot, None, None));
+            shell.palette.set_query("schedule");
+            let schedule_work = crate::palette::PaletteResultId::Command(
+                crate::palette::PaletteCommandId::ScheduleWork,
+            );
+            assert!(shell.palette.select_result(&schedule_work));
+            shell.palette.open();
+            shell.activate_palette_selection(window, cx, false);
+            assert!(!shell.palette.is_open());
+        });
+    });
+}
 
 #[test]
 fn cmd_shift_s_schedules_only_on_a_fresh_platform_shortcut() {

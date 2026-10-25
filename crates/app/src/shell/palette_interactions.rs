@@ -72,6 +72,12 @@ impl AppShell {
                     self.close_palette(window, cx);
                     self.open_new_work(window, cx);
                 }
+                PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
+                    self.close_palette(window, cx);
+                    if let Some(composer) = self.new_work.clone() {
+                        schedule_composer_on_next_frame(composer, window);
+                    }
+                }
                 PaletteResultId::Command(PaletteCommandId::StartWork) => {
                     self.close_palette(window, cx);
                     if let Some(composer) = &self.new_work {
