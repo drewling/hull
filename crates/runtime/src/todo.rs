@@ -189,9 +189,8 @@ mod tests {
         Scope, SeatId, SourceRevision, TaskId, TodoStatus,
     };
     use hull_providers::{
-        Capability, CapabilityAvailability, DisclosureCategory, Provider, ProviderError,
-        ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-        RouteCapabilities, RouteId,
+        Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
+        ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
     };
     use std::{
         collections::BTreeSet,
@@ -328,7 +327,6 @@ mod tests {
                 required: BTreeSet::from([Capability::Streaming]).into(),
                 available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
             },
-            [DisclosureCategory::Project].into_iter().collect(),
         );
         let provider = Arc::new(TodoToolProvider {
             calls: AtomicUsize::new(0),

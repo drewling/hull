@@ -6,9 +6,9 @@ use hull_core::{
 };
 use hull_mcp::StdioServer;
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
+    RouteCapabilities, RouteId,
 };
 use hull_runtime::{
     McpServerRegistration, ProviderRegistration, Runtime, RuntimeCommand, RuntimeError,
@@ -178,7 +178,6 @@ fn route_and_provider(provider: Arc<McpProvider>) -> (Route, ProviderRegistratio
                 Capability::ToolCalls,
             ]),
         },
-        DisclosureApprovals::from_iter([DisclosureCategory::Project]),
     );
     (
         route,

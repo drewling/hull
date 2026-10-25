@@ -13,7 +13,7 @@ use serde_json::json;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match run().await {
+    match Box::pin(run()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err((message, json_output)) => {
             if env::args().any(|arg| arg == "-p") && env::args().any(|arg| arg == "--output-format")

@@ -2,8 +2,7 @@
 
 use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 use hull_providers::{
-    Capability, CredentialRef, DisclosureCategory, ProviderEffort, ProviderId, Route,
-    RouteCapabilities, RouteId,
+    Capability, CredentialRef, ProviderEffort, ProviderId, Route, RouteCapabilities, RouteId,
     adapters::{
         AnthropicAdapter, AnthropicOAuthSessionManager, AuthError, CredentialSource, OpenAiAdapter,
         OpenAiSiwcSessionManager, Secret,
@@ -384,7 +383,6 @@ fn load_host_provider_routes_with_siwc_manager(
                     .into_iter()
                     .collect(),
             },
-            [DisclosureCategory::Project].into_iter().collect(),
         );
         route_summaries.push(ConfiguredRouteSummary {
             id: route_id.clone(),
