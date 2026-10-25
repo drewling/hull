@@ -22,10 +22,7 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - "Show all 5" left-aligned at `text_muted` with a hover state. #456, ui-impl-2, UI.
 - User model capture seed: duplicate beliefs and "In review situation N" conditions. #456, ui-impl-2, not UI (capture seed).
 - Radius rule on the learned preferences card and rows (full-width square rows, `SURFACE_RADIUS` surfaces), per radius notes comment 6393660409. #456, ui-impl-2, UI (slice 11).
-- Routine last-run label: drop the raw UTC offset, show a time for today or a date for older runs, full timestamp in a tooltip. #459, ui-impl-2, UI.
-- Routine row: separate schedule and seat, for example `Daily 9:00 AM PT · Builder`. #459, ui-impl-2, UI.
-- Routine row at 900 width: Active and No next run beside the schedule, three lines not five. #459, ui-impl-2, UI.
-- Routine editor: remove the duplicate Close text beside Cancel, use the dialog title token, attach a window-only row hover crop. #459, ui-impl-2, UI.
+- Routine editor: attach a window-only row hover crop. #459, ui-impl-2, UI.
 - Radius note 15: square full-width Routines rows, `SURFACE_RADIUS` for editor and delete confirm (comment 6392727093). #459, ui-impl-2, UI (slice 11).
 - Capture-only forced-hover hook so row hover can be captured without a real pointer. #465, ui-impl, not UI (capture tooling).
 - Inbox retry: put Retry inline next to the "retry" message (it renders below the answer options, off screen at 900 tall) and add it to the key hint, for example R. #458 (comment 6394944481), core-impl, UI.
