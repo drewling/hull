@@ -39,6 +39,13 @@ pub(crate) enum ControlPresentation {
     Blocked,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ControlActionState {
+    pub presentation: ControlPresentation,
+    pub can_take_control: bool,
+    pub can_hand_back_control: bool,
+}
+
 #[derive(Clone, Copy)]
 struct PendingControlRequest {
     command: CommandId,
@@ -69,6 +76,32 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    pub(crate) fn control_action_state(&self) -> ControlActionState {
+        ControlActionState {
+            presentation: self.control,
+            can_take_control: match self.control {
+                ControlPresentation::Observing => self.control_request_input().is_some(),
+                ControlPresentation::ControlReady | ControlPresentation::Blocked => {
+                    self.control_request.is_some()
+                }
+                ControlPresentation::TakingControl
+                | ControlPresentation::YouHaveControl
+                | ControlPresentation::HandingBack => false,
+            },
+            can_hand_back_control: self.control == ControlPresentation::YouHaveControl
+                && self.control_lease.is_some(),
+        }
+    }
+
+    pub(crate) fn control_action_state_for(
+        &self,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+    ) -> Option<ControlActionState> {
+        (self.target.project == project && self.target.seat == seat)
+            .then(|| self.control_action_state())
+    }
+
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,

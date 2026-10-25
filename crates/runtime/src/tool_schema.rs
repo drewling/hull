@@ -59,7 +59,7 @@ pub(super) fn tool_arguments_match(
     true
 }
 
-pub(super) fn supported_tool_schema(schema: &serde_json::Value) -> bool {
+pub(super) fn supported_host_tool_schema(schema: &serde_json::Value) -> bool {
     let Some(object) = schema.as_object() else {
         return false;
     };
@@ -98,12 +98,12 @@ pub(super) fn supported_tool_schema(schema: &serde_json::Value) -> bool {
         let Some(properties) = properties.as_object() else {
             return false;
         };
-        if !properties.values().all(supported_tool_schema) {
+        if !properties.values().all(supported_host_tool_schema) {
             return false;
         }
     }
     if let Some(items) = object.get("items")
-        && !supported_tool_schema(items)
+        && !supported_host_tool_schema(items)
     {
         return false;
     }
