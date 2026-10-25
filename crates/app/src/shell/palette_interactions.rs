@@ -32,7 +32,11 @@ impl AppShell {
             key,
             event.is_held,
         ) || !(self.palette.is_open()
-            || (self.destination == AppDestination::Seats && self.new_work.is_none()))
+            || (self.destination == AppDestination::Seats
+                && !self
+                    .new_work
+                    .as_ref()
+                    .is_some_and(|composer| composer.read(cx).is_open())))
         {
             return false;
         }

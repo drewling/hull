@@ -36,8 +36,26 @@ fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.update(gpui_kit::init);
-    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
-        shell: cx.new(|cx| {
+    let root = tempfile::tempdir().expect("test data directory");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime executor");
+    let runtime = hull_runtime::Runtime::new(
+        hull_store::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        hull_core::ProjectId::new(),
+        "Shortcut test",
+    );
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
             super::AppShell::new(
                 window,
                 cx,
@@ -50,7 +68,18 @@ fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
                     provider_usage_fixture: None,
                 },
             )
-        }),
+        });
+        let composer = cx.new(|cx| {
+            crate::shell::runtime_data::new_work::NewWorkComposer::new_closed_for_test(
+                data.clone(),
+                shell.downgrade(),
+                window,
+                cx,
+            )
+        });
+        assert!(!composer.read(cx).is_open());
+        shell.update(cx, |shell, _| shell.new_work = Some(composer));
+        PaletteActivationHarness { shell }
     });
 
     window.update(|window, cx| {
