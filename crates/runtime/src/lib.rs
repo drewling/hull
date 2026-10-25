@@ -3520,6 +3520,7 @@ impl Runtime {
             let mut provider_error = None;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
+            let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
                 if has_tools
@@ -3544,6 +3545,17 @@ impl Runtime {
                     if call_kind == turn_loop::CallKind::Stop {
                         provider_error = Some(RuntimeError::ToolRoundLimit);
                         break;
+                    }
+                    if call_kind == turn_loop::CallKind::ToolEnabled
+                        && has_tools
+                        && tool_dispatch != ToolDispatchMode::Disabled
+                        && !todo_nudge_sent
+                        && !cancellation.is_cancelled()
+                        && let Some(nudge) = self.unfinished_todo_nudge(project, owner).await?
+                        && !cancellation.is_cancelled()
+                    {
+                        conversation.push(nudge);
+                        todo_nudge_sent = true;
                     }
                     if let Some(pin) = &rewrite_pin {
                         self.validate_user_model_rewrite_pin(pin).await?;
