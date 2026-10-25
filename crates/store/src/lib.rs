@@ -36,8 +36,9 @@ pub use decision::{
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
-    DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+    DeleteRoutineInput, EditRoutineInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
+    ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
