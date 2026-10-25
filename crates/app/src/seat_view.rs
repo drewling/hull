@@ -72,6 +72,7 @@ pub(crate) struct SeatView {
     turn_limit_loaded: bool,
     turn_limit_busy: bool,
     turn_limit_error: Option<String>,
+    turn_limit_load_request: Option<CommandId>,
     turn_limit_request: Option<CommandId>,
     turn_limit_task: Option<Task<()>>,
     turn_limit_decrease_focus: FocusHandle,
@@ -153,6 +154,7 @@ impl SeatView {
             turn_limit_loaded: false,
             turn_limit_busy: false,
             turn_limit_error: None,
+            turn_limit_load_request: None,
             turn_limit_request: None,
             turn_limit_task: None,
             turn_limit_decrease_focus: cx.focus_handle().tab_stop(true),
@@ -176,13 +178,16 @@ impl SeatView {
     fn load_turn_limit(&mut self, cx: &mut Context<Self>) {
         let data = self.data.clone();
         let target = self.target;
+        let request = CommandId::new();
         self.turn_limit_busy = true;
+        self.turn_limit_load_request = Some(request);
         self.turn_limit_task = Some(cx.spawn(async move |this, cx| {
             let result = data.seat_turn_limit(target.seat).await;
             let _ = this.update(cx, |this, cx| {
-                if this.target != target {
+                if this.target != target || this.turn_limit_load_request != Some(request) {
                     return;
                 }
+                this.turn_limit_load_request = None;
                 match result {
                     Ok(limit) => {
                         this.turn_limit = limit;
@@ -211,6 +216,7 @@ impl SeatView {
         let request = CommandId::new();
         self.turn_limit_busy = true;
         self.turn_limit_error = None;
+        self.turn_limit_load_request = None;
         self.turn_limit_request = Some(request);
         self.turn_limit_task = Some(cx.spawn(async move |this, cx| {
             let result = data.set_seat_turn_limit(target.seat, limit).await;
@@ -280,6 +286,7 @@ impl SeatView {
             self.turn_limit_loaded = false;
             self.turn_limit_busy = false;
             self.turn_limit_error = None;
+            self.turn_limit_load_request = None;
             self.turn_limit_request = None;
             self.turn_limit_task = None;
             self.terminal = crate::terminal::TerminalPanel::default();
