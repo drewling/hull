@@ -34,6 +34,9 @@ composition:
     - ref: slices/10-seat-harness-tools/slice.yaml
       order: 100
       active: true
+    - ref: slices/11-ui-polish-pass/slice.yaml
+      order: 110
+      active: true
 
 proofPolicy:
   judges:
