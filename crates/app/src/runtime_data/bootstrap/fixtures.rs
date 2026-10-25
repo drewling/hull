@@ -75,6 +75,7 @@ pub(super) struct ComposerStartFixture {
     pub(super) root: std::path::PathBuf,
     pub(super) executor: tokio::runtime::Runtime,
     pub(super) runtime: Runtime,
+    pub(super) store: Store,
     pub(super) data: RuntimeProjectData,
     pub(super) project: ProjectId,
     pub(super) owner: SeatId,
@@ -111,8 +112,9 @@ impl ComposerStartFixture {
         let requested = Arc::new(std::sync::Mutex::new(None));
         let provider_started = Arc::new(tokio::sync::Notify::new());
         let provider_release = Arc::new(tokio::sync::Notify::new());
+        let store = Store::open(root.join("hull.sqlite")).unwrap();
         let runtime = Runtime::new(
-            Store::open(root.join("hull.sqlite")).unwrap(),
+            store.clone(),
             root.join("artifacts"),
             vec![route],
             vec![ProviderRegistration {
@@ -167,6 +169,7 @@ impl ComposerStartFixture {
             root,
             executor,
             runtime,
+            store,
             data,
             project,
             owner,

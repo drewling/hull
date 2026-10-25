@@ -38,6 +38,65 @@ impl UserModelActivity {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UpdateKeyAction {
+    Activate,
+    Ignore,
+}
+
+fn update_key_action(
+    key: &str,
+    is_held: bool,
+    chord: CorrectionKeyChord,
+    disabled: bool,
+) -> UpdateKeyAction {
+    if disabled || is_held || chord != CorrectionKeyChord::Plain {
+        return UpdateKeyAction::Ignore;
+    }
+    match key {
+        "enter" | "space" => UpdateKeyAction::Activate,
+        _ => UpdateKeyAction::Ignore,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UpdateReadiness {
+    Loading,
+    Ready,
+    MissingRoute,
+}
+
+fn update_disabled_reason(
+    activity: UserModelActivity,
+    scope: &ModelScope,
+    learning: bool,
+    use_model: bool,
+    readiness: UpdateReadiness,
+) -> Option<&'static str> {
+    if activity == UserModelActivity::Updating {
+        return None;
+    }
+    if activity == UserModelActivity::Mutating {
+        return Some("Wait for the current change to finish before rebuilding.");
+    }
+    if !matches!(scope, ModelScope::Project(_)) {
+        return Some("Switch to This project to rebuild the model.");
+    }
+    if !learning {
+        return Some("Turn on Learn to rebuild your model.");
+    }
+    if !use_model {
+        return Some("Turn on Suggest answers to rebuild your model.");
+    }
+    match readiness {
+        UpdateReadiness::Loading => Some("Wait for the model to finish loading before rebuilding."),
+        UpdateReadiness::MissingRoute => {
+            Some("Connect or sign in to a provider to rebuild your model.")
+        }
+        UpdateReadiness::Ready => None,
+    }
+}
+
 fn next_user_model_tab_stop(
     current: UserModelTabStop,
     backwards: bool,
@@ -489,8 +548,71 @@ impl UserModelView {
         .detach();
     }
 
+    fn can_update_user_model(&self) -> bool {
+        if self.activity.is_busy() || !matches!(self.scope, ModelScope::Project(_)) {
+            return false;
+        }
+        let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
+            return false;
+        };
+        snapshot.controls.learn_enabled()
+            && snapshot.controls.use_enabled()
+            && self
+                .data
+                .default_route_presentation()
+                .disabled_reason
+                .is_none()
+    }
+
+    fn update_reason(&self) -> Option<&'static str> {
+        let has_route = self
+            .data
+            .default_route_presentation()
+            .disabled_reason
+            .is_none();
+        let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
+            return update_disabled_reason(
+                self.activity,
+                &self.scope,
+                false,
+                false,
+                UpdateReadiness::Loading,
+            );
+        };
+        update_disabled_reason(
+            self.activity,
+            &self.scope,
+            snapshot.controls.learn_enabled(),
+            snapshot.controls.use_enabled(),
+            if has_route {
+                UpdateReadiness::Ready
+            } else {
+                UpdateReadiness::MissingRoute
+            },
+        )
+    }
+
+    fn handle_update_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if update_key_action(
+            event.keystroke.key.as_str(),
+            event.is_held,
+            correction_key_chord(event),
+            !self.can_update_user_model(),
+        ) == UpdateKeyAction::Activate
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            self.update_user_model(cx);
+        }
+    }
+
     fn update_user_model(&mut self, cx: &mut Context<Self>) {
-        if self.activity.is_busy() {
+        if !self.can_update_user_model() {
             return;
         }
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
@@ -512,8 +634,7 @@ impl UserModelView {
                 }
                 this.activity = UserModelActivity::Idle;
                 this.notice = Some(match outcome.result {
-                    Ok(_) => "User model rebuilt. The rebuild task is visible in this project."
-                        .to_owned(),
+                    Ok(_) => "Updated. Hull will use this from now on.".to_owned(),
                     Err(error) if outcome.task.is_some() => {
                         format!("The rebuild task could not finish. {error}")
                     }
@@ -919,6 +1040,20 @@ impl Render for UserModelView {
         let bundle = self.bundle.as_ref();
         let weak = cx.entity().downgrade();
         let mut page = div()
+            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key == "tab"
+                    && !event.is_held
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && !modifiers.function
+                    && view.focus_tab_stop(modifiers.shift, window, cx)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .flex()
             .flex_col()
             .w_full()
@@ -969,22 +1104,10 @@ impl Render for UserModelView {
         let snapshot = bundle.map(|bundle| &bundle.snapshot);
         let learning = snapshot.is_some_and(|snapshot| snapshot.controls.learn_enabled());
         let use_model = snapshot.is_some_and(|snapshot| snapshot.controls.use_enabled());
-        let update_route = self.data.default_route_presentation();
-        let update_disabled = self.activity.is_busy()
-            || !project_scope
-            || !learning
-            || !use_model
-            || snapshot.is_none()
-            || update_route.disabled_reason.is_some();
-        let update_tooltip = update_route.disabled_reason.unwrap_or_else(|| {
-            if !project_scope {
-                "Rebuilding is available for a project model.".to_owned()
-            } else if !learning || !use_model {
-                "Turn on Learn and Suggest answers to rebuild the model.".to_owned()
-            } else {
-                "Rebuild the project model from active sources.".to_owned()
-            }
-        });
+        let update_reason = self.update_reason();
+        let update_disabled = self.activity.is_busy() || update_reason.is_some();
+        let update_tooltip =
+            update_reason.unwrap_or("Rebuild the project model from active sources.");
         let updated = snapshot
             .and_then(|snapshot| snapshot.active_revision.as_ref())
             .map(|revision| {
@@ -1175,32 +1298,43 @@ impl Render for UserModelView {
                     .text_color(theme.text_muted)
                     .child(choice_summary)
                     .child(
-                        div()
-                            .track_focus(&self.update_focus)
-                            .tab_stop(true)
-                            .when(self.update_focus.is_focused(window), |this| {
-                                this.rounded(px(CONTROL_RADIUS))
-                                    .border_1()
-                                    .border_color(theme.focus)
-                            })
+                        h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(spacing::SM))
                             .child(
-                                Button::new("user-model-update")
-                                    .label(if self.activity == UserModelActivity::Updating {
-                                        "Updating…"
+                                div()
+                                    .track_focus(&self.update_focus)
+                                    .tab_stop(true)
+                                    .rounded(px(CONTROL_RADIUS))
+                                    .border_1()
+                                    .border_color(if self.update_focus.is_focused(window) {
+                                        theme.focus
                                     } else {
-                                        "Update now"
+                                        gpui::rgba(0x0000_0000)
                                     })
-                                    .small()
-                                    .outline()
-                                    .tab_stop(false)
-                                    .disabled(update_disabled)
-                                    .tooltip(update_tooltip)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = update_weak.update(cx, |view, cx| {
-                                            view.update_user_model(cx);
-                                        });
-                                    }),
-                            ),
+                                    .on_key_down(cx.listener(
+                                        |view, event: &gpui::KeyDownEvent, window, cx| {
+                                            view.handle_update_key(event, window, cx);
+                                        },
+                                    ))
+                                    .child(
+                                        Button::new("user-model-update")
+                                            .label("Update now")
+                                            .small()
+                                            .outline()
+                                            .tab_stop(false)
+                                            .disabled(update_disabled)
+                                            .loading(self.activity == UserModelActivity::Updating)
+                                            .tooltip(update_tooltip)
+                                            .on_click(move |_, _, cx| {
+                                                let _ = update_weak.update(cx, |view, cx| {
+                                                    view.update_user_model(cx);
+                                                });
+                                            }),
+                                    ),
+                            )
+                            .when_some(update_reason, gpui::prelude::ParentElement::child),
                     ),
             );
         content = content.child(control_bar);
@@ -1848,14 +1982,107 @@ impl Render for UserModelView {
 mod tests {
     use super::{
         BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionKeyChord, CorrectionTarget,
-        ForgetConfirmationKeyAction, ModelDimension, UserModelTabStop, belief_element_id,
-        belief_escape_target, choice_count_label, correction_form_belongs_to_belief,
-        correction_key_action, correction_key_chord, forget_confirmation_key_action,
-        move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
-        selected_belief_action, selected_belief_forget_evidence, toggle_selected_belief_expansion,
+        ForgetConfirmationKeyAction, ModelDimension, ModelScope, UpdateKeyAction, UpdateReadiness,
+        UserModelActivity, UserModelTabStop, belief_element_id, belief_escape_target,
+        choice_count_label, correction_form_belongs_to_belief, correction_key_action,
+        correction_key_chord, forget_confirmation_key_action, move_belief_selection,
+        next_user_model_tab_stop, schedule_list_focus_restore, selected_belief_action,
+        selected_belief_forget_evidence, toggle_selected_belief_expansion, update_disabled_reason,
+        update_key_action,
     };
-    use gpui::{IntoElement, Render, div, prelude::*};
+    use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
     use std::collections::HashSet;
+
+    struct UpdateKeyHarness {
+        before: FocusHandle,
+        update: FocusHandle,
+        after: FocusHandle,
+        enabled: bool,
+        activations: usize,
+    }
+
+    impl Render for UpdateKeyHarness {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .key_context("UpdateKeyHarness")
+                .tab_group()
+                .tab_stop(false)
+                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    let modifiers = event.keystroke.modifiers;
+                    if event.keystroke.key != "tab"
+                        || event.is_held
+                        || modifiers.control
+                        || modifiers.alt
+                        || modifiers.platform
+                        || modifiers.function
+                    {
+                        return;
+                    }
+                    let stops = [&this.before, &this.update, &this.after];
+                    let Some(current) = stops.iter().position(|focus| focus.is_focused(window))
+                    else {
+                        return;
+                    };
+                    let next = if modifiers.shift {
+                        (current + stops.len() - 1) % stops.len()
+                    } else {
+                        (current + 1) % stops.len()
+                    };
+                    stops[next].focus(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }))
+                .child(
+                    div()
+                        .track_focus(&self.before)
+                        .tab_stop(true)
+                        .child("Before"),
+                )
+                .child(
+                    div()
+                        .track_focus(&self.update)
+                        .tab_stop(true)
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                            if update_key_action(
+                                event.keystroke.key.as_str(),
+                                event.is_held,
+                                correction_key_chord(event),
+                                !this.enabled,
+                            ) == UpdateKeyAction::Activate
+                            {
+                                this.activations += 1;
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
+                        .child("Update"),
+                )
+                .child(div().track_focus(&self.after).tab_stop(true).child("After"))
+        }
+    }
+
+    fn update_key_harness(
+        window: &mut Window,
+        cx: &mut gpui::Context<UpdateKeyHarness>,
+        enabled: bool,
+    ) -> UpdateKeyHarness {
+        let before = cx.focus_handle().tab_stop(true);
+        let update = cx.focus_handle().tab_stop(true);
+        let after = cx.focus_handle().tab_stop(true);
+        before.focus(window, cx);
+        UpdateKeyHarness {
+            before,
+            update,
+            after,
+            enabled,
+            activations: 0,
+        }
+    }
 
     struct CorrectionFocusHarness {
         list_focus: gpui::FocusHandle,
@@ -1920,6 +2147,128 @@ mod tests {
             correction_open: true,
             pending_list_focus_restore: None,
         }
+    }
+
+    #[test]
+    fn update_key_action_only_accepts_unmodified_enter_and_space_when_enabled() {
+        for key in ["enter", "space"] {
+            assert_eq!(
+                update_key_action(key, false, CorrectionKeyChord::Plain, false),
+                UpdateKeyAction::Activate
+            );
+        }
+        assert_eq!(
+            update_key_action("enter", false, CorrectionKeyChord::Platform, false),
+            UpdateKeyAction::Ignore
+        );
+        assert_eq!(
+            update_key_action("space", true, CorrectionKeyChord::Plain, false),
+            UpdateKeyAction::Ignore
+        );
+        assert_eq!(
+            update_key_action("enter", false, CorrectionKeyChord::Plain, true),
+            UpdateKeyAction::Ignore
+        );
+    }
+
+    #[test]
+    fn disabled_update_reason_is_specific_to_scope_controls_and_route() {
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Idle,
+                &ModelScope::OwnerGlobal,
+                true,
+                true,
+                UpdateReadiness::Ready,
+            ),
+            Some("Switch to This project to rebuild the model.")
+        );
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Idle,
+                &ModelScope::Project(hull_core::ProjectId::new()),
+                false,
+                true,
+                UpdateReadiness::Ready,
+            ),
+            Some("Turn on Learn to rebuild your model.")
+        );
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Idle,
+                &ModelScope::Project(hull_core::ProjectId::new()),
+                true,
+                false,
+                UpdateReadiness::Ready,
+            ),
+            Some("Turn on Suggest answers to rebuild your model.")
+        );
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Idle,
+                &ModelScope::Project(hull_core::ProjectId::new()),
+                true,
+                true,
+                UpdateReadiness::MissingRoute,
+            ),
+            Some("Connect or sign in to a provider to rebuild your model.")
+        );
+        assert_eq!(
+            update_disabled_reason(
+                UserModelActivity::Updating,
+                &ModelScope::Project(hull_core::ProjectId::new()),
+                true,
+                true,
+                UpdateReadiness::Ready,
+            ),
+            None
+        );
+    }
+
+    #[gpui::test]
+    fn update_is_in_tab_order_and_enter_or_space_activates_only_when_enabled(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| {
+            cx.bind_keys([
+                gpui::KeyBinding::new("tab", gpui::NoAction, Some("UpdateKeyHarness")),
+                gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("UpdateKeyHarness")),
+            ]);
+        });
+        let (harness, window) =
+            test_cx.add_window_view(|window, cx| update_key_harness(window, cx, true));
+        let stops = window.update(|_, cx| {
+            let harness = harness.read(cx);
+            vec![
+                ("Before", harness.before.clone()),
+                ("Update", harness.update.clone()),
+                ("After", harness.after.clone()),
+            ]
+        });
+        crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+        window.update(|window, cx| {
+            let focus = harness.read(cx).update.clone();
+            focus.focus(window, cx);
+        });
+        window.simulate_keystrokes("enter");
+        window.simulate_keystrokes("space");
+        window.run_until_parked();
+        assert_eq!(window.update(|_, cx| harness.read(cx).activations), 2);
+
+        let (disabled, disabled_window) =
+            test_cx.add_window_view(|window, cx| update_key_harness(window, cx, false));
+        disabled_window.update(|window, cx| {
+            let focus = disabled.read(cx).update.clone();
+            focus.focus(window, cx);
+        });
+        disabled_window.simulate_keystrokes("enter");
+        disabled_window.simulate_keystrokes("space");
+        disabled_window.run_until_parked();
+        assert_eq!(
+            disabled_window.update(|_, cx| disabled.read(cx).activations),
+            0
+        );
     }
 
     #[test]
