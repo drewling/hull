@@ -22,6 +22,7 @@ use hull_runtime::RuntimeCommand;
 
 use crate::{
     fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
+    hull_row::HullRow,
     launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
@@ -212,6 +213,7 @@ struct ShellLayout {
 struct FocusVisibility {
     project_switcher: bool,
     roster: bool,
+    detail: bool,
 }
 
 fn toggle_sidebar_state(
@@ -373,6 +375,16 @@ fn focus_ring_visibility(roster: &RosterUiState, narrow: bool) -> (bool, bool, b
             roster.wide_focus_target,
         );
     (project_switcher, roster_focused, detail)
+}
+
+fn roster_handles_vertical_navigation(
+    wide_mode: bool,
+    sidebar_visibility: WideSidebarVisibility,
+    focus_target: Option<WideFocusTarget>,
+) -> bool {
+    !wide_mode
+        || (sidebar_visibility == WideSidebarVisibility::Visible
+            && focus_target != Some(WideFocusTarget::Detail))
 }
 
 fn detail_tab_shortcut(
@@ -1400,7 +1412,7 @@ impl AppShell {
         if !self.ui.roster.sidebar_overlay || !wide_mode {
             self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
         }
-        if self.ui.roster.sidebar_overlay {
+        if self.ui.roster.sidebar_overlay || wide_mode {
             self.overlay_focus_handle.focus(window, cx);
         }
         cx.notify();
@@ -1424,9 +1436,11 @@ impl AppShell {
         match key {
             "up" | "down"
                 if !self.snapshot.seats.is_empty()
-                    && (!wide_mode
-                        || self.ui.roster.wide_sidebar_visibility
-                            == WideSidebarVisibility::Visible) =>
+                    && roster_handles_vertical_navigation(
+                        wide_mode,
+                        self.ui.roster.wide_sidebar_visibility,
+                        self.ui.roster.wide_focus_target,
+                    ) =>
             {
                 self.move_roster_selection(key == "down", wide_mode, window, cx);
             }
@@ -1454,7 +1468,7 @@ impl AppShell {
             }
             "tab" if wide_mode => {
                 self.ui.roster.narrow_detail_focus_active = false;
-                self.ui.roster.wide_focus_target = Some(step_wide_focus_target(
+                let target = step_wide_focus_target(
                     self.ui.roster.wide_focus_target,
                     event.keystroke.modifiers.shift,
                     sidebar_is_visible(
@@ -1464,9 +1478,14 @@ impl AppShell {
                     ),
                     !self.snapshot.seats.is_empty()
                         && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible,
-                ));
+                );
+                self.ui.roster.wide_focus_target = Some(target);
                 set_keyboard_navigation_active(&mut self.ui.roster, true);
-                self.focus_handle.focus(window, cx);
+                if target == WideFocusTarget::Roster {
+                    self.overlay_focus_handle.focus(window, cx);
+                } else {
+                    self.focus_handle.focus(window, cx);
+                }
                 cx.notify();
             }
             "enter" if !self.snapshot.seats.is_empty() => {
@@ -1625,7 +1644,7 @@ impl Render for AppShell {
         let theme = Theme::for_appearance(appearance, self.ui.increase_contrast);
         theme.apply_to_kit(cx);
         let narrow = window.bounds().size.width < px(960.);
-        let (project_switcher, roster, _) = focus_ring_visibility(&self.ui.roster, narrow);
+        let (project_switcher, roster, detail) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -1657,6 +1676,7 @@ impl Render for AppShell {
         let focus = FocusVisibility {
             project_switcher,
             roster,
+            detail,
         };
 
         let titlebar = render_titlebar(
@@ -1963,7 +1983,9 @@ impl AppShell {
                     rail_index: self.rail_index,
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
-                    overlay_focus: None,
+                    overlay_focus: focus
+                        .roster
+                        .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
                     destination: self.destination,
                 },
                 cx.entity().downgrade(),
@@ -1986,7 +2008,23 @@ impl AppShell {
         }
 
         let content = self.render_main_content(theme, window, cx);
-        body = body.child(content);
+        body = body.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(content)
+                .when(focus.detail, |pane| {
+                    pane.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .border_1()
+                            .border_color(theme.focus),
+                    )
+                }),
+        );
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
                 &self.snapshot,
@@ -2655,35 +2693,32 @@ fn inbox_row(
             .into_any_element(),
         None => div().into_any_element(),
     };
-    theme.list_row(
-        h_flex()
-            .id("sidebar-inbox")
-            .h(px(28.))
-            .w_full()
-            .px(px(crate::sidebar::ROW_PAD_X))
-            .py_0()
-            .rounded(px(CONTROL_RADIUS))
-            .text_size(px(BODY_SIZE))
-            .aria_label("Inbox")
-            .child(
-                h_flex()
-                    .gap(px(crate::sidebar::STATUS_GAP))
-                    .child(
-                        div()
-                            .w(px(crate::sidebar::STATUS_SLOT))
-                            .flex()
-                            .justify_center()
-                            .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted)),
-                    )
-                    .child("Inbox")
-                    .child(div().flex_1())
-                    .child(trailing),
-            )
-            .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
-            }),
-        active,
-    )
+    HullRow::new("sidebar-inbox", theme)
+        .selected(active)
+        .h(px(28.))
+        .w_full()
+        .px(px(crate::sidebar::ROW_PAD_X))
+        .py_0()
+        .text_size(px(BODY_SIZE))
+        .accessibility_label("Inbox")
+        .on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+        })
+        .child(
+            h_flex()
+                .h(px(28.))
+                .gap(px(crate::sidebar::STATUS_GAP))
+                .child(
+                    div()
+                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .flex()
+                        .justify_center()
+                        .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted)),
+                )
+                .child("Inbox")
+                .child(div().flex_1())
+                .child(trailing),
+        )
 }
 
 fn visible_inbox_count(count: crate::decisions::InboxCountState) -> Option<usize> {
@@ -2749,7 +2784,7 @@ fn narrow_sidebar(
             uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
                 range
                     .map(|index| {
-                        let (status, name) = &statuses[index];
+                        let (status, name) = statuses[index].clone();
                         let selected =
                             destination != AppDestination::Inbox && selected_index == Some(index);
                         let rail_focus = keyboard_row_is_focused(
@@ -2757,48 +2792,71 @@ fn narrow_sidebar(
                             rail_index,
                             index,
                         );
-                        let tooltip_name = name.clone();
-                        let mut glyph_element = div()
-                            .id(("seat-rail", index))
-                            .focusable()
-                            .size(px(crate::sidebar::RAIL_BUTTON))
-                            .rounded(px(CONTROL_RADIUS))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(status_dot(*status, &theme));
-                        if rail_focus {
-                            glyph_element = glyph_element.border_1().border_color(theme.focus);
-                        }
-                        let weak_shell = shell.clone();
-                        let button = glyph_element
-                            .on_click(move |_, _, cx| {
-                                let _ = weak_shell.update(cx, |shell, cx| {
-                                    shell.selected_index = Some(index);
-                                    shell.rail_index = index;
-                                    shell.destination = AppDestination::Seats;
-                                    cx.notify();
-                                });
-                            })
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(tooltip_name.clone()).build(window, cx)
-                            });
-                        theme.list_row(
-                            div()
-                                .h(px(SEAT_ROW_HEIGHT))
-                                .w(px(SIDEBAR_RAIL_WIDTH))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(button),
+                        rail_seat_row(
+                            index,
+                            status,
+                            name,
                             selected,
+                            rail_focus,
+                            shell.clone(),
+                            &theme,
                         )
+                        .into_any_element()
                     })
                     .collect::<Vec<_>>()
             })
             .flex_1()
             .w_full(),
         )
+}
+
+fn rail_seat_row(
+    index: usize,
+    status: AppSeatStatus,
+    name: String,
+    selected: bool,
+    keyboard_focused: bool,
+    shell: gpui::WeakEntity<AppShell>,
+    theme: &Theme,
+) -> impl IntoElement + 'static {
+    let theme = *theme;
+    HullRow::new(("seat-rail", index), &theme)
+        .selected(selected || keyboard_focused)
+        .focusable()
+        .size(px(crate::sidebar::RAIL_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .accessibility_label(format!("{name} status"))
+        .tooltip(name)
+        .child(
+            div()
+                .size_full()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(status_dot(status, &theme))
+                .when(selected || keyboard_focused, |tile| {
+                    tile.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(12.))
+                            .w(px(2.))
+                            .h(px(16.))
+                            .bg(theme.accent),
+                    )
+                }),
+        )
+        .on_click(move |_, _, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.selected_index = Some(index);
+                shell.rail_index = index;
+                shell.destination = AppDestination::Seats;
+                cx.notify();
+            });
+        })
 }
 
 fn rail_destination_button(
@@ -2818,30 +2876,30 @@ fn rail_destination_button(
         .items_center()
         .justify_center()
         .child(
-            div()
-                .id(match destination {
+            HullRow::new(
+                match destination {
                     AppDestination::Routines => "rail-routines",
                     AppDestination::UserModel => "rail-user-model",
                     _ => "rail-destination",
-                })
-                .focusable()
-                .size(px(crate::sidebar::RAIL_BUTTON))
-                .rounded(px(CONTROL_RADIUS))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(active, |this| this.bg(theme.selected))
-                .when(!active, |this| this.hover(|style| style.bg(theme.hover)))
-                .focus(|style| style.border_1().border_color(theme.focus))
-                .child(Icon::new(icon).size(px(16.)).text_color(theme.text_muted))
-                .on_click(move |_, window, cx| {
-                    let _ = shell.update(cx, |shell, cx| match destination {
-                        AppDestination::Routines => shell.open_routines(window, cx),
-                        AppDestination::UserModel => shell.open_user_model(window, cx),
-                        _ => {}
-                    });
-                })
-                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx)),
+                },
+                &theme,
+            )
+            .selected(active)
+            .focusable()
+            .size(px(crate::sidebar::RAIL_BUTTON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .accessibility_label(label)
+            .tooltip(label)
+            .child(Icon::new(icon).size(px(16.)).text_color(theme.text_muted))
+            .on_click(move |_, window, cx| {
+                let _ = shell.update(cx, |shell, cx| match destination {
+                    AppDestination::Routines => shell.open_routines(window, cx),
+                    AppDestination::UserModel => shell.open_user_model(window, cx),
+                    _ => {}
+                });
+            }),
         )
 }
 
@@ -2855,17 +2913,15 @@ fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
         .items_center()
         .justify_center()
         .child(
-            div()
-                .id("rail-inbox")
+            HullRow::new("rail-inbox", &theme)
+                .selected(active)
                 .focusable()
                 .size(px(crate::sidebar::RAIL_BUTTON))
-                .rounded(px(CONTROL_RADIUS))
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(active, |this| this.bg(theme.selected))
-                .when(!active, |this| this.hover(|style| style.bg(theme.hover)))
-                .focus(|style| style.border_1().border_color(theme.focus))
+                .accessibility_label("Inbox")
+                .tooltip("Inbox")
                 .child(
                     Icon::new(IconName::Inbox)
                         .size(px(16.))
@@ -2873,8 +2929,7 @@ fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
                 )
                 .on_click(|_, window, cx| {
                     window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
-                })
-                .tooltip(|window, cx| Tooltip::new("Inbox").build(window, cx)),
+                }),
         )
 }
 

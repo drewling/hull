@@ -163,13 +163,17 @@ pub async fn open_host_runtime(
     let tools = host_tool_registrations(project, &project_root);
     let servers = load_project_mcp_servers(project, &project_root)
         .map_err(OpenHostRuntimeError::McpConfig)?;
-    let runtime = Runtime::new_with_mcp_servers(
+    let runtime = Runtime::new_with_mcp_servers_and_hooks(
         store,
         data_dir.join("artifacts"),
         host_routes.routes,
         host_routes.providers,
         tools,
         servers,
+        Some(crate::hooks::HookConfigPaths {
+            user_data_dir: data_dir.to_path_buf(),
+            project_root,
+        }),
     )
     .await
     .map_err(OpenHostRuntimeError::Runtime)?;
@@ -184,6 +188,7 @@ fn host_tool_registrations(project: ProjectId, project_root: &Path) -> Vec<ToolR
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
+        ToolRegistration::project_apply_patch(project, project_root),
     ];
     if let Some(user_root) = std::env::var_os("HOME") {
         tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
@@ -639,8 +644,9 @@ mod tests {
         assert_eq!(tools[0].schema().name, "shell");
         assert_eq!(tools[1].schema().name, "project.read_file");
         assert_eq!(tools[2].schema().name, "project.write_file");
+        assert_eq!(tools[3].schema().name, "project.apply_patch");
         if std::env::var_os("HOME").is_some() {
-            assert_eq!(tools[3].schema().name, "skill");
+            assert_eq!(tools[4].schema().name, "skill");
         }
     }
 

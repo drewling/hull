@@ -13,7 +13,6 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
-- Routine editor: attach a window-only row hover crop. #459, ui-impl-2, UI.
 - Capture-only forced-hover hook so row hover can be captured without a real pointer. #465, ui-impl, not UI (capture tooling).
 - Inbox retry: put Retry inline next to the "retry" message (it renders below the answer options, off screen at 900 tall) and add it to the key hint, for example R. #458 (comment 6394944481), core-impl, UI.
 - Inbox retry copy says "Retry" twice. Use one sentence, for example "Couldn't confirm the result. Retry is safe and won't answer twice." #458, core-impl, UI.
@@ -28,5 +27,11 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Seat control drain watch: a failing snapshot load retries forever with no user feedback, and the 100ms full `load_project` poll should back off. #513, ui-impl, not UI (logic).
 - Update now (learned screen): style the update error as an error with a next step, and drop the "project seat" wording in "A project seat could not be prepared for the update." #500, core-impl, UI.
 - Seat control from the palette: Cmd-Shift-T on project home gives no feedback because `palette_notice` renders only inside the palette. "Enable runtime actions" is jargon, "Confirm takeover" reads like an error, and the "Open selected seat" detail line repeats itself. Check that "Taking control..." settles to the controlling state or an error. Also prove a successful Hand back. #506, ui-impl, UI.
+- Keyboard focus in the wide shell: when focus moves to the main pane it should land on the first row, not the pane outline only. Also check the light theme focus outline contrast against the pane background. #550 designer follow-ups, slice 11, UI.
+- Project shell passes the host HOME through to commands. Decide whether a seat shell should get a project-scoped HOME. #521, core-impl-3, not UI.
+- The seat skill tool is registered only when HOME is set, so a missing HOME silently removes skills. Return an honest unavailable reason instead. #518, core-impl, not UI.
+- Unattended turn cap: no app screen or CLI command sets it yet (docs say so), and a landing call that still returns tool calls is ignored without a note to the seat. #525, core-impl-3, not UI.
+- Palette ranking: description-only matches on user skills rank noisily for short queries like "review". Consider a minimum score or a cap per section. #527, core-impl, UI.
+- Before-image capture reads an existing file whole before any size cap. Treat an over-cap file as snapshot unavailable when `project_edit` is wired to it. #534, core-impl-3, not UI.
 
 Not on the list: #439 left no open nits (its last-run display shipped in #459).

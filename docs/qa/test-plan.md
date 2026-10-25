@@ -39,11 +39,11 @@ The workspace declares Rust 1.99 in the root manifest and pins Rust 1.99.1 in `r
 
 ## Merger checklist
 
-Whoever runs the merge also cleans up in the same step, because each worktree holds 6 to 33 GB of `target/` and merged ones piled up to 29.
+Whoever runs the merge also cleans up in the same step, because merged work piles up `target/` space.
 
 1. Merge the PR once CI is green and every required review is on the exact head.
-2. Run `git worktree remove <path>` for that PR's worktree. If it has uncommitted changes, ask the owning seat first.
-3. Delete the local branch with `git branch -D <branch>`. The remote branch goes with the merge.
+2. Never remove a seat's own folder (`.worktrees/<seat>`). Seat folders are permanent and the seat keeps working in it. Only remove an extra folder that is not named for a seat.
+3. Delete the local branch with `git branch -D <branch>` only if no worktree has it checked out. The remote branch goes with the merge.
 4. Update that slice's `PROGRESS.md` in the PR itself.
 
 Review worktrees follow the same rule. Reuse one per seat and delete its `target/` after each review.

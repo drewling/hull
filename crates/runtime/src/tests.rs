@@ -335,6 +335,16 @@ struct PromptCaptureProvider {
     requests: Arc<Mutex<Vec<Vec<Message>>>>,
 }
 
+struct PostToolFeedbackProvider {
+    calls: Arc<AtomicUsize>,
+    saw_feedback: Arc<AtomicBool>,
+}
+
+struct StopContinuationProvider {
+    calls: Arc<AtomicUsize>,
+    saw_reason: Arc<AtomicBool>,
+}
+
 impl Provider for PromptCaptureProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
         [Capability::Streaming].into_iter().collect()
@@ -351,6 +361,93 @@ impl Provider for PromptCaptureProvider {
             requests.lock().unwrap().push(messages);
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::TextDelta("command accepted".into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+impl Provider for StopContinuationProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        if invocation > 0 {
+            self.saw_reason.store(
+                request.messages().iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("Finish the acceptance test."))
+                    })
+                }),
+                Ordering::SeqCst,
+            );
+        }
+        let text = if invocation == 0 {
+            "Initial answer"
+        } else {
+            "Finished after the requested check"
+        };
+        Box::pin(async move {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta(text.into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+impl Provider for PostToolFeedbackProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        if invocation == 0 {
+            let provider_call_id = ProviderCallId::new("post-tool-call").unwrap();
+            return Box::pin(async move {
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "echo".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 0,
+                        fragment: r#"{"text":"hello"}"#.into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "echo".into(),
+                        arguments: serde_json::json!({"text":"hello"}),
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            });
+        }
+        let saw_feedback = request.messages().iter().any(|message| {
+            message.role() == Role::System
+                && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("POST_TOOL_FEEDBACK"))
+                })
+        });
+        self.saw_feedback.store(saw_feedback, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta("done".into())),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
         })
@@ -943,6 +1040,56 @@ fn test_runtime_with_tools(
         }],
         tools,
     )
+    .unwrap()
+}
+
+async fn test_runtime_with_hooks(
+    root: &Path,
+    project_root: &Path,
+    user_data_dir: &Path,
+    adapter: Arc<dyn Provider>,
+) -> Runtime {
+    test_runtime_with_hooks_and_tools(root, project_root, user_data_dir, adapter, Vec::new()).await
+}
+
+async fn test_runtime_with_hooks_and_tools(
+    root: &Path,
+    project_root: &Path,
+    user_data_dir: &Path,
+    adapter: Arc<dyn Provider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
+    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let route_id = RouteId::from("scripted-route");
+    let provider_id = ProviderId::from("scripted");
+    let route = Route::new(
+        route_id,
+        provider_id.clone(),
+        "https://example.invalid",
+        "test-model",
+        None,
+        RouteCapabilities {
+            required: BTreeSet::from([Capability::Streaming]).into(),
+            available: BTreeSet::from([Capability::Streaming]).into(),
+        },
+    );
+    Runtime::new_with_mcp_servers_and_hooks(
+        store,
+        root.join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".to_owned(),
+            adapter,
+        }],
+        tools,
+        Vec::new(),
+        Some(crate::hooks::HookConfigPaths {
+            user_data_dir: user_data_dir.to_path_buf(),
+            project_root: project_root.to_path_buf(),
+        }),
+    )
+    .await
     .unwrap()
 }
 
@@ -3312,6 +3459,125 @@ async fn runtime_command_registry_expands_context_safely_and_reports_name_collis
 
 #[cfg(unix)]
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This public Runtime journey verifies hook execution, prompt context, and audit isolation together."
+)]
+async fn session_start_hook_runs_once_and_adds_context_without_exposing_audit_records() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("workspace");
+    let user_data_dir = root.path().join("user");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    std::fs::write(
+        project_root.join("hooks.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "hooks": {
+                "SessionStart": [{
+                    "matcher": "startup",
+                    "hooks": [{
+                        "type": "command",
+                        "command": "printf x >> .hook-count; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"HOOK_CONTEXT_MARKER\"}}'"
+                    }]
+                }]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let route = Route::new(
+        RouteId::from("scripted-route"),
+        ProviderId::from("scripted"),
+        "https://example.invalid",
+        "test-model",
+        None,
+        RouteCapabilities {
+            required: BTreeSet::from([Capability::Streaming]).into(),
+            available: BTreeSet::from([Capability::Streaming]).into(),
+        },
+    );
+    let runtime = Runtime::new_with_mcp_servers_and_hooks(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("scripted"),
+            name: "scripted".to_owned(),
+            adapter: Arc::new(PromptCaptureProvider {
+                requests: requests.clone(),
+            }),
+        }],
+        Vec::new(),
+        Vec::new(),
+        Some(hooks::HookConfigPaths {
+            user_data_dir,
+            project_root: project_root.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "SessionStart hooks".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Run startup hook".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Start work",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(project_root.join(".hook-count")).unwrap(),
+        "x"
+    );
+    let requests = requests.lock().unwrap();
+    assert!(requests[0].iter().any(|message| {
+        message.role() == Role::System
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text == "HOOK_CONTEXT_MARKER")
+            })
+    }));
+    assert!(!requests[0].iter().any(|message| {
+        message.content().iter().any(|block| match block {
+            ContentBlock::ToolCall(call) => call.name() == "hull_hook.SessionStart",
+            ContentBlock::ToolResult(_) => true,
+            _ => false,
+        })
+    }));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn public_bounded_process_uses_fixed_command_and_returns_bounded_output() {
     let root = tempfile::tempdir().unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
@@ -4740,6 +5006,56 @@ async fn shutdown_waits_for_in_flight_store_worker_before_returning() {
 }
 
 #[tokio::test]
+async fn public_project_apply_patch_dispatch_installs_validated_file() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** End Patch";
+    let arguments = serde_json::json!({"patch": patch});
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            fragment: serde_json::to_string(&arguments).unwrap(),
+            arguments,
+        }),
+        vec![ToolRegistration::project_apply_patch(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "create the file with a patch",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(project_root.join("created.txt")).unwrap(),
+        "from patch\n"
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "This stress test repeats the complete public Runtime generate/shutdown/reopen path."
@@ -5304,3 +5620,384 @@ async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
 
 #[cfg(unix)]
 mod shell_background;
+
+#[tokio::test]
+async fn session_start_hook_context_is_recorded_and_not_replayed_on_runtime_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let stdin_path = root.path().join("session-start-stdin.json");
+    let marker_path = root.path().join("session-start-count");
+    let additional_context = "SessionStart context from the fixture";
+    let output = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": additional_context,
+        }
+    })
+    .to_string();
+    let command = format!(
+        "cat > '{}'; printf x >> '{}'; printf '%s' '{}'",
+        stdin_path.display(),
+        marker_path.display(),
+        output
+    );
+    let config = serde_json::json!({
+        "hooks": {
+            "SessionStart": [{
+                "matcher": "startup",
+                "hooks": [{"type": "command", "command": command}]
+            }]
+        }
+    });
+    std::fs::write(
+        user_data_dir.join("hooks.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let adapter = Arc::new(PromptCaptureProvider {
+        requests: requests.clone(),
+    });
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, adapter.clone()).await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Use startup context",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    let input: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&stdin_path).unwrap()).unwrap();
+    assert_eq!(input["session_id"], run.to_string());
+    assert_eq!(input["cwd"], project_root.to_string_lossy().as_ref());
+    assert_eq!(input["hook_event_name"], "SessionStart");
+    assert_eq!(std::fs::read_to_string(&marker_path).unwrap(), "x");
+    assert!(requests.lock().unwrap().iter().any(|request| {
+        request.iter().any(|message| {
+            message.role() == Role::System
+                && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains(additional_context))
+                })
+        })
+    }));
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolCall(call) if call.name() == "hull_hook.SessionStart")
+        })
+    }));
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.starts_with("hull_hook.SessionStartComplete:"))
+        })
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let restarted =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, adapter).await;
+    assert_eq!(
+        std::fs::read_to_string(&marker_path).unwrap(),
+        "x",
+        "opening a Runtime must not replay an already recorded hook"
+    );
+    restarted.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn user_prompt_submit_exit_two_prevents_provider_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let config = serde_json::json!({
+        "hooks": {
+            "UserPromptSubmit": [{
+                "hooks": [{"type": "command", "command": "exit 2"}]
+            }]
+        }
+    });
+    std::fs::write(
+        user_data_dir.join("hooks.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "This prompt must be vetoed",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert!(
+        requests.lock().unwrap().is_empty(),
+        "exit 2 from UserPromptSubmit must veto before the model provider is called"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let hooks_config = serde_json::json!({
+        "hooks": {
+            "Stop": [{
+                "hooks": [{
+                    "type": "command",
+                    "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}'; exit 2"
+                }]
+            }]
+        }
+    });
+    std::fs::write(
+        project_root.join("hooks.json"),
+        serde_json::to_vec(&hooks_config).unwrap(),
+    )
+    .unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_reason = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(StopContinuationProvider {
+            calls: provider_calls.clone(),
+            saw_reason: saw_reason.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Run the requested check",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    let transcript_text = runtime
+        .inner
+        .store
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .transcripts_for_run(run)
+        .unwrap()
+        .iter()
+        .filter_map(|record| {
+            let path = root
+                .path()
+                .join("artifacts")
+                .join(record.artifact.path.as_str());
+            std::fs::read(path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Message>(&bytes).ok())
+        })
+        .flat_map(|message| message.content().to_vec())
+        .map(|block| format!("{block:?}"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        provider_calls.load(Ordering::SeqCst),
+        2,
+        "transcript: {transcript_text:?}"
+    );
+    assert!(
+        saw_reason.load(Ordering::SeqCst),
+        "transcript: {transcript_text:?}"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This public Runtime journey proves PostToolUse sees and follows a persisted real tool result."
+)]
+async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let hooks_config = serde_json::json!({
+        "hooks": {
+            "PostToolUse": [{
+                "matcher": "echo",
+                "hooks": [{
+                    "type": "command",
+                    "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"POST_TOOL_FEEDBACK\"}}'"
+                }]
+            }]
+        }
+    });
+    std::fs::write(
+        project_root.join("hooks.json"),
+        serde_json::to_vec(&hooks_config).unwrap(),
+    )
+    .unwrap();
+    let schema_value = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let tool = ToolRegistration::new(Arc::new(EchoTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+            schema: schema_value,
+        },
+        calls: tool_calls.clone(),
+    }));
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_feedback = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PostToolFeedbackProvider {
+            calls: provider_calls.clone(),
+            saw_feedback: saw_feedback.clone(),
+        }),
+        vec![tool],
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Call echo",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    let records = runtime
+        .inner
+        .store
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .transcripts_for_run(run)
+        .unwrap();
+    let messages = records
+        .iter()
+        .map(|record| {
+            let bytes = std::fs::read(
+                root.path()
+                    .join("artifacts")
+                    .join(record.artifact.path.as_str()),
+            )
+            .unwrap();
+            serde_json::from_slice::<Message>(&bytes).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        messages.iter().any(|message| {
+            message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolCall(call) if call.name() == "hull_hook.PostToolUse")
+        })
+        }),
+        "PostToolUse handler invocation was not recorded"
+    );
+    assert!(
+        saw_feedback.load(Ordering::SeqCst),
+        "provider did not receive feedback; transcript: {messages:#?}"
+    );
+    let result_index = messages
+        .iter()
+        .position(|message| {
+            message
+                .content()
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+        })
+        .unwrap();
+    let feedback_index = messages
+        .iter()
+        .position(|message| {
+            message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("POST_TOOL_FEEDBACK"))
+        })
+        })
+        .unwrap();
+    assert!(result_index < feedback_index);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
