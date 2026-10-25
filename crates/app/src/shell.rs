@@ -2697,6 +2697,7 @@ fn inbox_row(
         .selected(active)
         .h(px(28.))
         .w_full()
+        .items_center()
         .px(px(crate::sidebar::ROW_PAD_X))
         .py_0()
         .text_size(px(BODY_SIZE))
