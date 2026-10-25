@@ -179,18 +179,29 @@ const QUESTIONS: &[(&str, &str, &[&str])] = &[
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
-    let (proposal_fixture, todo_fixture, root) = match first {
-        Some(arg) if arg == "--proposal-fixture" => (true, false, args.next().map(PathBuf::from)),
-        Some(arg) if arg == "--todo-fixture" => (false, true, args.next().map(PathBuf::from)),
-        Some(arg) => (false, false, Some(PathBuf::from(arg))),
-        None => (false, false, None),
+    let (proposal_fixture, todo_fixture, todo_stress_fixture, root) = match first {
+        Some(arg) if arg == "--proposal-fixture" => {
+            (true, false, false, args.next().map(PathBuf::from))
+        }
+        Some(arg) if arg == "--todo-fixture" => {
+            (false, true, false, args.next().map(PathBuf::from))
+        }
+        Some(arg) if arg == "--todo-stress-fixture" => {
+            (false, true, true, args.next().map(PathBuf::from))
+        }
+        Some(arg) => (false, false, false, Some(PathBuf::from(arg))),
+        None => (false, false, false, None),
     };
     if args.next().is_some() {
-        eprintln!("usage: capture_seed [--proposal-fixture|--todo-fixture] <empty-scratch-dir>");
+        eprintln!(
+            "usage: capture_seed [--proposal-fixture|--todo-fixture|--todo-stress-fixture] <empty-scratch-dir>"
+        );
         return ExitCode::from(2);
     }
     let Some(root) = root else {
-        eprintln!("usage: capture_seed [--proposal-fixture|--todo-fixture] <empty-scratch-dir>");
+        eprintln!(
+            "usage: capture_seed [--proposal-fixture|--todo-fixture|--todo-stress-fixture] <empty-scratch-dir>"
+        );
         return ExitCode::from(2);
     };
     if fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
@@ -198,7 +209,12 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    match runtime.block_on(seed(&root, proposal_fixture, todo_fixture)) {
+    match runtime.block_on(seed(
+        &root,
+        proposal_fixture,
+        todo_fixture,
+        todo_stress_fixture,
+    )) {
         Ok(summary) => {
             println!("{summary}");
             ExitCode::SUCCESS
@@ -214,6 +230,7 @@ async fn seed(
     root: &std::path::Path,
     proposal_fixture: bool,
     todo_fixture: bool,
+    todo_stress_fixture: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
@@ -235,7 +252,7 @@ async fn seed(
 
     if !proposal_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(&store, &artifacts, project, seat, task)?;
+        seed_transcript(&store, &artifacts, project, seat, task, todo_stress_fixture)?;
     }
     let questions = if todo_fixture {
         Vec::new()
@@ -348,6 +365,7 @@ fn seed_transcript(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
+    stress_fixture: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
@@ -395,6 +413,56 @@ fn seed_transcript(
             fence,
         )?;
     }
+    let items = if stress_fixture {
+        (0..12)
+            .map(|index| TodoItem {
+                id: TodoItemId::new(),
+                title: match index {
+                    0 => "Define the terminal handoff contract".to_owned(),
+                    1 => "Connect the terminal tab to the project PTY".to_owned(),
+                    2 => "Verify input stays read-only before control".to_owned(),
+                    3 => "Capture terminal reconnect behavior".to_owned(),
+                    4 => "Test output retention after reconnect".to_owned(),
+                    5 => "Review how the terminal behaves when a session reconnects after a long interruption and the previous output is only partially retained".to_owned(),
+                    _ => format!("Verify terminal reconnect edge case {}", index + 1),
+                },
+                status: match index {
+                    0 => TodoStatus::Completed,
+                    1 => TodoStatus::InProgress,
+                    _ => TodoStatus::Pending,
+                },
+                blocked_reason: (index == 1)
+                    .then(|| "Waiting for the PTY session to reconnect".to_owned()),
+            })
+            .collect()
+    } else {
+        vec![
+            TodoItem {
+                id: TodoItemId::new(),
+                title: "Define the terminal handoff contract".into(),
+                status: TodoStatus::Completed,
+                blocked_reason: None,
+            },
+            TodoItem {
+                id: TodoItemId::new(),
+                title: "Connect the terminal tab to the project PTY".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: Some("Waiting for the PTY session to reconnect".into()),
+            },
+            TodoItem {
+                id: TodoItemId::new(),
+                title: "Verify input stays read-only before control".into(),
+                status: TodoStatus::Pending,
+                blocked_reason: None,
+            },
+            TodoItem {
+                id: TodoItemId::new(),
+                title: "Capture terminal reconnect behavior".into(),
+                status: TodoStatus::Pending,
+                blocked_reason: None,
+            },
+        ]
+    };
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
         command_id: CommandId::new(),
         project,
@@ -403,34 +471,7 @@ fn seed_transcript(
         actor: Actor::Seat(seat),
         fence,
         expected_revision: 0,
-        content: TodoPlanContent {
-            items: vec![
-                TodoItem {
-                    id: TodoItemId::new(),
-                    title: "Define the terminal handoff contract".into(),
-                    status: TodoStatus::Completed,
-                    blocked_reason: None,
-                },
-                TodoItem {
-                    id: TodoItemId::new(),
-                    title: "Connect the terminal tab to the project PTY".into(),
-                    status: TodoStatus::InProgress,
-                    blocked_reason: Some("Waiting for the PTY session to reconnect".into()),
-                },
-                TodoItem {
-                    id: TodoItemId::new(),
-                    title: "Verify input stays read-only before control".into(),
-                    status: TodoStatus::Pending,
-                    blocked_reason: None,
-                },
-                TodoItem {
-                    id: TodoItemId::new(),
-                    title: "Capture terminal reconnect behavior".into(),
-                    status: TodoStatus::Pending,
-                    blocked_reason: None,
-                },
-            ],
-        },
+        content: TodoPlanContent { items },
     })?;
     Ok(())
 }

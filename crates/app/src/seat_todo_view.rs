@@ -3,22 +3,20 @@
 use gpui::{Context, Render, Task, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{Sizable, h_flex};
+use gpui_component::{Icon, IconName, Sizable, h_flex};
 use hull_core::{TodoItem, TodoPlan, TodoStatus};
 
 use crate::{
     seat_view::SeatViewTarget,
     shell::runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
-    theme::{
-        BODY_SIZE, LABEL_SIZE, META_SIZE, SEAT_TODO_VIEW_MAX_HEIGHT, TODO_STATUS_COLUMN_WIDTH,
-        Theme, spacing,
-    },
+    theme::{BODY_SIZE, META_SIZE, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing},
 };
 
 pub(crate) struct SeatTodoView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     state: TodoPlanLoadState,
+    expanded: bool,
     theme: Theme,
     load_task: Option<Task<()>>,
 }
@@ -34,6 +32,7 @@ impl SeatTodoView {
             data,
             target,
             state: TodoPlanLoadState::Loading,
+            expanded: false,
             theme: *theme,
             load_task: None,
         };
@@ -53,6 +52,7 @@ impl SeatTodoView {
         self.data = data;
         self.target = target;
         self.state = TodoPlanLoadState::Loading;
+        self.expanded = false;
         self.load(cx);
     }
 
@@ -72,8 +72,14 @@ impl SeatTodoView {
                     return;
                 }
                 this.state = match result {
-                    Ok(plan) => TodoPlanLoadState::Ready(plan),
-                    Err(error) => TodoPlanLoadState::Failed(error),
+                    Ok(plan) => {
+                        this.expanded = !plan.items.is_empty();
+                        TodoPlanLoadState::Ready(plan)
+                    }
+                    Err(error) => {
+                        this.expanded = true;
+                        TodoPlanLoadState::Failed(error)
+                    }
                 };
                 this.load_task.take();
                 cx.notify();
@@ -81,76 +87,149 @@ impl SeatTodoView {
         }));
         cx.notify();
     }
+
+    fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (summary, error) = match &self.state {
+            TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
+            TodoPlanLoadState::Failed(error) => {
+                ("Couldn't read saved steps".to_owned(), Some(error))
+            }
+            TodoPlanLoadState::Ready(plan) => (plan_summary(plan), None),
+        };
+        let summary_color = if error.is_some() {
+            self.theme.status_error
+        } else {
+            self.theme.text_muted
+        };
+        let expanded = self.expanded;
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Button::new("toggle-seat-todo-plan")
+                        .secondary()
+                        .small()
+                        .w_full()
+                        .accessibility_label(if expanded {
+                            "Collapse work plan"
+                        } else {
+                            "Expand work plan"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.expanded = !this.expanded;
+                            cx.notify();
+                        }))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(spacing::SM))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(BODY_SIZE))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child("Work plan"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_ellipsis()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(summary_color)
+                                        .child(summary),
+                                )
+                                .child(
+                                    Icon::new(if expanded {
+                                        IconName::ChevronUp
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .xsmall()
+                                    .flex_none()
+                                    .text_color(self.theme.text_muted),
+                                ),
+                        ),
+                ),
+            )
+            .child(
+                Button::new("refresh-seat-todo-plan")
+                    .label(if error.is_some() { "Retry" } else { "Refresh" })
+                    .small()
+                    .outline()
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+            )
+    }
+
+    fn render_expanded_plan(&self) -> impl IntoElement {
+        let mut content = div().w_full().flex().flex_col().child(match &self.state {
+            TodoPlanLoadState::Loading => div()
+                .py(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(self.theme.text_muted)
+                .child("Reading the saved plan")
+                .into_any_element(),
+            TodoPlanLoadState::Failed(error) => div()
+                .py(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(self.theme.status_error)
+                .child(todo_load_error(error))
+                .into_any_element(),
+            TodoPlanLoadState::Ready(plan) if !plan.items.is_empty() => div()
+                .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT))
+                .overflow_y_scrollbar()
+                .child(render_plan(plan, None, &self.theme))
+                .into_any_element(),
+            TodoPlanLoadState::Ready(_) => div()
+                .py(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(self.theme.text_muted)
+                .child("No saved steps yet")
+                .into_any_element(),
+        });
+        if let TodoPlanLoadState::Ready(plan) = &self.state
+            && plan.items.len() > 4
+        {
+            content = content.child(
+                div()
+                    .w_full()
+                    .pt(px(spacing::XS))
+                    .border_t_1()
+                    .border_color(self.theme.border)
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.text_muted)
+                    .child(format!("Scroll to see {} more steps", plan.items.len() - 4)),
+            );
+        }
+        content
+    }
 }
 
 impl Render for SeatTodoView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = div()
+        let mut panel = div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
             .px(px(spacing::MD))
-            .py(px(spacing::SM))
+            .py(px(spacing::XS))
             .bg(self.theme.surface)
             .border_b_1()
-            .border_color(self.theme.border)
-            .max_h(px(SEAT_TODO_VIEW_MAX_HEIGHT))
-            .overflow_y_scrollbar();
-        match &self.state {
-            TodoPlanLoadState::Loading => panel
-                .child(todo_heading("Work plan", "Loading steps…", &self.theme))
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(self.theme.text_muted)
-                        .child("Reading the saved plan"),
-                )
-                .into_any_element(),
-            TodoPlanLoadState::Failed(error) => {
-                let label = todo_load_error(error).to_owned();
-                panel
-                    .child(todo_heading("Work plan", "Unavailable", &self.theme))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(spacing::SM))
-                            .child(
-                                div()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(self.theme.text_muted)
-                                    .child(label),
-                            )
-                            .child(
-                                Button::new("retry-seat-todo-plan")
-                                    .label("Retry")
-                                    .small()
-                                    .ghost()
-                                    .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
-                            ),
-                    )
-                    .into_any_element()
-            }
-            TodoPlanLoadState::Ready(plan) => panel
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XXXS))
-                        .child(
-                            h_flex().w_full().justify_end().child(
-                                Button::new("refresh-seat-todo-plan")
-                                    .label("Refresh plan")
-                                    .small()
-                                    .ghost()
-                                    .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
-                            ),
-                        )
-                        .child(render_plan(plan, None, &self.theme)),
-                )
-                .into_any_element(),
+            .border_color(self.theme.border);
+        panel = panel.child(self.render_header(cx));
+        if self.expanded {
+            panel = panel.child(self.render_expanded_plan());
         }
+        panel
     }
 }
 
@@ -186,37 +265,35 @@ fn render_plan(plan: &TodoPlan, seat_name: Option<&str>, theme: &Theme) -> impl 
             .gap(px(spacing::XS))
             .child(todo_heading(
                 seat_name.unwrap_or("Work plan"),
-                "No saved steps",
+                "No saved steps yet",
                 theme,
-            ))
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("This seat has not added a plan yet."),
-            );
+            ));
     }
+    let mut content = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
+    if let Some(seat_name) = seat_name {
+        content = content.child(todo_heading(seat_name, &plan_summary(plan), theme));
+    }
+    for (index, item) in plan.items.iter().enumerate() {
+        content = content.child(todo_item_row(index, item, theme));
+    }
+    content
+}
 
+fn plan_summary(plan: &TodoPlan) -> String {
+    if plan.items.is_empty() {
+        return "No saved steps".to_owned();
+    }
     let completed = plan
         .items
         .iter()
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
-    let summary = format!("{completed} of {} complete", plan.items.len());
-    let mut content = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .child(todo_heading(
-            seat_name.unwrap_or("Work plan"),
-            &summary,
-            theme,
-        ));
-    for (index, item) in plan.items.iter().enumerate() {
-        content = content.child(todo_item_row(index, item, theme));
+    let blocked = plan.items.iter().any(|item| item.blocked_reason.is_some());
+    let mut summary = format!("{completed} of {} complete", plan.items.len());
+    if blocked {
+        summary.push_str(" · Blocked");
     }
-    content
+    summary
 }
 
 fn todo_heading(title: &str, summary: &str, theme: &Theme) -> impl IntoElement {
@@ -243,11 +320,20 @@ fn todo_heading(title: &str, summary: &str, theme: &Theme) -> impl IntoElement {
 }
 
 fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoElement {
-    let (status, color) = match item.status {
-        TodoStatus::Pending => ("Next", theme.text_muted),
-        TodoStatus::InProgress => ("In progress", theme.status_running),
-        TodoStatus::Completed => ("Done", theme.text_muted),
-        TodoStatus::Cancelled => ("Cancelled", theme.text_faint),
+    let (status, color) = if item.blocked_reason.is_some() {
+        ("Blocked", theme.status_waiting)
+    } else {
+        match item.status {
+            TodoStatus::Pending => ("Next", theme.text_muted),
+            TodoStatus::InProgress => ("In progress", theme.status_running),
+            TodoStatus::Completed => ("Done", theme.text_muted),
+            TodoStatus::Cancelled => ("Cancelled", theme.text_faint),
+        }
+    };
+    let title_color = if item.status == TodoStatus::Completed {
+        theme.text_muted
+    } else {
+        theme.text
     };
     let mut row = div()
         .w_full()
@@ -259,31 +345,24 @@ fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoEleme
         })
         .pt(px(spacing::XXXS))
         .child(
-            h_flex()
+            div()
                 .w_full()
-                .items_start()
-                .gap(px(spacing::SM))
-                .child(
-                    div()
-                        .w(px(TODO_STATUS_COLUMN_WIDTH))
-                        .flex_none()
-                        .text_size(px(LABEL_SIZE))
-                        .text_color(color)
-                        .child(status),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text)
-                        .child(item.title.clone()),
-                ),
+                .text_size(px(META_SIZE))
+                .text_color(color)
+                .child(status),
+        )
+        .child(
+            div()
+                .w_full()
+                .text_size(px(BODY_SIZE))
+                .text_color(title_color)
+                .whitespace_normal()
+                .child(item.title.clone()),
         );
     if let Some(reason) = &item.blocked_reason {
         row = row.child(
             div()
-                .pl(px(TODO_STATUS_COLUMN_WIDTH + spacing::SM))
+                .w_full()
                 .text_size(px(META_SIZE))
                 .text_color(theme.status_waiting)
                 .child(format!("Blocked: {reason}")),

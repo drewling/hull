@@ -541,16 +541,22 @@ fn project_home_todos(
         ProjectHomeSection::Failed(error) => {
             project_home_error_section("Seat plans", error, theme, shell).into_any_element()
         }
-        ProjectHomeSection::Ready(plans) if plans.is_empty() => project_home_section(
-            "Seat plans",
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child("No seats to show yet"),
-            theme,
-        )
-        .into_any_element(),
+        ProjectHomeSection::Ready(plans)
+            if plans.iter().all(|todo| match &todo.plan {
+                Ok(plan) => plan.items.is_empty(),
+                Err(_) => false,
+            }) =>
+        {
+            div().into_any_element()
+        }
         ProjectHomeSection::Ready(plans) => {
+            let plans = plans
+                .iter()
+                .filter(|todo| match &todo.plan {
+                    Ok(plan) => !plan.items.is_empty(),
+                    Err(_) => true,
+                })
+                .collect::<Vec<_>>();
             let mut list = div()
                 .w_full()
                 .flex()
