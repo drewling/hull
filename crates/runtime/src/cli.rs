@@ -379,14 +379,42 @@ pub fn default_data_dir() -> Result<PathBuf, CliError> {
 /// # Errors
 /// Returns an error when the data directory, Store, or Runtime cannot be opened.
 pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
+    open_runtime_inner(data_dir, None).await
+}
+
+/// Opens the app-compatible Runtime for a work-create command and explains coordinator contention.
+///
+/// # Errors
+/// Returns an error when the data directory, Store, or Runtime cannot be opened. If the app
+/// already owns the Store, reports that work was not started and should be started from the app.
+pub async fn open_runtime_for_work_create(
+    data_dir: &Path,
+) -> Result<(Runtime, ProjectId), CliError> {
+    open_runtime_inner(
+        data_dir,
+        Some("work not started: the app holds this project; start it from the app"),
+    )
+    .await
+}
+
+async fn open_runtime_inner(
+    data_dir: &Path,
+    coordinator_busy_message: Option<&str>,
+) -> Result<(Runtime, ProjectId), CliError> {
     fs::create_dir_all(data_dir)
         .map_err(|error| CliError(format!("create data directory: {error}")))?;
     let project = load_or_create_project_id(data_dir)?;
     let launch_root =
         env::current_dir().map_err(|error| CliError(format!("read current directory: {error}")))?;
-    let opened = crate::open_host_runtime(data_dir, project, &launch_root)
-        .await
-        .map_err(|error| CliError(format!("open Hull Runtime: {error}")))?;
+    let opened = match crate::open_host_runtime(data_dir, project, &launch_root).await {
+        Ok(opened) => opened,
+        Err(crate::OpenHostRuntimeError::Store(
+            hull_store::StoreError::CoordinatorAlreadyRunning,
+        )) if let Some(message) = coordinator_busy_message => {
+            return Err(CliError(message.to_owned()));
+        }
+        Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
+    };
     let runtime = opened.runtime;
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
