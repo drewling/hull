@@ -775,6 +775,7 @@ struct ProcessRunConfig {
     environment: Vec<(OsString, OsString)>,
     max_input_bytes: usize,
     max_output_bytes: usize,
+    capture_error_output: bool,
 }
 
 enum ProcessWait {
@@ -3512,6 +3513,7 @@ impl Runtime {
             let mut every_provider_turn_reported_usage = true;
             let mut provider_error = None;
             let mut committed_turn = false;
+            let mut stop_continuation_used = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
                 if has_tools
@@ -3592,6 +3594,60 @@ impl Runtime {
                     }
                     if turn.tool_calls.is_empty() {
                         final_text = turn.text;
+                        if call_kind == turn_loop::CallKind::ToolEnabled
+                            && !stop_continuation_used
+                            && tool_dispatch != ToolDispatchMode::Disabled
+                            && let Some(paths) = self.inner.hook_config_paths.as_ref()
+                            && let Some(reason) = self
+                                .run_stop_hooks(
+                                    paths,
+                                    &context,
+                                    attempt,
+                                    &final_text,
+                                    &mut transcript_sequence,
+                                    cancellation.clone(),
+                                )
+                                .await?
+                        {
+                            if turn_loop.can_reserve_continuation_round()
+                                && !cancellation.is_cancelled()
+                            {
+                                let continuation = Message::new(
+                                    MessageId::new(),
+                                    Role::System,
+                                    vec![ContentBlock::Text {
+                                        text: format!(
+                                            "Stop hook requested one bounded continuation. Reason: {}",
+                                            hooks::redact_sensitive_text(&reason)
+                                        ),
+                                    }],
+                                );
+                                transcript_sequence = transcript_sequence.saturating_add(1);
+                                self.persist_transcript(
+                                    project,
+                                    run,
+                                    attempt,
+                                    transcript_sequence,
+                                    continuation.clone(),
+                                    lease.fence,
+                                )
+                                .await?;
+                                conversation.push(continuation);
+                                turn_loop.record_tool_round();
+                                stop_continuation_used = true;
+                                continue;
+                            }
+                            let mut diagnostics = Vec::new();
+                            self.persist_hook_diagnostic(
+                                &context,
+                                attempt,
+                                &mut transcript_sequence,
+                                "Stop hook",
+                                "continuation was not admitted because the remaining turn budget is exhausted",
+                                &mut diagnostics,
+                            )
+                            .await?;
+                        }
                         break;
                     }
                     if tool_dispatch == ToolDispatchMode::Disabled {
@@ -3621,7 +3677,7 @@ impl Runtime {
                     conversation.push(assistant_message);
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
-                        let tool_result = match self
+                        let (effective_call, tool_result) = match self
                             .dispatch_tool(
                                 &context,
                                 attempt,
@@ -3638,6 +3694,7 @@ impl Runtime {
                                 break;
                             }
                         };
+                        let outcome = tool_result.outcome().clone();
                         let uncertain = matches!(
                             tool_result.outcome(),
                             ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled
@@ -3663,6 +3720,17 @@ impl Runtime {
                             provider_error = Some(RuntimeError::EffectOutcomeUncertain);
                             break;
                         }
+                        let feedback = self
+                            .run_post_tool_use_hooks(
+                                &context,
+                                attempt,
+                                &effective_call,
+                                &outcome,
+                                &mut transcript_sequence,
+                                cancellation.clone(),
+                            )
+                            .await?;
+                        conversation.extend(feedback);
                     }
                     if provider_error.is_some() {
                         break;
@@ -4205,7 +4273,7 @@ impl Runtime {
         tool_round: u64,
         transcript_sequence: &mut u64,
         cancellation: CancellationToken,
-    ) -> Result<hull_core::ToolResult, RuntimeError> {
+    ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let project = context.scope.project();
         let registration = self
             .inner
@@ -4220,12 +4288,15 @@ impl Runtime {
                 .keys()
                 .any(|(tool_project, name)| *tool_project != Some(project) && name == call.name())
             {
-                return Ok(hull_core::ToolResult::new(
-                    call.id(),
-                    EffectId::new(),
-                    ToolOutcome::Denied {
-                        reason: "tool is not authorized for this project".into(),
-                    },
+                return Ok((
+                    call.clone(),
+                    hull_core::ToolResult::new(
+                        call.id(),
+                        EffectId::new(),
+                        ToolOutcome::Denied {
+                            reason: "tool is not authorized for this project".into(),
+                        },
+                    ),
                 ));
             }
             return Err(RuntimeError::UnknownTool);
@@ -4255,10 +4326,9 @@ impl Runtime {
             {
                 Ok(transformed) => call = transformed,
                 Err(outcome) => {
-                    return Ok(hull_core::ToolResult::new(
-                        call.id(),
-                        EffectId::new(),
-                        outcome,
+                    return Ok((
+                        call.clone(),
+                        hull_core::ToolResult::new(call.id(), EffectId::new(), outcome),
                     ));
                 }
             }
@@ -4266,12 +4336,15 @@ impl Runtime {
         if let ToolBackend::Mcp { project, .. } = &registration.backend
             && *project != context.scope.project()
         {
-            return Ok(hull_core::ToolResult::new(
-                call.id(),
-                EffectId::new(),
-                ToolOutcome::Denied {
-                    reason: "MCP server is not authorized for this project".into(),
-                },
+            return Ok((
+                call.clone(),
+                hull_core::ToolResult::new(
+                    call.id(),
+                    EffectId::new(),
+                    ToolOutcome::Denied {
+                        reason: "MCP server is not authorized for this project".into(),
+                    },
+                ),
             ));
         }
         validate_tool_backend(&registration.backend, context, &call)?;
@@ -4411,6 +4484,7 @@ impl Runtime {
                     environment: Vec::new(),
                     max_input_bytes: *max_input_bytes,
                     max_output_bytes: *max_output_bytes,
+                    capture_error_output: false,
                 },
                 context,
                 cancellation.clone(),
@@ -4475,7 +4549,7 @@ impl Runtime {
         })
         .await
         .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
-        Ok(hull_core::ToolResult::new(call_id, effect, outcome))
+        Ok((call, hull_core::ToolResult::new(call_id, effect, outcome)))
     }
 
     #[allow(
@@ -4524,6 +4598,7 @@ impl Runtime {
                         environment: project_shell_environment(std::env::vars_os()),
                         max_input_bytes: 0,
                         max_output_bytes: 64 * 1024,
+                        capture_error_output: false,
                     },
                     context,
                     cancellation,
@@ -4581,6 +4656,7 @@ impl Runtime {
                             environment: project_shell_environment(std::env::vars_os()),
                             max_input_bytes: 0,
                             max_output_bytes: 64 * 1024,
+                            capture_error_output: false,
                         },
                         &worker_context,
                         task_cancellation,
@@ -5167,6 +5243,207 @@ impl Runtime {
         Ok((transcript, decision, sequence))
     }
 
+    async fn run_post_tool_use_hooks(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        call: &ToolCall,
+        tool_outcome: &ToolOutcome,
+        sequence: &mut u64,
+        cancellation: CancellationToken,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let Some(paths) = self.inner.hook_config_paths.clone() else {
+            return Ok(Vec::new());
+        };
+        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let mut visible_messages = Vec::new();
+        for diagnostic in config.diagnostics {
+            self.persist_hook_diagnostic(
+                context,
+                attempt,
+                sequence,
+                diagnostic.source.label(),
+                diagnostic.message,
+                &mut visible_messages,
+            )
+            .await?;
+        }
+        let handlers = config.handlers.into_iter().filter(|handler| {
+            handler.event == hooks::HookEvent::PostToolUse
+                && handler
+                    .matcher
+                    .as_deref()
+                    .is_none_or(|matcher| matcher == call.name())
+        });
+        let outcome =
+            serde_json::to_value(tool_outcome).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        for handler in handlers {
+            let event_input = serde_json::json!({
+                "tool_name": call.name(),
+                "tool_input": call.arguments(),
+                "tool_result": outcome,
+            });
+            let (_, process_outcome) = self
+                .execute_hook_handler(
+                    HookExecutionSpec {
+                        paths: &paths,
+                        handler: &handler,
+                        context,
+                        attempt,
+                        event_input,
+                    },
+                    sequence,
+                    cancellation.clone(),
+                )
+                .await?;
+            match hooks::post_tool_use_feedback(&process_outcome) {
+                Ok(Some(feedback)) => {
+                    let message = Message::new(
+                        MessageId::new(),
+                        Role::System,
+                        vec![ContentBlock::Text {
+                            text: format!(
+                                "Feedback from PostToolUse hook for {}:\n{}",
+                                call.name(),
+                                hooks::redact_sensitive_text(&feedback)
+                            ),
+                        }],
+                    );
+                    *sequence = sequence.saturating_add(1);
+                    self.persist_transcript(
+                        context.scope.project(),
+                        context.run,
+                        attempt,
+                        *sequence,
+                        message.clone(),
+                        context.owner,
+                    )
+                    .await?;
+                    visible_messages.push(message);
+                }
+                Ok(None) => {}
+                Err(reason) => {
+                    self.persist_hook_diagnostic(
+                        context,
+                        attempt,
+                        sequence,
+                        handler.source.label(),
+                        reason,
+                        &mut visible_messages,
+                    )
+                    .await?;
+                }
+            }
+        }
+        Ok(visible_messages)
+    }
+
+    async fn run_stop_hooks(
+        &self,
+        paths: &hooks::HookConfigPaths,
+        context: &RunContext,
+        attempt: AttemptId,
+        last_assistant_message: &str,
+        sequence: &mut u64,
+        cancellation: CancellationToken,
+    ) -> Result<Option<String>, RuntimeError> {
+        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let mut visible_messages = Vec::new();
+        for diagnostic in config.diagnostics {
+            self.persist_hook_diagnostic(
+                context,
+                attempt,
+                sequence,
+                diagnostic.source.label(),
+                diagnostic.message,
+                &mut visible_messages,
+            )
+            .await?;
+        }
+        let mut continuation = None;
+        for handler in config
+            .handlers
+            .into_iter()
+            .filter(|handler| handler.event == hooks::HookEvent::Stop)
+        {
+            let event_input = serde_json::json!({
+                "last_assistant_message": last_assistant_message,
+                "stop_hook_active": false,
+            });
+            let (_, outcome) = self
+                .execute_hook_handler(
+                    HookExecutionSpec {
+                        paths,
+                        handler: &handler,
+                        context,
+                        attempt,
+                        event_input,
+                    },
+                    sequence,
+                    cancellation.clone(),
+                )
+                .await?;
+            match hooks::stop_decision(&outcome) {
+                Ok(hooks::StopDecision::Complete) => {}
+                Ok(hooks::StopDecision::Continue { reason }) => {
+                    continuation.get_or_insert(reason);
+                }
+                Err(reason) => {
+                    self.persist_hook_diagnostic(
+                        context,
+                        attempt,
+                        sequence,
+                        handler.source.label(),
+                        reason,
+                        &mut visible_messages,
+                    )
+                    .await?;
+                }
+            }
+        }
+        if let Some(reason) = continuation {
+            if cancellation.is_cancelled() {
+                self.persist_hook_diagnostic(
+                    context,
+                    attempt,
+                    sequence,
+                    "Stop hook",
+                    "continuation was not admitted because the run was cancelled",
+                    &mut visible_messages,
+                )
+                .await?;
+                return Ok(None);
+            }
+            Ok(Some(reason))
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn persist_hook_diagnostic(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        sequence: &mut u64,
+        source: &'static str,
+        reason: &'static str,
+        visible_messages: &mut Vec<Message>,
+    ) -> Result<(), RuntimeError> {
+        let message = hook_diagnostic_message(source, reason);
+        *sequence = sequence.saturating_add(1);
+        self.persist_transcript(
+            context.scope.project(),
+            context.run,
+            attempt,
+            *sequence,
+            message.clone(),
+            context.owner,
+        )
+        .await?;
+        visible_messages.push(message);
+        Ok(())
+    }
+
     async fn execute_hook_handler(
         &self,
         spec: HookExecutionSpec<'_>,
@@ -5194,6 +5471,7 @@ impl Runtime {
                 environment: project_shell_environment(std::env::vars_os()),
                 max_input_bytes: 64 * 1024,
                 max_output_bytes: 64 * 1024,
+                capture_error_output: true,
             },
             context,
             cancellation,
@@ -5492,6 +5770,7 @@ impl Runtime {
                     environment: project_shell_environment(std::env::vars_os()),
                     max_input_bytes: 64 * 1024,
                     max_output_bytes: 64 * 1024,
+                    capture_error_output: true,
                 },
                 context,
                 cancellation.clone(),
@@ -6181,6 +6460,7 @@ async fn run_bounded_process_with_output(
         environment,
         max_input_bytes,
         max_output_bytes,
+        capture_error_output,
     } = config;
     if stdin_data
         .as_ref()
@@ -6383,6 +6663,15 @@ async fn run_bounded_process_with_output(
             },
             Some(status) => {
                 let exit_code = status.code();
+                let message = if capture_error_output {
+                    format!(
+                        "exit_status: {exit_code:?}\nstdout:\n{}\nstderr:\n{}",
+                        String::from_utf8_lossy(&stdout),
+                        String::from_utf8_lossy(&stderr)
+                    )
+                } else {
+                    "authorized process exited unsuccessfully".to_owned()
+                };
                 ToolOutcome::Error {
                     code: if exit_code == Some(2) {
                         "process_exit_2"
@@ -6390,7 +6679,7 @@ async fn run_bounded_process_with_output(
                         "process_failed"
                     }
                     .into(),
-                    message: "authorized process exited unsuccessfully".into(),
+                    message,
                 }
             }
             None => ToolOutcome::Unknown {

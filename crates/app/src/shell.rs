@@ -213,6 +213,7 @@ struct ShellLayout {
 struct FocusVisibility {
     project_switcher: bool,
     roster: bool,
+    detail: bool,
 }
 
 fn toggle_sidebar_state(
@@ -374,6 +375,16 @@ fn focus_ring_visibility(roster: &RosterUiState, narrow: bool) -> (bool, bool, b
             roster.wide_focus_target,
         );
     (project_switcher, roster_focused, detail)
+}
+
+fn roster_handles_vertical_navigation(
+    wide_mode: bool,
+    sidebar_visibility: WideSidebarVisibility,
+    focus_target: Option<WideFocusTarget>,
+) -> bool {
+    !wide_mode
+        || (sidebar_visibility == WideSidebarVisibility::Visible
+            && focus_target != Some(WideFocusTarget::Detail))
 }
 
 fn detail_tab_shortcut(
@@ -1425,9 +1436,11 @@ impl AppShell {
         match key {
             "up" | "down"
                 if !self.snapshot.seats.is_empty()
-                    && (!wide_mode
-                        || self.ui.roster.wide_sidebar_visibility
-                            == WideSidebarVisibility::Visible) =>
+                    && roster_handles_vertical_navigation(
+                        wide_mode,
+                        self.ui.roster.wide_sidebar_visibility,
+                        self.ui.roster.wide_focus_target,
+                    ) =>
             {
                 self.move_roster_selection(key == "down", wide_mode, window, cx);
             }
@@ -1631,7 +1644,7 @@ impl Render for AppShell {
         let theme = Theme::for_appearance(appearance, self.ui.increase_contrast);
         theme.apply_to_kit(cx);
         let narrow = window.bounds().size.width < px(960.);
-        let (project_switcher, roster, _) = focus_ring_visibility(&self.ui.roster, narrow);
+        let (project_switcher, roster, detail) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -1663,6 +1676,7 @@ impl Render for AppShell {
         let focus = FocusVisibility {
             project_switcher,
             roster,
+            detail,
         };
 
         let titlebar = render_titlebar(
@@ -1994,7 +2008,23 @@ impl AppShell {
         }
 
         let content = self.render_main_content(theme, window, cx);
-        body = body.child(content);
+        body = body.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(content)
+                .when(focus.detail, |pane| {
+                    pane.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .border_1()
+                            .border_color(theme.focus),
+                    )
+                }),
+        );
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
                 &self.snapshot,
