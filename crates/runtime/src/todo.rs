@@ -226,7 +226,8 @@ mod tests {
     struct TodoToolProvider {
         calls: AtomicUsize,
         observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
-        item: TodoItem,
+        observed_messages: Arc<std::sync::Mutex<Vec<Vec<(Role, Vec<String>)>>>>,
+        items: Vec<TodoItem>,
     }
 
     impl Provider for TodoToolProvider {
@@ -242,15 +243,31 @@ mod tests {
             _cancellation: CancellationToken,
         ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
             let call_number = self.calls.fetch_add(1, Ordering::SeqCst);
+            let messages = request
+                .messages()
+                .iter()
+                .map(|message| {
+                    let text = message
+                        .content()
+                        .iter()
+                        .filter_map(|block| match block {
+                            ContentBlock::Text { text } => Some(text.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    (message.role(), text)
+                })
+                .collect();
+            self.observed_messages.lock().unwrap().push(messages);
             if call_number == 0 {
                 assert!(request.tools().iter().any(|tool| tool.name == TOOL_NAME));
-                let item = self.item.clone();
+                let items = self.items.clone();
                 Box::pin(async move {
                     let provider_call_id = hull_core::ProviderCallId::new("todo-call").unwrap();
                     let arguments = json!({
                         "action": "replace",
                         "expected_revision": 0,
-                        "items": [item]
+                        "items": items
                     });
                     let events = vec![
                         Ok(ProviderEvent::ToolCallStarted {
@@ -351,19 +368,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn runtime_todo_tool_round_trip_saves_and_returns_the_seat_plan() {
+    async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_finishes() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
         let seat = SeatId::new();
         let task = TaskId::new();
-        let item = TodoItem {
+        let active_item = TodoItem {
             id: hull_core::TodoItemId::new(),
-            title: "Persist the todo plan".into(),
+            title: "Persist the active step".into(),
             status: TodoStatus::InProgress,
             blocked_reason: None,
         };
+        let remaining_item = TodoItem {
+            id: hull_core::TodoItemId::new(),
+            title: "Verify the remaining step".into(),
+            status: TodoStatus::Pending,
+            blocked_reason: None,
+        };
         let observed_outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed_messages = Arc::new(std::sync::Mutex::new(Vec::new()));
         let route_id = RouteId::from("todo-test-route");
         let provider_id = ProviderId::from("todo-test-provider");
         let route = Route::new(
@@ -380,7 +404,8 @@ mod tests {
         let provider = Arc::new(TodoToolProvider {
             calls: AtomicUsize::new(0),
             observed_outcomes: observed_outcomes.clone(),
-            item: item.clone(),
+            observed_messages: observed_messages.clone(),
+            items: vec![active_item.clone(), remaining_item.clone()],
         });
         let runtime = Runtime::new(
             store,
@@ -422,7 +447,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+        assert!(provider.calls.load(Ordering::SeqCst) >= 2);
         assert!(
             observed_outcomes
                 .lock()
@@ -442,8 +467,59 @@ mod tests {
             .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
             .unwrap();
         assert_eq!(plan.revision, 1);
-        assert_eq!(plan.items, vec![item]);
+        assert_eq!(
+            plan.items,
+            vec![active_item.clone(), remaining_item.clone()]
+        );
         assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
+
+        let messages = observed_messages.lock().unwrap();
+        let nudge_requests = messages
+            .iter()
+            .filter(|request_messages| {
+                request_messages.iter().any(|(role, blocks)| {
+                    *role == Role::System
+                        && blocks.iter().any(|text| {
+                            text.contains(&active_item.title)
+                                && text.contains(&remaining_item.title)
+                                && text.to_ascii_lowercase().contains("continue")
+                                && text.to_ascii_lowercase().contains("blocker")
+                        })
+                })
+            })
+            .count();
+        assert_eq!(
+            nudge_requests, 1,
+            "unfinished saved work needs one harness nudge"
+        );
+        let nudged_request = messages
+            .iter()
+            .find(|request_messages| {
+                request_messages.iter().any(|(role, blocks)| {
+                    *role == Role::System
+                        && blocks.iter().any(|text| {
+                            text.contains(&active_item.title)
+                                && text.contains(&remaining_item.title)
+                        })
+                })
+            })
+            .expect("the unfinished plan nudge is present");
+        assert_eq!(
+            nudged_request
+                .iter()
+                .filter(|(role, _)| *role == Role::User)
+                .count(),
+            1,
+            "the harness nudge must not be injected as a user message"
+        );
+        assert!(
+            nudged_request
+                .iter()
+                .filter(|(role, _)| *role == Role::User)
+                .flat_map(|(_, blocks)| blocks)
+                .any(|text| text == "Save this todo item"),
+            "the original user message remains the only user message"
+        );
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
