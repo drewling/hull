@@ -7,6 +7,8 @@ mod decisions_view;
 mod fixtures;
 #[cfg(test)]
 mod focus_test_support;
+mod focus_trap;
+mod hull_row;
 mod launch;
 mod notices;
 mod palette;
