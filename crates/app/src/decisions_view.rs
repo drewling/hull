@@ -655,11 +655,10 @@ impl DecisionsView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(_) => {
-                        if this.state.finish_answer(command, Ok(())) {
-                            this.notices
-                                .confirm_action("Answer recorded", Instant::now());
-                            this.reload(false, cx);
-                        }
+                        this.state.finish_answer(command, Ok(()));
+                        this.notices
+                            .confirm_action("Answer recorded", Instant::now());
+                        this.reload(false, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         if this.state.finish_rejected_answer(command, reason) {
