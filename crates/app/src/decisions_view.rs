@@ -581,7 +581,7 @@ impl DecisionsView {
                 match result {
                     Ok(_) => {
                         this.proposal_transition = None;
-                        this.state.answer_status = Some("Suggestion rejected".into());
+                        this.state.answer_status = None;
                         this.reload(false, cx);
                     }
                     Err(ProposalTransitionError::Stale) => {
