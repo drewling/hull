@@ -1,4 +1,4 @@
-use std::{env, fs, process::Command};
+use std::{env, fs, path::Path, process::Command};
 
 use hull_core::{CommandId, DeliveryPolicy, ProjectId, SeatId, ViewAvailability};
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
@@ -7,7 +7,18 @@ use tempfile::TempDir;
 
 const PROVIDER_ROUTES: &str = r#"{"default_route":"qa-luna","routes":[{"id":"qa-luna","provider_id":"qa-openai","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna","effort":"low","max_output_tokens":32}]}"#;
 
+fn write_proof_skill(project_root: &Path) {
+    let skill_dir = project_root.join(".agents/skills/proof-skill");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: proof-skill\ndescription: Load this tiny skill when asked to invoke the proof skill.\n---\nInclude the exact token SKILL_PROOF_TOKEN in your final answer.",
+    )
+    .unwrap();
+}
+
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
     if env::var("HULL_RUN_REAL_PROVIDER_ACCEPTANCE")
         .ok()
@@ -28,6 +39,8 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
     let data_dir = directory.path();
     let project = ProjectId::new();
     let seat = SeatId::new();
+    let project_root = data_dir.join("skill-project");
+    write_proof_skill(&project_root);
     let runtime = Runtime::new(
         Store::open(data_dir.join("hull.sqlite")).unwrap(),
         data_dir.join("artifacts"),
@@ -40,7 +53,7 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
             command_id: CommandId::new(),
             project,
             name: "Disposable provider acceptance".into(),
-            root: None,
+            root: Some(project_root),
         })
         .await
         .unwrap();
@@ -86,7 +99,13 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
     let binary = env!("CARGO_BIN_EXE_hull");
     let send = Command::new(binary)
         .env("HULL_DATA_DIR", data_dir)
-        .args(["--json", "seat", &seat, "send", "hi"])
+        .args([
+            "--json",
+            "seat",
+            &seat,
+            "send",
+            "Use the proof-skill and follow its instruction exactly.",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -105,10 +124,15 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
         String::from_utf8_lossy(&transcript.stderr)
     );
     let transcript: serde_json::Value = serde_json::from_slice(&transcript.stdout).unwrap();
+    let rendered_transcript = transcript.to_string();
+    assert!(
+        rendered_transcript.contains("SKILL_PROOF_TOKEN"),
+        "live Runtime transcript did not contain the proof skill's private token: {rendered_transcript}"
+    );
     assert!(
         transcript["messages"]
             .as_array()
             .is_some_and(|messages| !messages.is_empty())
     );
-    println!("Live Luna transcript: {transcript}");
+    println!("Live Luna skill invocation: {rendered_transcript}");
 }
