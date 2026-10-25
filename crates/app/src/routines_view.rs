@@ -20,7 +20,7 @@ use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, QueueItemId, Recurrence,
     RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
-    WakeId,
+    WakeId, format_local_timestamp,
 };
 use hull_runtime::RoutineNextRunPreview;
 use hull_store::{
@@ -255,7 +255,11 @@ impl RoutinesView {
                 "Reviewer",
                 Some(hull_store::RoutineLastRunState::Failed),
             ),
-            ("Check new product signals", "Researcher", None),
+            (
+                "Check new product signals",
+                "Research and competitive customer signals",
+                None,
+            ),
         ] {
             let seat = self
                 .seat_names
@@ -1631,7 +1635,6 @@ fn render_schedule_and_seat(schedule: String, seat: String, theme: &Theme) -> gp
         .child(
             div()
                 .min_w_0()
-                .flex_1()
                 .truncate()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
@@ -1910,17 +1913,10 @@ where
         hull_store::RoutineLastRunState::Ok => "Succeeded",
         hull_store::RoutineLastRunState::Failed => "Failed",
     };
-    let local = last_run.at.as_utc().with_timezone(timezone);
-    let local_now = now.as_utc().with_timezone(timezone);
-    let compact = if local.date_naive() == local_now.date_naive() {
-        local.format("%-I:%M %p").to_string()
-    } else {
-        local.format("%b %-d").to_string()
-    };
-    let full = local.format("%B %-d, %Y at %-I:%M:%S %p %Z").to_string();
+    let formatted = format_local_timestamp(last_run.at, now, timezone);
     (
-        format!("{state} · {compact}"),
-        Some(format!("{state} · {full}")),
+        format!("{state} · {}", formatted.compact),
+        Some(format!("{state} · {}", formatted.full)),
     )
 }
 
