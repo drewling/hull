@@ -5384,6 +5384,20 @@ fn validate_tool_backend(
     if matches!(backend, ToolBackend::ProjectShell) {
         return validate_project_shell_arguments(call.arguments());
     }
+    if let ToolBackend::ProjectApplyPatch { project, root } = backend {
+        return if context.scope.project() == *project
+            && root.is_dir()
+            && call
+                .arguments()
+                .get("patch")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+        {
+            Ok(())
+        } else {
+            Err(RuntimeError::InvalidToolArguments)
+        };
+    }
     let (project, is_write) = match backend {
         ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
         ToolBackend::ProjectShell => return Err(RuntimeError::InvalidToolArguments),
@@ -5396,7 +5410,9 @@ fn validate_tool_backend(
         }
         ToolBackend::ProjectFileRead { project, .. } => (*project, false),
         ToolBackend::ProjectFileWrite { project, .. } => (*project, true),
-        ToolBackend::BoundedProcess { .. } => unreachable!("handled above"),
+        ToolBackend::ProjectApplyPatch { .. } | ToolBackend::BoundedProcess { .. } => {
+            unreachable!("handled above")
+        }
     };
     if context.scope.project() != project
         || ProjectRelativePath::new(
