@@ -976,8 +976,7 @@ fn seat_setting_button(
     if disabled {
         button.into_any_element()
     } else {
-        crate::theme::focus_ring(button.on_click(on_click), focus, window, theme)
-            .into_any_element()
+        crate::theme::focus_ring(button.on_click(on_click), focus, window, theme).into_any_element()
     }
 }
 
