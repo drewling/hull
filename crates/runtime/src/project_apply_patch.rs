@@ -69,6 +69,8 @@ pub(crate) enum ApplyPatchError {
     InvalidPatch(&'static str),
     #[error("patch path is invalid")]
     InvalidPath,
+    #[error("patch target's parent directory does not exist")]
+    MissingParentDirectory,
     #[error("patch path appears more than once")]
     DuplicatePath,
     #[error("patch target does not match the file")]
@@ -846,6 +848,11 @@ fn checked_target(root: &Path, path: &ProjectRelativePath) -> Result<PathBuf, Ap
             {
                 return Ok(target);
             }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound && index + 1 < components.len() =>
+            {
+                return Err(ApplyPatchError::MissingParentDirectory);
+            }
             Err(_) => return Err(ApplyPatchError::InvalidPath),
         }
     }
@@ -1197,6 +1204,25 @@ mod tests {
                 "invalid paths must be rejected before file reads"
             )),
             Err(ApplyPatchError::InvalidPath)
+        );
+    }
+
+    #[test]
+    fn add_to_missing_parent_reports_the_missing_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let patch = "*** Begin Patch\n*** Add File: new/nested/file.txt\n+content\n*** End Patch";
+
+        let error = validate_patch(patch, |path| read_project_file(root, path)).unwrap_err();
+
+        assert_eq!(
+            error,
+            ApplyPatchError::MissingParentDirectory,
+            "nested Add failures should explain that the parent directory is absent"
+        );
+        assert_eq!(
+            error.to_string(),
+            "patch target's parent directory does not exist"
         );
     }
 

@@ -40,6 +40,26 @@ const FAKE_REPLY: &str = "Slice 05 fake provider completed the request";
 type CapturedRequestOptions = (Option<ProviderEffort>, Option<u32>);
 type CapturedRequests = Arc<Mutex<Vec<CapturedRequestOptions>>>;
 
+#[test]
+fn work_create_reports_when_the_app_holds_the_project_store() {
+    let directory = TempDir::new().unwrap();
+    let _app_store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["work", "create", "A task that must not start"])
+        .env("HULL_DATA_DIR", directory.path())
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert_eq!(output.stdout.as_slice(), b"");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("work not started: the app holds this project; start it from the app"),
+        "unexpected CLI error: {stderr}"
+    );
+}
+
 #[tokio::test]
 async fn work_commands_report_queued_creation_and_status_from_binary() {
     let directory = TempDir::new().unwrap();
@@ -101,6 +121,14 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
         ],
     );
     assert_eq!(created_json["status"], "queued");
+    assert_eq!(created_json["run"], serde_json::Value::Null);
+    assert_eq!(created_json["run_status"], "not_started");
+    assert!(
+        created_json["start_reason"]
+            .as_str()
+            .unwrap()
+            .contains("no configured provider route")
+    );
     assert_eq!(created_json["seat"], seat.to_string());
     eprintln!("hull work create output: {}", created_stdout.trim());
 
@@ -131,6 +159,8 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
     );
     assert_eq!(status_json["task"], task);
     assert_eq!(status_json["status"], "queued");
+    assert_eq!(status_json["run"], serde_json::Value::Null);
+    assert_eq!(status_json["run_status"], serde_json::Value::Null);
     eprintln!("hull work status output: {}", status_stdout.trim());
 }
 
@@ -359,7 +389,9 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     .await
     .unwrap();
     assert_eq!(queued["status"], "queued");
+    assert_eq!(queued["run_status"], "completed");
     assert_eq!(queued["seat"], serde_json::to_value(seat).unwrap());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     let task = queued["task"].as_str().unwrap().to_owned();
     let status = cli::execute(
         &runtime,
@@ -373,6 +405,8 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     .await
     .unwrap();
     assert_eq!(status["status"], "queued");
+    assert_eq!(status["run"], queued["run"]);
+    assert_eq!(status["run_status"], "completed");
     assert_eq!(status["outcome"], "A small queued task");
     let listed = cli::execute(
         &runtime,
@@ -382,13 +416,12 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     )
     .await
     .unwrap();
-    assert!(
-        listed["works"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|work| { work["task"] == queued["task"] && work["status"] == "queued" })
-    );
+    assert!(listed["works"].as_array().unwrap().iter().any(|work| {
+        work["task"] == queued["task"]
+            && work["status"] == "queued"
+            && work["run"] == queued["run"]
+            && work["run_status"] == "completed"
+    }));
 
     let ad_hoc = cli::execute(
         &runtime,
@@ -399,10 +432,13 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     .await
     .unwrap();
     assert_eq!(ad_hoc["completed"], true);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         requests.lock().unwrap().as_slice(),
-        &[(Some(ProviderEffort::Low), Some(64))]
+        &[
+            (Some(ProviderEffort::Low), Some(64)),
+            (Some(ProviderEffort::Low), Some(64)),
+        ]
     );
     let transcript = cli::execute(
         &runtime,
@@ -488,7 +524,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         })
         .await
         .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
     let owner_name = "slice05-mission-acceptance".to_owned();
     let owner = runtime
         .acquire_owner(
@@ -718,7 +754,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     .await
     .unwrap();
     assert_eq!(empty_inbox["decisions"].as_array().unwrap().len(), 0);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), 8)
         .await
@@ -758,7 +794,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
                 .pending_wakes_due(project, Timestamp::now(), 8)
                 .await
                 .unwrap();
-            if calls.load(Ordering::SeqCst) == 3 && pending.is_empty() {
+            if calls.load(Ordering::SeqCst) == 4 && pending.is_empty() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;

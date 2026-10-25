@@ -134,6 +134,7 @@ mod tests {
         assert_eq!(seat_plan.items, items);
 
         host.shutdown_and_join();
+        drop(store);
         let _ = fs::remove_dir_all(root);
     }
 }
