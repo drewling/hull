@@ -16,7 +16,9 @@ pub(in crate::shell) enum AppDestination {
 }
 
 pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
-    if launch.fixture.is_some() {
+    if launch.capture_decision.is_some() {
+        AppDestination::Inbox
+    } else if launch.fixture.is_some() {
         AppDestination::Seats
     } else {
         AppDestination::ProjectHome
@@ -79,8 +81,31 @@ impl AppShell {
             && self.inbox.is_none()
             && let Some(data) = self.runtime_data.clone()
         {
-            self.inbox =
-                Some(cx.new(|cx| crate::decisions_view::DecisionsView::new(data, window, cx)));
+            let filter = if self.capture_answered {
+                hull_store::DecisionInboxFilter::Answered
+            } else {
+                hull_store::DecisionInboxFilter::WaitingOnYou
+            };
+            let capture_retry_proposal = self.capture_retry_proposal;
+            let inbox = cx.new(|cx| {
+                crate::decisions_view::DecisionsView::new(
+                    data,
+                    filter,
+                    capture_retry_proposal,
+                    window,
+                    cx,
+                )
+            });
+            self.inbox_subscription = Some(cx.subscribe(
+                &inbox,
+                |shell, _inbox, _: &crate::decisions_view::InboxCountInvalidated, cx| {
+                    shell.refresh_inbox_count(cx);
+                },
+            ));
+            self.inbox = Some(inbox);
+            if let (Some(inbox), Some(decision)) = (&self.inbox, self.capture_decision.take()) {
+                inbox.update(cx, |inbox, cx| inbox.open_decision(decision, cx));
+            }
         }
     }
 
@@ -93,7 +118,10 @@ impl AppShell {
         self.destination = AppDestination::Inbox;
         self.initialize_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
-            inbox.update(cx, |inbox, cx| inbox.open_decision(id, cx));
+            inbox.update(cx, |inbox, cx| {
+                inbox.open_decision(id, cx);
+                inbox.focus(window, cx);
+            });
         }
         cx.notify();
     }

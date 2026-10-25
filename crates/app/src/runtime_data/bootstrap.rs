@@ -14,7 +14,7 @@ pub(crate) mod terminal;
 mod transcript;
 #[path = "user_model.rs"]
 pub(crate) mod user_model;
-pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome};
+pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub(crate) use seat_control::SeatControlRequest;
 

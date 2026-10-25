@@ -15,6 +15,9 @@ pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
     pub fixture: Option<AppSnapshot>,
     pub provider_usage_fixture: Option<ProviderUsageFixture>,
+    pub capture_decision: Option<hull_core::DecisionId>,
+    pub capture_answered: bool,
+    pub capture_retry_proposal: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +52,9 @@ impl AppLaunch {
         let mut args = args.into_iter();
         let mut fixture = None;
         let mut provider_usage_fixture = None;
+        let mut capture_decision = None;
+        let mut capture_answered = false;
+        let mut capture_retry_proposal = false;
         let mut seat_count = None;
         let mut data_dir = None;
 
@@ -65,6 +71,14 @@ impl AppLaunch {
                     let state = next_value(&mut args, "--capture-usage-fixture")?;
                     provider_usage_fixture = Some(parse_provider_usage_fixture(&state)?);
                 }
+                "--capture-decision" => {
+                    let value = next_value(&mut args, "--capture-decision")?;
+                    let id = uuid::Uuid::parse_str(&value)
+                        .map_err(|_| "--capture-decision must be a decision UUID".to_owned())?;
+                    capture_decision = Some(hull_core::DecisionId::from_uuid(id));
+                }
+                "--capture-answered" => capture_answered = true,
+                "--capture-retry-proposal" => capture_retry_proposal = true,
                 "--seat-count" => {
                     let count = next_value(&mut args, "--seat-count")?
                         .parse::<usize>()
@@ -96,6 +110,15 @@ impl AppLaunch {
         if fixture.is_none() && provider_usage_fixture.is_some() {
             return Err("--capture-usage-fixture requires --capture-fixture".to_owned());
         }
+        if capture_decision.is_some() && data_dir.is_none() {
+            return Err("--capture-decision requires --data-dir".to_owned());
+        }
+        if capture_answered && capture_decision.is_none() {
+            return Err("--capture-answered requires --capture-decision".to_owned());
+        }
+        if capture_retry_proposal && capture_decision.is_none() {
+            return Err("--capture-retry-proposal requires --capture-decision".to_owned());
+        }
         if let Some(data_dir) = &data_dir {
             validate_scratch_dir(data_dir, fixture.is_some())?;
         }
@@ -110,6 +133,9 @@ impl AppLaunch {
             data_dir,
             fixture,
             provider_usage_fixture,
+            capture_decision,
+            capture_answered,
+            capture_retry_proposal,
         })
     }
 }
@@ -204,7 +230,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: hull [--data-dir PATH] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
+    "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
 }
 
 #[cfg(test)]
@@ -260,6 +286,29 @@ mod tests {
             .expect("explicit Runtime data directory");
         assert!(launch.fixture.is_none());
         assert_eq!(launch.data_dir, Some(path));
+    }
+
+    #[test]
+    fn proposal_capture_requires_runtime_data_and_targets_the_requested_decision() {
+        let id = Uuid::now_v7();
+        assert!(parse(&["--capture-decision", &id.to_string()]).is_err());
+        assert!(parse(&["--capture-answered"]).is_err());
+        assert!(parse(&["--capture-retry-proposal"]).is_err());
+        let launch = parse(&[
+            "--capture-decision",
+            &id.to_string(),
+            "--capture-answered",
+            "--capture-retry-proposal",
+            "--data-dir",
+            ".",
+        ])
+        .expect("capture selection with Runtime data directory");
+        assert_eq!(
+            launch.capture_decision,
+            Some(hull_core::DecisionId::from_uuid(id))
+        );
+        assert!(launch.capture_answered);
+        assert!(launch.capture_retry_proposal);
     }
 
     #[test]
