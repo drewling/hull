@@ -93,6 +93,7 @@ use hull_store::{
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    ffi::OsString,
     fs::{self, File, OpenOptions},
     future::Future,
     io::{Read, Write},
@@ -120,6 +121,8 @@ const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const MAX_TOOL_ROUNDS: usize = 16;
 const MAX_ROUTE_ATTEMPTS: usize = 4;
+const DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 10 * 60;
+const MAX_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 
 #[cfg(test)]
@@ -754,6 +757,7 @@ struct ProcessRunConfig {
     fixed_args: Vec<String>,
     stdin_data: Option<String>,
     timeout: std::time::Duration,
+    environment: Vec<(OsString, OsString)>,
     max_input_bytes: usize,
     max_output_bytes: usize,
 }
@@ -4056,7 +4060,11 @@ impl Runtime {
                         executable: PathBuf::from("/bin/sh"),
                         fixed_args: vec!["-c".into(), command.to_owned()],
                         stdin_data: None,
-                        timeout: std::time::Duration::from_secs(30),
+                        timeout: std::time::Duration::from_secs(
+                            project_shell_timeout_seconds(call.arguments())
+                                .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
+                        ),
+                        environment: project_shell_environment(std::env::vars_os()),
                         max_input_bytes: 0,
                         max_output_bytes: 64 * 1024,
                     },
@@ -4093,6 +4101,7 @@ impl Runtime {
                             .to_owned(),
                     ),
                     timeout: *timeout,
+                    environment: Vec::new(),
                     max_input_bytes: *max_input_bytes,
                     max_output_bytes: *max_output_bytes,
                 },
@@ -4748,7 +4757,8 @@ fn validate_tool_backend(
         };
     }
     if matches!(backend, ToolBackend::ProjectShell) {
-        return if call.arguments()["command"].as_str().is_some() {
+        let timeout_is_valid = project_shell_timeout_seconds(call.arguments()).is_some();
+        return if call.arguments()["command"].as_str().is_some() && timeout_is_valid {
             Ok(())
         } else {
             Err(RuntimeError::InvalidToolArguments)
@@ -4799,6 +4809,44 @@ fn validate_tool_backend(
     Ok(())
 }
 
+fn project_shell_environment(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    let mut inherited: HashMap<OsString, OsString> = inherited.into_iter().collect();
+    let mut path_entries = Vec::new();
+    if let Some(path) = inherited.remove(OsString::from("PATH").as_os_str()) {
+        path_entries
+            .extend(std::env::split_paths(&path).filter(|entry| !entry.as_os_str().is_empty()));
+    }
+    for standard in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+        let path = PathBuf::from(standard);
+        if !path_entries.contains(&path) {
+            path_entries.push(path);
+        }
+    }
+
+    let mut environment = vec![(
+        OsString::from("PATH"),
+        std::env::join_paths(path_entries)
+            .unwrap_or_else(|_| OsString::from("/usr/bin:/bin:/usr/sbin:/sbin")),
+    )];
+    for name in ["HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"] {
+        if let Some(value) = inherited.remove(OsString::from(name).as_os_str()) {
+            environment.push((OsString::from(name), value));
+        }
+    }
+    environment
+}
+
+fn project_shell_timeout_seconds(arguments: &serde_json::Value) -> Option<u64> {
+    match arguments.get("timeout_seconds") {
+        None => Some(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
+        Some(value) => value
+            .as_u64()
+            .filter(|timeout| (1..=MAX_PROJECT_SHELL_TIMEOUT_SECONDS).contains(timeout)),
+    }
+}
+
 async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError> {
     let mut first_error = None;
     for session in sessions {
@@ -4827,6 +4875,7 @@ async fn run_bounded_process(
         fixed_args,
         stdin_data,
         timeout,
+        environment,
         max_input_bytes,
         max_output_bytes,
     } = config;
@@ -4854,6 +4903,7 @@ async fn run_bounded_process(
             timeout,
             max_output_bytes,
             stdin_data,
+            environment,
         );
         ToolOutcome::Error {
             code: "process_platform_unsupported".into(),
@@ -4876,6 +4926,7 @@ async fn run_bounded_process(
             .args(fixed_args)
             .current_dir(root)
             .env_clear()
+            .envs(environment)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
