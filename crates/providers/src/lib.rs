@@ -10,8 +10,8 @@ pub mod adapters;
 
 pub use fallback::{
     Attempt, Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef,
-    DisclosureApprovals, DisclosureCategory, FailureKind, FallbackPolicy, ProviderId, RetryBudget,
-    RetryDecision, Route, RouteCapabilities, RouteId, parse_retry_after,
+    FailureKind, FallbackPolicy, ProviderId, RetryBudget, RetryDecision, Route, RouteCapabilities,
+    RouteId, parse_retry_after,
 };
 pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{
@@ -23,8 +23,8 @@ pub use sse::{SseDecoder, SseError};
 #[cfg(test)]
 mod tests {
     use super::{
-        Attempt, Capability, CredentialRef, DisclosureApprovals, DisclosureCategory, FailureKind,
-        FallbackPolicy, ProviderId, Route, RouteCapabilities, RouteId,
+        Attempt, Capability, CredentialRef, FailureKind, FallbackPolicy, ProviderId, Route,
+        RouteCapabilities, RouteId,
     };
     use hull_core::AttemptId;
 
@@ -46,7 +46,6 @@ mod tests {
                 required: [Capability::Streaming].into_iter().collect(),
                 available: [Capability::Streaming].into_iter().collect(),
             },
-            [DisclosureCategory::Project].into_iter().collect(),
         )
     }
 
@@ -186,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn fallback_allows_configured_route_without_disclosure_approval() {
+    fn fallback_uses_configured_routes_and_skips_unsupported_capabilities() {
         let routes = [
             route("primary", "alpha", Some("credential-a")),
             Route::new(
@@ -199,7 +198,6 @@ mod tests {
                     required: [Capability::Streaming].into_iter().collect(),
                     available: [Capability::Streaming].into_iter().collect(),
                 },
-                DisclosureApprovals::default(),
             ),
             Route::new(
                 RouteId::from("missing-capability"),
@@ -211,7 +209,6 @@ mod tests {
                     required: [Capability::Streaming].into_iter().collect(),
                     available: std::collections::BTreeSet::new().into_iter().collect(),
                 },
-                [DisclosureCategory::Project].into_iter().collect(),
             ),
             route("safe", "delta", Some("credential-d")),
         ];
@@ -244,7 +241,6 @@ mod tests {
                         .collect(),
                     available: [Capability::Streaming].into_iter().collect(),
                 },
-                [DisclosureCategory::Project].into_iter().collect(),
             ),
         ];
         let attempts = [Attempt {
@@ -268,7 +264,6 @@ mod tests {
                 required: [Capability::Streaming].into_iter().collect(),
                 available: [Capability::Streaming].into_iter().collect(),
             },
-            [DisclosureCategory::Project].into_iter().collect(),
         );
         assert_eq!(
             candidate.endpoint(),

@@ -210,7 +210,7 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
         scope.clone(),
         source_revision.clone(),
         "capture-seed-v1".to_owned(),
-        SourcePermissions::new(true, true, Vec::new())?,
+        SourcePermissions::new(true, true),
         SourceStatus::Active,
         Timestamp::now(),
     )?;
@@ -271,7 +271,7 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
             vec![ImportAdoptionSelection::new(
                 0,
                 vec!["capture-import-1".to_owned()],
-                SourcePermissions::new(true, true, Vec::new())?,
+                SourcePermissions::new(true, true),
             )],
         )
         .await?;

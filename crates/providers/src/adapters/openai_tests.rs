@@ -1,7 +1,7 @@
 use super::OpenAiCredentials;
 use crate::{
-    Capability, DisclosureApprovals, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderId, ProviderRequest, Route, RouteCapabilities, RouteId,
+    Capability, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderId,
+    ProviderRequest, Route, RouteCapabilities, RouteId,
     adapters::{AuthError, CredentialSource, OpenAiAdapter, Secret},
 };
 use futures_util::StreamExt;
@@ -39,7 +39,6 @@ fn route(endpoint: String, provider: &str) -> Route {
                 .into_iter()
                 .collect(),
         },
-        DisclosureApprovals::default(),
     )
 }
 

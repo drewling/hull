@@ -5,9 +5,9 @@ use hull_core::{
     SeatId, SourceRevision, TaskId, TokenUsage,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, DisclosureApprovals,
-    DisclosureCategory, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
+    RouteCapabilities, RouteId,
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, ShutdownMode};
 use hull_store::Store;
@@ -255,20 +255,6 @@ impl Provider for FallbackProvider {
 }
 
 fn route(route: &str, provider: &str, model: &str) -> Route {
-    route_with_approvals(
-        route,
-        provider,
-        model,
-        DisclosureApprovals::from_iter([DisclosureCategory::Project]),
-    )
-}
-
-fn route_with_approvals(
-    route: &str,
-    provider: &str,
-    model: &str,
-    approvals: DisclosureApprovals,
-) -> Route {
     Route::new(
         RouteId::from(route),
         ProviderId::from(provider),
@@ -279,7 +265,6 @@ fn route_with_approvals(
             required: CapabilityRequirements::from_iter([Capability::Streaming]),
             available: CapabilityAvailability::from_iter([Capability::Streaming]),
         },
-        approvals,
     )
 }
 
@@ -300,7 +285,6 @@ fn tool_route(route: &str, provider: &str, model: &str) -> Route {
                 Capability::ToolCalls,
             ]),
         },
-        DisclosureApprovals::from_iter([DisclosureCategory::Project]),
     )
 }
 
@@ -706,12 +690,7 @@ async fn public_runtime_uses_configured_fallback_without_disclosure_approval() {
         &root,
         primary.clone(),
         secondary.clone(),
-        route_with_approvals(
-            "secondary-route",
-            "secondary-provider",
-            "secondary-model",
-            DisclosureApprovals::default(),
-        ),
+        route("secondary-route", "secondary-provider", "secondary-model"),
     )
     .await;
     let result = runtime

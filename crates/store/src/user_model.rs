@@ -412,11 +412,6 @@ pub(super) fn validate_proposal_pins(
             || source.status() != SourceStatus::Active
             || !source.permissions().learn()
             || !source.permissions().use_for_model()
-            || !source
-                .permissions()
-                .disclose_to()
-                .iter()
-                .any(|route| route == &proposal.route)
             || !sources.insert(*source_id)
         {
             return Err(super::StoreError::RevisionConflict);
