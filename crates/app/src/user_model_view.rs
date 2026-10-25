@@ -308,7 +308,7 @@ use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData, user_model::UserModelBundle},
     theme::{
         BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        PROJECT_HOME_MAX_WIDTH, Theme, spacing,
+        PROJECT_HOME_MAX_WIDTH, SURFACE_RADIUS, Theme, spacing,
     },
 };
 
@@ -1412,7 +1412,7 @@ impl Render for UserModelView {
                     .gap(px(spacing::XS))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(div().size(px(6.)).rounded(px(3.)).bg(theme.status_waiting))
+                    .child(div().size(px(6.)).rounded_full().bg(theme.status_waiting))
                     .child(format!(
                         "{} new {} since the last update.",
                         if bundle.is_some_and(|bundle| bundle.evidence.next.is_some()) {
@@ -1437,7 +1437,7 @@ impl Render for UserModelView {
                     .p(px(spacing::SM))
                     .border_1()
                     .border_color(theme.border_strong)
-                    .rounded(px(CONTROL_RADIUS))
+                    .rounded(px(SURFACE_RADIUS))
                     .bg(theme.raised)
                     .child(
                         div()
@@ -1514,7 +1514,7 @@ impl Render for UserModelView {
                         .justify_between()
                         .gap(px(spacing::MD))
                         .p(px(spacing::MD))
-                        .rounded(px(CONTROL_RADIUS))
+                        .rounded(px(SURFACE_RADIUS))
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.raised)
@@ -1590,7 +1590,7 @@ impl Render for UserModelView {
                             .flex_col()
                             .border_1()
                             .border_color(theme.border)
-                            .rounded(px(CONTROL_RADIUS))
+                            .rounded(px(SURFACE_RADIUS))
                             .overflow_hidden();
                         if self.list_focus.is_focused(window)
                             && focused_belief_id.is_some_and(|id| id.dimension == dimension)
@@ -1870,7 +1870,6 @@ impl Render for UserModelView {
                         .gap(px(spacing::XS))
                         .px(px(spacing::SM))
                         .py(px(spacing::XS))
-                        .rounded(px(CONTROL_RADIUS))
                         .hover(|style| style.bg(theme.hover))
                         .child(
                             h_flex()

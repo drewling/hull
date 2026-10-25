@@ -13,8 +13,6 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
-- Radius rule on the learned preferences card and rows (full-width square rows, `SURFACE_RADIUS` surfaces), per radius notes comment 6393660409. #456, ui-impl-2, UI (slice 11).
-- Radius note 15: square full-width Routines rows, `SURFACE_RADIUS` for editor and delete confirm (comment 6392727093). #459, ui-impl-2, UI (slice 11).
 - Routine editor: attach a window-only row hover crop. #459, ui-impl-2, UI.
 - Capture-only forced-hover hook so row hover can be captured without a real pointer. #465, ui-impl, not UI (capture tooling).
 - Inbox retry: put Retry inline next to the "retry" message (it renders below the answer options, off screen at 900 tall) and add it to the key hint, for example R. #458 (comment 6394944481), core-impl, UI.
