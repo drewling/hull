@@ -1012,6 +1012,7 @@ impl RoutinesView {
             .focusable()
             .w_full()
             .min_w_0()
+            .items_center()
             .px(px(if compact { 12. } else { 16. }))
             .py(px(12.))
             .when(has_bottom_border, |row| {
