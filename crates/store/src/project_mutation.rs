@@ -2,6 +2,9 @@ use hull_core::{ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunId, 
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::fs;
 
+// Seat identity is validated through the active owner fence and run, not a seats-row foreign key:
+// older valid tasks can have a queue owner before a seat record is materialized.
+
 use crate::{Store, StoreError, staged_write};
 
 const MAX_ROUNDS_PER_SEAT: i64 = 50;
