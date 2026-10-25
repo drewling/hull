@@ -33,7 +33,7 @@ use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
         BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        ROUTINE_SEAT_MAX_WIDTH, TITLE_SIZE, Theme, spacing,
+        ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -883,8 +883,7 @@ impl RoutinesView {
             .w_full()
             .border_1()
             .border_color(theme.border)
-            .rounded(px(8.))
-            .overflow_hidden();
+            .rounded(px(SURFACE_RADIUS));
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
             rows = rows.child(self.render_row(
@@ -1175,7 +1174,7 @@ impl RoutinesView {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .rounded(px(12.))
+                    .rounded(px(SURFACE_RADIUS))
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.surface)
@@ -1229,7 +1228,7 @@ impl RoutinesView {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .rounded(px(8.))
+                    .rounded(px(SURFACE_RADIUS))
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.surface)

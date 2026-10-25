@@ -60,7 +60,7 @@ pub(super) fn project_list_rows(
                     div()
                         .w(px(if index == 0 { 108. } else { 146. }))
                         .h(px(10.))
-                        .rounded(px(5.))
+                        .rounded(px(CONTROL_RADIUS))
                         .bg(theme.hover),
                 )
         }));
