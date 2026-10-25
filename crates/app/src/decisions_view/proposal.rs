@@ -239,7 +239,7 @@ fn proposal_heading(current: bool, theme: &Theme) -> gpui::Div {
     if current {
         heading = heading.child(
             div()
-                .h(px(18.))
+                .h(px(16.))
                 .flex()
                 .items_center()
                 .px_1()

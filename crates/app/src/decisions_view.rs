@@ -122,7 +122,9 @@ impl DecisionsView {
         };
         view.state.filter = initial_filter;
         view.reload(false, cx);
-        view.focus_handle.focus(window, cx);
+        cx.on_next_frame(window, |view, window, cx| {
+            view.focus_handle.focus(window, cx);
+        });
         view
     }
 
@@ -1308,15 +1310,16 @@ impl Render for DecisionsView {
                 .flex_col()
                 .items_start()
                 .child(
-                    Button::new("inbox-back")
-                        .label("‹ Questions")
-                        .small()
-                        .ghost()
-                        .ml(px(16.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.detail_open = false;
-                            cx.notify();
-                        })),
+                    div().w_full().flex().justify_start().px_4().child(
+                        Button::new("inbox-back")
+                            .label("‹ Questions")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.detail_open = false;
+                                cx.notify();
+                            })),
+                    ),
                 )
                 .child(detail)
         } else if narrow {
