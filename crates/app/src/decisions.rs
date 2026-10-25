@@ -54,6 +54,7 @@ pub(crate) struct InboxState {
     pub draft: String,
     pub pending_answer: Option<AnswerDecisionInput>,
     pub answer_status: Option<String>,
+    pub answer_confirmation: Option<String>,
     pub answer_in_flight: bool,
     pub inbox_count: InboxCountState,
     pub project_names: HashMap<ProjectId, String>,
@@ -77,6 +78,7 @@ impl Default for InboxState {
             draft: String::new(),
             pending_answer: None,
             answer_status: None,
+            answer_confirmation: None,
             answer_in_flight: false,
             inbox_count: InboxCountState::Loading,
             project_names: HashMap::new(),
@@ -369,12 +371,23 @@ impl InboxState {
         self.answer_in_flight = false;
         match result {
             Ok(()) => {
-                let id = self
+                let Some(id) = self
                     .pending_answer
                     .take()
-                    .expect("matching pending answer")
-                    .answer
-                    .decision;
+                    .map(|input| input.answer.decision)
+                else {
+                    self.answer_in_flight = false;
+                    return false;
+                };
+                self.answer_confirmation = Some(
+                    self.rows
+                        .iter()
+                        .find(|row| row.request.id == id)
+                        .map_or_else(
+                            || "Answer accepted".to_owned(),
+                            |row| format!("Accepted: {}", row.request.question),
+                        ),
+                );
                 self.drafts.remove(&id);
                 if self.selected == Some(id) {
                     self.draft.clear();
@@ -582,6 +595,16 @@ pub(crate) mod tests {
         assert_eq!(
             s.answer_status.as_deref(),
             Some("Answer recorded · not delivered yet")
+        );
+        assert_eq!(
+            s.answer_confirmation.as_deref(),
+            Some("Accepted: Choose a route")
+        );
+        let refresh = s.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(s.finish_load(refresh, Ok(page(vec![])), false));
+        assert_eq!(
+            s.answer_confirmation.as_deref(),
+            Some("Accepted: Choose a route")
         );
         s.status = InboxStatus::Disconnected;
         assert!(!s.can_answer());

@@ -35,6 +35,42 @@ use crate::{
 
 actions!(hull_inbox, [ShowInbox]);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxKeyAction {
+    CloseDetail,
+    MoveSelection(isize),
+    Snooze,
+    AcceptSelected,
+    RejectSelected,
+    Unhandled,
+}
+
+fn inbox_key_action(
+    key: &str,
+    detail_open: bool,
+    can_snooze: bool,
+    proposal_actionable: bool,
+) -> InboxKeyAction {
+    match key.to_ascii_lowercase().as_str() {
+        "escape" if detail_open => InboxKeyAction::CloseDetail,
+        "j" | "down" => InboxKeyAction::MoveSelection(1),
+        "k" | "up" => InboxKeyAction::MoveSelection(-1),
+        "h" if can_snooze => InboxKeyAction::Snooze,
+        "enter" if proposal_actionable => InboxKeyAction::AcceptSelected,
+        "x" if proposal_actionable => InboxKeyAction::RejectSelected,
+        _ => InboxKeyAction::Unhandled,
+    }
+}
+
+pub(crate) struct InboxCountInvalidated;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureRetryInjection {
+    Disabled,
+    Armed,
+    Injected,
+}
+
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     state: InboxState,
@@ -56,13 +92,17 @@ pub(crate) struct DecisionsView {
     proposal_evidence_errors: HashMap<(DecisionId, UserModelProposalId), &'static str>,
     proposal_transition: Option<TransitionDecisionProposalInput>,
     proposal_transition_in_flight: bool,
+    capture_retry_injection: CaptureRetryInjection,
     _clock: Task<()>,
 }
+
+impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
 
 impl DecisionsView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
+        capture_retry_proposal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -118,6 +158,11 @@ impl DecisionsView {
             proposal_evidence_errors: HashMap::new(),
             proposal_transition: None,
             proposal_transition_in_flight: false,
+            capture_retry_injection: if capture_retry_proposal {
+                CaptureRetryInjection::Armed
+            } else {
+                CaptureRetryInjection::Disabled
+            },
             _clock: clock,
         };
         view.state.filter = initial_filter;
@@ -287,43 +332,41 @@ impl DecisionsView {
         {
             return false;
         }
-        match event.keystroke.key.to_ascii_lowercase().as_str() {
-            "escape" if self.detail_open => {
+        match inbox_key_action(
+            &event.keystroke.key,
+            self.detail_open,
+            self.state.can_answer(),
+            self.current_proposal_is_actionable(),
+        ) {
+            InboxKeyAction::CloseDetail => {
                 self.detail_open = false;
                 cx.notify();
                 window.prevent_default();
                 true
             }
-            "j" | "down" => {
-                if let Some(id) = self.state.move_selection(1) {
+            InboxKeyAction::MoveSelection(direction) => {
+                if let Some(id) = self.state.move_selection(direction) {
                     self.select(id, window, cx);
                 }
                 window.prevent_default();
                 true
             }
-            "k" | "up" => {
-                if let Some(id) = self.state.move_selection(-1) {
-                    self.select(id, window, cx);
-                }
-                window.prevent_default();
-                true
-            }
-            "h" if self.state.can_answer() => {
+            InboxKeyAction::Snooze => {
                 self.snooze_selected(cx);
                 window.prevent_default();
                 true
             }
-            "enter" if self.current_proposal_is_actionable() => {
+            InboxKeyAction::AcceptSelected => {
                 self.accept_selected(cx);
                 window.prevent_default();
                 true
             }
-            "x" if self.current_proposal_is_actionable() => {
+            InboxKeyAction::RejectSelected => {
                 self.reject_model_proposal(cx);
                 window.prevent_default();
                 true
             }
-            _ => false,
+            InboxKeyAction::Unhandled => false,
         }
     }
 
@@ -580,6 +623,17 @@ impl DecisionsView {
             let result = data.transition_model_proposal(input).await;
             let _ = this.update(cx, |this, cx| {
                 this.proposal_transition_in_flight = false;
+                // Capture-only fault injection: the store commits once, then the UI sees an
+                // unknown result so the existing Retry path can be captured. Retrying reuses
+                // the same command ID and therefore resolves the committed transition safely.
+                let result = if this.capture_retry_injection == CaptureRetryInjection::Armed
+                    && result.is_ok()
+                {
+                    this.capture_retry_injection = CaptureRetryInjection::Injected;
+                    Err(ProposalTransitionError::Retry(ProjectLoadError::Runtime))
+                } else {
+                    result
+                };
                 match result {
                     Ok(_) => {
                         this.proposal_transition = None;
@@ -660,6 +714,7 @@ impl DecisionsView {
                         this.state.finish_answer(command, Ok(()));
                         this.notices
                             .confirm_action("Answer recorded", Instant::now());
+                        cx.emit(InboxCountInvalidated);
                         this.reload(false, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
@@ -1336,6 +1391,9 @@ impl Render for DecisionsView {
             .text_color(theme.text)
             .text_size(px(13.))
             .child(tabs)
+            .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
+                root.child(render_answer_confirmation(message, &theme))
+            })
             .child(content);
         if let Some(toast) = &self.notices.toast {
             let mut toast_view = div()
@@ -1379,6 +1437,18 @@ impl Render for DecisionsView {
                 }
             }))
     }
+}
+
+fn render_answer_confirmation(message: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .id("inbox-accepted-confirmation")
+        .role(gpui::Role::Status)
+        .w_full()
+        .px_4()
+        .py_2()
+        .bg(theme.raised)
+        .text_color(theme.text)
+        .child(message.to_owned())
 }
 
 fn continuation_wake(payload: &DecisionResponsePayload) -> Option<WakeId> {
@@ -1455,6 +1525,46 @@ fn default_accept_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inbox_shortcut_mapping_preserves_native_tab_handling() {
+        assert_eq!(
+            inbox_key_action("escape", true, false, false),
+            InboxKeyAction::CloseDetail
+        );
+        assert_eq!(
+            inbox_key_action("enter", true, false, true),
+            InboxKeyAction::AcceptSelected
+        );
+        assert_eq!(
+            inbox_key_action("x", true, false, true),
+            InboxKeyAction::RejectSelected
+        );
+        assert_eq!(
+            inbox_key_action("tab", true, false, true),
+            InboxKeyAction::Unhandled,
+            "Tab must use the native control order rather than the inbox shortcut handler"
+        );
+
+        let (first, _) = crate::decisions::tests::fixture();
+        let (mut selected, _) = crate::decisions::tests::fixture();
+        selected.request.question = "Selected question".into();
+        selected.request.scope = first.request.scope.clone();
+        let selected_id = selected.request.id;
+        let mut state = InboxState::default();
+        state.rows = vec![first, selected];
+        assert!(state.select(state.rows.first().map(|row| row.request.id)));
+        assert_eq!(state.move_selection(1), Some(selected_id));
+        assert_eq!(
+            state.selected().map(|row| row.request.id),
+            Some(selected_id),
+            "Enter is routed through accept_selected, which reads this selected row"
+        );
+        assert_eq!(
+            state.selected().map(|row| row.request.question.as_str()),
+            Some("Selected question")
+        );
+    }
 
     #[test]
     fn only_block_resolution_creates_a_continuation_wake() {

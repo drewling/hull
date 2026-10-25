@@ -17,6 +17,7 @@ pub struct AppLaunch {
     pub provider_usage_fixture: Option<ProviderUsageFixture>,
     pub capture_decision: Option<hull_core::DecisionId>,
     pub capture_answered: bool,
+    pub capture_retry_proposal: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +54,7 @@ impl AppLaunch {
         let mut provider_usage_fixture = None;
         let mut capture_decision = None;
         let mut capture_answered = false;
+        let mut capture_retry_proposal = false;
         let mut seat_count = None;
         let mut data_dir = None;
 
@@ -76,6 +78,7 @@ impl AppLaunch {
                     capture_decision = Some(hull_core::DecisionId::from_uuid(id));
                 }
                 "--capture-answered" => capture_answered = true,
+                "--capture-retry-proposal" => capture_retry_proposal = true,
                 "--seat-count" => {
                     let count = next_value(&mut args, "--seat-count")?
                         .parse::<usize>()
@@ -113,6 +116,9 @@ impl AppLaunch {
         if capture_answered && capture_decision.is_none() {
             return Err("--capture-answered requires --capture-decision".to_owned());
         }
+        if capture_retry_proposal && capture_decision.is_none() {
+            return Err("--capture-retry-proposal requires --capture-decision".to_owned());
+        }
         if let Some(data_dir) = &data_dir {
             validate_scratch_dir(data_dir, fixture.is_some())?;
         }
@@ -129,6 +135,7 @@ impl AppLaunch {
             provider_usage_fixture,
             capture_decision,
             capture_answered,
+            capture_retry_proposal,
         })
     }
 }
@@ -223,7 +230,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
+    "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
 }
 
 #[cfg(test)]
@@ -286,10 +293,12 @@ mod tests {
         let id = Uuid::now_v7();
         assert!(parse(&["--capture-decision", &id.to_string()]).is_err());
         assert!(parse(&["--capture-answered"]).is_err());
+        assert!(parse(&["--capture-retry-proposal"]).is_err());
         let launch = parse(&[
             "--capture-decision",
             &id.to_string(),
             "--capture-answered",
+            "--capture-retry-proposal",
             "--data-dir",
             ".",
         ])
@@ -299,6 +308,7 @@ mod tests {
             Some(hull_core::DecisionId::from_uuid(id))
         );
         assert!(launch.capture_answered);
+        assert!(launch.capture_retry_proposal);
     }
 
     #[test]

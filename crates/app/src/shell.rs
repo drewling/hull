@@ -90,8 +90,10 @@ enum AppDestination {
 #[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
+    inbox_subscription: Option<Subscription>,
     capture_decision: Option<hull_core::DecisionId>,
     capture_answered: bool,
+    capture_retry_proposal: bool,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
     new_work_subscription: Option<Subscription>,
@@ -441,8 +443,10 @@ impl AppShell {
         });
         let mut shell = Self {
             inbox: None,
+            inbox_subscription: None,
             capture_decision: launch.capture_decision,
             capture_answered: launch.capture_answered,
+            capture_retry_proposal: launch.capture_retry_proposal,
             routines_view: None,
             new_work: None,
             new_work_subscription: None,
@@ -1018,95 +1022,107 @@ impl AppShell {
         match effect {
             PaletteEffect::Close => self.close_palette(window, cx),
             PaletteEffect::Unavailable(reason) => self.palette_notice = Some(reason),
-            PaletteEffect::Execute(id) => match id {
-                PaletteResultId::Seat(seat_id) => {
-                    self.palette.remember_seat(&seat_id);
-                    self.started_seat_to_select = None;
-                    self.selected_index = self
-                        .snapshot
-                        .seats
-                        .iter()
-                        .position(|seat| seat.id == seat_id);
-                    if keyboard_navigation && let Some(index) = self.selected_index {
-                        focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
-                    } else if let Some(index) = self.selected_index {
-                        self.rail_index = index;
-                    }
-                    self.close_palette(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
-                    self.close_palette(window, cx);
-                    if keyboard_navigation {
-                        set_keyboard_navigation_active(&mut self.ui.roster, true);
-                        self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
-                    }
-                    self.focus_handle.focus(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
-                    self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
-                    self.palette.close();
-                    self.palette_return_focus = None;
-                    self.ui.switcher_open = true;
-                }
-                PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
-                    self.close_palette(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
-                    self.palette.set_query("");
-                    self.palette_notice = None;
-                }
-                PaletteResultId::Command(PaletteCommandId::OpenInbox) => {
-                    self.close_palette(window, cx);
-                    self.destination = AppDestination::Inbox;
-                    self.initialize_inbox(window, cx);
-                    if let Some(inbox) = &self.inbox {
-                        inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
-                    }
-                }
-                PaletteResultId::Command(PaletteCommandId::OpenRoutines) => {
-                    self.close_palette(window, cx);
-                    self.open_routines(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::NewWork) => {
-                    self.close_palette(window, cx);
-                    self.open_new_work(window, cx);
-                }
-                PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
-                    self.close_palette(window, cx);
-                    if let Some(composer) = self.new_work.clone() {
-                        schedule_composer_on_next_frame(composer, window);
-                    }
-                }
-                PaletteResultId::Command(PaletteCommandId::StartWork) => {
-                    self.close_palette(window, cx);
-                    if let Some(composer) = &self.new_work {
-                        composer.update(
-                            cx,
-                            runtime_data::new_work::NewWorkComposer::start_from_palette,
-                        );
-                    }
-                }
-                PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
-                    self.close_palette(window, cx);
-                    self.open_new_work(window, cx);
-                    if let Some(composer) = &self.new_work {
-                        composer.update(cx, |composer, cx| {
-                            composer.preview_sample_voice_from_palette(window, cx);
-                        });
-                    }
-                }
-                PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
-                    self.select_next_seat_needing_you(keyboard_navigation);
-                    self.close_palette(window, cx);
-                }
-                PaletteResultId::Command(_) => {
-                    self.palette_notice = Some("This action is not available yet.".to_owned());
-                }
-            },
+            PaletteEffect::Execute(id) => {
+                self.execute_palette_result(id, window, cx, keyboard_navigation);
+            }
         }
         cx.notify();
+    }
+
+    fn execute_palette_result(
+        &mut self,
+        id: PaletteResultId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        keyboard_navigation: bool,
+    ) {
+        match id {
+            PaletteResultId::Seat(seat_id) => {
+                self.palette.remember_seat(&seat_id);
+                self.started_seat_to_select = None;
+                self.selected_index = self
+                    .snapshot
+                    .seats
+                    .iter()
+                    .position(|seat| seat.id == seat_id);
+                if keyboard_navigation && let Some(index) = self.selected_index {
+                    focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
+                } else if let Some(index) = self.selected_index {
+                    self.rail_index = index;
+                }
+                self.close_palette(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
+                self.close_palette(window, cx);
+                if keyboard_navigation {
+                    set_keyboard_navigation_active(&mut self.ui.roster, true);
+                    self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+                }
+                self.focus_handle.focus(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::ToggleSidebar) => {
+                self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
+                self.palette.close();
+                self.palette_return_focus = None;
+                self.ui.switcher_open = true;
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
+                self.close_palette(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
+                self.palette.set_query("");
+                self.palette_notice = None;
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenInbox) => {
+                self.close_palette(window, cx);
+                self.destination = AppDestination::Inbox;
+                self.initialize_inbox(window, cx);
+                if let Some(inbox) = &self.inbox {
+                    inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+                }
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenRoutines) => {
+                self.close_palette(window, cx);
+                self.open_routines(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::NewWork) => {
+                self.close_palette(window, cx);
+                self.open_new_work(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
+                self.close_palette(window, cx);
+                if let Some(composer) = self.new_work.clone() {
+                    schedule_composer_on_next_frame(composer, window);
+                }
+            }
+            PaletteResultId::Command(PaletteCommandId::StartWork) => {
+                self.close_palette(window, cx);
+                if let Some(composer) = &self.new_work {
+                    composer.update(
+                        cx,
+                        runtime_data::new_work::NewWorkComposer::start_from_palette,
+                    );
+                }
+            }
+            PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
+                self.close_palette(window, cx);
+                self.open_new_work(window, cx);
+                if let Some(composer) = &self.new_work {
+                    composer.update(cx, |composer, cx| {
+                        composer.preview_sample_voice_from_palette(window, cx);
+                    });
+                }
+            }
+            PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
+                self.select_next_seat_needing_you(keyboard_navigation);
+                self.close_palette(window, cx);
+            }
+            PaletteResultId::Command(_) => {
+                self.palette_notice = Some("This action is not available yet.".to_owned());
+            }
+        }
     }
 
     fn select_next_seat_needing_you(&mut self, keyboard_navigation: bool) {
@@ -1927,9 +1943,23 @@ impl AppShell {
             } else {
                 hull_store::DecisionInboxFilter::WaitingOnYou
             };
-            self.inbox = Some(
-                cx.new(|cx| crate::decisions_view::DecisionsView::new(data, filter, window, cx)),
-            );
+            let capture_retry_proposal = self.capture_retry_proposal;
+            let inbox = cx.new(|cx| {
+                crate::decisions_view::DecisionsView::new(
+                    data,
+                    filter,
+                    capture_retry_proposal,
+                    window,
+                    cx,
+                )
+            });
+            self.inbox_subscription = Some(cx.subscribe(
+                &inbox,
+                |shell, _inbox, _: &crate::decisions_view::InboxCountInvalidated, cx| {
+                    shell.refresh_inbox_count(cx);
+                },
+            ));
+            self.inbox = Some(inbox);
             if let (Some(inbox), Some(decision)) = (&self.inbox, self.capture_decision.take()) {
                 inbox.update(cx, |inbox, cx| inbox.open_decision(decision, cx));
             }
