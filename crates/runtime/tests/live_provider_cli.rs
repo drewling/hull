@@ -35,9 +35,22 @@ fn write_proof_skill(project_root: &Path) {
     .unwrap();
 }
 
+fn write_proof_command(project_root: &Path) -> PathBuf {
+    let command_dir = project_root.join(".agents/commands");
+    fs::create_dir_all(&command_dir).unwrap();
+    let source = command_dir.join("triage.md");
+    fs::write(
+        &source,
+        "---\ndescription: Expand a ticket triage request using project notes.\n---\nFor $1, use @context.md and load proof-skill. Your final answer must be exactly READY.",
+    )
+    .unwrap();
+    fs::write(project_root.join("context.md"), "ONLY_CONTEXT_MARKER").unwrap();
+    source
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
+async fn optional_saved_oauth_route_skill_and_command_use_hull_cli_and_disposable_data() {
     if env::var("HULL_RUN_REAL_PROVIDER_ACCEPTANCE")
         .ok()
         .as_deref()
@@ -48,6 +61,11 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
         );
         return;
     }
+    let provider_route =
+        env::var("HULL_REAL_PROVIDER_ROUTE").unwrap_or_else(|_| PROVIDER_ROUTE.into());
+    let provider_effort = env::var("HULL_REAL_PROVIDER_EFFORT").unwrap_or_else(|_| "low".into());
+    let max_output_tokens =
+        env::var("HULL_REAL_PROVIDER_MAX_OUTPUT_TOKENS").unwrap_or_else(|_| "32".into());
     let Some(auth_dir) = env::var_os("HULL_REAL_PROVIDER_AUTH_DIR").map(PathBuf::from) else {
         panic!("HULL_REAL_PROVIDER_AUTH_DIR must point to saved Hull OAuth metadata");
     };
@@ -78,6 +96,8 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
     let seat = SeatId::new();
     let project_root = data_dir.join("skill-project");
     write_proof_skill(&project_root);
+    let command_proof = env::var("HULL_REAL_PROVIDER_COMMAND_PROOF").as_deref() == Ok("1");
+    let command_source = command_proof.then(|| write_proof_command(&project_root));
     let runtime = Runtime::new(
         Store::open(data_dir.join("hull.sqlite")).unwrap(),
         data_dir.join("artifacts"),
@@ -133,8 +153,13 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
 
     let seat = seat.to_string();
     let binary = env!("CARGO_BIN_EXE_hull");
-    let send = Command::new(binary)
+    let child_home = env::var_os("HULL_REAL_PROVIDER_CHILD_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.to_path_buf());
+    let mut send_command = Command::new(binary);
+    send_command
         .env("HULL_DATA_DIR", data_dir)
+        .env("HOME", &child_home)
         .env_remove("OPENAI_API_KEY")
         .env_remove("ANTHROPIC_API_KEY")
         .args([
@@ -142,16 +167,19 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
             "seat",
             &seat,
             "send",
-            "Use the proof-skill and follow its instruction exactly.",
+            if command_proof {
+                "/triage urgent"
+            } else {
+                "Use the proof-skill and follow its instruction exactly."
+            },
             "--route",
-            PROVIDER_ROUTE,
-            "--effort",
-            "low",
-            "--max-output-tokens",
-            "32",
-        ])
-        .output()
-        .unwrap();
+            &provider_route,
+        ]);
+    if provider_effort != "unset" {
+        send_command.args(["--effort", &provider_effort]);
+    }
+    send_command.args(["--max-output-tokens", &max_output_tokens]);
+    let send = send_command.output().unwrap();
     assert!(
         send.status.success(),
         "Hull CLI send failed: {}",
@@ -159,6 +187,7 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
     );
     let transcript = Command::new(binary)
         .env("HULL_DATA_DIR", data_dir)
+        .env("HOME", &child_home)
         .args(["--json", "seat", &seat, "transcript"])
         .output()
         .unwrap();
@@ -178,5 +207,34 @@ async fn optional_openai_luna_smoke_uses_hull_cli_and_disposable_data() {
             .as_array()
             .is_some_and(|messages| !messages.is_empty())
     );
-    println!("Live Luna skill invocation: {rendered_transcript}");
+    if command_proof {
+        assert!(
+            rendered_transcript.contains("ONLY_CONTEXT_MARKER"),
+            "expanded command did not lead to reading its context file: {rendered_transcript}"
+        );
+        assert!(
+            rendered_transcript.contains("SKILL_PROOF_MARKER"),
+            "expanded command did not lead to loading its skill: {rendered_transcript}"
+        );
+        assert!(
+            rendered_transcript.contains("\"name\":\"skill\"")
+                && rendered_transcript.contains("\"name\":\"project.read_file\"")
+                && rendered_transcript.contains("\"path\":\"context.md\""),
+            "transcript is missing the expected skill and context tool calls: {rendered_transcript}"
+        );
+        assert!(
+            rendered_transcript.contains("READY"),
+            "assistant did not follow the command's final-answer instruction: {rendered_transcript}"
+        );
+        assert!(
+            command_source
+                .as_ref()
+                .is_some_and(|source| source.is_file())
+        );
+        println!(
+            "Live custom command and skill proof passed: route={provider_route}; source=.agents/commands/triage.md; observed=skill invocation, context read, READY"
+        );
+    } else {
+        println!("Live saved-OAuth {provider_route} skill invocation: {rendered_transcript}");
+    }
 }
