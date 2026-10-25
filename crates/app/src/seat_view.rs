@@ -10,9 +10,11 @@ use hull_core::{
 use hull_runtime::ControlLease;
 
 use crate::{
-    shell::runtime_data::RuntimeProjectData,
+    shell::runtime_data::{ProjectSelection, RuntimeProjectData},
     theme::{CONTROL_RADIUS, Theme},
 };
+
+const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
@@ -170,28 +172,32 @@ impl SeatView {
         }
         self.data = data;
         self.seat = seat;
-        if self.control_lease.is_none()
-            && self
-                .control_request
-                .is_some_and(|request| request.input.generation.is_some())
-            && matches!(self.seat.current_run, ViewAvailability::Available(None))
-        {
-            self.control_request = None;
-            self.control = ControlPresentation::Observing;
-        }
+        self.refresh_control_presentation();
         if self.tab == SeatViewTab::Terminal && self.terminal_request_target != Some(self.target) {
             self.load_terminal(cx);
         }
+        cx.notify();
+    }
+
+    fn refresh_control_presentation(&mut self) {
         if self.control_lease.is_some() {
             self.control = ControlPresentation::YouHaveControl;
-        } else if self.control_request.is_some() {
-            self.control = match self.seat.delivery.quiescence {
-                hull_core::QuiescenceState::Quiescent => ControlPresentation::ControlReady,
-                hull_core::QuiescenceState::Blocked => ControlPresentation::Blocked,
-                _ => ControlPresentation::TakingControl,
-            };
+        } else if let Some(request) = self.control_request {
+            if matches!(self.seat.current_run, ViewAvailability::Available(None)) {
+                if request.input.generation.is_some() {
+                    // The original run has drained. Keep the persisted request protected,
+                    // but require an explicit confirmation against the now-idle seat.
+                    self.control_request = None;
+                }
+                self.control = ControlPresentation::ControlReady;
+            } else {
+                self.control = match self.seat.delivery.quiescence {
+                    hull_core::QuiescenceState::Quiescent => ControlPresentation::ControlReady,
+                    hull_core::QuiescenceState::Blocked => ControlPresentation::Blocked,
+                    _ => ControlPresentation::TakingControl,
+                };
+            }
         }
-        cx.notify();
     }
 
     pub(crate) fn attach_started_run(
@@ -246,28 +252,69 @@ impl SeatView {
             let result = data
                 .request_seat_control(pending.command, pending.input)
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let should_watch_drain = this.update(cx, |this, cx| {
                 if this.target != target {
-                    return;
+                    return false;
                 }
-                match result {
-                    Ok(request_id) => {
-                        this.control_request = Some(PendingControlRequest {
-                            request_id: Some(request_id),
-                            ..pending
-                        });
-                        this.control = if pending.input.generation.is_none()
-                            && matches!(this.seat.current_run, ViewAvailability::Available(None))
-                        {
-                            ControlPresentation::ControlReady
-                        } else {
-                            ControlPresentation::TakingControl
-                        };
-                    }
-                    Err(_) => this.control = ControlPresentation::Blocked,
-                }
+                let Ok(request_id) = result else {
+                    this.control = ControlPresentation::Blocked;
+                    cx.notify();
+                    return false;
+                };
+                this.control_request = Some(PendingControlRequest {
+                    request_id: Some(request_id),
+                    ..pending
+                });
+                this.refresh_control_presentation();
                 cx.notify();
+                pending.input.generation.is_some()
+                    && this.control == ControlPresentation::TakingControl
+                    && this.control_request.is_some()
             });
+            if !should_watch_drain.unwrap_or(false) {
+                return;
+            }
+            loop {
+                cx.background_executor()
+                    .timer(CONTROL_REFRESH_INTERVAL)
+                    .await;
+                let outcome = data
+                    .load_project(ProjectSelection::new(target.project, CommandId::new()))
+                    .await;
+                let seat = match outcome.result {
+                    Ok(snapshot) => snapshot
+                        .seats
+                        .into_iter()
+                        .find(|seat| seat.seat == target.seat),
+                    Err(_) => continue,
+                };
+                let Some(seat) = seat else {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.target == target {
+                            this.control = ControlPresentation::Blocked;
+                            cx.notify();
+                        }
+                    });
+                    break;
+                };
+                let keep_watching = this
+                    .update(cx, |this, cx| {
+                        if this.target != target || this.control_request.is_none() {
+                            return false;
+                        }
+                        let previous = this.control;
+                        this.seat = seat;
+                        this.refresh_control_presentation();
+                        if this.control != previous {
+                            cx.notify();
+                        }
+                        this.control == ControlPresentation::TakingControl
+                    })
+                    .unwrap_or(false);
+                if !keep_watching {
+                    break;
+                }
+            }
         }));
     }
 
@@ -954,6 +1001,11 @@ mod tests {
             quiescent.seats[0].current_run,
             ViewAvailability::Available(None)
         ));
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::ControlReady
+            })
+            .await;
         view.update_in(test_cx, |view, window, cx| {
             view.set_target(data.clone(), target, quiescent.seats[0].clone(), window, cx);
         });
