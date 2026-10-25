@@ -50,6 +50,29 @@ use runtime_data::{
     ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun,
 };
 
+gpui::actions!(
+    hull_global,
+    [
+        OpenCommandPalette,
+        OpenNewWork,
+        ToggleProjectSwitcher,
+        ScheduleWork,
+        ToggleSidebar
+    ]
+);
+
+pub(crate) fn global_shortcut_bindings() -> Vec<gpui::KeyBinding> {
+    use gpui::KeyBinding;
+
+    vec![
+        KeyBinding::new("cmd-k", OpenCommandPalette, None),
+        KeyBinding::new("cmd-n", OpenNewWork, None),
+        KeyBinding::new("cmd-shift-o", ToggleProjectSwitcher, None),
+        KeyBinding::new("cmd-shift-s", ScheduleWork, None),
+        KeyBinding::new("cmd-\\", ToggleSidebar, None),
+    ]
+}
+
 fn schedule_composer_on_next_frame(composer: Entity<NewWorkComposer>, window: &mut Window) {
     window.on_next_frame(move |window, cx| {
         composer.update(cx, |composer, cx| {
@@ -1155,54 +1178,6 @@ impl AppShell {
                 return;
             }
         }
-        if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
-            if self.palette.is_open() {
-                self.close_palette(window, cx);
-            } else {
-                self.palette_notice = None;
-                self.remember_palette_focus();
-                let selected_id = self
-                    .selected_index
-                    .and_then(|index| self.snapshot.seats.get(index))
-                    .map(|seat| seat.id.as_str());
-                let start_work_reason = self
-                    .new_work
-                    .as_ref()
-                    .map_or(Some("Open New work first"), |composer| {
-                        composer.read(cx).palette_start_reason()
-                    });
-                self.palette.replace_items(app_palette_results(
-                    &self.snapshot,
-                    selected_id,
-                    start_work_reason,
-                ));
-                self.palette.open();
-                self.focus_handle.focus(window, cx);
-            }
-            cx.notify();
-            return;
-        }
-        if event.keystroke.modifiers.platform
-            && event.keystroke.modifiers.shift
-            && key.eq_ignore_ascii_case("o")
-            && !event.is_held
-            && !self.palette.is_open()
-            && self.new_work.is_none()
-        {
-            self.ui.switcher_open = !self.ui.switcher_open;
-            window.prevent_default();
-            cx.notify();
-            return;
-        }
-        if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("n") && !event.is_held {
-            self.open_new_work(window, cx);
-            window.prevent_default();
-            return;
-        }
-        if self.schedule_shortcut_requested(event, key, window, cx) {
-            window.prevent_default();
-            return;
-        }
         if self.palette.is_open() {
             self.handle_palette_key_down(event, window, cx);
             return;
@@ -1229,35 +1204,6 @@ impl AppShell {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
-    }
-
-    fn schedule_shortcut_requested(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !is_schedule_shortcut(
-            event.keystroke.modifiers.platform,
-            event.keystroke.modifiers.shift,
-            key,
-            event.is_held,
-        ) || !self
-            .new_work
-            .as_ref()
-            .is_some_and(|composer| composer.read(cx).is_open())
-        {
-            return false;
-        }
-
-        if self.palette.is_open() {
-            self.close_palette(window, cx);
-        }
-        if let Some(composer) = self.new_work.clone() {
-            schedule_composer_on_next_frame(composer, window);
-        }
-        true
     }
 
     fn handle_key_up(&mut self, event: &gpui::KeyUpEvent, window: &mut Window) {
@@ -1404,13 +1350,6 @@ impl AppShell {
     ) {
         let key = event.keystroke.key.as_str();
         let wide_mode = window.bounds().size.width >= px(960.);
-        if event.keystroke.modifiers.platform
-            && key == TOGGLE_SIDEBAR_SHORTCUT.key
-            && !event.is_held
-        {
-            self.toggle_roster_sidebar(window, cx);
-            return;
-        }
         match key {
             "up" | "down"
                 if !self.snapshot.seats.is_empty()
@@ -1491,10 +1430,6 @@ impl AppShell {
             _ => {}
         }
     }
-}
-
-fn is_schedule_shortcut(platform_modifier: bool, shift: bool, key: &str, is_held: bool) -> bool {
-    platform_modifier && shift && key.eq_ignore_ascii_case("s") && !is_held
 }
 
 fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {
@@ -1691,7 +1626,65 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
             ));
         }
-        root.on_action(
+        root.capture_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+            if this.palette.is_open() {
+                this.close_palette(window, cx);
+            } else {
+                this.palette_notice = None;
+                this.remember_palette_focus();
+                let selected_id = this
+                    .selected_index
+                    .and_then(|index| this.snapshot.seats.get(index))
+                    .map(|seat| seat.id.as_str());
+                let start_work_reason = this
+                    .new_work
+                    .as_ref()
+                    .map_or(Some("Open New work first"), |composer| {
+                        composer.read(cx).palette_start_reason()
+                    });
+                this.palette.replace_items(app_palette_results(
+                    &this.snapshot,
+                    selected_id,
+                    start_work_reason,
+                ));
+                this.palette.open();
+                this.focus_handle.focus(window, cx);
+            }
+            cx.notify();
+        }))
+        .capture_action(cx.listener(|this, _: &OpenNewWork, window, cx| {
+            this.open_new_work(window, cx);
+        }))
+        .capture_action(cx.listener(|this, _: &ToggleProjectSwitcher, window, cx| {
+            if !this.palette.is_open() && this.new_work.is_none() {
+                this.ui.switcher_open = !this.ui.switcher_open;
+                window.prevent_default();
+                cx.notify();
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &ScheduleWork, window, cx| {
+            if this
+                .new_work
+                .as_ref()
+                .is_some_and(|composer| composer.read(cx).is_open())
+            {
+                if this.palette.is_open() {
+                    this.close_palette(window, cx);
+                }
+                if let Some(composer) = this.new_work.clone() {
+                    schedule_composer_on_next_frame(composer, window);
+                }
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+            if this.palette.is_open() {
+                this.toggle_sidebar_overlay(window, true, cx);
+                cx.notify();
+            } else {
+                this.toggle_roster_sidebar(window, cx);
+            }
+        }))
+        .on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
                 this.destination = AppDestination::Inbox;
                 cx.notify();
@@ -4915,13 +4908,12 @@ mod tests {
         PaletteFocusTarget, RosterUiState, SeatViewTab, WideFocusTarget, WideSidebarVisibility,
         consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
         disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-        increase_contrast_override, is_schedule_shortcut, move_narrow_focus_for_tab,
-        palette_row_child_index, project_home_activity_label, seat_accessibility_label,
-        seat_name_has_id_suffix, selected_seat_position, selected_seat_unavailability,
-        set_keyboard_navigation_active, sidebar_is_visible, status_mark_path,
-        step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
-        toggle_sidebar_state, truncate_palette_query, truncate_seat_name, visible_inbox_count,
-        wide_focus_target_is_visible,
+        increase_contrast_override, move_narrow_focus_for_tab, palette_row_child_index,
+        project_home_activity_label, seat_accessibility_label, seat_name_has_id_suffix,
+        selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
+        sidebar_is_visible, status_mark_path, step_wide_focus_target, swallow_held_palette_enter,
+        titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+        visible_inbox_count, wide_focus_target_is_visible,
     };
     use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
     use crate::palette::{PaletteState, app_palette_results};
@@ -4930,15 +4922,61 @@ mod tests {
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
         TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
     };
+    use gpui::{InteractiveElement, ParentElement};
 
-    #[test]
-    fn cmd_shift_s_schedules_only_on_a_fresh_platform_shortcut() {
-        assert!(is_schedule_shortcut(true, true, "s", false));
-        assert!(is_schedule_shortcut(true, true, "S", false));
-        assert!(!is_schedule_shortcut(true, false, "s", false));
-        assert!(!is_schedule_shortcut(false, true, "s", false));
-        assert!(!is_schedule_shortcut(true, true, "x", false));
-        assert!(!is_schedule_shortcut(true, true, "s", true));
+    struct RunningShortcutHarness {
+        running: bool,
+        palette_open: bool,
+        new_work_open: bool,
+        focus: gpui::FocusHandle,
+    }
+
+    impl gpui::Render for RunningShortcutHarness {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+                .capture_action(cx.listener(|this, _: &super::OpenCommandPalette, _, _| {
+                    if this.running {
+                        this.palette_open = true;
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &super::OpenNewWork, _, _| {
+                    if this.running {
+                        this.new_work_open = true;
+                    }
+                }))
+                .child(
+                    gpui::div()
+                        .track_focus(&self.focus)
+                        .on_key_down(|_, _, cx| cx.stop_propagation()),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn running_seat_global_palette_shortcut_reaches_shell_past_focused_child(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(|cx| cx.bind_keys(super::global_shortcut_bindings()));
+        let (harness, window) = test_cx.add_window_view(|_, cx| RunningShortcutHarness {
+            running: true,
+            palette_open: false,
+            new_work_open: false,
+            focus: cx.focus_handle(),
+        });
+        window.update(|window, cx| {
+            let focus = harness.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+
+        window.simulate_keystrokes("cmd-k");
+        window.update(|_, cx| assert!(harness.read(cx).palette_open));
+
+        window.simulate_keystrokes("cmd-n");
+        window.update(|_, cx| assert!(harness.read(cx).new_work_open));
     }
 
     #[test]
