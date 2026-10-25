@@ -8,6 +8,7 @@ use futures_util::StreamExt;
 pub mod auth;
 mod auto_seat;
 pub mod cli;
+pub mod commands;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
@@ -1363,6 +1364,28 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_roster(project, limit))
             .await
+    }
+
+    /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
+    ///
+    /// The project root comes from the durable project record, so callers cannot accidentally
+    /// discover commands for a different workspace than the selected project.
+    ///
+    /// # Errors
+    /// Returns a Store or Runtime error if the project roster cannot be read.
+    pub async fn command_registry(
+        &self,
+        project: ProjectId,
+        user_root: Option<&Path>,
+    ) -> Result<commands::CommandRegistry, RuntimeError> {
+        let roster = self.project_roster(project, 1).await?;
+        let project_root = roster.project.root.as_deref();
+        let skills = SkillRegistry::discover(project_root, user_root);
+        Ok(commands::CommandRegistry::discover(
+            project_root,
+            user_root,
+            &skills,
+        ))
     }
 
     /// Reads a bounded page of projects, ordered by active status and explicit order.
