@@ -25,7 +25,8 @@ use crate::{
     launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, label_match_ranges,
+        TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, app_palette_results_with_control,
+        label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
@@ -1060,6 +1061,9 @@ impl AppShell {
         if self.swallow_palette_enter_repeat(event, window) {
             return;
         }
+        if self.handle_seat_control_shortcut(event, window, cx) {
+            return;
+        }
         if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
             if self.palette.is_open() {
                 self.close_palette(window, cx);
@@ -1076,11 +1080,13 @@ impl AppShell {
                     .map_or(Some("Open New work first"), |composer| {
                         composer.read(cx).palette_start_reason()
                     });
-                self.palette.replace_items(app_palette_results(
+                self.palette.replace_items(app_palette_results_with_control(
                     &self.snapshot,
                     selected_id,
                     start_work_reason,
+                    self.selected_control_action_state(cx),
                 ));
+                self.palette.prioritize_running_seats(&self.snapshot.seats);
                 self.palette.open();
                 self.focus_handle.focus(window, cx);
             }
@@ -1455,6 +1461,15 @@ fn is_schedule_shortcut(platform_modifier: bool, shift: bool, key: &str, is_held
     platform_modifier && shift && key.eq_ignore_ascii_case("s") && !is_held
 }
 
+fn is_seat_control_shortcut(
+    platform_modifier: bool,
+    shift: bool,
+    key: &str,
+    is_held: bool,
+) -> bool {
+    platform_modifier && shift && key.eq_ignore_ascii_case("t") && !is_held
+}
+
 fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {
     (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }
@@ -1666,7 +1681,13 @@ impl Render for AppShell {
             let key = event.keystroke.key.as_str();
             let palette_shortcut =
                 event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k");
-            if this.palette.is_open() || palette_shortcut {
+            let seat_control_shortcut = is_seat_control_shortcut(
+                event.keystroke.modifiers.platform,
+                event.keystroke.modifiers.shift,
+                key,
+                event.is_held,
+            );
+            if this.palette.is_open() || palette_shortcut || seat_control_shortcut {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
             }
@@ -2192,20 +2213,20 @@ fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
 }
 
 fn palette_footer(palette: &PaletteState, notice: Option<&str>, theme: &Theme) -> impl IntoElement {
-    let footer_status = match palette.selected_result() {
-        Some(result) => match &result.availability {
-            Availability::Unavailable(_) => "Unavailable".to_owned(),
-            Availability::Available => notice.map_or_else(
-                || match &result.id {
+    let footer_status = notice.map_or_else(
+        || match palette.selected_result() {
+            Some(result) => match &result.availability {
+                Availability::Unavailable(_) => "Unavailable".to_owned(),
+                Availability::Available => match &result.id {
                     PaletteResultId::Seat(_) => "Open".to_owned(),
                     PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
                     PaletteResultId::Command(_) => "Run".to_owned(),
                 },
-                str::to_owned,
-            ),
+            },
+            None => "Run".to_owned(),
         },
-        None => notice.map_or_else(|| "Run".to_owned(), str::to_owned),
-    };
+        str::to_owned,
+    );
     let result_count = palette.result_count();
     let count_label = if result_count == 1 {
         "1 result".to_owned()
