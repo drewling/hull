@@ -9,11 +9,37 @@ use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    RuntimeError,
+    DecisionReadContext, Runtime, RuntimeError,
     tools::{RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration},
 };
 
 const TOOL_NAME: &str = "todo";
+
+impl Runtime {
+    /// Reads a seat's saved todo plan for a project authorized by the local host.
+    ///
+    /// The project allowlist must be derived by the app or CLI from the current local user's
+    /// project access. This method is a host-facing oversight API. Provider tools cannot supply
+    /// this context or select another seat through the seat-scoped todo tool.
+    ///
+    /// # Errors
+    /// Returns an authorization or Store error if the project is outside the host context, the
+    /// seat does not belong to the project, persisted data is malformed, or Runtime is shutting
+    /// down.
+    pub async fn seat_todo_plan_for_user(
+        &self,
+        context: &DecisionReadContext,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+    ) -> Result<hull_core::TodoPlan, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let authorized_projects = context.authorized_projects.clone();
+        self.store_call(move |store| {
+            store.get_seat_todo_plan(Actor::User, &authorized_projects, project, seat)
+        })
+        .await
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -302,6 +328,29 @@ mod tests {
             .unwrap();
     }
 
+    async fn assert_host_read_is_project_scoped(
+        runtime: &Runtime,
+        project: ProjectId,
+        seat: SeatId,
+        expected: &hull_core::TodoPlan,
+    ) {
+        let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+        assert_eq!(
+            runtime
+                .seat_todo_plan_for_user(&context, project, seat)
+                .await
+                .unwrap(),
+            *expected
+        );
+        let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
+        assert!(matches!(
+            runtime
+                .seat_todo_plan_for_user(&unrelated, project, seat)
+                .await,
+            Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
+        ));
+    }
+
     #[tokio::test]
     async fn runtime_todo_tool_round_trip_saves_and_returns_the_seat_plan() {
         let root = tempfile::tempdir().unwrap();
@@ -396,6 +445,7 @@ mod tests {
             .unwrap();
         assert_eq!(plan.revision, 1);
         assert_eq!(plan.items, vec![item]);
+        assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
