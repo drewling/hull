@@ -149,10 +149,13 @@ fn work_start_plan(draft: &WorkDraft, owner: SeatId) -> Option<WorkStartPlan> {
         authored_message: Message::new(
             MessageId::new(),
             Role::User,
-            draft
-                .command_instruction
-                .as_ref()
-                .map(|instruction| {
+            draft.command_instruction.as_ref().map_or_else(
+                || {
+                    vec![ContentBlock::Text {
+                        text: draft.ask.trim().to_owned(),
+                    }]
+                },
+                |instruction| {
                     vec![
                         ContentBlock::Text {
                             text: instruction.clone(),
@@ -161,12 +164,8 @@ fn work_start_plan(draft: &WorkDraft, owner: SeatId) -> Option<WorkStartPlan> {
                             text: draft.ask.trim().to_owned(),
                         },
                     ]
-                })
-                .unwrap_or_else(|| {
-                    vec![ContentBlock::Text {
-                        text: draft.ask.trim().to_owned(),
-                    }]
-                }),
+                },
+            ),
         ),
         pin_command: CommandId::new(),
         run: RunId::new(),

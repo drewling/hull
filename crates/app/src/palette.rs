@@ -179,14 +179,14 @@ pub(crate) fn append_prompt_commands(
             (CommandKind::Skill, Some(hull_runtime::commands::CommandScope::User)) => "User skill",
             _ => "Prompt command",
         };
-        let shadowed = (!entry.shadowed_sources.is_empty())
-            .then(|| {
-                format!(
-                    " · {} lower-priority definition(s)",
-                    entry.shadowed_sources.len()
-                )
-            })
-            .unwrap_or_default();
+        let shadowed = if entry.shadowed_sources.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " · {} lower-priority definition(s)",
+                entry.shadowed_sources.len()
+            )
+        };
         results.push(PaletteResult::new(
             PaletteResultId::PromptCommand(entry.name.clone()),
             "Commands",
