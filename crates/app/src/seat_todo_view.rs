@@ -1,6 +1,8 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
-use gpui::{Context, Render, Task, Window, div, prelude::*, px};
+use gpui::{
+    Context, Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div, prelude::*, px,
+};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{Icon, IconName, Sizable, h_flex};
@@ -17,6 +19,7 @@ pub(crate) struct SeatTodoView {
     target: SeatViewTarget,
     state: TodoPlanLoadState,
     expanded: bool,
+    plan_scroll: ScrollHandle,
     theme: Theme,
     load_task: Option<Task<()>>,
 }
@@ -33,6 +36,7 @@ impl SeatTodoView {
             target,
             state: TodoPlanLoadState::Loading,
             expanded: false,
+            plan_scroll: ScrollHandle::new(),
             theme: *theme,
             load_task: None,
         };
@@ -53,6 +57,7 @@ impl SeatTodoView {
         self.target = target;
         self.state = TodoPlanLoadState::Loading;
         self.expanded = false;
+        self.plan_scroll = ScrollHandle::new();
         self.load(cx);
     }
 
@@ -170,47 +175,59 @@ impl SeatTodoView {
             )
     }
 
-    fn render_expanded_plan(&self) -> impl IntoElement {
-        let mut content = div().w_full().flex().flex_col().child(match &self.state {
-            TodoPlanLoadState::Loading => div()
-                .py(px(spacing::XS))
-                .text_size(px(META_SIZE))
-                .text_color(self.theme.text_muted)
-                .child("Reading the saved plan")
-                .into_any_element(),
-            TodoPlanLoadState::Failed(error) => div()
-                .py(px(spacing::XS))
-                .text_size(px(META_SIZE))
-                .text_color(self.theme.status_error)
-                .child(todo_load_error(error))
-                .into_any_element(),
-            TodoPlanLoadState::Ready(plan) if !plan.items.is_empty() => div()
-                .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT))
-                .overflow_y_scrollbar()
-                .child(render_plan(plan, None, &self.theme))
-                .into_any_element(),
-            TodoPlanLoadState::Ready(_) => div()
-                .py(px(spacing::XS))
-                .text_size(px(META_SIZE))
-                .text_color(self.theme.text_muted)
-                .child("No saved steps yet")
-                .into_any_element(),
-        });
-        if let TodoPlanLoadState::Ready(plan) = &self.state
-            && plan.items.len() > 4
-        {
-            content = content.child(
-                div()
-                    .w_full()
-                    .pt(px(spacing::XS))
-                    .border_t_1()
-                    .border_color(self.theme.border)
+    fn render_expanded_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let max_scroll = self.plan_scroll.max_offset().y;
+        let has_more_steps = matches!(
+            &self.state,
+            TodoPlanLoadState::Ready(plan)
+                if plan.items.len() > 5
+                    && (max_scroll == px(0.) || self.plan_scroll.offset().y < max_scroll)
+        );
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(match &self.state {
+                TodoPlanLoadState::Loading => div()
+                    .py(px(spacing::XS))
                     .text_size(px(META_SIZE))
                     .text_color(self.theme.text_muted)
-                    .child(format!("Scroll to see {} more steps", plan.items.len() - 4)),
-            );
-        }
-        content
+                    .child("Reading the saved plan")
+                    .into_any_element(),
+                TodoPlanLoadState::Failed(error) => div()
+                    .w_full()
+                    .rounded(px(crate::theme::CONTROL_RADIUS))
+                    .bg(self.theme.raised)
+                    .px(px(spacing::SM))
+                    .py(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.status_error)
+                    .child(todo_load_error(error))
+                    .into_any_element(),
+                TodoPlanLoadState::Ready(plan) if !plan.items.is_empty() => div()
+                    .id("seat-todo-plan-scroll")
+                    .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT))
+                    .track_scroll(&self.plan_scroll)
+                    .overflow_y_scrollbar()
+                    .on_scroll_wheel(cx.listener(|_this, _, _, cx| cx.notify()))
+                    .child(render_plan(plan, None, &self.theme))
+                    .into_any_element(),
+                TodoPlanLoadState::Ready(_) => div()
+                    .py(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.text_muted)
+                    .child("No saved steps yet")
+                    .into_any_element(),
+            })
+            .when(has_more_steps, |content| {
+                content.child(
+                    div()
+                        .pt(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(self.theme.text_muted)
+                        .child("More steps below"),
+                )
+            })
     }
 }
 
@@ -227,32 +244,9 @@ impl Render for SeatTodoView {
             .border_color(self.theme.border);
         panel = panel.child(self.render_header(cx));
         if self.expanded {
-            panel = panel.child(self.render_expanded_plan());
+            panel = panel.child(self.render_expanded_plan(cx));
         }
         panel
-    }
-}
-
-pub(crate) fn render_project_todo(
-    seat_name: &str,
-    plan: &Result<TodoPlan, ProjectLoadError>,
-    theme: &Theme,
-) -> gpui::AnyElement {
-    match plan {
-        Ok(plan) => render_plan(plan, Some(seat_name), theme).into_any_element(),
-        Err(error) => div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .child(todo_heading(seat_name, "Unavailable", theme))
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(todo_load_error(error)),
-            )
-            .into_any_element(),
     }
 }
 
@@ -279,7 +273,7 @@ fn render_plan(plan: &TodoPlan, seat_name: Option<&str>, theme: &Theme) -> impl 
     content
 }
 
-fn plan_summary(plan: &TodoPlan) -> String {
+pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
     if plan.items.is_empty() {
         return "No saved steps".to_owned();
     }
