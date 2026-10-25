@@ -282,6 +282,38 @@ mod tests {
         block_second_call: Option<Arc<tokio::sync::Notify>>,
     }
 
+    fn todo_replace_response(
+        call_id: &str,
+        expected_revision: u64,
+        items: Vec<TodoItem>,
+    ) -> ProviderStream {
+        let provider_call_id = hull_core::ProviderCallId::new(call_id).unwrap();
+        let arguments = json!({
+            "action": "replace",
+            "expected_revision": expected_revision,
+            "items": items
+        });
+        let events = vec![
+            Ok(ProviderEvent::ToolCallStarted {
+                index: 0,
+                provider_call_id: provider_call_id.clone(),
+                name: TOOL_NAME.to_owned(),
+            }),
+            Ok(ProviderEvent::ToolCallArgumentsDelta {
+                index: 0,
+                fragment: serde_json::to_string(&arguments).unwrap(),
+            }),
+            Ok(ProviderEvent::ToolCallComplete {
+                index: 0,
+                provider_call_id,
+                name: TOOL_NAME.to_owned(),
+                arguments,
+            }),
+            Ok(ProviderEvent::Completed),
+        ];
+        Box::pin(stream::iter(events)) as ProviderStream
+    }
+
     impl Provider for TodoToolProvider {
         fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
             [Capability::Streaming, Capability::ToolCalls]
@@ -314,33 +346,7 @@ mod tests {
             if call_number == 0 {
                 assert!(request.tools().iter().any(|tool| tool.name == TOOL_NAME));
                 let items = self.items.clone();
-                Box::pin(async move {
-                    let provider_call_id = hull_core::ProviderCallId::new("todo-call").unwrap();
-                    let arguments = json!({
-                        "action": "replace",
-                        "expected_revision": 0,
-                        "items": items
-                    });
-                    let events = vec![
-                        Ok(ProviderEvent::ToolCallStarted {
-                            index: 0,
-                            provider_call_id: provider_call_id.clone(),
-                            name: TOOL_NAME.to_owned(),
-                        }),
-                        Ok(ProviderEvent::ToolCallArgumentsDelta {
-                            index: 0,
-                            fragment: serde_json::to_string(&arguments).unwrap(),
-                        }),
-                        Ok(ProviderEvent::ToolCallComplete {
-                            index: 0,
-                            provider_call_id,
-                            name: TOOL_NAME.to_owned(),
-                            arguments,
-                        }),
-                        Ok(ProviderEvent::Completed),
-                    ];
-                    Ok(Box::pin(stream::iter(events)) as ProviderStream)
-                })
+                Box::pin(async move { Ok(todo_replace_response("todo-call", 0, items)) })
             } else if call_number == 1 && self.finish_after_nudge {
                 let items = self
                     .items
@@ -352,34 +358,7 @@ mod tests {
                         item
                     })
                     .collect::<Vec<_>>();
-                Box::pin(async move {
-                    let provider_call_id =
-                        hull_core::ProviderCallId::new("todo-finish-call").unwrap();
-                    let arguments = json!({
-                        "action": "replace",
-                        "expected_revision": 1,
-                        "items": items
-                    });
-                    let events = vec![
-                        Ok(ProviderEvent::ToolCallStarted {
-                            index: 0,
-                            provider_call_id: provider_call_id.clone(),
-                            name: TOOL_NAME.to_owned(),
-                        }),
-                        Ok(ProviderEvent::ToolCallArgumentsDelta {
-                            index: 0,
-                            fragment: serde_json::to_string(&arguments).unwrap(),
-                        }),
-                        Ok(ProviderEvent::ToolCallComplete {
-                            index: 0,
-                            provider_call_id,
-                            name: TOOL_NAME.to_owned(),
-                            arguments,
-                        }),
-                        Ok(ProviderEvent::Completed),
-                    ];
-                    Ok(Box::pin(stream::iter(events)) as ProviderStream)
-                })
+                Box::pin(async move { Ok(todo_replace_response("todo-finish-call", 1, items)) })
             } else {
                 let observed_outcomes = self.observed_outcomes.clone();
                 if let Some(started) = self.block_second_call.clone() {
