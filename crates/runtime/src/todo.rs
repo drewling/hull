@@ -5,6 +5,7 @@ use hull_core::{
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 use serde::Deserialize;
 use serde_json::json;
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -45,13 +46,14 @@ impl Runtime {
                 TodoStatus::Pending => "pending",
                 TodoStatus::Completed | TodoStatus::Cancelled => continue,
             };
-            text.push_str(&format!("- {status}: {:?}\n", item.title));
+            let _ = writeln!(text, "- {status}: {:?}", item.title);
         }
         if unfinished.len() > NUDGE_ITEM_LIMIT {
-            text.push_str(&format!(
-                "- {} more unfinished items are saved in the plan.\n",
+            let _ = writeln!(
+                text,
+                "- {} more unfinished items are saved in the plan.",
                 unfinished.len() - NUDGE_ITEM_LIMIT
-            ));
+            );
         }
 
         Ok(Some(Message::new(
@@ -268,10 +270,12 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
 
+    type ObservedRequests = Arc<Mutex<Vec<Vec<(Role, Vec<String>)>>>>;
+
     struct TodoToolProvider {
         calls: AtomicUsize,
         observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
-        observed_messages: Arc<std::sync::Mutex<Vec<Vec<(Role, Vec<String>)>>>>,
+        observed_messages: ObservedRequests,
         items: Vec<TodoItem>,
         block_second_call: Option<Arc<tokio::sync::Notify>>,
     }
@@ -428,7 +432,7 @@ mod tests {
     fn todo_provider(
         items: Vec<TodoItem>,
         observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
-        observed_messages: Arc<std::sync::Mutex<Vec<Vec<(Role, Vec<String>)>>>>,
+        observed_messages: ObservedRequests,
         block_second_call: Option<Arc<tokio::sync::Notify>>,
     ) -> Arc<TodoToolProvider> {
         Arc::new(TodoToolProvider {
@@ -508,6 +512,52 @@ mod tests {
                     })
             })
         })
+    }
+
+    fn assert_unfinished_plan_nudge(
+        messages: &[Vec<(Role, Vec<String>)>],
+        active_title: &str,
+        pending_title: &str,
+    ) {
+        let is_nudge = |text: &str| {
+            text.contains(active_title)
+                && text.contains(pending_title)
+                && text.to_ascii_lowercase().contains("continue")
+                && text.to_ascii_lowercase().contains("blocker")
+        };
+        let nudge_requests = messages
+            .iter()
+            .filter(|request| {
+                request.iter().any(|(role, blocks)| {
+                    *role == Role::System && blocks.iter().any(|text| is_nudge(text))
+                })
+            })
+            .count();
+        assert_eq!(
+            nudge_requests, 1,
+            "unfinished saved work needs one harness nudge"
+        );
+
+        let request = messages
+            .iter()
+            .find(|request| {
+                request.iter().any(|(role, blocks)| {
+                    *role == Role::System && blocks.iter().any(|text| is_nudge(text))
+                })
+            })
+            .expect("the unfinished plan nudge is present");
+        let user_messages = request
+            .iter()
+            .filter(|(role, _)| *role == Role::User)
+            .collect::<Vec<_>>();
+        assert_eq!(user_messages.len(), 1, "nudge must not be a user message");
+        assert!(
+            user_messages
+                .iter()
+                .flat_map(|(_, blocks)| blocks)
+                .any(|text| text == "Save this todo item"),
+            "the original user message remains the only user message"
+        );
     }
 
     async fn assert_terminal_plan_does_not_nudge(status: TodoStatus) {
@@ -636,6 +686,7 @@ mod tests {
                 _ => None,
             })
             .expect("the seat receives its saved plan through the todo tool result");
+        drop(outcomes);
         let plan = runtime
             .inner
             .store
@@ -654,55 +705,11 @@ mod tests {
             seat_plan, plan,
             "seat and lead read the same saved projection"
         );
+        drop(seat_plan);
         assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
 
-        let messages = observed_messages.lock().unwrap();
-        let nudge_requests = messages
-            .iter()
-            .filter(|request_messages| {
-                request_messages.iter().any(|(role, blocks)| {
-                    *role == Role::System
-                        && blocks.iter().any(|text| {
-                            text.contains(&active_item.title)
-                                && text.contains(&remaining_item.title)
-                                && text.to_ascii_lowercase().contains("continue")
-                                && text.to_ascii_lowercase().contains("blocker")
-                        })
-                })
-            })
-            .count();
-        assert_eq!(
-            nudge_requests, 1,
-            "unfinished saved work needs one harness nudge"
-        );
-        let nudged_request = messages
-            .iter()
-            .find(|request_messages| {
-                request_messages.iter().any(|(role, blocks)| {
-                    *role == Role::System
-                        && blocks.iter().any(|text| {
-                            text.contains(&active_item.title)
-                                && text.contains(&remaining_item.title)
-                        })
-                })
-            })
-            .expect("the unfinished plan nudge is present");
-        assert_eq!(
-            nudged_request
-                .iter()
-                .filter(|(role, _)| *role == Role::User)
-                .count(),
-            1,
-            "the harness nudge must not be injected as a user message"
-        );
-        assert!(
-            nudged_request
-                .iter()
-                .filter(|(role, _)| *role == Role::User)
-                .flat_map(|(_, blocks)| blocks)
-                .any(|text| text == "Save this todo item"),
-            "the original user message remains the only user message"
-        );
+        let messages = observed_messages.lock().unwrap().clone();
+        assert_unfinished_plan_nudge(&messages, &active_item.title, &remaining_item.title);
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
