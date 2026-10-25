@@ -1,7 +1,8 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
 use gpui::{
-    Context, Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div, prelude::*, px,
+    Context, MouseButton, Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
@@ -96,9 +97,7 @@ impl SeatTodoView {
     fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let (summary, error) = match &self.state {
             TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
-            TodoPlanLoadState::Failed(error) => {
-                ("Couldn't read saved steps".to_owned(), Some(error))
-            }
+            TodoPlanLoadState::Failed(error) => (String::new(), Some(error)),
             TodoPlanLoadState::Ready(plan) => (plan_summary(plan), None),
         };
         let summary_color = if error.is_some() {
@@ -167,7 +166,7 @@ impl SeatTodoView {
             )
             .child(
                 Button::new("refresh-seat-todo-plan")
-                    .label(if error.is_some() { "Retry" } else { "Refresh" })
+                    .label(todo_plan_refresh_label(&self.state))
                     .small()
                     .outline()
                     .flex_shrink_0()
@@ -177,12 +176,12 @@ impl SeatTodoView {
 
     fn render_expanded_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let max_scroll = self.plan_scroll.max_offset().y;
-        let has_more_steps = matches!(
-            &self.state,
-            TodoPlanLoadState::Ready(plan)
-                if plan.items.len() > 5
-                    && (max_scroll == px(0.) || self.plan_scroll.offset().y < max_scroll)
-        );
+        let item_count = match &self.state {
+            TodoPlanLoadState::Ready(plan) => plan.items.len(),
+            _ => 0,
+        };
+        let has_more_steps =
+            should_show_more_steps(item_count, self.plan_scroll.offset().y, max_scroll);
         div()
             .w_full()
             .flex()
@@ -210,6 +209,10 @@ impl SeatTodoView {
                     .track_scroll(&self.plan_scroll)
                     .overflow_y_scrollbar()
                     .on_scroll_wheel(cx.listener(|_this, _, _, cx| cx.notify()))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|_this, _, _, cx| cx.notify()),
+                    )
                     .child(render_plan(plan, None, &self.theme))
                     .into_any_element(),
                 TodoPlanLoadState::Ready(_) => div()
@@ -370,5 +373,46 @@ fn todo_load_error(error: &ProjectLoadError) -> &'static str {
         ProjectLoadError::Busy => "Runtime is busy. Try again shortly.",
         ProjectLoadError::Runtime => "The saved plan could not be read.",
         ProjectLoadError::ExecutorStopped => "Runtime is stopping. Reopen the project to retry.",
+    }
+}
+
+fn todo_plan_refresh_label(state: &TodoPlanLoadState) -> &'static str {
+    if matches!(state, TodoPlanLoadState::Failed(_)) {
+        "Retry"
+    } else {
+        "Refresh"
+    }
+}
+
+fn should_show_more_steps(
+    item_count: usize,
+    offset: gpui::Pixels,
+    max_offset: gpui::Pixels,
+) -> bool {
+    item_count > 5 && max_offset > px(0.) && offset > -max_offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_cue_hides_at_bottom_and_requires_overflow() {
+        assert!(should_show_more_steps(12, px(-90.), px(100.)));
+        assert!(!should_show_more_steps(12, px(-100.), px(100.)));
+        assert!(!should_show_more_steps(12, px(0.), px(0.)));
+        assert!(!should_show_more_steps(5, px(0.), px(100.)));
+    }
+
+    #[test]
+    fn failed_plan_read_offers_retry_instead_of_refresh() {
+        assert_eq!(
+            todo_plan_refresh_label(&TodoPlanLoadState::Failed(ProjectLoadError::Runtime)),
+            "Retry"
+        );
+        assert_eq!(
+            todo_plan_refresh_label(&TodoPlanLoadState::Loading),
+            "Refresh"
+        );
     }
 }
