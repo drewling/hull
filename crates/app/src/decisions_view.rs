@@ -1,11 +1,13 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
+mod proposal;
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
 use gpui::{
-    Context, Entity, Focusable, Render, Subscription, Task, Window, actions, div, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, actions, div,
+    prelude::*, px,
 };
 use gpui_component::{
     Disableable, Sizable,
@@ -14,23 +16,64 @@ use gpui_component::{
 };
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionConstraint, DecisionId,
-    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
-    SeatId, WakeId,
+    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue,
+    EvidenceEpisode, EvidenceTrust, ModelProposalContent, ModelProposalStatus, ProjectId, SeatId,
+    Timestamp, UserModelProposal, UserModelProposalId, WakeId,
 };
-use hull_store::{AnswerDecisionInput, DecisionInboxFilter};
+use hull_runtime::TransitionDecisionProposalInput;
+use hull_store::{AnswerDecisionInput, DecisionInboxFilter, ProposalTerminalTransition};
 
 use crate::{
     decisions::{InboxState, InboxStatus},
     notices::Notices,
     shell::runtime_data::{
-        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
+        AnswerSubmissionError, ProjectLoadError, ProjectSelection, ProposalTransitionError,
+        RuntimeProjectData,
     },
     theme::Theme,
 };
 
 actions!(hull_inbox, [ShowInbox]);
+const INBOX_TAB_ORDER: [&str; 4] = ["Waiting on you", "Elsewhere", "Answered", "Refresh"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxKeyAction {
+    CloseDetail,
+    MoveSelection(isize),
+    Snooze,
+    AcceptSelected,
+    RejectSelected,
+    Unhandled,
+}
+
+fn inbox_key_action(
+    key: &str,
+    detail_open: bool,
+    can_snooze: bool,
+    proposal_actionable: bool,
+) -> InboxKeyAction {
+    match key.to_ascii_lowercase().as_str() {
+        "escape" if detail_open => InboxKeyAction::CloseDetail,
+        "j" | "down" => InboxKeyAction::MoveSelection(1),
+        "k" | "up" => InboxKeyAction::MoveSelection(-1),
+        "h" if can_snooze => InboxKeyAction::Snooze,
+        "enter" if proposal_actionable => InboxKeyAction::AcceptSelected,
+        "x" if proposal_actionable => InboxKeyAction::RejectSelected,
+        _ => InboxKeyAction::Unhandled,
+    }
+}
+
+pub(crate) struct InboxCountInvalidated;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureRetryInjection {
+    Disabled,
+    Armed,
+    Injected,
+}
 
 pub(crate) struct DecisionsView {
+    focus_handle: FocusHandle,
     state: InboxState,
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
@@ -46,15 +89,25 @@ pub(crate) struct DecisionsView {
     _editor_subscription: Subscription,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
+    proposal_evidence: HashMap<(DecisionId, UserModelProposalId), Vec<EvidenceEpisode>>,
+    proposal_evidence_errors: HashMap<(DecisionId, UserModelProposalId), &'static str>,
+    proposal_transition: Option<TransitionDecisionProposalInput>,
+    proposal_transition_in_flight: bool,
+    capture_retry_injection: CaptureRetryInjection,
     _clock: Task<()>,
 }
+
+impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
 
 impl DecisionsView {
     pub(crate) fn new(
         data: RuntimeProjectData,
+        initial_filter: DecisionInboxFilter,
+        capture_retry_proposal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus_handle = cx.focus_handle();
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -86,6 +139,7 @@ impl DecisionsView {
             }
         });
         let mut view = Self {
+            focus_handle,
             state: InboxState::default(),
             data,
             editor,
@@ -101,10 +155,27 @@ impl DecisionsView {
             _editor_subscription: subscription,
             load_task: None,
             answer_task: None,
+            proposal_evidence: HashMap::new(),
+            proposal_evidence_errors: HashMap::new(),
+            proposal_transition: None,
+            proposal_transition_in_flight: false,
+            capture_retry_injection: if capture_retry_proposal {
+                CaptureRetryInjection::Armed
+            } else {
+                CaptureRetryInjection::Disabled
+            },
             _clock: clock,
         };
+        view.state.filter = initial_filter;
         view.reload(false, cx);
+        cx.on_next_frame(window, |view, window, cx| {
+            view.focus_handle.focus(window, cx);
+        });
         view
+    }
+
+    pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle.focus(window, cx);
     }
 
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
@@ -186,6 +257,7 @@ impl DecisionsView {
                     this.editor_decision = None;
                     this.refresh_history(cx);
                 }
+                this.refresh_proposal_evidence(cx);
                 this.notices.disconnected = disconnected;
                 if disconnected {
                     this.state.status = InboxStatus::Disconnected;
@@ -222,6 +294,13 @@ impl DecisionsView {
         let Some(snapshot) = self.state.selected() else {
             return;
         };
+        if let Some(proposal) = snapshot.model_proposal.as_ref()
+            && matches!(&proposal.status, ModelProposalStatus::Proposed)
+            && proposal.request_revision == snapshot.request.revision
+        {
+            self.accept_model_proposal(proposal.clone(), cx);
+            return;
+        }
         let Some(option) = snapshot.request.response_options.first() else {
             return;
         };
@@ -245,37 +324,50 @@ impl DecisionsView {
         event: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.editor.read(cx).focus_handle(cx).is_focused(window)
             || event.is_held
             || event.keystroke.modifiers.platform
             || event.keystroke.modifiers.control
             || event.keystroke.modifiers.alt
         {
-            return;
+            return false;
         }
-        match event.keystroke.key.to_ascii_lowercase().as_str() {
-            "j" | "down" => {
-                if let Some(id) = self.state.move_selection(1) {
+        match inbox_key_action(
+            &event.keystroke.key,
+            self.detail_open,
+            self.state.can_answer(),
+            self.current_proposal_is_actionable(),
+        ) {
+            InboxKeyAction::CloseDetail => {
+                self.detail_open = false;
+                cx.notify();
+                window.prevent_default();
+                true
+            }
+            InboxKeyAction::MoveSelection(direction) => {
+                if let Some(id) = self.state.move_selection(direction) {
                     self.select(id, window, cx);
                 }
                 window.prevent_default();
+                true
             }
-            "k" | "up" => {
-                if let Some(id) = self.state.move_selection(-1) {
-                    self.select(id, window, cx);
-                }
-                window.prevent_default();
-            }
-            "h" if self.state.can_answer() => {
+            InboxKeyAction::Snooze => {
                 self.snooze_selected(cx);
                 window.prevent_default();
+                true
             }
-            "enter" if self.state.can_answer() => {
+            InboxKeyAction::AcceptSelected => {
                 self.accept_selected(cx);
                 window.prevent_default();
+                true
             }
-            _ => {}
+            InboxKeyAction::RejectSelected => {
+                self.reject_model_proposal(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyAction::Unhandled => false,
         }
     }
 
@@ -288,8 +380,19 @@ impl DecisionsView {
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.refresh_history(cx);
+            self.refresh_proposal_evidence(cx);
             cx.notify();
         }
+    }
+
+    fn current_proposal_is_actionable(&self) -> bool {
+        self.state.can_answer()
+            && self.state.selected().is_some_and(|snapshot| {
+                snapshot.model_proposal.as_ref().is_some_and(|proposal| {
+                    matches!(&proposal.status, ModelProposalStatus::Proposed)
+                        && proposal.request_revision == snapshot.request.revision
+                })
+            })
     }
 
     pub(crate) fn open_decision(&mut self, id: DecisionId, cx: &mut Context<Self>) {
@@ -301,6 +404,7 @@ impl DecisionsView {
             self.editor_decision = None;
             self.confirmation = None;
             self.refresh_history(cx);
+            self.refresh_proposal_evidence(cx);
         }
         cx.notify();
     }
@@ -312,6 +416,12 @@ impl DecisionsView {
         };
         let id = selected.request.id;
         let project = selected.request.scope.project();
+        let has_terminal_proposal = selected.model_proposal.as_ref().is_some_and(|proposal| {
+            matches!(
+                &proposal.status,
+                ModelProposalStatus::Accepted { .. } | ModelProposalStatus::Rejected { .. }
+            )
+        });
         self.history_for = Some(id);
         let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
@@ -338,8 +448,27 @@ impl DecisionsView {
                                     hull_core::DomainEvent::DecisionRouteAdvanced { .. } => {
                                         "Question routed"
                                     }
-                                    hull_core::DomainEvent::DecisionAnswered { .. } => {
-                                        "Answer recorded"
+                                    hull_core::DomainEvent::DecisionAnswered {
+                                        snapshot,
+                                        answer,
+                                    } => {
+                                        if has_terminal_proposal {
+                                            return None;
+                                        }
+                                        let option = snapshot
+                                            .request
+                                            .response_options
+                                            .iter()
+                                            .find(|option| option.id == answer.selected_option)
+                                            .map_or("Answer", |option| option.label.as_str());
+                                        return Some(format!(
+                                            "Answered · {option} · {}",
+                                            event
+                                                .occurred_at
+                                                .as_utc()
+                                                .with_timezone(&chrono::Local)
+                                                .format("%b %e, %-I:%M %p")
+                                        ));
                                     }
                                     hull_core::DomainEvent::DecisionCancelled { .. } => {
                                         "Question cancelled"
@@ -348,7 +477,11 @@ impl DecisionsView {
                                 };
                                 Some(format!(
                                     "{label} · {}",
-                                    event.occurred_at.as_utc().format("%b %e, %H:%M UTC")
+                                    event
+                                        .occurred_at
+                                        .as_utc()
+                                        .with_timezone(&chrono::Local)
+                                        .format("%b %e, %-I:%M %p")
                                 ))
                             })
                             .collect();
@@ -371,6 +504,158 @@ impl DecisionsView {
                 cx.notify();
             });
         }));
+    }
+
+    fn refresh_proposal_evidence(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let Some(proposal) = snapshot.model_proposal.as_ref() else {
+            return;
+        };
+        let ModelProposalContent::Suggested(answer) = &proposal.content else {
+            return;
+        };
+        let decision = snapshot.request.id;
+        if self
+            .proposal_evidence
+            .contains_key(&(decision, proposal.id))
+            || self
+                .proposal_evidence_errors
+                .contains_key(&(decision, proposal.id))
+        {
+            return;
+        }
+        let model = proposal.model;
+        let scope = proposal.scope.clone();
+        let ids = answer.evidence.clone();
+        let proposal_id = proposal.id;
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let result = data.load_proposal_evidence(model, scope, ids).await.result;
+            let _ = this.update(cx, |this, cx| {
+                if this.state.selected != Some(decision)
+                    || this
+                        .state
+                        .selected()
+                        .and_then(|row| row.model_proposal.as_ref())
+                        .map(|p| p.id)
+                        != Some(proposal_id)
+                {
+                    return;
+                }
+                match result {
+                    Ok(evidence) => {
+                        this.proposal_evidence
+                            .insert((decision, proposal_id), evidence);
+                    }
+                    Err(error) => {
+                        this.proposal_evidence_errors
+                            .insert((decision, proposal_id), read_error(&error));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[allow(clippy::needless_pass_by_value)]
+    fn accept_model_proposal(&mut self, proposal: UserModelProposal, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let ModelProposalContent::Suggested(answer) = &proposal.content else {
+            return;
+        };
+        if proposal.request_revision != snapshot.request.revision || !self.state.can_answer() {
+            return;
+        }
+        let input = AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: snapshot.request.id,
+                expected_revision: proposal.request_revision,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: answer.option,
+                payload: answer.payload.clone(),
+                proposal: None,
+                model_proposal: Some(proposal.pin()),
+                note: None,
+            },
+            fence: None,
+            continuation_wake: continuation_wake(&answer.payload),
+        };
+        self.begin_submission(input, cx);
+    }
+
+    fn reject_model_proposal(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let Some(proposal) = snapshot.model_proposal.as_ref() else {
+            return;
+        };
+        if !self.state.can_answer() || !matches!(&proposal.status, ModelProposalStatus::Proposed) {
+            return;
+        }
+        self.proposal_transition = Some(TransitionDecisionProposalInput {
+            command_id: CommandId::new(),
+            decision: snapshot.request.id,
+            expected_request_revision: proposal.request_revision,
+            expected_proposal: proposal.pin(),
+            at: Timestamp::now(),
+            transition: ProposalTerminalTransition::Reject,
+        });
+        self.submit_proposal_transition(cx);
+    }
+
+    fn submit_proposal_transition(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.proposal_transition.clone() else {
+            return;
+        };
+        if self.proposal_transition_in_flight {
+            return;
+        }
+        self.proposal_transition_in_flight = true;
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let result = data.transition_model_proposal(input).await;
+            let _ = this.update(cx, |this, cx| {
+                this.proposal_transition_in_flight = false;
+                // Capture-only fault injection: the store commits once, then the UI sees an
+                // unknown result so the existing Retry path can be captured. Retrying reuses
+                // the same command ID and therefore resolves the committed transition safely.
+                let result = if this.capture_retry_injection == CaptureRetryInjection::Armed
+                    && result.is_ok()
+                {
+                    this.capture_retry_injection = CaptureRetryInjection::Injected;
+                    Err(ProposalTransitionError::Retry(ProjectLoadError::Runtime))
+                } else {
+                    result
+                };
+                match result {
+                    Ok(_) => {
+                        this.proposal_transition = None;
+                        this.state.answer_status = None;
+                        this.reload(false, cx);
+                    }
+                    Err(ProposalTransitionError::Stale) => {
+                        this.proposal_transition = None;
+                        this.state.answer_status =
+                            Some("Suggestion is out of date. Review the updated question.".into());
+                        this.reload(false, cx);
+                    }
+                    Err(ProposalTransitionError::Retry(error)) => {
+                        this.state.answer_status =
+                            Some(format!("{}. Retry the same request.", read_error(&error)));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn choose(
@@ -427,11 +712,11 @@ impl DecisionsView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(_) => {
-                        if this.state.finish_answer(command, Ok(())) {
-                            this.notices
-                                .confirm_action("Answer recorded", Instant::now());
-                            this.reload(false, cx);
-                        }
+                        this.state.finish_answer(command, Ok(()));
+                        this.notices
+                            .confirm_action("Answer recorded", Instant::now());
+                        cx.emit(InboxCountInvalidated);
+                        this.reload(false, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         if this.state.finish_rejected_answer(command, reason) {
@@ -456,8 +741,18 @@ impl DecisionsView {
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if let Some(input) = self.state.retry_answer() {
+        if self.proposal_transition.is_some() {
+            self.submit_proposal_transition(cx);
+        } else if let Some(input) = self.state.retry_answer() {
             self.submit(input, cx);
+        } else if let Some(key) = self.state.selected().and_then(|snapshot| {
+            snapshot
+                .model_proposal
+                .as_ref()
+                .map(|proposal| (snapshot.request.id, proposal.id))
+        }) && self.proposal_evidence_errors.remove(&key).is_some()
+        {
+            self.reload(false, cx);
         } else {
             self.reload(false, cx);
         }
@@ -563,34 +858,62 @@ impl DecisionsView {
                 waiting_label.as_str(),
                 DecisionInboxFilter::WaitingOnYou,
             ),
-            (1, "Elsewhere", DecisionInboxFilter::InProgressElsewhere),
-            (2, "Answered", DecisionInboxFilter::Answered),
+            (
+                1,
+                INBOX_TAB_ORDER[1],
+                DecisionInboxFilter::InProgressElsewhere,
+            ),
+            (2, INBOX_TAB_ORDER[2], DecisionInboxFilter::Answered),
         ] {
+            let selected = self.state.filter == filter;
             tabs = tabs.child(
-                Button::new(("inbox-tab", index))
-                    .label(label)
-                    .small()
-                    .ghost()
-                    .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.filter = filter;
-                        this.confirmation = None;
-                        this.reload(false, cx);
+                div()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(
+                        Button::new(("inbox-tab", index))
+                            .label(label)
+                            .small()
+                            .ghost()
+                            .bg(if selected { theme.selected } else { theme.bg })
+                            .text_color(if selected {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            })
+                            .disabled(self.state.answer_in_flight)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.state.filter = filter;
+                                this.confirmation = None;
+                                this.reload(false, cx);
+                            })),
+                    )
+                    .child(div().h(px(2.)).w_full().bg(if selected {
+                        theme.accent
+                    } else {
+                        theme.bg
                     })),
             );
         }
         tabs = tabs.child(div().flex_1()).child(
             Button::new("refresh-inbox")
-                .label("Refresh")
+                .label(INBOX_TAB_ORDER[3])
                 .small()
                 .ghost()
                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
         );
+        let proposal_hint = if self.current_proposal_is_actionable() {
+            "J/K move · Enter accept suggestion · X reject · H snooze"
+        } else {
+            "J/K move · H snooze"
+        };
         tabs = tabs.child(
             div()
                 .text_size(px(10.))
                 .text_color(theme.text_muted)
-                .child("J/K move · Enter accept · H snooze"),
+                .child(proposal_hint),
         );
         tabs
     }
@@ -629,12 +952,8 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let request = self
-            .state
-            .rows
-            .iter()
-            .find(|row| row.request.id == id)
-            .map(|row| &row.request)?;
+        let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
+        let request = &snapshot.request;
         let requester = seat_name(
             request.scope.project(),
             request.origin.requester,
@@ -646,39 +965,80 @@ impl DecisionsView {
         } else {
             format!("{requester} · {summary}")
         };
-        Some(
-            theme
-                .list_row(
-                    div()
-                        .id(("decision", index))
-                        .w_full()
-                        .h(px(58.))
-                        .px_3()
-                        .py_1()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .overflow_hidden()
-                        .child(
+        let selected = self.state.selected == Some(id);
+        let row = div()
+            .id(("decision", index))
+            .w_full()
+            .h(px(if snapshot.model_proposal.is_some() {
+                68.
+            } else {
+                58.
+            }))
+            .px_3()
+            .py_1()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .overflow_hidden()
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .truncate()
+                    .child(request.question.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child(subtitle),
+            )
+            .when_some(snapshot.model_proposal.as_ref(), |row, proposal| {
+                let status = match (&proposal.content, &proposal.status) {
+                    (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed)
+                        if proposal.request_revision == request.revision =>
+                    {
+                        "✦ Suggested"
+                    }
+                    (
+                        _,
+                        ModelProposalStatus::Expired { .. }
+                        | ModelProposalStatus::Invalidated { .. }
+                        | ModelProposalStatus::Superseded { .. },
+                    )
+                    | (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed) => {
+                        "Suggestion out of date"
+                    }
+                    _ => "",
+                };
+                if status.is_empty() {
+                    row
+                } else if status == "✦ Suggested" {
+                    row.child(
+                        div().flex().child(
                             div()
-                                .text_size(px(13.))
-                                .truncate()
-                                .child(request.question.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(theme.text_muted)
-                                .truncate()
-                                .child(subtitle),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select(id, window, cx);
-                        })),
-                    self.state.selected == Some(id),
-                )
-                .into_any_element(),
-        )
+                                .px_1()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(theme.accent)
+                                .text_size(px(10.))
+                                .text_color(theme.accent)
+                                .child(status),
+                        ),
+                    )
+                } else {
+                    row.child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme.text_faint)
+                            .child(status),
+                    )
+                }
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select(id, window, cx);
+            }));
+        Some(theme.list_row(row, selected).into_any_element())
     }
 
     fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -761,6 +1121,7 @@ impl DecisionsView {
         let mut detail = div()
             .id("decision-detail")
             .flex_1()
+            .min_w_0()
             .h_full()
             .overflow_y_scroll()
             .p_6()
@@ -768,7 +1129,7 @@ impl DecisionsView {
             .flex_col()
             .gap_3();
         if let Some(snapshot) = self.state.selected().cloned() {
-            let request = snapshot.request;
+            let request = snapshot.request.clone();
             detail = detail
                 .child(div().text_size(px(17.)).child(request.question.clone()))
                 .child(
@@ -827,13 +1188,7 @@ impl DecisionsView {
                     format!("Evidence: {} · {}", evidence.path, evidence.content_hash),
                 ));
             }
-            detail = detail.child(div().text_size(px(11.)).text_color(theme.text_muted).child(
-                if request.proposal.is_some() {
-                    "A pinned proposal is attached"
-                } else {
-                    "No suggestion yet"
-                },
-            ));
+            detail = proposal::render_model_proposal(self, detail, &snapshot, theme, cx);
             if let Some(banner) = self.notices.banner() {
                 detail = detail.child(div().text_color(theme.status_waiting).child(banner));
             }
@@ -858,27 +1213,23 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         if self.state.can_answer() {
+            if self
+                .state
+                .selected()
+                .is_some_and(|snapshot| snapshot.model_proposal.is_some())
+            {
+                detail = detail.child(
+                    div()
+                        .py_2()
+                        .text_size(px(10.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.text_faint)
+                        .child("OR ANSWER YOURSELF"),
+                );
+            }
             detail = detail
                 .child(div().text_size(px(12.)).child("Your answer"))
                 .child(Textarea::new(&self.editor).h(px(76.)));
-            let mut actions = div().flex().items_center().gap_2();
-            if request.proposal.is_some() {
-                actions = actions.child(
-                    Button::new("accept-decision")
-                        .label("Accept")
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
-                );
-            }
-            actions = actions.child(
-                Button::new("snooze-decision")
-                    .label("Snooze (H)")
-                    .small()
-                    .ghost()
-                    .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
-            );
-            detail = detail.child(actions);
             for (index, option) in request.response_options.iter().enumerate() {
                 if let Some(action) = &option.action {
                     detail = detail.child(div().p_3().bg(theme.surface).text_size(px(12.)).child(
@@ -911,6 +1262,16 @@ impl DecisionsView {
                     );
                 }
             }
+            detail = detail.child(
+                div().flex().items_center().gap_2().child(
+                    Button::new("snooze-decision")
+                        .label("Snooze (H)")
+                        .small()
+                        .ghost()
+                        .disabled(self.state.answer_in_flight)
+                        .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
+                ),
+            );
         }
         if let Some(input) = self.confirmation.clone() {
             detail = detail
@@ -965,12 +1326,19 @@ impl DecisionsView {
         if self.state.error.is_some()
             || self.notices.error.is_some()
             || self.state.can_retry_answer()
+            || self.proposal_transition.is_some()
+            || self.state.selected().is_some_and(|snapshot| {
+                snapshot.model_proposal.as_ref().is_some_and(|proposal| {
+                    self.proposal_evidence_errors
+                        .contains_key(&(snapshot.request.id, proposal.id))
+                })
+            })
         {
             detail = detail.child(
                 Button::new("retry-inbox")
                     .label("Retry")
                     .small()
-                    .disabled(self.state.answer_in_flight)
+                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
             );
         }
@@ -1000,15 +1368,18 @@ impl Render for DecisionsView {
                 .min_h_0()
                 .flex()
                 .flex_col()
+                .items_start()
                 .child(
-                    Button::new("inbox-back")
-                        .label("Back to questions")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.detail_open = false;
-                            cx.notify();
-                        })),
+                    div().w_full().flex().justify_start().px_4().child(
+                        Button::new("inbox-back")
+                            .label("‹ Questions")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.detail_open = false;
+                                cx.notify();
+                            })),
+                    ),
                 )
                 .child(detail)
         } else if narrow {
@@ -1018,12 +1389,16 @@ impl Render for DecisionsView {
         };
         let mut root = div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(13.))
             .child(tabs)
+            .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
+                root.child(render_answer_confirmation(message, &theme))
+            })
             .child(content);
         if let Some(toast) = &self.notices.toast {
             let mut toast_view = div()
@@ -1039,6 +1414,7 @@ impl Render for DecisionsView {
                 .bg(theme.raised)
                 .border_1()
                 .border_color(theme.border)
+                .shadow_md()
                 .text_size(px(12.))
                 .child(toast.text.clone())
                 .on_hover(cx.listener(|this, hovered, _, _cx| {
@@ -1059,10 +1435,25 @@ impl Render for DecisionsView {
             }
             root = root.child(toast_view);
         }
-        root.on_key_down(cx.listener(|this, event, window, cx| {
-            this.handle_inbox_key(event, window, cx);
-        }))
+        root.track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.handle_inbox_key(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
     }
+}
+
+fn render_answer_confirmation(message: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .id("inbox-accepted-confirmation")
+        .role(gpui::Role::Status)
+        .w_full()
+        .px_4()
+        .py_2()
+        .bg(theme.raised)
+        .text_color(theme.text)
+        .child(message.to_owned())
 }
 
 fn continuation_wake(payload: &DecisionResponsePayload) -> Option<WakeId> {
@@ -1139,6 +1530,90 @@ fn default_accept_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct InboxTabFocusHarness {
+        stops: Vec<(&'static str, FocusHandle)>,
+    }
+
+    impl Render for InboxTabFocusHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().children(
+                self.stops
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (label, focus))| {
+                        div()
+                            .id(("inbox-tab-focus-stop", index))
+                            .track_focus(focus)
+                            .tab_stop(true)
+                            .child(*label)
+                    }),
+            )
+        }
+    }
+
+    #[test]
+    fn inbox_shortcut_mapping_preserves_native_tab_handling() {
+        assert_eq!(
+            inbox_key_action("escape", true, false, false),
+            InboxKeyAction::CloseDetail
+        );
+        assert_eq!(
+            inbox_key_action("enter", true, false, true),
+            InboxKeyAction::AcceptSelected
+        );
+        assert_eq!(
+            inbox_key_action("x", true, false, true),
+            InboxKeyAction::RejectSelected
+        );
+        assert_eq!(
+            inbox_key_action("tab", true, false, true),
+            InboxKeyAction::Unhandled,
+            "Tab must use the native control order rather than the inbox shortcut handler"
+        );
+
+        let (first, _) = crate::decisions::tests::fixture();
+        let (mut selected, _) = crate::decisions::tests::fixture();
+        selected.request.question = "Selected question".into();
+        selected.request.scope = first.request.scope.clone();
+        let selected_id = selected.request.id;
+        let mut state = InboxState::default();
+        state.rows = vec![first, selected];
+        assert!(state.select(state.rows.first().map(|row| row.request.id)));
+        assert_eq!(state.move_selection(1), Some(selected_id));
+        assert_eq!(
+            state.selected().map(|row| row.request.id),
+            Some(selected_id),
+            "Enter is routed through accept_selected, which reads this selected row"
+        );
+        assert_eq!(
+            state.selected().map(|row| row.request.question.as_str()),
+            Some("Selected question")
+        );
+    }
+
+    #[gpui::test]
+    fn inbox_tabs_follow_the_native_tab_order_and_wrap(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+
+        let stops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let stops_for_window = stops.clone();
+        let (_root, window) = test_cx.add_window_view(move |window, cx| {
+            let focus_stops = INBOX_TAB_ORDER
+                .iter()
+                .map(|label| (*label, cx.focus_handle().tab_stop(true)))
+                .collect::<Vec<_>>();
+            *stops_for_window.borrow_mut() = focus_stops.clone();
+            let content = cx.new(|_| InboxTabFocusHarness { stops: focus_stops });
+            gpui_kit::base::Root::new(content, window, cx)
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+
+        let stops = stops.borrow().clone();
+        window.update(|window, cx| stops[0].1.focus(window, cx));
+
+        crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+    }
 
     #[test]
     fn only_block_resolution_creates_a_continuation_wake() {
