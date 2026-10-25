@@ -55,6 +55,8 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 
 Start from the user's job in ia.md, then the proven pattern it names (Linear, Zed, Codex, Conductor, Cursor, Mobbin). gpui-component and gpui-kit are our UI library. Screenshots come from `scripts/ui-capture` and stay out of git. The designer grades the running release build against Zed and Zeron.
 
+Screenshots are window-only (scripts/ui-capture or screencapture -l <window id>), never full screen, so nothing outside Hull is captured.
+
 UI quality, kept light (no extra gates, tests or lints):
 
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
