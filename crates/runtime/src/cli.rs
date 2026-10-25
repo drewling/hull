@@ -7,7 +7,7 @@ use hull_core::{
     DecisionValue, DeliveryPolicy, DomainEvent, EventCursor, HeldDeliveryId, HeldDeliveryReason,
     HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId,
-    Role, RoutineDefinition, RoutineId, RunId, Scope, SeatId, SeatViewSnapshot, SliceId,
+    Role, RoutineDefinition, RoutineId, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SliceId,
     SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
@@ -18,6 +18,7 @@ use hull_store::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     env,
     error::Error,
     fmt, fs,
@@ -407,14 +408,42 @@ pub fn default_data_dir() -> Result<PathBuf, CliError> {
 /// # Errors
 /// Returns an error when the data directory, Store, or Runtime cannot be opened.
 pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
+    open_runtime_inner(data_dir, None).await
+}
+
+/// Opens the app-compatible Runtime for a work-create command and explains coordinator contention.
+///
+/// # Errors
+/// Returns an error when the data directory, Store, or Runtime cannot be opened. If the app
+/// already owns the Store, reports that work was not started and should be started from the app.
+pub async fn open_runtime_for_work_create(
+    data_dir: &Path,
+) -> Result<(Runtime, ProjectId), CliError> {
+    open_runtime_inner(
+        data_dir,
+        Some("work not started: the app holds this project; start it from the app"),
+    )
+    .await
+}
+
+async fn open_runtime_inner(
+    data_dir: &Path,
+    coordinator_busy_message: Option<&str>,
+) -> Result<(Runtime, ProjectId), CliError> {
     fs::create_dir_all(data_dir)
         .map_err(|error| CliError(format!("create data directory: {error}")))?;
     let project = load_or_create_project_id(data_dir)?;
     let launch_root =
         env::current_dir().map_err(|error| CliError(format!("read current directory: {error}")))?;
-    let opened = crate::open_host_runtime(data_dir, project, &launch_root)
-        .await
-        .map_err(|error| CliError(format!("open Hull Runtime: {error}")))?;
+    let opened = match crate::open_host_runtime(data_dir, project, &launch_root).await {
+        Ok(opened) => opened,
+        Err(crate::OpenHostRuntimeError::Store(
+            hull_store::StoreError::CoordinatorAlreadyRunning,
+        )) if let Some(message) = coordinator_busy_message => {
+            return Err(CliError(message.to_owned()));
+        }
+        Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
+    };
     let runtime = opened.runtime;
     match runtime.project_roster(project, 1).await {
         Ok(_) => {}
@@ -516,6 +545,7 @@ pub async fn execute(
                 selected.as_deref(),
                 seat.as_deref(),
                 prompt,
+                artifact_root,
             )
             .await
         }
@@ -694,14 +724,30 @@ async fn work_create(
     project: Option<&str>,
     seat: Option<&str>,
     prompt: &str,
+    artifact_root: &Path,
 ) -> Result<Value, CliError> {
     let project = selected_project(runtime, default_project, project).await?;
     let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let seat = select_work_seat(&roster, seat)?;
+    let mut seat = select_work_seat(&roster, seat)?;
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let prompt = prompt.trim();
     if prompt.is_empty() {
         return Err(CliError("work prompt must not be empty".into()));
+    }
+    let data_dir = artifact_root
+        .parent()
+        .ok_or_else(|| CliError("artifact directory has no data directory".into()))?;
+    let start_route = configured_work_route(data_dir)?;
+    if start_route.is_some() {
+        seat = runtime
+            .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
+                request_id: CommandId::new(),
+                project,
+                candidate_seat: seat,
+                explicitly_selected_seat: Some(seat),
+            })
+            .await?
+            .seat;
     }
     let title = task_title(prompt);
     let task = TaskId::new();
@@ -711,7 +757,7 @@ async fn work_create(
             input: CreateWorkInput {
                 command_id: CommandId::new(),
                 task,
-                scope,
+                scope: scope.clone(),
                 title: title.clone(),
                 outcome: prompt.to_owned(),
                 done_condition: "The requested work is complete and verified.".into(),
@@ -721,13 +767,126 @@ async fn work_create(
             },
         })
         .await?;
+    let start_result = if let Some(route) = start_route {
+        Some(start_created_work(runtime, project, task, seat, scope, prompt, route).await?)
+    } else {
+        None
+    };
     Ok(json!({
         "project": project,
         "task": task,
         "queue_item": obligation,
         "seat": seat,
         "title": title,
-        "status": "queued"
+        "status": "queued",
+        "run": start_result.map(|(run, _)| run),
+        "run_status": start_result.map_or("not_started", |(_, state)| state),
+        "start_reason": start_result.is_none().then_some("no configured provider route; work remains queued")
+    }))
+}
+
+async fn start_created_work(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    seat: SeatId,
+    scope: hull_core::Scope,
+    prompt: &str,
+    route: CliWorkRoute,
+) -> Result<(RunId, &'static str), CliError> {
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: prompt.to_owned(),
+        }],
+    );
+    let input = runtime
+        .write_work_execution_input_artifact(project, task, vec![message.clone()])
+        .await?;
+    runtime
+        .submit(RuntimeCommand::SetWorkExecutionInput {
+            command_id: CommandId::new(),
+            project,
+            task,
+            actor: Actor::User,
+            expected_revision: 0,
+            input,
+        })
+        .await?;
+    let run = RunId::new();
+    let receipt = runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run,
+            attempt: AttemptId::new(),
+            task,
+            scope,
+            owner: seat,
+            route: route.route,
+            route_source: route.source,
+            messages: vec![message],
+            max_output_tokens: route.max_output_tokens,
+            effort: route.effort,
+        })
+        .await
+        .map_err(|error| {
+            CliError(format!(
+                "work {task} was created and remains queued, but run {run} failed: {error}"
+            ))
+        })?;
+    if receipt.task != Some(task) {
+        return Err(CliError(format!(
+            "work {task} was created, but Runtime did not confirm its provider run"
+        )));
+    }
+    let snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
+    let state = snapshot
+        .runs
+        .iter()
+        .rev()
+        .find(|record| record.context.run == run)
+        .map_or("unknown", |record| run_state_name(record.state));
+    Ok((run, state))
+}
+
+struct CliWorkRoute {
+    route: hull_providers::RouteId,
+    source: SourceRevision,
+    effort: Option<ProviderEffort>,
+    max_output_tokens: Option<u32>,
+}
+
+fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, CliError> {
+    let config = crate::load_host_provider_routes(data_dir)
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let Some(route) = config.default_route else {
+        return Ok(None);
+    };
+    let Some(summary) = config
+        .route_summaries
+        .iter()
+        .find(|summary| summary.id == route)
+    else {
+        return Ok(None);
+    };
+    if !summary.has_credential_metadata {
+        return Ok(None);
+    }
+    let Some(source) = config.route_source else {
+        return Ok(None);
+    };
+    let defaults = config
+        .request_defaults
+        .iter()
+        .find(|(configured, _)| configured == &route)
+        .map(|(_, defaults)| *defaults)
+        .unwrap_or_default();
+    Ok(Some(CliWorkRoute {
+        route,
+        source,
+        effort: defaults.effort,
+        max_output_tokens: defaults.max_output_tokens,
     }))
 }
 
@@ -738,15 +897,23 @@ async fn work_list(
 ) -> Result<Value, CliError> {
     let project = selected_project(runtime, default_project, project).await?;
     let snapshot = runtime.snapshot(project).await?;
+    let run_snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
+    let mut runs_by_task = HashMap::new();
+    for record in run_snapshot.runs {
+        runs_by_task.insert(record.context.task, (record.context.run, record.state));
+    }
     let works = snapshot
         .tasks
         .into_iter()
         .map(|task| {
             let status = task_status(task.queue_items.iter().map(|item| item.state.as_str()));
+            let run = runs_by_task.get(&task.id);
             json!({
                 "task": task.id,
                 "title": task.title,
                 "status": status,
+                "run": run.map(|(run, _)| run),
+                "run_status": run.map(|(_, state)| run_state_name(*state)),
                 "queue_items": task.queue_items
             })
         })
@@ -769,6 +936,12 @@ async fn work_status(
         }
         Err(error) => return Err(error.into()),
     };
+    let run_snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
+    let latest_run = run_snapshot
+        .runs
+        .iter()
+        .rev()
+        .find(|record| record.context.task == task);
     let status = if let Some(pending) = work
         .obligations
         .iter()
@@ -796,10 +969,23 @@ async fn work_status(
         "done_condition": work.done_condition,
         "revision": work.revision,
         "status": status,
+        "run": latest_run.map(|record| record.context.run),
+        "run_status": latest_run.map(|record| run_state_name(record.state)),
         "obligations": work.obligations,
         "evidence": work.evidence,
         "acceptance": work.acceptance
     }))
+}
+
+fn run_state_name(state: RunState) -> &'static str {
+    match state {
+        RunState::Running => "running",
+        RunState::Interrupted => "interrupted",
+        RunState::Completed => "completed",
+        RunState::Failed => "failed",
+        RunState::Cancelled => "cancelled",
+        RunState::Uncertain => "uncertain",
+    }
 }
 
 fn task_title(prompt: &str) -> String {
