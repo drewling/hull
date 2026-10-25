@@ -1054,7 +1054,9 @@ mod tests {
         let patch = "*** Begin Patch\n*** Add File: ../outside.txt\n+blocked\n*** End Patch";
 
         assert_eq!(
-            validate_patch(patch, |_| panic!("invalid paths must be rejected before file reads")),
+            validate_patch(patch, |_| panic!(
+                "invalid paths must be rejected before file reads"
+            )),
             Err(ApplyPatchError::InvalidPath)
         );
     }
@@ -1077,7 +1079,7 @@ mod tests {
 
     #[test]
     fn patch_size_limit_is_checked_before_reading_any_file() {
-        let patch = "x".repeat(MAX_BEFORE_IMAGE_BYTES as usize + 1);
+        let patch = "x".repeat(usize::try_from(MAX_BEFORE_IMAGE_BYTES).unwrap() + 1);
         let mut attempted_read = false;
 
         assert_eq!(
