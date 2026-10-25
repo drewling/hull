@@ -417,7 +417,22 @@ fn seed_transcript(
             fence,
         )?;
     }
-    let items = if stress_fixture {
+    let items = capture_seed_todo_items(stress_fixture);
+    store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+        command_id: CommandId::new(),
+        project,
+        seat,
+        run,
+        actor: Actor::Seat(seat),
+        fence,
+        expected_revision: 0,
+        content: TodoPlanContent { items },
+    })?;
+    Ok(())
+}
+
+fn capture_seed_todo_items(stress_fixture: bool) -> Vec<TodoItem> {
+    if stress_fixture {
         (0..12)
             .map(|index| TodoItem {
                 id: TodoItemId::new(),
@@ -466,18 +481,7 @@ fn seed_transcript(
                 blocked_reason: None,
             },
         ]
-    };
-    store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-        command_id: CommandId::new(),
-        project,
-        seat,
-        run,
-        actor: Actor::Seat(seat),
-        fence,
-        expected_revision: 0,
-        content: TodoPlanContent { items },
-    })?;
-    Ok(())
+    }
 }
 
 /// Builds a visibly labelled capture dataset using the same Runtime generation and Store

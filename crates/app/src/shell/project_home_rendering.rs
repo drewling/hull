@@ -235,7 +235,7 @@ fn project_home_sections(
                 .w_full()
                 .border_1()
                 .border_color(theme.border)
-                .rounded(px(PROJECT_HOME_CARD_RADIUS))
+                .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
             for (index, row) in visible_rows.iter().enumerate() {
                 let title = row.decision.request.question.clone();
@@ -370,7 +370,7 @@ fn project_home_sections(
                 .flex_col()
                 .border_1()
                 .border_color(theme.border)
-                .rounded(px(PROJECT_HOME_CARD_RADIUS))
+                .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
             for (index, seat) in seats.iter().enumerate() {
                 let has_task = matches!(
@@ -550,11 +550,12 @@ fn project_home_todos(
             div().into_any_element()
         }
         ProjectHomeSection::Ready(plans) => {
+            let has_failed_plan = plans.iter().any(|todo| todo.plan.is_err());
             let plans = plans
                 .iter()
                 .filter(|todo| match &todo.plan {
                     Ok(plan) => !plan.items.is_empty(),
-                    Err(_) => true,
+                    Err(_) => false,
                 })
                 .collect::<Vec<_>>();
             let mut list = div()
@@ -563,27 +564,130 @@ fn project_home_todos(
                 .flex_col()
                 .border_1()
                 .border_color(theme.border)
-                .rounded(px(PROJECT_HOME_CARD_RADIUS))
+                .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
             for (index, plan) in plans.iter().enumerate() {
-                list = list.child(
-                    div()
-                        .w_full()
-                        .px(px(spacing::MD))
-                        .py(px(spacing::SM))
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .child(crate::seat_todo_view::render_project_todo(
-                            &plan.seat_name,
-                            &plan.plan,
-                            theme,
-                        )),
-                );
+                if let Ok(todo_plan) = &plan.plan {
+                    list = list.child(project_home_seat_plan_row(
+                        plan, todo_plan, index, theme, shell,
+                    ));
+                }
+            }
+            if has_failed_plan {
+                list = list.child(project_home_plan_retry_row(!plans.is_empty(), theme, shell));
             }
             project_home_section("Seat plans", list, theme).into_any_element()
         }
     }
+}
+
+fn project_home_seat_plan_row(
+    plan: &runtime_data::ProjectHomeTodo,
+    todo_plan: &hull_core::TodoPlan,
+    index: usize,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let seat_id = plan.seat.to_string();
+    let weak = shell.clone();
+    div()
+        .w_full()
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .when(index > 0, |this| {
+            this.border_t_1().border_color(theme.border)
+        })
+        .child(
+            Button::new(("project-home-seat-plan", index))
+                .w_full()
+                .ghost()
+                .accessibility_label(format!("Open {} work plan", plan.seat_name))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(spacing::MD))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(BODY_SIZE))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(plan.seat_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(crate::seat_todo_view::plan_summary(todo_plan)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(
+                                    todo_plan
+                                        .items
+                                        .iter()
+                                        .find(|item| {
+                                            matches!(item.status, hull_core::TodoStatus::InProgress)
+                                        })
+                                        .map_or_else(
+                                            || "No current step".to_owned(),
+                                            |item| item.title.clone(),
+                                        ),
+                                ),
+                        ),
+                )
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        if let Some(index) = shell
+                            .snapshot
+                            .seats
+                            .iter()
+                            .position(|seat| seat.id == seat_id)
+                        {
+                            shell.selected_index = Some(index);
+                            shell.rail_index = index;
+                            shell.destination = AppDestination::Seats;
+                        }
+                        cx.notify();
+                    });
+                }),
+        )
+}
+
+fn project_home_plan_retry_row(
+    has_visible_plans: bool,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let weak = shell.clone();
+    h_flex()
+        .w_full()
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .when(has_visible_plans, |this| {
+            this.border_t_1().border_color(theme.border)
+        })
+        .items_center()
+        .justify_between()
+        .text_size(px(META_SIZE))
+        .text_color(theme.status_error)
+        .child("Some seat plans couldn't be read")
+        .child(
+            Button::new("retry-seat-plans")
+                .label("Retry")
+                .small()
+                .ghost()
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, AppShell::request_project_home_load);
+                }),
+        )
 }
 
 fn project_home_section(

@@ -2,11 +2,10 @@
 
 ## Current state
 
-Not started. Waits on slice 10. Scope list: https://github.com/tayoonabule/hull/pull/459#issuecomment-6392727093 (designer edits it in place). Next move waits on slice 04 sidebar acceptance, then slice 10.
+Shared UI tokens are defined: `SURFACE_RADIUS` replaces `POPOVER_RADIUS` and the project-home/rail-specific aliases, and `Theme::list_row` applies square full-width interaction fills. This is the token baseline only, not Slice 11 completion.
 
 ## Next
 
-1. Fold what slice 04 acceptance already fixed out of the list.
-2. Write the radius rule into `docs/design/ia.md` and rename `POPOVER_RADIUS` to `SURFACE_RADIUS`.
-3. Walk the list by owner (ui-impl: palette, rename, tabs, terminal. ui-impl-2: home, toast, composer, Routines).
-4. Designer click-through, then review and merge.
+1. Build the reusable `HullRow` and focus-trap helper.
+2. Implement sidebar designer-list items 1 to 7 with selected, hover, focus, and collapsed-rail states.
+3. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.

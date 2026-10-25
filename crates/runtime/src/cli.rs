@@ -879,6 +879,7 @@ async fn send(
     max_output_tokens_override: Option<u32>,
     persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
+    let message = message_for_send(runtime, project, text).await?;
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
     let seat = snapshot
@@ -916,13 +917,6 @@ async fn send(
             "pipe mode cannot continue while delivery is paused or human control is active".into(),
         ));
     }
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: text.to_owned(),
-        }],
-    );
     if let Some(reason) = held_reason {
         let delivery = HeldDeliveryId::new();
         let relative = ProjectRelativePath::new(format!("cli/held/{delivery}.json"))
@@ -1044,6 +1038,49 @@ async fn send(
         })
         .await?;
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
+}
+
+async fn message_for_send(
+    runtime: &Runtime,
+    project: ProjectId,
+    text: &str,
+) -> Result<Message, CliError> {
+    if !text.trim_start().starts_with('/') {
+        return Ok(Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: text.to_owned(),
+            }],
+        ));
+    }
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let registry = runtime.command_registry(project, home.as_deref()).await?;
+    let invocation = registry
+        .parse(text)
+        .map_err(|error| CliError(error.to_string()))?
+        .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
+    if invocation.entry.kind == crate::commands::CommandKind::BuiltIn {
+        return Err(CliError(format!(
+            "built-in command /{} is available from the app command palette, not seat send",
+            invocation.entry.name
+        )));
+    }
+    let expanded = registry
+        .expand(&invocation, registry.project_root())
+        .map_err(|error| CliError(error.to_string()))?;
+    Ok(Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![
+            ContentBlock::Text {
+                text: expanded.instruction_layer,
+            },
+            ContentBlock::Text {
+                text: expanded.original_message,
+            },
+        ],
+    ))
 }
 
 async fn execute_routine(
@@ -1650,7 +1687,7 @@ pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ShutdownMode;
+    use crate::{RuntimeCommand, ShutdownMode};
 
     #[tokio::test]
     async fn cli_workspace_uses_the_launch_directory_as_its_project_root() {
@@ -1662,6 +1699,43 @@ mod tests {
             roster.project.root.as_deref(),
             Some(launch_directory.as_path())
         );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        fs::create_dir_all(workspace.path().join(".agents/commands")).unwrap();
+        fs::write(
+            workspace.path().join(".agents/commands/review.md"),
+            "Review the project request: $ARGUMENTS",
+        )
+        .unwrap();
+        let (runtime, _) = open_runtime(data_dir.path()).await.unwrap();
+        let project = ProjectId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Command fixture".to_owned(),
+                root: Some(workspace.path().to_path_buf()),
+            })
+            .await
+            .unwrap();
+
+        let message = message_for_send(&runtime, project, "/review inspect logging")
+            .await
+            .unwrap();
+        assert_eq!(message.content().len(), 2);
+        assert!(matches!(
+            &message.content()[0],
+            ContentBlock::Text { text } if text.contains("Review the project request: inspect logging")
+        ));
+        assert!(matches!(
+            &message.content()[1],
+            ContentBlock::Text { text } if text == "/review inspect logging"
+        ));
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 

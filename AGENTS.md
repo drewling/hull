@@ -31,6 +31,8 @@ Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams
 - Never build or test a branch with no change since its last green run.
 - All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Do not override it or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild, so coordinate that merge with main-lead.
+- If sccache fails in a worktree, prefix the command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example `CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app`). This only skips sccache, the shared target directory stays the same.
+- The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
 
 ### Tests
 

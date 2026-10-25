@@ -29,13 +29,13 @@ pub struct Theme {
 impl Theme {
     /// Apply the common interaction surface to a list row without changing its
     /// content layout or padding. Callers keep their row's existing geometry,
-    /// while the background and pressed state always cover the full available
-    /// width.
+    /// while the square background and pressed state always cover the full
+    /// available width.
     pub fn list_row<T>(self, row: T, selected: bool) -> T
     where
         T: gpui::InteractiveElement + gpui::Styled,
     {
-        let row = row.w_full();
+        let row = row.w_full().rounded_none();
         let row = if selected { row.bg(self.selected) } else { row };
 
         row.hover(move |style| style.bg(if selected { self.selected } else { self.hover }))
@@ -170,7 +170,7 @@ impl Theme {
             colors.danger = self.status_error.into();
             kit.font_size = gpui::px(BODY_SIZE);
             kit.radius = gpui::px(CONTROL_RADIUS);
-            kit.radius_lg = gpui::px(POPOVER_RADIUS);
+            kit.radius_lg = gpui::px(SURFACE_RADIUS);
             kit.list.active_highlight = true;
         });
     }
@@ -222,12 +222,11 @@ pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const COMPOSER_ACTION_SIZE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
-pub const POPOVER_RADIUS: f32 = 8.0;
+pub const SURFACE_RADIUS: f32 = 8.0;
 pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
 pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const PROJECT_HOME_DECISION_ROW_HEIGHT: f32 = 52.0;
-pub const PROJECT_HOME_CARD_RADIUS: f32 = 8.0;
 pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 pub const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;
 
