@@ -3877,19 +3877,13 @@ fn inbox_row(
     count: crate::decisions::InboxCountState,
 ) -> impl IntoElement {
     let muted = theme.text_muted;
-    let trailing = match count {
-        crate::decisions::InboxCountState::Loading => div()
-            .w(px(18.0))
-            .h(px(10.0))
-            .rounded(px(5.0))
-            .bg(theme.hover)
-            .into_any_element(),
-        crate::decisions::InboxCountState::Ready(count) => div()
+    let trailing = match visible_inbox_count(count) {
+        Some(count) => div()
             .text_size(px(META_SIZE))
             .text_color(muted)
             .child(count.to_string())
             .into_any_element(),
-        crate::decisions::InboxCountState::Failed => div().into_any_element(),
+        None => div().into_any_element(),
     };
     theme.list_row(
         h_flex()
@@ -3920,6 +3914,15 @@ fn inbox_row(
             }),
         active,
     )
+}
+
+fn visible_inbox_count(count: crate::decisions::InboxCountState) -> Option<usize> {
+    match count {
+        crate::decisions::InboxCountState::Ready(count) if count > 0 => Some(count),
+        crate::decisions::InboxCountState::Loading
+        | crate::decisions::InboxCountState::Ready(_)
+        | crate::decisions::InboxCountState::Failed => None,
+    }
 }
 
 fn narrow_sidebar(
@@ -4050,7 +4053,11 @@ fn project_switcher_header(
     switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
 ) -> AnyElement {
     let compact = sidebar_width <= SIDEBAR_RAIL_WIDTH;
-    let trigger_width = if compact { 32.0 } else { sidebar_width - 16.0 };
+    let trigger_width = if compact {
+        SIDEBAR_RAIL_WIDTH
+    } else {
+        sidebar_width - crate::theme::SIDEBAR_HEADER_INSET_X * 2.0
+    };
     let menu_width = if compact {
         (SIDEBAR_WIDTH - 16.0).min(360.0)
     } else {
@@ -4065,14 +4072,18 @@ fn project_switcher_header(
     let button = Button::new("hull-project-switcher")
         .ghost()
         .w(px(trigger_width))
-        .h(px(32.))
-        .mx(px(8.))
+        .h(px(crate::theme::SIDEBAR_HEADER_HEIGHT))
+        .mx(px(crate::theme::SIDEBAR_HEADER_INSET_X))
         .mt(px(8.))
         .mb(px(4.))
-        .px(px(8.))
+        .px(px(0.))
+        .when(compact, |this| {
+            this.w(px(SIDEBAR_RAIL_WIDTH)).mx(px(0.)).justify_center()
+        })
         .when(compact, |this| this.px(px(0.)))
         .rounded(px(8.))
         .justify_start()
+        .when(compact, |this| this.justify_center())
         .when(focused, |this| this.border_1().border_color(theme.focus))
         .when(menu_open, |this| this.bg(theme.selected))
         .focus(|style| style.border_1().border_color(theme.focus))
@@ -4084,10 +4095,11 @@ fn project_switcher_header(
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .gap(px(8.))
+                .when(compact, |this| this.justify_center())
+                .gap(px(crate::theme::SIDEBAR_HEADER_GAP))
                 .child(
                     div()
-                        .size(px(20.))
+                        .size(px(crate::theme::SIDEBAR_MARK_BOX_SIZE))
                         .rounded(px(5.))
                         .bg(theme.raised)
                         .flex()
@@ -4098,7 +4110,7 @@ fn project_switcher_header(
                                 .data(include_bytes!(
                                     "../../../assets/icon/Hull.icon/Assets/icon.svg"
                                 ))
-                                .size(px(18.))
+                                .size(px(crate::theme::SIDEBAR_MARK_GLYPH_SIZE))
                                 .text_color(theme.text_muted),
                         ),
                 )
@@ -4108,7 +4120,7 @@ fn project_switcher_header(
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(px(crate::theme::SIDEBAR_WORDMARK_SIZE))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(project_name.to_owned()),
@@ -4813,6 +4825,16 @@ mod tests {
     #[test]
     fn project_header_and_roster_rows_use_their_token_heights() {
         assert!((SEAT_ROW_HEIGHT - 36.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn inbox_count_badge_is_hidden_until_a_nonzero_count_is_ready() {
+        use crate::decisions::InboxCountState;
+
+        assert_eq!(visible_inbox_count(InboxCountState::Loading), None);
+        assert_eq!(visible_inbox_count(InboxCountState::Ready(0)), None);
+        assert_eq!(visible_inbox_count(InboxCountState::Failed), None);
+        assert_eq!(visible_inbox_count(InboxCountState::Ready(3)), Some(3));
     }
 
     #[test]
