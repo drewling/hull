@@ -3,7 +3,10 @@ use super::{
     MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
     ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
 };
-use hull_core::{CommandId, ContentBlock, ProjectId, TaskId, ViewAvailability};
+use hull_core::{
+    CommandId, ContentBlock, ModelScope, ModelStateRevision, ProjectId, TaskId, UserModelId,
+    ViewAvailability,
+};
 use hull_runtime::{RuntimeCommand, ShutdownMode};
 use std::{fs, sync::Arc, thread, time::Duration};
 use uuid::Uuid;
@@ -57,6 +60,63 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
         .block_on(fixture.runtime.seat_view_snapshot(fixture.project, 10))
         .unwrap();
     assert_eq!(snapshot.seats, Vec::default());
+
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(fixture.data);
+    drop(fixture.runtime);
+    drop(fixture.executor);
+    fs::remove_dir_all(fixture.root).unwrap();
+}
+
+#[test]
+fn unavailable_model_update_is_project_only_and_creates_no_task() {
+    let mut fixture = ComposerStartFixture::new();
+    let model = UserModelId::new();
+
+    let owner_global = fixture.executor.block_on(fixture.data.update_user_model(
+        model,
+        ModelScope::OwnerGlobal,
+        ModelStateRevision::new(0),
+    ));
+    assert!(owner_global.task.is_none());
+    assert_eq!(
+        match owner_global.result {
+            Err(error) => error,
+            Ok(_) => panic!("owner-global models are not rebuilt through this action"),
+        },
+        "Rebuilding is available for this project only."
+    );
+
+    fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
+    let missing_auth = fixture.executor.block_on(fixture.data.update_user_model(
+        model,
+        ModelScope::Project(fixture.project),
+        ModelStateRevision::new(0),
+    ));
+    assert!(missing_auth.task.is_none());
+    assert_eq!(
+        match missing_auth.result {
+            Err(error) => error,
+            Ok(_) => panic!("missing route credentials must prevent a rebuild"),
+        },
+        "Sign in to OpenAI to start work."
+    );
+
+    let tasks = fixture
+        .executor
+        .block_on(fixture.runtime.snapshot(fixture.project))
+        .unwrap()
+        .tasks;
+    let seats = fixture
+        .executor
+        .block_on(fixture.runtime.seat_view_snapshot(fixture.project, 10))
+        .unwrap()
+        .seats;
+    assert!(tasks.is_empty(), "rejected updates leave no orphan task");
+    assert!(seats.is_empty(), "rejected updates do not create a seat");
 
     fixture
         .executor

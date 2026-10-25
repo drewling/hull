@@ -24,6 +24,20 @@ enum UserModelTabStop {
     Beliefs,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum UserModelActivity {
+    #[default]
+    Idle,
+    Mutating,
+    Updating,
+}
+
+impl UserModelActivity {
+    fn is_busy(self) -> bool {
+        self != Self::Idle
+    }
+}
+
 fn next_user_model_tab_stop(
     current: UserModelTabStop,
     backwards: bool,
@@ -259,7 +273,7 @@ pub(crate) struct UserModelView {
     correcting: Option<CorrectionTarget>,
     pending_list_focus_restore: Option<FocusHandle>,
     forgetting: Option<hull_core::ModelSourceId>,
-    busy: bool,
+    activity: UserModelActivity,
     correction_input: Entity<InputState>,
     why_input: Entity<InputState>,
     _correction_subscription: gpui::Subscription,
@@ -310,7 +324,7 @@ impl UserModelView {
             correcting: None,
             pending_list_focus_restore: None,
             forgetting: None,
-            busy: false,
+            activity: UserModelActivity::Idle,
             correction_input,
             why_input,
             _correction_subscription: correction_subscription,
@@ -345,7 +359,7 @@ impl UserModelView {
         self.show_all_evidence = None;
         self.selected_belief = None;
         self.correcting = None;
-        self.busy = false;
+        self.activity = UserModelActivity::Idle;
         self.reload(cx);
     }
 
@@ -433,7 +447,7 @@ impl UserModelView {
         self.show_all_evidence = None;
         self.selected_belief = None;
         self.correcting = None;
-        self.busy = false;
+        self.activity = UserModelActivity::Idle;
         self.reload(cx);
     }
 
@@ -441,7 +455,7 @@ impl UserModelView {
         let Some(bundle) = &self.bundle else {
             return;
         };
-        if self.busy {
+        if self.activity.is_busy() {
             return;
         }
         let snapshot = &bundle.snapshot;
@@ -456,7 +470,7 @@ impl UserModelView {
         let scope = self.scope.clone();
         let selection = self.selection;
         let state = snapshot.state_revision;
-        self.busy = true;
+        self.activity = UserModelActivity::Mutating;
         cx.spawn(async move |this, cx| {
             let outcome = data
                 .set_user_model_controls(model, scope, state, next)
@@ -465,10 +479,46 @@ impl UserModelView {
                 if this.selection != selection {
                     return;
                 }
-                this.busy = false;
+                this.activity = UserModelActivity::Idle;
                 if outcome.result.is_err() {
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
+                this.reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn update_user_model(&mut self, cx: &mut Context<Self>) {
+        if self.activity.is_busy() {
+            return;
+        }
+        let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
+            return;
+        };
+        let model = snapshot.model;
+        let expected_state = snapshot.state_revision;
+        let scope = self.scope.clone();
+        let selection = self.selection;
+        let data = self.data.clone();
+        self.activity = UserModelActivity::Updating;
+        self.notice = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = data.update_user_model(model, scope, expected_state).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.selection != selection {
+                    return;
+                }
+                this.activity = UserModelActivity::Idle;
+                this.notice = Some(match outcome.result {
+                    Ok(_) => "User model rebuilt. The rebuild task is visible in this project."
+                        .to_owned(),
+                    Err(error) if outcome.task.is_some() => {
+                        format!("The rebuild task could not finish. {error}")
+                    }
+                    Err(error) => error,
+                });
                 this.reload(cx);
             });
         })
@@ -480,7 +530,7 @@ impl UserModelView {
         episode_id: hull_core::EvidenceEpisodeId,
         cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        if self.activity.is_busy() {
             return;
         }
         let Some(bundle) = &self.bundle else {
@@ -543,14 +593,14 @@ impl UserModelView {
         };
         let data = self.data.clone();
         let selection = self.selection;
-        self.busy = true;
+        self.activity = UserModelActivity::Mutating;
         cx.spawn(async move |this, cx| {
             let outcome = data.correct_user_model(input).await;
             let _ = this.update(cx, |this, cx| {
                 if this.selection != selection {
                     return;
                 }
-                this.busy = false;
+                this.activity = UserModelActivity::Idle;
                 if outcome.result.is_ok() {
                     this.notice = Some("Saved. Hull will use it from the next update.".into());
                     this.correcting = None;
@@ -603,7 +653,7 @@ impl UserModelView {
     }
 
     fn confirm_forget(&mut self, source: hull_core::ModelSourceId, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.activity.is_busy() {
             return;
         }
         let Some(bundle) = &self.bundle else {
@@ -614,7 +664,7 @@ impl UserModelView {
         let model = bundle.snapshot.model;
         let selection = self.selection;
         let state = bundle.snapshot.state_revision;
-        self.busy = true;
+        self.activity = UserModelActivity::Mutating;
         self.forgetting = None;
         cx.spawn(async move |this, cx| {
             let outcome = data
@@ -624,7 +674,7 @@ impl UserModelView {
                 if this.selection != selection {
                     return;
                 }
-                this.busy = false;
+                this.activity = UserModelActivity::Idle;
                 if outcome.result.is_err() {
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
@@ -919,6 +969,22 @@ impl Render for UserModelView {
         let snapshot = bundle.map(|bundle| &bundle.snapshot);
         let learning = snapshot.is_some_and(|snapshot| snapshot.controls.learn_enabled());
         let use_model = snapshot.is_some_and(|snapshot| snapshot.controls.use_enabled());
+        let update_route = self.data.default_route_presentation();
+        let update_disabled = self.activity.is_busy()
+            || !project_scope
+            || !learning
+            || !use_model
+            || snapshot.is_none()
+            || update_route.disabled_reason.is_some();
+        let update_tooltip = update_route.disabled_reason.unwrap_or_else(|| {
+            if !project_scope {
+                "Rebuilding is available for a project model.".to_owned()
+            } else if !learning || !use_model {
+                "Turn on Learn and Suggest answers to rebuild the model.".to_owned()
+            } else {
+                "Rebuild the project model from active sources.".to_owned()
+            }
+        });
         let updated = snapshot
             .and_then(|snapshot| snapshot.active_revision.as_ref())
             .map(|revision| {
@@ -961,6 +1027,7 @@ impl Render for UserModelView {
         let scope_weak = weak.clone();
         let learn_weak = weak.clone();
         let use_weak = weak.clone();
+        let update_weak = weak.clone();
         let control_bar = div()
             .w_full()
             .flex()
@@ -1066,7 +1133,7 @@ impl Render for UserModelView {
                                     .child(
                                         Switch::new("user-model-learn")
                                             .checked(learning)
-                                            .disabled(self.busy || snapshot.is_none())
+                                            .disabled(self.activity.is_busy() || snapshot.is_none())
                                             .tab_stop(false)
                                             .label("Learn")
                                             .on_change(move |_, _, cx| {
@@ -1088,7 +1155,7 @@ impl Render for UserModelView {
                                     .child(
                                         Switch::new("user-model-suggest")
                                             .checked(use_model)
-                                            .disabled(self.busy || snapshot.is_none())
+                                            .disabled(self.activity.is_busy() || snapshot.is_none())
                                             .tab_stop(false)
                                             .label("Suggest answers")
                                             .on_change(move |_, _, cx| {
@@ -1118,12 +1185,21 @@ impl Render for UserModelView {
                             })
                             .child(
                                 Button::new("user-model-update")
-                                    .label("Update now")
+                                    .label(if self.activity == UserModelActivity::Updating {
+                                        "Updating…"
+                                    } else {
+                                        "Update now"
+                                    })
                                     .small()
                                     .outline()
                                     .tab_stop(false)
-                                    .disabled(true)
-                                    .tooltip("Available when model updates ship."),
+                                    .disabled(update_disabled)
+                                    .tooltip(update_tooltip)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = update_weak.update(cx, |view, cx| {
+                                            view.update_user_model(cx);
+                                        });
+                                    }),
                             ),
                     ),
             );
@@ -1198,7 +1274,7 @@ impl Render for UserModelView {
                                     .label("Cancel")
                                     .small()
                                     .ghost()
-                                    .disabled(self.busy)
+                                    .disabled(self.activity.is_busy())
                                     .on_click(move |_, _, cx| {
                                         let _ = cancel_weak.update(cx, |view, cx| {
                                             view.forgetting = None;
@@ -1210,7 +1286,7 @@ impl Render for UserModelView {
                                 Button::new("confirm-forget-source")
                                     .label("Forget")
                                     .small()
-                                    .disabled(self.busy)
+                                    .disabled(self.activity.is_busy())
                                     .on_click(move |_, _, cx| {
                                         let _ = confirm_weak.update(cx, |view, cx| {
                                             view.confirm_forget(source, cx);
@@ -1429,7 +1505,7 @@ impl Render for UserModelView {
                             let menu_row_id = row_id.clone();
                             let remove_weak = weak.clone();
                             let selected = self.selected_belief.as_ref() == Some(&row_id);
-                            let busy = self.busy;
+                            let busy = self.activity.is_busy();
                             let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).px(px(spacing::SM)).py(px(spacing::SM))
                                 .when(belief_index > 0, |this| this.border_t_1().border_color(theme.border))
                                 .hover(|style| style.bg(theme.hover))
@@ -1501,7 +1577,7 @@ impl Render for UserModelView {
                                                         .label("Cancel")
                                                         .small()
                                                         .ghost()
-                                                        .disabled(self.busy)
+                                                        .disabled(self.activity.is_busy())
                                                         .on_click(move |_, window, cx| {
                                                             let _ = cancel_weak.update(
                                                                 cx,
@@ -1518,7 +1594,7 @@ impl Render for UserModelView {
                                                         .label("Save correction")
                                                         .small()
                                                         .disabled(
-                                                            self.busy
+                                                            self.activity.is_busy()
                                                                 || self
                                                                     .correction_input
                                                                     .read(cx)
@@ -1645,7 +1721,7 @@ impl Render for UserModelView {
                                         .label("Correct")
                                         .small()
                                         .ghost()
-                                        .disabled(self.busy)
+                                        .disabled(self.activity.is_busy())
                                         .on_click(move |_, window, cx| {
                                             let _ = correct_weak.update(cx, |view, cx| {
                                                 view.begin_correction(id, None, window, cx);
@@ -1657,7 +1733,7 @@ impl Render for UserModelView {
                                         .label("Forget source")
                                         .small()
                                         .ghost()
-                                        .disabled(self.busy)
+                                        .disabled(self.activity.is_busy())
                                         .on_click(move |_, _, cx| {
                                             let _ = forget_weak.update(cx, |view, cx| {
                                                 view.forgetting = Some(source);
@@ -1727,7 +1803,7 @@ impl Render for UserModelView {
                                                 .label("Cancel")
                                                 .small()
                                                 .ghost()
-                                                .disabled(self.busy)
+                                                .disabled(self.activity.is_busy())
                                                 .on_click({
                                                     let weak = weak.clone();
                                                     move |_, window, cx| {
@@ -1742,7 +1818,7 @@ impl Render for UserModelView {
                                                 .label("Save correction")
                                                 .small()
                                                 .disabled(
-                                                    self.busy
+                                                    self.activity.is_busy()
                                                         || self
                                                             .correction_input
                                                             .read(cx)
