@@ -1,0 +1,143 @@
+//! Cross-process locks for refreshing rotating OAuth credentials.
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io,
+    path::{Path, PathBuf},
+};
+
+use sha2::{Digest, Sha256};
+
+/// An exclusive lock file held until this value is dropped.
+pub(super) struct OAuthFileLock {
+    _file: File,
+}
+
+impl OAuthFileLock {
+    /// Acquires a per-provider, per-credential advisory lock without blocking an async worker.
+    pub(super) async fn acquire(
+        lock_root: &Path,
+        provider: &'static str,
+        credential_ref: &str,
+    ) -> io::Result<Self> {
+        let lock_path = lock_path(lock_root, provider, credential_ref);
+        tokio::task::spawn_blocking(move || acquire_blocking(&lock_path))
+            .await
+            .map_err(io::Error::other)?
+    }
+}
+
+fn lock_path(lock_root: &Path, provider: &str, credential_ref: &str) -> PathBuf {
+    let digest = Sha256::digest(credential_ref.as_bytes());
+    let filename = digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    lock_root.join(provider).join(format!("{filename}.lock"))
+}
+
+#[cfg(unix)]
+fn acquire_blocking(path: &Path) -> io::Result<OAuthFileLock> {
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "lock path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+        .open(path)?;
+    loop {
+        // SAFETY: the descriptor is valid for the lifetime of `file`; flock only changes its
+        // advisory lock state and does not retain the pointer.
+        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if result == 0 {
+            return Ok(OAuthFileLock { _file: file });
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn acquire_blocking(_path: &Path) -> io::Result<OAuthFileLock> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "OAuth refresh file locks require a Unix platform",
+    ))
+}
+
+/// Resolves the normal Hull application data directory for managers created outside Runtime.
+pub(super) fn default_lock_root() -> io::Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME").ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "home directory is unavailable")
+        })?;
+        Ok(PathBuf::from(home).join("Library/Application Support/Hull/oauth-refresh-locks"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(data_dir) = std::env::var_os("XDG_DATA_HOME") {
+            return Ok(PathBuf::from(data_dir).join("hull/oauth-refresh-locks"));
+        }
+        let home = std::env::var_os("HOME").ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "home directory is unavailable")
+        })?;
+        Ok(PathBuf::from(home).join(".local/share/hull/oauth-refresh-locks"))
+    }
+    #[cfg(not(unix))]
+    {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "OAuth refresh file locks require a Unix platform",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OAuthFileLock;
+    use std::time::Duration;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn separate_descriptors_serialize_on_the_same_credential_lock() {
+        let root = tempdir().expect("temporary lock root");
+        let first = OAuthFileLock::acquire(root.path(), "openai", "profile-a")
+            .await
+            .expect("first process lock");
+        let lock_root = root.path().to_path_buf();
+        let second =
+            tokio::spawn(
+                async move { OAuthFileLock::acquire(&lock_root, "openai", "profile-a").await },
+            );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(
+            !second.is_finished(),
+            "second lock waits while first is held"
+        );
+        drop(first);
+        second
+            .await
+            .expect("second lock task")
+            .expect("second lock acquired");
+    }
+
+    #[test]
+    fn lock_file_name_does_not_disclose_credential_reference() {
+        let root = tempdir().expect("temporary lock root");
+        let path = super::lock_path(root.path(), "anthropic", "private-account-name");
+        assert!(!path.to_string_lossy().contains("private-account-name"));
+        assert_eq!(
+            path.extension().and_then(|value| value.to_str()),
+            Some("lock")
+        );
+    }
+}

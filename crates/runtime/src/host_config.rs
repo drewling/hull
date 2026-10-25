@@ -295,7 +295,9 @@ impl ProviderKind {
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    load_host_provider_routes_with_siwc_manager(data_dir, OpenAiSiwcSessionManager::new)
+    load_host_provider_routes_with_siwc_manager(data_dir, |lock_root| {
+        OpenAiSiwcSessionManager::new_with_lock_root(lock_root.to_path_buf())
+    })
 }
 
 #[allow(
@@ -304,7 +306,9 @@ pub fn load_host_provider_routes(
 )]
 fn load_host_provider_routes_with_siwc_manager(
     data_dir: &Path,
-    new_siwc_manager: impl Fn() -> Result<
+    new_siwc_manager: impl Fn(
+        &Path,
+    ) -> Result<
         OpenAiSiwcSessionManager,
         hull_providers::adapters::OpenAiSiwcError,
     >,
@@ -379,7 +383,8 @@ fn load_host_provider_routes_with_siwc_manager(
                     let adapter: Arc<dyn hull_providers::Provider> = match credential {
                         Some(_) => {
                             let sessions = Arc::new(
-                                new_siwc_manager().map_err(|_| HostProviderConfigError::Invalid)?,
+                                new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
+                                    .map_err(|_| HostProviderConfigError::Invalid)?,
                             );
                             Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions))
                         }
@@ -403,8 +408,10 @@ fn load_host_provider_routes_with_siwc_manager(
                     let adapter: Arc<dyn hull_providers::Provider> = match credential {
                         Some(_) => {
                             let sessions = Arc::new(
-                                AnthropicOAuthSessionManager::new()
-                                    .map_err(|_| HostProviderConfigError::Invalid)?,
+                                AnthropicOAuthSessionManager::new_with_lock_root(
+                                    data_dir.join("oauth-refresh-locks"),
+                                )
+                                .map_err(|_| HostProviderConfigError::Invalid)?,
                             );
                             Arc::new(AnthropicAdapter::with_subscription_oauth(
                                 provider_id.clone(),
@@ -777,7 +784,7 @@ mod tests {
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].route_id, "main");
         assert!(!directory.path().join("provider-auth.json").exists());
-        let routes = super::load_host_provider_routes_with_siwc_manager(directory.path(), || {
+        let routes = super::load_host_provider_routes_with_siwc_manager(directory.path(), |_| {
             panic!("route loading without auth metadata must not initialize the SIWC Keychain")
         })
         .unwrap();

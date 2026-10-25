@@ -1,4 +1,5 @@
 use super::Secret;
+use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
@@ -8,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,
+    path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -181,6 +183,7 @@ struct ManagerInner {
     store: KeychainOpenAiSiwcStore,
     endpoints: Endpoints,
     host_id_lock: AsyncMutex<()>,
+    lock_root: PathBuf,
 }
 
 type ProfileLock = AsyncMutex<u64>;
@@ -225,6 +228,15 @@ impl OpenAiSiwcSessionManager {
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
     pub fn new() -> Result<Self, OpenAiSiwcError> {
+        let lock_root = default_lock_root().map_err(|_| OpenAiSiwcError::Other)?;
+        Self::new_with_lock_root(lock_root)
+    }
+
+    /// Create a production manager with refresh locks stored under `lock_root`.
+    ///
+    /// # Errors
+    /// Returns an error when the Keychain store or HTTP client cannot be initialized.
+    pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OpenAiSiwcError> {
         let store = KeychainOpenAiSiwcStore::new()?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -238,6 +250,7 @@ impl OpenAiSiwcSessionManager {
                 store,
                 endpoints: Endpoints::production(),
                 host_id_lock: AsyncMutex::new(()),
+                lock_root: lock_root.into(),
             }),
         })
     }
@@ -452,11 +465,22 @@ impl OpenAiSiwcSessionManager {
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
             return Ok(Secret::new(profile.access_token));
         }
+        let file_lock = OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
+            .await
+            .map_err(|_| OpenAiSiwcError::Other)?;
+        let profile = self
+            .load_profile(reference)
+            .await?
+            .ok_or(OpenAiSiwcError::Other)?;
+        validate_stored_profile(&profile)?;
+        if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
+            return Ok(Secret::new(profile.access_token));
+        }
         let manager = self.clone();
         let reference = reference.clone();
         tokio::spawn(async move {
             manager
-                .refresh_access_token(reference, profile, guard)
+                .refresh_access_token(reference, profile, guard, file_lock)
                 .await
         })
         .await
@@ -468,6 +492,7 @@ impl OpenAiSiwcSessionManager {
         reference: CredentialRef,
         mut profile: StoredProfile,
         guard: tokio::sync::OwnedMutexGuard<u64>,
+        _file_lock: OAuthFileLock,
     ) -> Result<Secret, OpenAiSiwcError> {
         let refresh_token = profile.refresh_token.clone();
         let response = self.refresh(&profile.client_id, &refresh_token).await?;
@@ -509,6 +534,10 @@ impl OpenAiSiwcSessionManager {
         let lock = profile_lock(reference);
         let mut guard = lock.lock_owned().await;
         *guard = guard.saturating_add(1);
+        let _file_lock =
+            OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
+                .await
+                .map_err(|_| OpenAiSiwcError::Other)?;
         let Some(mut profile) = self.load_profile(reference).await? else {
             return Ok(RevocationOutcome::Confirmed);
         };
