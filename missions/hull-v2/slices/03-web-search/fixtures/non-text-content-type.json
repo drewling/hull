@@ -1,0 +1,17 @@
+{
+  "scenario": "unsupported-binary-content",
+  "request": {
+    "url": "https://article.fixture.test/file.bin",
+    "resolved_addresses": ["93.184.216.34"],
+    "response": {
+      "status": 200,
+      "headers": {"content-type": "application/octet-stream"},
+      "body_base64": "AAECAwQ="
+    }
+  },
+  "expected": {
+    "outcome": "unsupported-content-type",
+    "content_type": "application/octet-stream",
+    "body_was_not_presented_as_markdown": true
+  }
+}

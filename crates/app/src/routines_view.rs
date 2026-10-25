@@ -15,7 +15,9 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 #[cfg(debug_assertions)]
-use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, SourceRevision};
+use hull_core::{
+    ArtifactRef, ContentHash, IANA_TZDATA_REVISION, NextDue, ProjectRelativePath, SourceRevision,
+};
 use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, QueueItemId, Recurrence,
@@ -32,8 +34,8 @@ use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, ROUTINE_NEXT_RUN_WIDTH,
+        ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -63,6 +65,23 @@ enum RoutinesCaptureFixture {
     LoadError,
     LastRuns,
     PrefilledEditor,
+}
+
+#[cfg(debug_assertions)]
+fn last_runs_capture_next_due(routine: RoutineId) -> Option<NextDue> {
+    let resolved_at = chrono::DateTime::parse_from_rfc3339("2026-10-26T16:00:00Z")
+        .ok()
+        .map(|timestamp| Timestamp::from_utc(timestamp.with_timezone(&chrono::Utc)))?;
+    Some(NextDue {
+        nominal: NominalScheduledOccurrenceKey::Recurring {
+            routine,
+            revision: RoutineRevision::FIRST,
+            local: jiff::civil::date(2026, 10, 26).at(9, 0, 0, 0),
+            zone_name: "America/Los_Angeles".to_owned(),
+            tzdata_revision: IANA_TZDATA_REVISION.to_owned(),
+        },
+        resolved_at: Some(resolved_at),
+    })
 }
 
 pub(crate) struct RoutinesView {
@@ -244,7 +263,7 @@ impl RoutinesView {
         let project = self.data.project();
         let mut rows = Vec::new();
         let now = Timestamp::now();
-        for (name, seat_name, last_run) in [
+        for (index, (name, seat_name, last_run)) in [
             (
                 "Review overnight support tickets",
                 "Builder",
@@ -260,7 +279,10 @@ impl RoutinesView {
                 "Research and competitive customer signals",
                 None,
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let seat = self
                 .seat_names
                 .iter()
@@ -270,6 +292,11 @@ impl RoutinesView {
                 .entry(seat)
                 .or_insert_with(|| seat_name.to_owned());
             let id = RoutineId::new();
+            let next_due = if index == 0 {
+                last_runs_capture_next_due(id)
+            } else {
+                None
+            };
             let Some(scope) = Scope::new(project, None, None).ok() else {
                 return false;
             };
@@ -306,15 +333,20 @@ impl RoutinesView {
                 enabled: true,
                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                 paused_ranges: Vec::new(),
-                next_due: None,
+                next_due: next_due.clone(),
             });
             self.state.last_runs.insert(
                 id,
                 last_run.map(|state| hull_store::RoutineLastRun { state, at: now }),
             );
-            self.state
-                .previews
-                .insert(id, Ok(RoutineNextRunPreview::Unavailable));
+            let preview = next_due.map_or(RoutineNextRunPreview::Unavailable, |due| {
+                RoutineNextRunPreview::Stored {
+                    routine: id,
+                    revision: RoutineRevision::FIRST,
+                    due,
+                }
+            });
+            self.state.previews.insert(id, Ok(preview));
         }
         self.state.rows = rows;
         self.state.loading = false;
@@ -950,29 +982,19 @@ impl RoutinesView {
             )
             .into_any_element();
         let next = if routine.enabled {
-            let next_element = div()
+            div()
                 .id(format!("routine-next-{}", routine.id))
                 .w(px(ROUTINE_NEXT_RUN_WIDTH))
                 .flex_shrink_0()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .truncate();
-            if next.starts_with("Next: ") {
-                next_element
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(CONTROL_RADIUS))
-                    .bg(theme.surface)
-                    .child(next)
-                    .when_some(next_tooltip, |element, reason| {
-                        element.tooltip(move |window, cx| {
-                            Tooltip::new(reason.clone()).build(window, cx)
-                        })
-                    })
-                    .into_any_element()
-            } else {
-                next_element.child(next).into_any_element()
-            }
+                .truncate()
+                .child(next)
+                .when_some(next_tooltip, |element, reason| {
+                    element
+                        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+                })
+                .into_any_element()
         } else {
             div()
                 .w(px(ROUTINE_NEXT_RUN_WIDTH))
@@ -1843,7 +1865,7 @@ fn next_run_fallback_label(
         Err(_) => "Next run unavailable",
         Ok(RoutineNextRunPreview::Missing) => "Routine unavailable",
         Ok(RoutineNextRunPreview::Disabled) => "Paused",
-        Ok(RoutineNextRunPreview::Unavailable) => "Schedule unavailable",
+        Ok(RoutineNextRunPreview::Unavailable) => "Next run pending",
         Ok(RoutineNextRunPreview::Stored { due, .. }) if due.resolved_at.is_none() => {
             "Time unresolved"
         }
@@ -2254,10 +2276,10 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_active_schedule_is_not_mislabeled_as_having_no_next_run() {
+    fn unavailable_active_routine_shows_pending_next_run() {
         assert_eq!(
             next_run_fallback_label(&Ok(hull_runtime::RoutineNextRunPreview::Unavailable)),
-            "Schedule unavailable"
+            "Next run pending"
         );
     }
 }
