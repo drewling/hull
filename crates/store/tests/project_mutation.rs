@@ -178,11 +178,12 @@ fn oversized_before_image_is_refused_before_snapshot_or_mutation() {
         std::fs::read(project_root.join("large.txt")).unwrap(),
         oversized
     );
-    assert!(
+    assert_eq!(
         store
             .project_mutation_snapshots(project, run.run, owner, 1, fence)
             .unwrap()
-            .is_empty()
+            .len(),
+        0
     );
 }
 

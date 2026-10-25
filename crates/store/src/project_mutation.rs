@@ -323,6 +323,9 @@ impl Store {
 
     /// Marks a batch of installed file states in one Store transaction. A missing after hash
     /// represents a successfully deleted file.
+    ///
+    /// # Errors
+    /// Returns an error if the owner/run is invalid, any snapshot is missing, or persistence fails.
     #[allow(clippy::too_many_arguments)]
     pub fn complete_project_mutation_snapshots(
         &self,

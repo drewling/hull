@@ -39,9 +39,15 @@ enum Operation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Hunk {
     section: Option<String>,
-    old: Vec<String>,
-    new: Vec<String>,
+    lines: Vec<HunkLine>,
     end_of_file: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum HunkLine {
+    Context(String),
+    Remove(String),
+    Add(String),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -116,18 +122,9 @@ impl Runtime {
         else {
             return patch_error("invalid_patch", "patch must be a V4A patch string");
         };
-        let root_for_validation = root.clone();
-        let patch = patch.to_owned();
-        let planned = match tokio::task::spawn_blocking(move || {
-            let root =
-                fs::canonicalize(root_for_validation).map_err(|_| ApplyPatchError::InvalidPath)?;
-            validate_patch(&patch, |path| read_project_file(&root, path))
-        })
-        .await
-        {
-            Ok(Ok(planned)) => planned,
-            Ok(Err(error)) => return patch_error("invalid_patch", &error.to_string()),
-            Err(_) => return patch_error("patch_failed", "patch validation could not complete"),
+        let planned = match validate_project_patch(root.clone(), patch.to_owned()).await {
+            Ok(planned) => planned,
+            Err(error) => return error,
         };
         if cancellation.is_cancelled() {
             return patch_error("cancelled", "patch was cancelled before any files changed");
@@ -140,115 +137,41 @@ impl Runtime {
             Ok(captures) => captures,
             Err(error) => return patch_error("snapshot_failed", &error),
         };
-        let root_for_stage = root.clone();
-        let staged = match tokio::task::spawn_blocking(move || {
-            stage_patch(&root_for_stage, planned)
-        })
-        .await
-        {
-            Ok(Ok(staged)) => staged,
-            Ok(Err(error)) => {
+        let staged = match stage_and_install_patch(&root, planned, cancellation.clone()).await {
+            Ok(staged) => staged,
+            Err(error) => {
                 self.discard_patch_captures(project, context, &captures)
                     .await;
-                return patch_error("patch_failed", &error.to_string());
-            }
-            Err(_) => {
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
-                return patch_error("patch_failed", "patch staging could not complete");
+                return error;
             }
         };
         if cancellation.is_cancelled() {
-            cleanup_stages(&staged);
+            let outcome = rollback_cancelled_patch(staged).await;
             self.discard_patch_captures(project, context, &captures)
                 .await;
-            return patch_error("cancelled", "patch was cancelled before any files changed");
+            return outcome;
         }
-
-        let cancellation_for_install = cancellation.clone();
-        let (staged, install_result) = match tokio::task::spawn_blocking(move || {
-            let mut staged = staged;
-            let result = install_staged_patch(&mut staged, |_, _| {
-                if cancellation_for_install.is_cancelled() {
-                    Err(())
-                } else {
-                    Ok(())
-                }
-            });
-            (staged, result)
-        })
-        .await
+        if let Err(error) = self
+            .complete_patch_snapshots(project, context, &staged)
+            .await
         {
-            Ok(result) => result,
-            Err(_) => {
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
-                return patch_error("patch_failed", "patch installation could not complete");
-            }
-        };
-        if let Err(failure) = install_result {
-            self.discard_patch_captures(project, context, &captures)
-                .await;
-            return install_failure_outcome(failure);
-        }
-
-        let after_images = staged
-            .iter()
-            .map(|item| ProjectMutationAfterImage {
-                path: item.change.path.clone(),
-                after_hash: item.change.after.as_deref().map(ContentHash::sha256),
-            })
-            .collect::<Vec<_>>();
-        if cancellation.is_cancelled() {
-            let rollback_failed_paths =
-                tokio::task::spawn_blocking(move || rollback_staged_patch(&staged)).await;
+            let rollback_failed_paths = rollback_staged_patch_async(staged).await;
             self.discard_patch_captures(project, context, &captures)
                 .await;
             return match rollback_failed_paths {
-                Ok(paths) if paths.is_empty() => patch_error(
-                    "cancelled",
-                    "patch was cancelled and all changed files were restored",
-                ),
+                Ok(paths) if paths.is_empty() => patch_error("snapshot_failed", &error),
                 Ok(paths) => patch_error(
                     "patch_rollback",
                     &format!(
-                        "patch was cancelled; rollback could not restore: {}",
+                        "snapshot completion failed: {error}; rollback could not restore: {}",
                         display_paths(&paths)
                     ),
                 ),
-                Err(_) => patch_error(
+                Err(()) => patch_error(
                     "patch_rollback",
-                    "patch was cancelled; rollback could not be verified",
+                    &format!("snapshot completion failed: {error}; rollback could not be verified"),
                 ),
             };
-        }
-        let run = context.run.run;
-        let seat = context.fence().seat;
-        let tool_round = context.tool_round;
-        let fence = context.fence();
-        let completion = self
-            .store_call(move |store| {
-                store.complete_project_mutation_snapshots(
-                    project,
-                    run,
-                    seat,
-                    tool_round,
-                    &after_images,
-                    fence,
-                )
-            })
-            .await;
-        if completion.is_err() {
-            let rollback_failed_paths =
-                tokio::task::spawn_blocking(move || rollback_staged_patch(&staged)).await;
-            self.discard_patch_captures(project, context, &captures)
-                .await;
-            let reason = match rollback_failed_paths {
-                Ok(paths) if paths.is_empty() => "all changed files were restored".to_owned(),
-                Ok(paths) => format!("rollback could not restore: {}", display_paths(&paths)),
-                Err(_) => "rollback could not be verified".to_owned(),
-            };
-            return patch_error("patch_rollback", &reason);
         }
 
         ToolOutcome::Success {
@@ -256,6 +179,37 @@ impl Runtime {
                 text: format!("Applied patch to {} project files.", staged.len()),
             }],
         }
+    }
+
+    async fn complete_patch_snapshots(
+        &self,
+        project: ProjectId,
+        context: &ProjectMutationContext,
+        staged: &[StagedChange],
+    ) -> Result<(), String> {
+        let after_images = staged
+            .iter()
+            .map(|item| ProjectMutationAfterImage {
+                path: item.change.path.clone(),
+                after_hash: item.change.after.as_deref().map(ContentHash::sha256),
+            })
+            .collect::<Vec<_>>();
+        let run = context.run.run;
+        let seat = context.fence().seat;
+        let tool_round = context.tool_round;
+        let fence = context.fence();
+        self.store_call(move |store| {
+            store.complete_project_mutation_snapshots(
+                project,
+                run,
+                seat,
+                tool_round,
+                &after_images,
+                fence,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())
     }
 
     async fn capture_patch_snapshots(
@@ -352,6 +306,94 @@ impl Runtime {
     }
 }
 
+async fn validate_project_patch(
+    root: PathBuf,
+    patch: String,
+) -> Result<Vec<PlannedFileChange>, ToolOutcome> {
+    match tokio::task::spawn_blocking(move || {
+        let root = fs::canonicalize(root).map_err(|_| ApplyPatchError::InvalidPath)?;
+        validate_patch(&patch, |path| read_project_file(&root, path))
+    })
+    .await
+    {
+        Ok(Ok(planned)) => Ok(planned),
+        Ok(Err(error)) => Err(patch_error("invalid_patch", &error.to_string())),
+        Err(_) => Err(patch_error(
+            "patch_failed",
+            "patch validation could not complete",
+        )),
+    }
+}
+
+async fn stage_and_install_patch(
+    root: &Path,
+    planned: Vec<PlannedFileChange>,
+    cancellation: CancellationToken,
+) -> Result<Vec<StagedChange>, ToolOutcome> {
+    let root_for_stage = root.to_path_buf();
+    let staged =
+        match tokio::task::spawn_blocking(move || stage_patch(&root_for_stage, planned)).await {
+            Ok(Ok(staged)) => staged,
+            Ok(Err(error)) => return Err(patch_error("patch_failed", &error.to_string())),
+            Err(_) => {
+                return Err(patch_error(
+                    "patch_failed",
+                    "patch staging could not complete",
+                ));
+            }
+        };
+    if cancellation.is_cancelled() {
+        cleanup_stages(&staged);
+        return Err(patch_error(
+            "cancelled",
+            "patch was cancelled before any files changed",
+        ));
+    }
+    let (staged, result) = tokio::task::spawn_blocking(move || {
+        let mut staged = staged;
+        let result = install_staged_patch(&mut staged, |_, _| {
+            if cancellation.is_cancelled() {
+                Err(())
+            } else {
+                Ok(())
+            }
+        });
+        (staged, result)
+    })
+    .await
+    .map_err(|_| patch_error("patch_failed", "patch installation could not complete"))?;
+    result.map_err(|failure| install_failure_outcome(&failure))?;
+    Ok(staged)
+}
+
+async fn rollback_cancelled_patch(staged: Vec<StagedChange>) -> ToolOutcome {
+    match rollback_staged_patch_async(staged).await {
+        Ok(paths) if paths.is_empty() => patch_error(
+            "cancelled",
+            "patch was cancelled and all changed files were restored",
+        ),
+        Ok(paths) => patch_error(
+            "patch_rollback",
+            &format!(
+                "patch was cancelled; rollback could not restore: {}",
+                display_paths(&paths)
+            ),
+        ),
+        Err(()) => patch_error(
+            "patch_rollback",
+            "patch was cancelled; rollback could not be verified",
+        ),
+    }
+}
+
+async fn rollback_staged_patch_async(
+    staged: Vec<StagedChange>,
+) -> Result<Vec<ProjectRelativePath>, ()> {
+    tokio::task::spawn_blocking(move || rollback_staged_patch(&staged))
+        .await
+        .map_err(|_| ())
+}
+
 fn patch_error(code: &str, message: &str) -> ToolOutcome {
     ToolOutcome::Error {
         code: code.to_owned(),
@@ -359,7 +401,7 @@ fn patch_error(code: &str, message: &str) -> ToolOutcome {
     }
 }
 
-fn install_failure_outcome(failure: InstallFailure) -> ToolOutcome {
+fn install_failure_outcome(failure: &InstallFailure) -> ToolOutcome {
     let message = if failure.rollback_failed_paths.is_empty() {
         format!(
             "install failed at {}; earlier files were restored",
@@ -386,13 +428,13 @@ fn display_paths(paths: &[ProjectRelativePath]) -> String {
 /// Parses V4A operations and validates every change against an immutable view of the files.
 /// Callers must not write anything until this function returns successfully.
 pub(crate) fn validate_patch(
-    patch: &str,
+    patch_text: &str,
     mut read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
 ) -> Result<Vec<PlannedFileChange>, ApplyPatchError> {
-    if patch.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
+    if patch_text.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
         return Err(ApplyPatchError::PatchTooLarge);
     }
-    let operations = parse_patch(patch)?;
+    let operations = parse_patch(patch_text)?;
     let mut seen = BTreeSet::new();
     let mut changes = Vec::with_capacity(operations.len());
 
@@ -439,8 +481,8 @@ pub(crate) fn validate_patch(
     Ok(changes)
 }
 
-fn parse_patch(patch: &str) -> Result<Vec<Operation>, ApplyPatchError> {
-    let mut lines: Vec<&str> = patch.lines().collect();
+fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatchError> {
+    let mut lines: Vec<&str> = patch_text.lines().collect();
     if lines.first().copied() != Some(BEGIN) || lines.last().copied() != Some(END) {
         return Err(ApplyPatchError::InvalidPatch("missing patch boundary"));
     }
@@ -478,8 +520,7 @@ fn parse_patch(patch: &str) -> Result<Vec<Operation>, ApplyPatchError> {
                     }
                     current = Some(Hunk {
                         section: line.strip_prefix("@@ ").map(str::to_owned),
-                        old: Vec::new(),
-                        new: Vec::new(),
+                        lines: Vec::new(),
                         end_of_file: false,
                     });
                 } else if line == END_OF_FILE {
@@ -495,12 +536,9 @@ fn parse_patch(patch: &str) -> Result<Vec<Operation>, ApplyPatchError> {
                         .split_at_checked(1)
                         .ok_or(ApplyPatchError::InvalidPatch("empty change line"))?;
                     match prefix {
-                        " " => {
-                            hunk.old.push(body.to_owned());
-                            hunk.new.push(body.to_owned());
-                        }
-                        "-" => hunk.old.push(body.to_owned()),
-                        "+" => hunk.new.push(body.to_owned()),
+                        " " => hunk.lines.push(HunkLine::Context(body.to_owned())),
+                        "-" => hunk.lines.push(HunkLine::Remove(body.to_owned())),
+                        "+" => hunk.lines.push(HunkLine::Add(body.to_owned())),
                         _ => return Err(ApplyPatchError::InvalidPatch("unknown hunk line prefix")),
                     }
                 }
@@ -540,6 +578,14 @@ fn apply_hunks(source: &[u8], hunks: &[Hunk]) -> Result<String, ApplyPatchError>
     let mut cursor = 0;
 
     for hunk in hunks {
+        let old = hunk
+            .lines
+            .iter()
+            .filter_map(|line| match line {
+                HunkLine::Context(text) | HunkLine::Remove(text) => Some(text.as_str()),
+                HunkLine::Add(_) => None,
+            })
+            .collect::<Vec<_>>();
         let section_start = if let Some(section) = &hunk.section {
             let sections: Vec<usize> = (cursor..lines.len())
                 .filter(|index| lines[*index].text.contains(section))
@@ -551,17 +597,17 @@ fn apply_hunks(source: &[u8], hunks: &[Hunk]) -> Result<String, ApplyPatchError>
         } else {
             cursor
         };
-        let starts: Vec<usize> = if hunk.old.is_empty() {
+        let starts: Vec<usize> = if old.is_empty() {
             vec![section_start.min(lines.len())]
-        } else if hunk.old.len() > lines.len().saturating_sub(section_start) {
+        } else if old.len() > lines.len().saturating_sub(section_start) {
             Vec::new()
         } else {
-            (section_start..=lines.len() - hunk.old.len())
+            (section_start..=lines.len() - old.len())
                 .filter(|start| {
-                    lines[*start..*start + hunk.old.len()]
+                    lines[*start..*start + old.len()]
                         .iter()
                         .map(|line| line.text.as_str())
-                        .eq(hunk.old.iter().map(String::as_str))
+                        .eq(old.iter().copied())
                 })
                 .collect()
         };
@@ -569,38 +615,65 @@ fn apply_hunks(source: &[u8], hunks: &[Hunk]) -> Result<String, ApplyPatchError>
             return Err(ApplyPatchError::InvalidContext);
         }
         let start = starts[0];
-        if hunk.end_of_file && start + hunk.old.len() != lines.len() {
+        if hunk.end_of_file && start + old.len() != lines.len() {
             return Err(ApplyPatchError::InvalidContext);
         }
-        let end = start + hunk.old.len();
-        let old_endings = lines[start..end]
-            .iter()
-            .map(|line| line.ending.clone())
-            .collect::<Vec<_>>();
-        let inherited_final_ending = old_endings.last().cloned().or_else(|| {
-            (end == lines.len())
-                .then(|| lines.last().map(|line| line.ending.clone()))
-                .flatten()
-        });
-        let mut replacement = hunk
-            .new
-            .iter()
-            .map(|text| SourceLine {
-                text: text.clone(),
-                ending: newline.to_owned(),
-            })
-            .collect::<Vec<_>>();
-        if let (Some(last), Some(ending)) = (replacement.last_mut(), inherited_final_ending) {
-            last.ending = ending;
+        let end = start + old.len();
+        let mut replacement = Vec::new();
+        let mut source_index = start;
+        let mut removed_ending: Option<String> = None;
+        for change in &hunk.lines {
+            match change {
+                HunkLine::Context(_) => {
+                    replacement.push(lines[source_index].clone());
+                    source_index += 1;
+                    removed_ending = None;
+                }
+                HunkLine::Remove(_) => {
+                    removed_ending = Some(lines[source_index].ending.clone());
+                    source_index += 1;
+                }
+                HunkLine::Add(text) => {
+                    let ending = removed_ending.clone().unwrap_or_else(|| {
+                        replacement
+                            .last()
+                            .map(|line: &SourceLine| line.ending.clone())
+                            .filter(|ending| !ending.is_empty())
+                            .or_else(|| {
+                                lines
+                                    .get(source_index)
+                                    .map(|line| line.ending.clone())
+                                    .filter(|ending| !ending.is_empty())
+                            })
+                            .unwrap_or_else(|| newline.to_owned())
+                    });
+                    replacement.push(SourceLine {
+                        text: text.clone(),
+                        ending,
+                    });
+                }
+            }
+        }
+        if old.is_empty()
+            && start == lines.len()
+            && let Some(previous) = lines.last_mut().filter(|line| line.ending.is_empty())
+        {
+            newline.clone_into(&mut previous.ending);
         }
         lines.splice(start..end, replacement);
-        cursor = start + hunk.new.len();
+        cursor = start
+            + hunk
+                .lines
+                .iter()
+                .filter(|line| !matches!(line, HunkLine::Remove(_)))
+                .count();
     }
 
-    let result = lines
-        .into_iter()
-        .map(|line| format!("{}{}", line.text, line.ending))
-        .collect::<String>();
+    let result = lines.into_iter().fold(String::new(), |mut output, line| {
+        output.push_str(&line.text);
+        output.push_str(&line.ending);
+        output
+    });
     Ok(result)
 }
 
@@ -751,7 +824,7 @@ fn write_temporary(
 ) -> Result<PathBuf, ApplyPatchError> {
     for _ in 0..3 {
         let path = parent.join(format!(".hull-apply-{}.tmp", hull_core::CommandId::new()));
-        let file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return Err(ApplyPatchError::FilesystemFailure),
@@ -801,7 +874,7 @@ fn install_staged_patch(
 }
 
 fn install_one(staged: &StagedChange) -> Result<(), ()> {
-    if read_project_file_from_target(&staged.target).map_err(|()| ())? != staged.change.before {
+    if read_project_file_from_target(&staged.target)? != staged.change.before {
         return Err(());
     }
     match (&staged.change.after, &staged.stage) {
@@ -813,9 +886,8 @@ fn install_one(staged: &StagedChange) -> Result<(), ()> {
 }
 
 fn restore_before_if_needed(staged: &StagedChange) -> bool {
-    let current = match read_project_file_from_target(&staged.target) {
-        Ok(current) => current,
-        Err(()) => return false,
+    let Ok(current) = read_project_file_from_target(&staged.target) else {
+        return false;
     };
     if current == staged.change.before {
         return true;
@@ -829,7 +901,7 @@ fn restore_before_if_needed(staged: &StagedChange) -> bool {
             let Ok(temporary) = write_temporary(parent, bytes, staged.permissions.as_ref()) else {
                 return false;
             };
-            if fs::rename(temporary, &staged.target).is_err() {
+            if fs::rename(&temporary, &staged.target).is_err() {
                 let _ = fs::remove_file(temporary);
                 return false;
             }
@@ -933,12 +1005,25 @@ mod tests {
     }
 
     #[test]
+    fn updating_a_hunk_preserves_each_context_lines_original_ending() {
+        let original = b"first\r\nsecond\nthird\r\n".to_vec();
+        let patch = "*** Begin Patch\n*** Update File: note.txt\n@@\n first\n-second\n+changed\n third\n*** End Patch";
+
+        let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
+
+        assert_eq!(
+            changes[0].after.as_deref(),
+            Some(&b"first\r\nchanged\nthird\r\n"[..])
+        );
+    }
+
+    #[test]
     fn section_context_selects_the_intended_hunk_and_keeps_mixed_endings() {
         let original =
             b"fn first() {\r\n  target\n}\r\nfn second() {\r\n  target\r\n}\r\n".to_vec();
         let patch = "*** Begin Patch\n*** Update File: note.txt\n@@ fn second() {\n-  target\n+  changed\n*** End Patch";
 
-        let changes = validate_patch(patch, |_| Ok(Some(original))).unwrap();
+        let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
 
         assert_eq!(
             changes[0].after.as_deref(),

@@ -13,6 +13,8 @@ mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
+// The tool registration and dispatch arm are being added in the coordinated follow-up.
+#[allow(dead_code)]
 mod project_apply_patch;
 mod project_mcp_config;
 mod project_mutation;
