@@ -8,7 +8,7 @@ use gpui_component::{
     input::{Textarea, TextareaState},
 };
 
-use crate::theme::{COMPOSER_ACTION_SIZE, META_SIZE, Theme};
+use crate::theme::{COMPOSER_ACTION_SIZE, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, Theme};
 
 const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
@@ -167,7 +167,7 @@ impl ComposerPill {
                 .label(visible_label)
                 .small()
                 .ghost()
-                .rounded(px(6.))
+                .rounded(px(CONTROL_RADIUS))
                 .h(px(24.))
                 .max_w(px(240.))
                 .px(px(6.))
@@ -187,7 +187,7 @@ impl ComposerPill {
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .rounded(px(6.))
+                .rounded(px(CONTROL_RADIUS))
                 .border_1()
                 .border_color(theme.border)
                 .text_size(px(12.))
@@ -368,7 +368,7 @@ impl RenderOnce for ComposerPill {
             .flex_col()
             .gap(px(10.))
             .p(px(12.))
-            .rounded(px(16.))
+            .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
             .bg(theme.raised)
@@ -415,7 +415,7 @@ impl RenderOnce for ComposerPill {
                                 .label("Retry")
                                 .small()
                                 .ghost()
-                                .rounded(px(6.))
+                                .rounded(px(CONTROL_RADIUS))
                                 .text_color(theme.text_muted)
                                 .on_click(move |event, window, cx| handler(event, window, cx)),
                         )

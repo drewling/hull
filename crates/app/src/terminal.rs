@@ -9,7 +9,7 @@ use gpui::{
     Window, div, px,
 };
 
-use crate::theme::Theme;
+use crate::theme::{CONTROL_RADIUS, Theme};
 
 #[allow(dead_code)] // Runtime terminal projections will populate these states incrementally.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -98,7 +98,7 @@ pub(crate) fn render(
                 .px(px(12.))
                 .flex()
                 .items_center()
-                .rounded(px(5.))
+                .rounded(px(CONTROL_RADIUS))
                 .border_1()
                 .border_color(theme.border)
                 .text_size(px(12.))
