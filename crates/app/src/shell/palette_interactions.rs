@@ -191,7 +191,7 @@ impl AppShell {
                 self.ui.switcher_open = true;
             }
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
-                self.close_palette(window, cx);
+                self.open_selected_seat_from_palette(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
                 self.palette.set_query("");
@@ -254,6 +254,17 @@ impl AppShell {
             PaletteResultId::Command(_) => {
                 self.palette_notice = Some("This action is not available yet.".to_owned());
             }
+        }
+    }
+
+    fn open_selected_seat_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_palette(window, cx);
+        if self
+            .selected_index
+            .is_some_and(|index| index < self.snapshot.seats.len())
+        {
+            self.destination = AppDestination::Seats;
+            cx.notify();
         }
     }
 }

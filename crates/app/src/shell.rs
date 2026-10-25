@@ -1086,6 +1086,7 @@ impl AppShell {
                     start_work_reason,
                     self.selected_control_action_state(cx),
                 ));
+                self.palette.prioritize_running_seats(&self.snapshot.seats);
                 self.palette.open();
                 self.focus_handle.focus(window, cx);
             }

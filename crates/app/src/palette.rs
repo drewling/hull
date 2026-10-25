@@ -219,13 +219,7 @@ fn control_actions(
             ),
             &["control", "take over"],
             Some("cmd-shift-t".to_owned()),
-            take_control_availability(
-                selected_seat,
-                no_seat,
-                runtime_unavailable,
-                disconnected,
-                control_state,
-            ),
+            take_control_availability(selected_seat, no_seat, disconnected, control_state),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::HandBackControl),
@@ -304,7 +298,6 @@ fn control_actions(
 fn take_control_availability(
     selected_seat: Option<&AppSeat>,
     no_seat: &Availability,
-    runtime_unavailable: &Availability,
     disconnected: bool,
     control_state: Option<ControlActionState>,
 ) -> Availability {
@@ -333,7 +326,9 @@ fn take_control_availability(
             Some(_) => {
                 Availability::Unavailable("Seat control is not available right now".to_owned())
             }
-            None => runtime_unavailable.to_owned(),
+            None => Availability::Unavailable(
+                "Open the selected seat to enable runtime actions".to_owned(),
+            ),
         },
     }
 }
@@ -392,7 +387,7 @@ fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
 }
 
 fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec<PaletteResult> {
-    vec![
+    let mut actions = vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenInbox),
             "Navigation",
@@ -472,7 +467,12 @@ fn navigation_actions(snapshot: &AppSnapshot, selected_seat_exists: bool) -> Vec
                 Availability::Unavailable("No seat selected".to_owned())
             },
         ),
-    ]
+    ];
+    if !selected_seat_exists {
+        actions
+            .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
+    }
+    actions
 }
 
 fn palette_seat_result(seat: &AppSeat) -> PaletteResult {
@@ -636,6 +636,7 @@ fn visible_results(
             PaletteCommandId::ReviewHeldMessages,
             PaletteCommandId::HandBackControl,
             PaletteCommandId::TakeControl,
+            PaletteCommandId::OpenSelectedSeat,
             PaletteCommandId::NextSeatNeedingYou,
             PaletteCommandId::ToggleSidebar,
             PaletteCommandId::SwitchProject,
@@ -646,7 +647,15 @@ fn visible_results(
             .filter_map(|id| {
                 items.iter().find(|item| {
                     item.id == PaletteResultId::Command(id.clone())
-                        && item.availability.is_available()
+                        && (item.availability.is_available()
+                            || (id == &PaletteCommandId::TakeControl
+                                && items.iter().any(|candidate| {
+                                    candidate.id
+                                        == PaletteResultId::Command(
+                                            PaletteCommandId::OpenSelectedSeat,
+                                        )
+                                        && candidate.availability.is_available()
+                                })))
                 })
             })
             .take(5)
@@ -671,7 +680,7 @@ fn visible_results(
             .cloned()
             .collect::<Vec<_>>();
         results.extend(recent.into_iter().map(|mut item| {
-            "Recent seats".clone_into(&mut item.group);
+            "Seats".clone_into(&mut item.group);
             item
         }));
         return results;
@@ -841,6 +850,15 @@ impl PaletteState {
         if self.query.is_empty() {
             (self.results, self.seat_overflow) =
                 cap_seat_results(visible_results(&self.items, "", &self.recent_seats));
+        }
+    }
+
+    pub(crate) fn prioritize_running_seats(&mut self, seats: &[crate::fixtures::AppSeat]) {
+        for seat in seats
+            .iter()
+            .filter(|seat| seat.status == crate::fixtures::AppSeatStatus::Running)
+        {
+            self.remember_seat(&seat.id);
         }
     }
 
@@ -1120,14 +1138,9 @@ mod tests {
             .expect("fixture seat should be searchable");
         assert_eq!(seat.id, PaletteResultId::Seat("seat-impl-core".to_owned()));
 
-        let open_selected = results
+        assert!(!results
             .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
-            .expect("registered command");
-        assert_eq!(
-            open_selected.availability,
-            Availability::Unavailable("No seat selected".to_owned())
-        );
+            .any(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat)));
 
         assert!(results.iter().all(|item| {
             item.shortcut.is_none()
@@ -1145,6 +1158,62 @@ mod tests {
                     )
                 )
         }));
+    }
+
+    #[test]
+    fn empty_palette_surfaces_running_seats_and_selected_seat_actions() {
+        let mut snapshot = fixture_snapshot(AppScreen::Populated);
+        let selected_id = snapshot.seats[0].id.clone();
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
+
+        let items = app_palette_results(&snapshot, None, None);
+        let mut palette = PaletteState::new(items);
+        palette.prioritize_running_seats(&snapshot.seats);
+        palette.open();
+        assert!(palette.results().iter().any(|item| {
+            item.id == PaletteResultId::Seat(selected_id.clone()) && item.group == "Seats"
+        }));
+
+        let selected = app_palette_results_with_control(
+            &snapshot,
+            Some(&selected_id),
+            None,
+            Some(ControlActionState {
+                presentation: ControlPresentation::Observing,
+                can_take_control: true,
+                can_hand_back_control: false,
+            }),
+        );
+        let palette = PaletteState::new(selected);
+        assert!(palette.results().iter().any(|item| {
+            item.id == PaletteResultId::Command(PaletteCommandId::TakeControl)
+                && item.availability == Availability::Available
+        }));
+        assert!(palette.results().iter().any(|item| {
+            item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat)
+                && item.availability == Availability::Available
+        }));
+
+        let project_home =
+            app_palette_results_with_control(&snapshot, Some(&selected_id), None, None);
+        let palette = PaletteState::new(project_home);
+        let open = palette
+            .results()
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
+            .expect("Open selected seat stays discoverable");
+        let take = palette
+            .results()
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
+            .expect("Take control stays discoverable for the selected running seat");
+        assert_eq!(open.availability, Availability::Available);
+        assert_eq!(
+            take.availability,
+            Availability::Unavailable(
+                "Open the selected seat to enable runtime actions".to_owned()
+            )
+        );
     }
 
     #[test]
@@ -1368,14 +1437,9 @@ mod tests {
             None,
             Some("Open New work first"),
         );
-        let open_selected = no_seats
+        assert!(!no_seats
             .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
-            .expect("registered command");
-        assert_eq!(
-            open_selected.availability,
-            Availability::Unavailable("No seats in this project".to_owned())
-        );
+            .any(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat)));
         let take_control = no_seats
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
@@ -1519,7 +1583,7 @@ mod tests {
 
         state.remember_seat("seat-a");
 
-        assert_eq!(state.results().last().unwrap().group, "Recent seats");
+        assert_eq!(state.results().last().unwrap().group, "Seats");
         assert_eq!(
             state.results().last().unwrap().id,
             PaletteResultId::Seat("seat-a".to_owned())
