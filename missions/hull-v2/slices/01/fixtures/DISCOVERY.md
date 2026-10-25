@@ -1,0 +1,3 @@
+# Skill and command discovery fixture
+
+These fixtures model the SPEC's project and user roots: discover skills from `project/.agents/skills/`, `project/.claude/skills/`, and `user/.agents/skills/`, reading each `SKILL.md` name and description for the bounded index and loading its body only when explicitly selected; project definitions shadow user definitions, and `.agents` takes precedence over `.claude` within the same scope. Discover prompt commands from `project/.agents/commands/` and the legacy `project/.claude/commands/`, expand `$ARGUMENTS`, positional `$1` to `$n`, and `@file` references as labeled prompt context, while keeping built-ins ahead of custom commands and reporting malformed files or name collisions with their source paths.

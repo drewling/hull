@@ -1,0 +1,1 @@
+Triage the issue reported by $1 for component $2. Give the likely cause, the first safe check, and one question only if a missing fact blocks progress.
