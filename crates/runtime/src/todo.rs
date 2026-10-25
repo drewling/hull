@@ -22,19 +22,20 @@ impl Runtime {
         &self,
         project: hull_core::ProjectId,
         seat: hull_core::SeatId,
-    ) -> Result<Option<Message>, RuntimeError> {
+    ) -> Option<Message> {
         let plan = self
             .store_call(move |store| {
                 store.get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
             })
-            .await?;
+            .await
+            .ok()?;
         let unfinished = plan
             .items
             .iter()
             .filter(|item| matches!(item.status, TodoStatus::InProgress | TodoStatus::Pending))
             .collect::<Vec<_>>();
         if unfinished.is_empty() {
-            return Ok(None);
+            return None;
         }
 
         let mut text = String::from(
@@ -56,11 +57,11 @@ impl Runtime {
             );
         }
 
-        Ok(Some(Message::new(
+        Some(Message::new(
             MessageId::new(),
             Role::System,
             vec![ContentBlock::Text { text }],
-        )))
+        ))
     }
 
     /// Reads a seat's saved todo plan for a project authorized by the local host.
@@ -588,6 +589,27 @@ mod tests {
             !has_nudge_for_titles(&messages.lock().unwrap(), &[&title]),
             "finished or cancelled plans do not receive an open-todos nudge"
         );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn missing_seat_todo_plan_is_ignored_by_the_nudge_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        let provider = todo_provider(
+            Vec::new(),
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            None,
+        );
+        let (runtime, _) = todo_runtime(root.path(), provider);
+
+        assert!(
+            runtime
+                .unfinished_todo_nudge(ProjectId::new(), SeatId::new())
+                .await
+                .is_none()
+        );
+
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 

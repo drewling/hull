@@ -3551,7 +3551,7 @@ impl Runtime {
                         && tool_dispatch != ToolDispatchMode::Disabled
                         && !todo_nudge_sent
                         && !cancellation.is_cancelled()
-                        && let Some(nudge) = self.unfinished_todo_nudge(project, owner).await?
+                        && let Some(nudge) = self.unfinished_todo_nudge(project, owner).await
                         && !cancellation.is_cancelled()
                     {
                         conversation.push(nudge);
