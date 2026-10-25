@@ -5,15 +5,23 @@ mission: hull-v2
 status: planned
 stage: planned
 created: 2026-10-24
-intent: "Seats load SKILL.md skills on demand and users run Markdown slash commands."
-depends_on: []
+intent: "Reuse existing skill files and invoke named workflows with visible sources."
+depends_on: ["OPR.99.0.17"]
 ---
 
-# Slice 1: Skills & Slash Commands
+# Slice 01: Skills and commands
 
-Full requirements: section "Skills & Slash Commands" in [GOAL-V2.md](../../../../GOAL-V2.md). Research first and cite how Claude Code, Codex and OpenCode do it.
+First in V2. Detailed defaults and primary references are in [GOAL-V2.md](../../../../GOAL-V2.md#01-skills-and-slash-commands). Do not move V1 tools or their acceptance into this slice.
+
+## Observable requirements
+
+1. Project/user skill discovery follows the specified precedence. The user sees the source and description; invalid files and collisions have useful diagnostics without hiding valid entries.
+2. A seat loads the selected full skill only when invoked, then supporting files as needed. The prompt/transcript shows what was loaded, and restart rediscovers the same configured sources without silently changing past context.
+3. A user invokes a Markdown command with arguments and a file reference from the app and CLI. Expansion is a labelled layer, not a hidden rewrite of their words or an implicit shell action. Skill, command and built-in name collisions have the documented winner.
+4. Composer discovery and the command palette offer the same keyboard paths and honest empty/error states. The listed built-ins reuse existing operations, with `/clear` retaining durable work and `/init` not overwriting an existing instruction file silently.
 
 ## Proof contract
 
-- [ ] A seat uses a skill from .agents/skills and a user runs a custom /command in the real app and via `hull`, fmt, clippy, test green.
-- [ ] Review approved, merged to main, DECISIONS.md updated.
+- [ ] A real seat uses an existing skill and a user runs a custom command in app and CLI, with its source and expansion observable.
+- [ ] Duplicate/invalid sources, on-demand loading and restart discovery behave as specified; UI evidence includes empty/error states.
+- [ ] Normal local checks, one review and the existing designer pass for UI work are complete, merged to main. No new gate or test suite.
