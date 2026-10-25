@@ -116,6 +116,29 @@ fn belief_escape_target(correcting: bool, forgetting: bool) -> BeliefEscapeTarge
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CorrectionKeyAction {
+    Save,
+    Cancel,
+    Ignore,
+}
+
+fn correction_key_action(
+    key: &str,
+    is_held: bool,
+    modified: bool,
+    focused_input: bool,
+) -> CorrectionKeyAction {
+    if is_held {
+        return CorrectionKeyAction::Ignore;
+    }
+    match key {
+        "escape" => CorrectionKeyAction::Cancel,
+        "enter" if focused_input && !modified => CorrectionKeyAction::Save,
+        _ => CorrectionKeyAction::Ignore,
+    }
+}
+
 fn toggle_selected_belief_expansion(
     rows: &[BeliefRowId],
     selected: Option<&BeliefRowId>,
@@ -151,6 +174,24 @@ impl BeliefRowId {
             .or_else(|| self.counterexamples.first())
             .copied()
     }
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct CorrectionTarget {
+    episode: hull_core::EvidenceEpisodeId,
+    belief_row: Option<BeliefRowId>,
+}
+
+fn correction_form_belongs_to_belief(target: Option<&CorrectionTarget>, row: &BeliefRowId) -> bool {
+    target.is_some_and(|target| target.belief_row.as_ref() == Some(row))
+}
+
+fn schedule_list_focus_restore<V: 'static>(
+    focus: FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
 }
 
 impl std::fmt::Debug for BeliefRowId {
@@ -195,7 +236,8 @@ pub(crate) struct UserModelView {
     failed: bool,
     notice: Option<String>,
     expanded: Option<hull_core::EvidenceEpisodeId>,
-    correcting: Option<hull_core::EvidenceEpisodeId>,
+    correcting: Option<CorrectionTarget>,
+    pending_list_focus_restore: Option<FocusHandle>,
     forgetting: Option<hull_core::ModelSourceId>,
     busy: bool,
     correction_input: Entity<InputState>,
@@ -246,6 +288,7 @@ impl UserModelView {
             expanded_belief: None,
             show_all_evidence: None,
             correcting: None,
+            pending_list_focus_restore: None,
             forgetting: None,
             busy: false,
             correction_input,
@@ -415,7 +458,6 @@ impl UserModelView {
     fn save_correction(
         &mut self,
         episode_id: hull_core::EvidenceEpisodeId,
-        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
@@ -492,6 +534,7 @@ impl UserModelView {
                 if outcome.result.is_ok() {
                     this.notice = Some("Saved. Hull will use it from the next update.".into());
                     this.correcting = None;
+                    this.pending_list_focus_restore = Some(this.list_focus.clone());
                 } else {
                     this.notice = Some(
                         "Could not save this correction. Your text is still here. Try again."
@@ -507,21 +550,20 @@ impl UserModelView {
     fn begin_correction(
         &mut self,
         episode: hull_core::EvidenceEpisodeId,
+        belief_row: Option<BeliefRowId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.correcting = Some(episode);
+        self.pending_list_focus_restore = None;
+        self.correcting = Some(CorrectionTarget {
+            episode,
+            belief_row: belief_row.clone(),
+        });
         self.expanded = Some(episode);
-        self.expanded_belief = self
-            .bundle
-            .as_ref()
-            .and_then(|bundle| bundle.snapshot.active_revision.as_ref())
-            .and_then(|revision| {
-                revision.beliefs().iter().find_map(|belief| {
-                    let row = BeliefRowId::from_belief(belief);
-                    (row.primary_evidence() == Some(episode)).then_some(row)
-                })
-            });
+        self.expanded_belief.clone_from(&belief_row);
+        if let Some(row) = belief_row {
+            self.selected_belief = Some(row);
+        }
         self.correction_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         self.why_input
@@ -531,6 +573,13 @@ impl UserModelView {
             .focus_handle(cx)
             .focus(window, cx);
         cx.notify();
+    }
+
+    fn cancel_correction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.correcting.take().is_some() {
+            schedule_list_focus_restore(self.list_focus.clone(), window, cx);
+            cx.notify();
+        }
     }
 
     fn confirm_forget(&mut self, source: hull_core::ModelSourceId, cx: &mut Context<Self>) {
@@ -650,10 +699,11 @@ impl UserModelView {
                 self.show_all_evidence = None;
             }
             "e" | "c" => {
-                if let Some(id) = selected_belief_action(&beliefs, self.selected_belief.as_ref())
-                    .and_then(BeliefRowId::primary_evidence)
+                if let Some(row) =
+                    selected_belief_action(&beliefs, self.selected_belief.as_ref()).cloned()
+                    && let Some(id) = row.primary_evidence()
                 {
-                    self.begin_correction(id, window, cx);
+                    self.begin_correction(id, Some(row), window, cx);
                 }
             }
             "f" => {
@@ -667,7 +717,7 @@ impl UserModelView {
             }
             "escape" => {
                 match belief_escape_target(self.correcting.is_some(), self.forgetting.is_some()) {
-                    BeliefEscapeTarget::Correction => self.correcting = None,
+                    BeliefEscapeTarget::Correction => self.cancel_correction(window, cx),
                     BeliefEscapeTarget::ForgetConfirmation => self.forgetting = None,
                     BeliefEscapeTarget::EvidenceExpansion => {
                         self.expanded = None;
@@ -688,26 +738,36 @@ impl UserModelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.is_held
-            || event.keystroke.key != "enter"
-            || event.keystroke.modifiers.shift
-            || event.keystroke.modifiers.control
-            || event.keystroke.modifiers.alt
-            || !(self
-                .correction_input
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-                || self.why_input.read(cx).focus_handle(cx).is_focused(window))
-        {
+        let focused_input = self
+            .correction_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+            || self.why_input.read(cx).focus_handle(cx).is_focused(window);
+        let action = correction_key_action(
+            event.keystroke.key.as_str(),
+            event.is_held,
+            event.keystroke.modifiers.shift
+                || event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt
+                || event.keystroke.modifiers.platform
+                || event.keystroke.modifiers.function,
+            focused_input,
+        );
+        if action == CorrectionKeyAction::Ignore {
             return;
         }
-        let Some(episode_id) = self.correcting else {
-            return;
-        };
         window.prevent_default();
         cx.stop_propagation();
-        self.save_correction(episode_id, window, cx);
+        match action {
+            CorrectionKeyAction::Save => {
+                if let Some(episode_id) = self.correcting.as_ref().map(|target| target.episode) {
+                    self.save_correction(episode_id, cx);
+                }
+            }
+            CorrectionKeyAction::Cancel => self.cancel_correction(window, cx),
+            CorrectionKeyAction::Ignore => {}
+        }
     }
 }
 
@@ -783,6 +843,9 @@ fn primary_evidence_for_row(
 impl Render for UserModelView {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(focus) = self.pending_list_focus_restore.take() {
+            schedule_list_focus_restore(focus, window, cx);
+        }
         let theme = Theme::for_appearance(
             crate::theme::effective_appearance(window.appearance()),
             false,
@@ -1362,7 +1425,7 @@ impl Render for UserModelView {
                                         .child(choice_count_label(evidence_ids.len()))
                                         .child(Button::new(belief_element_id("belief-actions", dimension, belief_index)).icon(IconName::Ellipsis).small().ghost().tooltip("Belief actions").accessibility_label("Belief actions").tab_stop(false).dropdown_menu(move |menu, _, _| {
                                             menu.item(PopupMenuItem::new(if expanded { "Hide evidence" } else { "Show evidence" }).on_click({ let row_id = menu_row_id.clone(); let handler = row_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { view.expanded_belief = if view.expanded_belief.as_ref() == Some(&row_id) { None } else { Some(row_id.clone()) }; view.show_all_evidence = None; cx.notify(); }); } }))
-                                                .item(PopupMenuItem::new("Correct belief").disabled(first_episode.is_none() || busy).on_click({ let row_id = menu_row_id.clone(); let handler = edit_weak.clone(); move |_, window, cx| { let _ = handler.update(cx, |view, cx| { let id = view.bundle.as_ref().and_then(|bundle| bundle.snapshot.active_revision.as_ref()).and_then(|revision| primary_evidence_for_row(revision.beliefs(), &row_id)); if let Some(id) = id { view.begin_correction(id, window, cx); } }); } }))
+                                                .item(PopupMenuItem::new("Correct belief").disabled(first_episode.is_none() || busy).on_click({ let row_id = menu_row_id.clone(); let handler = edit_weak.clone(); move |_, window, cx| { let _ = handler.update(cx, |view, cx| { let id = view.bundle.as_ref().and_then(|bundle| bundle.snapshot.active_revision.as_ref()).and_then(|revision| primary_evidence_for_row(revision.beliefs(), &row_id)); if let Some(id) = id { view.begin_correction(id, Some(row_id.clone()), window, cx); } }); } }))
                                                 .item(PopupMenuItem::new("Forget source").disabled(first_episode.is_none() || busy).on_click({ let handler = remove_weak.clone(); move |_, _, cx| { let _ = handler.update(cx, |view, cx| { if let Some(source) = first_source { view.forgetting = Some(source); cx.notify(); } }); } }))
                                         }))))
                                 .child(div().id(belief_element_id("belief-expansion", dimension, belief_index)).when(expanded, |this| {
@@ -1394,10 +1457,9 @@ impl Render for UserModelView {
                                         expansion
                                     }
                                 }));
-                            if let Some(episode_id) = row_id
-                                .primary_evidence()
-                                .filter(|episode_id| self.correcting == Some(*episode_id))
-                            {
+                            if let Some(episode_id) = row_id.primary_evidence().filter(|_| {
+                                correction_form_belongs_to_belief(self.correcting.as_ref(), &row_id)
+                            }) {
                                 let cancel_weak = weak.clone();
                                 let save_weak = weak.clone();
                                 row = row.child(
@@ -1424,12 +1486,13 @@ impl Render for UserModelView {
                                                         .small()
                                                         .ghost()
                                                         .disabled(self.busy)
-                                                        .on_click(move |_, _, cx| {
+                                                        .on_click(move |_, window, cx| {
                                                             let _ = cancel_weak.update(
                                                                 cx,
                                                                 |view, cx| {
-                                                                    view.correcting = None;
-                                                                    cx.notify();
+                                                                    view.cancel_correction(
+                                                                        window, cx,
+                                                                    );
                                                                 },
                                                             );
                                                         }),
@@ -1447,11 +1510,11 @@ impl Render for UserModelView {
                                                                     .trim()
                                                                     .is_empty(),
                                                         )
-                                                        .on_click(move |_, window, cx| {
+                                                        .on_click(move |_, _window, cx| {
                                                             let _ =
                                                                 save_weak.update(cx, |view, cx| {
                                                                     view.save_correction(
-                                                                        episode_id, window, cx,
+                                                                        episode_id, cx,
                                                                     );
                                                                 });
                                                         }),
@@ -1513,16 +1576,10 @@ impl Render for UserModelView {
                         .with_timezone(&chrono::Local)
                         .format("%b %-d")
                         .to_string();
-                    let correcting_in_belief = bundle
-                        .snapshot
-                        .active_revision
+                    let correcting = self
+                        .correcting
                         .as_ref()
-                        .is_some_and(|revision| {
-                            revision.beliefs().iter().any(|belief| {
-                                BeliefRowId::from_belief(belief).primary_evidence() == Some(id)
-                            })
-                        });
-                    let correcting = self.correcting == Some(id) && !correcting_in_belief;
+                        .is_some_and(|target| target.episode == id && target.belief_row.is_none());
                     let expanded = self.expanded == Some(id);
                     let expand_weak = weak.clone();
                     let correct_weak = weak.clone();
@@ -1575,7 +1632,7 @@ impl Render for UserModelView {
                                         .disabled(self.busy)
                                         .on_click(move |_, window, cx| {
                                             let _ = correct_weak.update(cx, |view, cx| {
-                                                view.begin_correction(id, window, cx);
+                                                view.begin_correction(id, None, window, cx);
                                             });
                                         }),
                                 )
@@ -1657,10 +1714,9 @@ impl Render for UserModelView {
                                                 .disabled(self.busy)
                                                 .on_click({
                                                     let weak = weak.clone();
-                                                    move |_, _, cx| {
+                                                    move |_, window, cx| {
                                                         let _ = weak.update(cx, |view, cx| {
-                                                            view.correcting = None;
-                                                            cx.notify();
+                                                            view.cancel_correction(window, cx);
                                                         });
                                                     }
                                                 }),
@@ -1678,9 +1734,9 @@ impl Render for UserModelView {
                                                             .trim()
                                                             .is_empty(),
                                                 )
-                                                .on_click(move |_, window, cx| {
+                                                .on_click(move |_, _, cx| {
                                                     let _ = save_weak.update(cx, |view, cx| {
-                                                        view.save_correction(id, window, cx);
+                                                        view.save_correction(id, cx);
                                                     });
                                                 }),
                                         ),
@@ -1699,12 +1755,84 @@ impl Render for UserModelView {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeliefEscapeTarget, BeliefRowId, ForgetConfirmationKeyAction, ModelDimension,
-        UserModelTabStop, belief_element_id, belief_escape_target, choice_count_label,
-        forget_confirmation_key_action, move_belief_selection, next_user_model_tab_stop,
-        selected_belief_action, selected_belief_forget_evidence, toggle_selected_belief_expansion,
+        BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionTarget,
+        ForgetConfirmationKeyAction, ModelDimension, UserModelTabStop, belief_element_id,
+        belief_escape_target, choice_count_label, correction_form_belongs_to_belief,
+        correction_key_action, forget_confirmation_key_action, move_belief_selection,
+        next_user_model_tab_stop, schedule_list_focus_restore, selected_belief_action,
+        selected_belief_forget_evidence, toggle_selected_belief_expansion,
     };
+    use gpui::{IntoElement, Render, div, prelude::*};
     use std::collections::HashSet;
+
+    struct CorrectionFocusHarness {
+        list_focus: gpui::FocusHandle,
+        correction_focus: gpui::FocusHandle,
+        correction_open: bool,
+        pending_list_focus_restore: Option<gpui::FocusHandle>,
+    }
+
+    impl Render for CorrectionFocusHarness {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            if let Some(focus) = self.pending_list_focus_restore.take() {
+                schedule_list_focus_restore(focus, window, cx);
+            }
+            div()
+                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    let action = correction_key_action(
+                        event.keystroke.key.as_str(),
+                        event.is_held,
+                        event.keystroke.modifiers.shift
+                            || event.keystroke.modifiers.control
+                            || event.keystroke.modifiers.alt
+                            || event.keystroke.modifiers.platform
+                            || event.keystroke.modifiers.function,
+                        this.correction_focus.is_focused(window),
+                    );
+                    if action == CorrectionKeyAction::Ignore {
+                        return;
+                    }
+                    this.correction_open = false;
+                    this.pending_list_focus_restore = Some(this.list_focus.clone());
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .track_focus(&self.list_focus)
+                        .tab_stop(true)
+                        .child("Beliefs"),
+                )
+                .when(self.correction_open, |element| {
+                    element.child(
+                        div()
+                            .track_focus(&self.correction_focus)
+                            .tab_stop(true)
+                            .child("Correction"),
+                    )
+                })
+        }
+    }
+
+    fn correction_focus_harness(
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<CorrectionFocusHarness>,
+    ) -> CorrectionFocusHarness {
+        let list_focus = cx.focus_handle().tab_stop(true);
+        let correction_focus = cx.focus_handle().tab_stop(true);
+        correction_focus.focus(window, cx);
+        CorrectionFocusHarness {
+            list_focus,
+            correction_focus,
+            correction_open: true,
+            pending_list_focus_restore: None,
+        }
+    }
 
     #[test]
     fn repeated_beliefs_have_distinct_accessibility_element_ids() {
@@ -1769,6 +1897,95 @@ mod tests {
             belief_escape_target(false, false),
             BeliefEscapeTarget::EvidenceExpansion
         );
+    }
+
+    #[test]
+    fn correction_escape_closes_even_when_focus_has_left_the_inputs() {
+        assert_eq!(
+            correction_key_action("escape", false, false, false),
+            CorrectionKeyAction::Cancel
+        );
+        assert_eq!(
+            correction_key_action("escape", true, false, true),
+            CorrectionKeyAction::Ignore
+        );
+        assert_eq!(
+            correction_key_action("enter", false, false, true),
+            CorrectionKeyAction::Save
+        );
+        assert_eq!(
+            correction_key_action("enter", false, true, true),
+            CorrectionKeyAction::Ignore
+        );
+        assert_eq!(
+            correction_key_action("enter", false, false, false),
+            CorrectionKeyAction::Ignore
+        );
+    }
+
+    #[test]
+    fn correction_form_is_owned_by_one_belief_when_rows_share_evidence() {
+        let shared_episode = hull_core::EvidenceEpisodeId::new();
+        let first = BeliefRowId {
+            dimension: ModelDimension::Priorities,
+            condition: "when planning".into(),
+            belief: "ship a small slice".into(),
+            supporting: vec![shared_episode],
+            counterexamples: Vec::new(),
+        };
+        let second = BeliefRowId {
+            dimension: ModelDimension::Priorities,
+            condition: "when reviewing".into(),
+            belief: "keep changes verifiable".into(),
+            supporting: vec![shared_episode],
+            counterexamples: Vec::new(),
+        };
+        let target = CorrectionTarget {
+            episode: shared_episode,
+            belief_row: Some(first.clone()),
+        };
+
+        assert!(correction_form_belongs_to_belief(Some(&target), &first));
+        assert!(!correction_form_belongs_to_belief(Some(&target), &second));
+        assert!(!correction_form_belongs_to_belief(
+            Some(&CorrectionTarget {
+                episode: shared_episode,
+                belief_row: None,
+            }),
+            &first,
+        ));
+    }
+
+    #[gpui::test]
+    fn closing_correction_restores_focus_to_the_belief_list(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (harness, window) = test_cx.add_window_view(correction_focus_harness);
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        window.update(|window, cx| {
+            assert_eq!(window.simulate_next_frame(cx), 1);
+        });
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.correction_open);
+            assert!(harness.list_focus.is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    fn saving_correction_restores_focus_to_the_belief_list(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (harness, window) = test_cx.add_window_view(correction_focus_harness);
+        window.simulate_keystrokes("enter");
+        window.run_until_parked();
+        window.update(|window, cx| {
+            assert_eq!(window.simulate_next_frame(cx), 1);
+        });
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.correction_open);
+            assert!(harness.list_focus.is_focused(window));
+        });
     }
 
     #[test]
