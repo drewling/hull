@@ -41,7 +41,7 @@ Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-
 - Durable seat todo plans and the Runtime seat-scoped read/replace tool are implemented and tested. The trusted host-scoped Runtime read is implemented. The seat and project views present the saved projection; #520 corrected GPUI's negative scroll offset handling and added deterministic cue/retry tests. The scroll/error follow-ups passed designer review on #520. Open-todos nudge work merged in #567; tests cover unfinished, terminal, cancellation, turn-limit and missing-seat behavior. Req 5 currently adds a fake-provider Runtime/CLI completion test and an app seat-projection test; package validation is still in progress.
 - Ordinary shell execution evidence is in #494. Background lifecycle evidence is added here: public Runtime tests cover bounded reads, stdout/stderr and exit status, cancellation and process cleanup, and restart without duplicate execution.
 - Shared app/CLI reachability for the essential built-ins and a configured MCP tool has not been shown as a complete flow. Req 5 currently demonstrates only saved todo completion in the Runtime/CLI transcript and the app seat projection adapter; edit/search/list_dir, shell, configured MCP invocation and explicit MCP failure still need end-to-end evidence.
-- Every SPEC proof box remains unchecked until its running behavior is evidenced.
+- SPEC proof box 5 is checked from the merged #520 designer pass and running-app captures. The remaining proof boxes stay unchecked until their full observable contracts are evidenced.
 
 ## Deferred
 
