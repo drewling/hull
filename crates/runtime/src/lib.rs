@@ -5421,8 +5421,9 @@ fn validate_tool_backend(
         }
         ToolBackend::ProjectFileRead { project, .. } => (*project, false),
         ToolBackend::ProjectFileWrite { project, .. } => (*project, true),
-        ToolBackend::ProjectApplyPatch { .. } => unreachable!("handled above"),
-        ToolBackend::BoundedProcess { .. } => unreachable!("handled above"),
+        ToolBackend::ProjectApplyPatch { .. } | ToolBackend::BoundedProcess { .. } => {
+            unreachable!("handled above")
+        }
     };
     if context.scope.project() != project
         || ProjectRelativePath::new(
