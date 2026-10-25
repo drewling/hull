@@ -1092,9 +1092,8 @@ impl Render for NewWorkComposer {
             .left(px(0.))
             .size_full()
             .flex()
-            .items_start()
+            .items_center()
             .justify_center()
-            .pt(px(56.))
             .bg(theme.overlay_scrim)
             .occlude()
             .on_mouse_down(
