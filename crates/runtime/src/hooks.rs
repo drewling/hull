@@ -157,10 +157,6 @@ fn load_hook_files(files: Vec<HookFile>) -> HookConfig {
     config
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "This parser keeps ordered event, matcher, and handler validation beside its diagnostics."
-)]
 fn append_hook_value(
     config: &mut HookConfig,
     seen: &mut HashSet<(HookEvent, Option<String>, String)>,
@@ -176,109 +172,244 @@ fn append_hook_value(
     };
     for (event_name, groups) in hooks {
         let Some(event) = HookEvent::parse(event_name) else {
-            config.diagnostics.push(HookDiagnostic {
-                source: source.clone(),
-                message: "unsupported hook event was ignored",
-            });
+            push_diagnostic(config, source, "unsupported hook event was ignored");
             continue;
         };
-        let Some(groups) = groups.as_array() else {
-            config.diagnostics.push(HookDiagnostic {
-                source: source.clone(),
-                message: "hook event must contain matcher groups",
-            });
+        append_event_groups(config, seen, source, event, groups);
+    }
+}
+
+fn append_event_groups(
+    config: &mut HookConfig,
+    seen: &mut HashSet<(HookEvent, Option<String>, String)>,
+    source: &HookSource,
+    event: HookEvent,
+    groups: &Value,
+) {
+    let Some(groups) = groups.as_array() else {
+        push_diagnostic(config, source, "hook event must contain matcher groups");
+        return;
+    };
+    for group in groups {
+        let matcher = match parse_matcher(config, source, group) {
+            MatcherParse::Valid(matcher) => matcher,
+            MatcherParse::Invalid => continue,
+        };
+        if event == HookEvent::SessionStart
+            && matcher
+                .as_deref()
+                .is_some_and(|value| !matches!(value, "startup" | "resume"))
+        {
+            push_diagnostic(
+                config,
+                source,
+                "unsupported SessionStart matcher was ignored",
+            );
+            continue;
+        }
+        let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {
+            push_diagnostic(config, source, "matcher group must contain a hooks array");
             continue;
         };
-        for group in groups {
-            let matcher = match group.get("matcher") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(value)) if !value.trim().is_empty() => Some(value.clone()),
-                _ => {
-                    config.diagnostics.push(HookDiagnostic {
-                        source: source.clone(),
-                        message: "invalid hook matcher was ignored",
-                    });
-                    continue;
-                }
-            };
-            if event == HookEvent::SessionStart
-                && matcher
-                    .as_deref()
-                    .is_some_and(|value| !matches!(value, "startup" | "resume"))
-            {
-                config.diagnostics.push(HookDiagnostic {
-                    source: source.clone(),
-                    message: "unsupported SessionStart matcher was ignored",
-                });
-                continue;
-            }
-            let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {
-                config.diagnostics.push(HookDiagnostic {
-                    source: source.clone(),
-                    message: "matcher group must contain a hooks array",
-                });
-                continue;
-            };
-            for handler in handlers {
-                let Some(handler_type) = handler.get("type").and_then(Value::as_str) else {
-                    config.diagnostics.push(HookDiagnostic {
-                        source: source.clone(),
-                        message: "hook handler type is missing",
-                    });
-                    continue;
-                };
-                if handler_type != "command" {
-                    config.diagnostics.push(HookDiagnostic {
-                        source: source.clone(),
-                        message: "unsupported non-command hook handler was ignored",
-                    });
-                    continue;
-                }
-                let Some(command) = handler.get("command").and_then(Value::as_str) else {
-                    config.diagnostics.push(HookDiagnostic {
-                        source: source.clone(),
-                        message: "command hook handler has no command",
-                    });
-                    continue;
-                };
-                if command.trim().is_empty() || command.contains('\0') {
-                    config.diagnostics.push(HookDiagnostic {
-                        source: source.clone(),
-                        message: "invalid command hook handler was ignored",
-                    });
-                    continue;
-                }
-                let timeout = match handler.get("timeout") {
-                    None => DEFAULT_HOOK_TIMEOUT,
-                    Some(value) => match value.as_u64() {
-                        Some(seconds) if (1..=MAX_HOOK_TIMEOUT_SECONDS).contains(&seconds) => {
-                            Duration::from_secs(seconds)
-                        }
-                        _ => {
-                            config.diagnostics.push(HookDiagnostic {
-                                source: source.clone(),
-                                message: "invalid command hook timeout was ignored",
-                            });
-                            continue;
-                        }
-                    },
-                };
-                let key = (event, matcher.clone(), command.to_owned());
-                if !seen.insert(key) {
-                    continue;
-                }
-                let order = config.handlers.len();
-                config.handlers.push(HookHandler {
-                    event,
-                    matcher: matcher.clone(),
-                    command: command.to_owned(),
-                    source: source.clone(),
-                    order,
-                    timeout,
-                });
-            }
+        for handler in handlers {
+            append_handler(config, seen, source, event, matcher.clone(), handler);
         }
     }
+}
+
+enum MatcherParse {
+    Valid(Option<String>),
+    Invalid,
+}
+
+fn parse_matcher(config: &mut HookConfig, source: &HookSource, group: &Value) -> MatcherParse {
+    match group.get("matcher") {
+        None | Some(Value::Null) => MatcherParse::Valid(None),
+        Some(Value::String(value)) if !value.trim().is_empty() => {
+            MatcherParse::Valid(Some(value.clone()))
+        }
+        _ => {
+            push_diagnostic(config, source, "invalid hook matcher was ignored");
+            MatcherParse::Invalid
+        }
+    }
+}
+
+fn append_handler(
+    config: &mut HookConfig,
+    seen: &mut HashSet<(HookEvent, Option<String>, String)>,
+    source: &HookSource,
+    event: HookEvent,
+    matcher: Option<String>,
+    handler: &Value,
+) {
+    if handler.get("type").and_then(Value::as_str) != Some("command") {
+        push_diagnostic(
+            config,
+            source,
+            "unsupported non-command hook handler was ignored",
+        );
+        return;
+    }
+    let Some(command) = handler.get("command").and_then(Value::as_str) else {
+        push_diagnostic(config, source, "command hook handler has no command");
+        return;
+    };
+    if command.trim().is_empty() || command.contains('\0') {
+        push_diagnostic(config, source, "invalid command hook handler was ignored");
+        return;
+    }
+    let timeout = match handler.get("timeout") {
+        None => DEFAULT_HOOK_TIMEOUT,
+        Some(value) => match value.as_u64() {
+            Some(seconds) if (1..=MAX_HOOK_TIMEOUT_SECONDS).contains(&seconds) => {
+                Duration::from_secs(seconds)
+            }
+            _ => {
+                push_diagnostic(config, source, "invalid command hook timeout was ignored");
+                return;
+            }
+        },
+    };
+    if !seen.insert((event, matcher.clone(), command.to_owned())) {
+        return;
+    }
+    let order = config.handlers.len();
+    config.handlers.push(HookHandler {
+        event,
+        matcher,
+        command: command.to_owned(),
+        source: source.clone(),
+        order,
+        timeout,
+    });
+}
+
+fn push_diagnostic(config: &mut HookConfig, source: &HookSource, message: &'static str) {
+    config.diagnostics.push(HookDiagnostic {
+        source: source.clone(),
+        message,
+    });
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum BeforeDispatchDecision {
+    Continue { additional_context: Option<String> },
+    Veto { reason: String },
+    Transform(Value),
+}
+
+impl BeforeDispatchDecision {
+    pub(crate) fn additional_context(&self) -> Option<&str> {
+        match self {
+            Self::Continue {
+                additional_context: Some(context),
+            } => Some(context),
+            Self::Continue {
+                additional_context: None,
+            }
+            | Self::Veto { .. }
+            | Self::Transform(_) => None,
+        }
+    }
+}
+
+pub(crate) fn user_prompt_submit_decision(
+    outcome: &ToolOutcome,
+) -> Result<BeforeDispatchDecision, &'static str> {
+    if let ToolOutcome::Error { code, .. } = outcome
+        && code == "process_exit_2"
+    {
+        return Ok(BeforeDispatchDecision::Veto {
+            reason: "prompt was blocked by a configured hook".to_owned(),
+        });
+    }
+    let output = parse_event_output(outcome, HookEvent::UserPromptSubmit)?;
+    let context = parse_additional_context(output)?;
+    Ok(BeforeDispatchDecision::Continue {
+        additional_context: context,
+    })
+}
+
+pub(crate) fn pre_tool_use_decision(
+    outcome: &ToolOutcome,
+) -> Result<BeforeDispatchDecision, &'static str> {
+    if let ToolOutcome::Error { code, .. } = outcome
+        && code == "process_exit_2"
+    {
+        return Ok(BeforeDispatchDecision::Veto {
+            reason: "tool use was blocked by a configured hook".to_owned(),
+        });
+    }
+    let output = parse_event_output(outcome, HookEvent::PreToolUse)?;
+    let Some(output) = output else {
+        return Ok(BeforeDispatchDecision::Continue {
+            additional_context: None,
+        });
+    };
+    if let Some(updated_input) = output.get("updatedInput") {
+        if !updated_input.is_object() {
+            return Err("updatedInput must be an object");
+        }
+        return Ok(BeforeDispatchDecision::Transform(updated_input.clone()));
+    }
+    Ok(BeforeDispatchDecision::Continue {
+        additional_context: None,
+    })
+}
+
+fn parse_event_output(
+    outcome: &ToolOutcome,
+    expected_event: HookEvent,
+) -> Result<Option<Value>, &'static str> {
+    let ToolOutcome::Success { content } = outcome else {
+        return Err("hook process did not exit successfully");
+    };
+    let text = content
+        .iter()
+        .find_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .ok_or("hook process returned no output")?;
+    let stdout = process_stdout(text)?;
+    let value: Value = serde_json::from_str(stdout.trim())
+        .map_err(|_| "hook process output was not valid JSON")?;
+    let Some(output) = value.get("hookSpecificOutput") else {
+        return Ok(None);
+    };
+    if output
+        .get("hookEventName")
+        .and_then(Value::as_str)
+        .ok_or("hook output did not identify its event")?
+        != expected_event.as_str()
+    {
+        return Err("hook output used an unsupported event contract");
+    }
+    Ok(Some(output.clone()))
+}
+
+fn process_stdout(text: &str) -> Result<&str, &'static str> {
+    let text = text
+        .strip_prefix("stdout:\n")
+        .ok_or("hook process output could not be read")?;
+    Ok(text
+        .split_once("\nstderr:\n")
+        .map_or(text, |(stdout, _)| stdout))
+}
+
+fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'static str> {
+    let Some(context) = output.and_then(|value| value.get("additionalContext").cloned()) else {
+        return Ok(None);
+    };
+    let context = context
+        .as_str()
+        .ok_or("additionalContext must be text")?
+        .trim();
+    if context.len() > 32 * 1024 {
+        return Err("additionalContext exceeded the size limit");
+    }
+    Ok((!context.is_empty()).then(|| context.to_owned()))
 }
 
 pub(crate) fn session_start_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
@@ -327,13 +458,16 @@ pub(crate) fn session_start_context(outcome: &ToolOutcome) -> Result<Option<Stri
 }
 
 pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
-    let ToolOutcome::Success { content } = &mut outcome else {
-        return outcome;
-    };
-    for block in content {
-        if let ContentBlock::Text { text } = block {
-            *text = redact_sensitive_text(text);
+    match &mut outcome {
+        ToolOutcome::Success { content } => {
+            for block in content {
+                if let ContentBlock::Text { text } = block {
+                    *text = redact_sensitive_text(text);
+                }
+            }
         }
+        ToolOutcome::Error { message, .. } => *message = redact_sensitive_text(message),
+        ToolOutcome::Denied { .. } | ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled => {}
     }
     outcome
 }
@@ -365,8 +499,9 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_HOOK_TIMEOUT, HookEvent, HookFile, HookSource, load_hook_files,
-        redact_sensitive_text, session_start_context,
+        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookFile, HookSource,
+        load_hook_files, pre_tool_use_decision, redact_hook_outcome, redact_sensitive_text,
+        session_start_context, user_prompt_submit_decision,
     };
     use hull_core::{ContentBlock, ToolOutcome};
     use std::{fs, time::Duration};
@@ -485,6 +620,45 @@ mod tests {
         assert_eq!(
             redact_sensitive_text("safe output\nOPENAI_API_KEY=secret-value"),
             "safe output\n[redacted sensitive hook output]"
+        );
+    }
+
+    #[test]
+    fn prompt_and_tool_hooks_apply_only_their_explicit_event_contracts() {
+        let veto = ToolOutcome::Error {
+            code: "process_exit_2".into(),
+            message: "blocked by policy".into(),
+        };
+        assert_eq!(
+            user_prompt_submit_decision(&veto).unwrap(),
+            BeforeDispatchDecision::Veto {
+                reason: "prompt was blocked by a configured hook".into()
+            }
+        );
+
+        let transformed = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"path\":\"safe.txt\"}}}\nstderr:\n".into(),
+            }],
+        };
+        assert_eq!(
+            pre_tool_use_decision(&transformed).unwrap(),
+            BeforeDispatchDecision::Transform(serde_json::json!({"path":"safe.txt"}))
+        );
+
+        let wrong_event = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"updatedInput\":{}}}\nstderr:\n".into(),
+            }],
+        };
+        assert!(pre_tool_use_decision(&wrong_event).is_err());
+
+        let redacted_error = redact_hook_outcome(ToolOutcome::Error {
+            code: "process_exit_2".into(),
+            message: "blocked\nAPI_KEY=private".into(),
+        });
+        assert!(
+            matches!(redacted_error, ToolOutcome::Error { message, .. } if message.contains("[redacted sensitive hook output]"))
         );
     }
 }
