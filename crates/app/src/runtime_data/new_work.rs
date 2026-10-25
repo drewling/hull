@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 
 use std::rc::Rc;
 
-use gpui::{Context, Entity, Focusable, Render, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, FocusHandle, Focusable, Render, Subscription, Window, div, prelude::*, px,
+};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
@@ -14,7 +16,10 @@ use hull_store::{CreateWorkInput, ProjectListItem};
 
 use crate::{
     composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
-    shell::runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
+    shell::{
+        AppShell,
+        runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
+    },
     theme::Theme,
 };
 
@@ -32,19 +37,11 @@ fn sample_voice_preview_enabled_for(debug_build: bool, override_value: Option<&s
     debug_build || override_value == Some("1")
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum WorkTiming {
-    #[default]
-    RunNow,
-    Schedule,
-}
-
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WorkDraft {
     pub project: Option<ProjectId>,
     pub ask: String,
     pub seat: Option<SeatId>,
-    pub timing: WorkTiming,
 }
 
 impl WorkDraft {
@@ -62,9 +59,6 @@ impl WorkDraft {
         if self.ask.trim().is_empty() {
             return Some("Add a short description of the work");
         }
-        if self.timing == WorkTiming::Schedule {
-            return Some("Scheduling will be available with routine creation");
-        }
         None
     }
 
@@ -80,7 +74,7 @@ impl WorkDraft {
     }
 }
 
-fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatView]) -> Vec<SeatId> {
+pub(crate) fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatView]) -> Vec<SeatId> {
     eligible_seat_ids(&SeatViewSnapshot {
         project,
         cursor: hull_core::EventCursor::new(0),
@@ -88,6 +82,26 @@ fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatView]) -> Vec<
         availability: ViewAvailability::Available(()),
         seats: seats.to_vec(),
     })
+}
+
+pub(crate) fn resolve_schedule_target(
+    requested: Option<SeatId>,
+    eligible: &[SeatId],
+) -> Result<SeatId, ScheduleTargetError> {
+    match requested {
+        Some(seat) if eligible.contains(&seat) => Ok(seat),
+        Some(_) => Err(ScheduleTargetError::Unavailable),
+        None => eligible
+            .first()
+            .copied()
+            .ok_or(ScheduleTargetError::NoAvailableSeat),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScheduleTargetError {
+    NoAvailableSeat,
+    Unavailable,
 }
 
 fn start_owner(
@@ -108,7 +122,7 @@ fn start_owner(
 pub(crate) fn work_input(draft: &WorkDraft, owner: SeatId) -> Option<CreateWorkInput> {
     let project = draft.project?;
     let ask = draft.ask.trim();
-    if ask.is_empty() || draft.timing != WorkTiming::RunNow {
+    if ask.is_empty() {
         return None;
     }
     Some(CreateWorkInput {
@@ -215,7 +229,9 @@ enum SampleVoiceState {
 
 pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
+    shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
+    schedule_focus: FocusHandle,
     _editor_subscription: Subscription,
     status: ComposerStatus,
     open: bool,
@@ -264,6 +280,13 @@ impl NewWorkComposer {
 
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    pub(crate) fn restore_schedule_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        let focus = self.schedule_focus.clone();
+        cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+        cx.notify();
     }
 
     pub(crate) fn palette_start_reason(&self) -> Option<&'static str> {
@@ -402,6 +425,7 @@ impl NewWorkComposer {
 
     pub(crate) fn new(
         data: RuntimeProjectData,
+        shell: gpui::WeakEntity<AppShell>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -427,7 +451,9 @@ impl NewWorkComposer {
         });
         let mut composer = Self {
             data,
+            shell,
             editor,
+            schedule_focus: cx.focus_handle(),
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
             open: false,
@@ -482,6 +508,82 @@ impl NewWorkComposer {
 
     pub(crate) fn take_started_work(&mut self) -> Option<StartedWork> {
         self.status.started_work.take()
+    }
+
+    fn schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.status.selected_project else {
+            self.show_schedule_error("Choose a project before scheduling work.", cx);
+            return;
+        };
+        let instruction = self.editor.read(cx).value().to_string();
+        if instruction.trim().is_empty() {
+            self.show_schedule_error("Describe the work before scheduling it.", cx);
+            return;
+        }
+        if self.status.roster_authority != RosterAuthority::Authoritative {
+            let message = if self.status.roster_authority == RosterAuthority::Loading {
+                "Wait for project seats to finish loading."
+            } else {
+                "Project seats could not be confirmed. Retry after reconnecting."
+            };
+            self.show_schedule_error(message, cx);
+            return;
+        }
+
+        let eligible = available_seat_ids(project, &self.status.seats);
+        let target = match resolve_schedule_target(
+            self.drafts.get(&project).and_then(|draft| draft.seat),
+            &eligible,
+        ) {
+            Ok(target) => target,
+            Err(ScheduleTargetError::Unavailable) => {
+                self.show_schedule_error(
+                    "That seat is unavailable. Choose Auto or another seat.",
+                    cx,
+                );
+                return;
+            }
+            Err(ScheduleTargetError::NoAvailableSeat) => {
+                self.show_schedule_error(
+                    "No available seat. Add an idle seat before scheduling work.",
+                    cx,
+                );
+                return;
+            }
+        };
+
+        let opened = self.shell.update(cx, |shell, cx| {
+            shell.open_new_routine_for_project(
+                project,
+                Some(target),
+                instruction,
+                &self.schedule_focus,
+                window,
+                cx,
+            )
+        });
+        match opened {
+            Ok(true) => {
+                self.open = false;
+                self.status.error = None;
+                self.submit_attempted = false;
+            }
+            Ok(false) => self.show_schedule_error(
+                "The project or seat changed. Keep this draft and try again.",
+                cx,
+            ),
+            Err(_) => self.show_schedule_error(
+                "Couldn't open the routine editor. Keep this draft and try again.",
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
+    fn show_schedule_error(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.status.error = Some(message.to_owned());
+        self.submit_attempted = true;
+        cx.notify();
     }
 
     fn select_project(
@@ -873,6 +975,14 @@ impl NewWorkComposer {
     }
 }
 
+impl NewWorkComposer {
+    pub(crate) fn schedule_from_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            self.schedule(window, cx);
+        }
+    }
+}
+
 impl Render for NewWorkComposer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
@@ -889,6 +999,16 @@ impl Render for NewWorkComposer {
             )),
             seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
             model: None,
+            schedule: Some(Rc::new(
+                cx.listener(|this, _, window, cx| this.schedule(window, cx)),
+            )),
+            schedule_key: Some(Rc::new(cx.listener(
+                |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.schedule(window, cx);
+                    }
+                },
+            ))),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
             retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
                 if let Some(input) = this.status.pending.clone() {
@@ -918,6 +1038,7 @@ impl Render for NewWorkComposer {
             sending: self.status.submitting,
             model_picker_enabled: false,
             theme,
+            schedule_focus: self.schedule_focus.clone(),
         })
         .handlers(handlers)
         .voice_preview(
@@ -946,6 +1067,20 @@ impl Render for NewWorkComposer {
 mod tests {
     use super::*;
 
+    fn visible_error_after_attempt(
+        attempted: bool,
+        status_error: Option<String>,
+        validation: Option<&str>,
+        fallback: Option<String>,
+    ) -> Option<String> {
+        if !attempted {
+            return None;
+        }
+        status_error
+            .or_else(|| validation.map(str::to_owned))
+            .or(fallback)
+    }
+
     #[test]
     fn sample_voice_preview_is_hidden_in_release_unless_explicitly_enabled() {
         assert!(!sample_voice_preview_enabled_for(false, None));
@@ -956,7 +1091,7 @@ mod tests {
     }
 
     #[test]
-    fn composer_requires_project_and_nonempty_ask_and_disables_schedule() {
+    fn composer_requires_a_project_and_nonempty_work_description() {
         let mut draft = WorkDraft::default();
         assert_eq!(
             draft.validation_reason(true, false),
@@ -974,10 +1109,36 @@ mod tests {
         );
         draft.ask = "Ship the feature".into();
         assert_eq!(draft.validation_reason(true, true), None);
-        draft.timing = WorkTiming::Schedule;
+    }
+
+    #[test]
+    fn seat_unavailable_message_waits_until_start_is_attempted() {
+        let unavailable = Some("No available seat. Choose a seat or try again later.".to_owned());
         assert_eq!(
-            draft.validation_reason(true, true),
-            Some("Scheduling will be available with routine creation")
+            visible_error_after_attempt(false, None, None, unavailable.clone()),
+            None
+        );
+        assert_eq!(
+            visible_error_after_attempt(true, None, None, unavailable.clone()),
+            unavailable
+        );
+    }
+
+    #[test]
+    fn schedule_uses_auto_priority_and_rejects_a_stale_explicit_seat() {
+        let first = SeatId::new();
+        let second = SeatId::new();
+        let eligible = [first, second];
+
+        assert_eq!(resolve_schedule_target(None, &eligible), Ok(first));
+        assert_eq!(resolve_schedule_target(Some(second), &eligible), Ok(second));
+        assert_eq!(
+            resolve_schedule_target(Some(SeatId::new()), &eligible),
+            Err(ScheduleTargetError::Unavailable)
+        );
+        assert_eq!(
+            resolve_schedule_target(None, &[]),
+            Err(ScheduleTargetError::NoAvailableSeat)
         );
     }
 
@@ -988,7 +1149,6 @@ mod tests {
             project: Some(ProjectId::new()),
             ask: ask.clone(),
             seat: None,
-            timing: WorkTiming::RunNow,
         };
         let input = work_input(&draft, SeatId::new()).unwrap();
         assert_eq!(input.outcome, ask);

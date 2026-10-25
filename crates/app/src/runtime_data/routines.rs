@@ -5,8 +5,8 @@ use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectDat
 use hull_core::{CommandId, RoutineDefinition, RoutineId};
 use hull_runtime::{AuthoredRoutineInput, RoutineNextRunPreview};
 use hull_store::{
-    CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem,
-    RoutineListPage, RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+    CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListPage,
+    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -357,6 +357,7 @@ pub(crate) struct RoutinesViewState {
     selection: Option<ProjectSelection>,
     request: Option<CommandId>,
     pub rows: Vec<RoutineDefinition>,
+    pub last_runs: HashMap<RoutineId, Option<hull_store::RoutineLastRun>>,
     pub next_offset: Option<usize>,
     pub previews: HashMap<RoutineId, Result<RoutineNextRunPreview, ProjectLoadError>>,
     preview_requests: HashMap<RoutineId, CommandId>,
@@ -375,6 +376,7 @@ impl RoutinesViewState {
         self.request = Some(request);
         if reset {
             self.rows.clear();
+            self.last_runs.clear();
             self.next_offset = None;
             self.previews.clear();
             self.preview_requests.clear();
@@ -428,13 +430,13 @@ impl RoutinesViewState {
             self.rows.clear();
         }
         let mut seen: HashSet<RoutineId> = self.rows.iter().map(|row| row.id).collect();
-        self.rows.extend(
-            page.routines
-                .into_iter()
-                .filter(|item: &RoutineListItem| item.deleted_at.is_none())
-                .map(|item| item.definition)
-                .filter(|definition| seen.insert(definition.id)),
-        );
+        for item in page.routines {
+            if item.deleted_at.is_some() || !seen.insert(item.definition.id) {
+                continue;
+            }
+            self.last_runs.insert(item.definition.id, item.last_run);
+            self.rows.push(item.definition);
+        }
         self.next_offset = page.next_offset;
     }
 }
@@ -443,6 +445,7 @@ impl RoutinesViewState {
 mod tests {
     use super::*;
     use hull_core::ProjectId;
+    use hull_store::RoutineListItem;
 
     #[test]
     fn project_switch_discards_a_late_routine_page() {
@@ -479,7 +482,13 @@ mod tests {
             }),
         }));
 
-        let second = routine_item(RoutineId::new(), "Second");
+        let mut second = routine_item(RoutineId::new(), "Second");
+        let last_run = hull_store::RoutineLastRun {
+            state: hull_store::RoutineLastRunState::Ok,
+            at: hull_core::Timestamp::now(),
+        };
+        second.last_run = Some(last_run);
+        let second_id = second.definition.id;
         let request = CommandId::new();
         state.begin_page(selection, request, 1);
         assert_eq!(state.rows.len(), 1);
@@ -496,6 +505,7 @@ mod tests {
         assert_eq!(state.rows.len(), 2);
         assert_eq!(state.rows[0].work.outcome, "First");
         assert_eq!(state.rows[1].work.outcome, "Second");
+        assert_eq!(state.last_runs.get(&second_id), Some(&Some(last_run)));
         assert_eq!(state.next_offset, None);
     }
 
@@ -533,6 +543,7 @@ mod tests {
                 next_due: None,
             },
             deleted_at: None,
+            last_run: None,
         }
     }
 }
