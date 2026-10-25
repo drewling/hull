@@ -3,7 +3,8 @@
 ## Built
 
 - The Runtime now defaults unattended generations to 20 tool rounds and supports explicit per-seat limited or unlimited settings persisted in Store. Interactive user-to-seat messages remain unlimited. At the cap, Runtime makes one bounded tools-off landing call and then stops with `ToolRoundLimit`. UI/CLI configuration, the two-turn soft reminder, repeated-failure detection, and stuck-inbox integration remain follow-up work.
-- `project.apply_patch` validates every V4A file change before writing, stages all outputs, and restores earlier installs if a later install fails. Project-root and symlink checks apply, patches are size-bounded, and mutations refuse files whose before-images exceed 8 MiB rather than writing without an undo snapshot. The `seat ID undo` Runtime/CLI path restores unchanged files from the newest retained project mutation round, reports conflicting paths individually, and leaves conflicts untouched. Undo is limited to Runtime-managed project file writes and patches. Shell side effects are not undoable.
+- The host Runtime registers `project.apply_patch`. It validates every V4A file change before writing, stages all outputs, and restores earlier installs if a later install fails. Project-root and symlink checks apply, patches are size-bounded, and mutations refuse files whose before-images exceed 8 MiB rather than writing without an undo snapshot. The `seat ID undo` Runtime/CLI path restores unchanged files from the newest retained project mutation round, reports conflicting paths individually, and leaves conflicts untouched. Undo is limited to Runtime-managed project file writes and patches. Shell side effects are not undoable. Runtime acceptance covers a real stdio/HTTP MCP tool invocation and explicit setup failure; this is not the full real-model/app acceptance proof.
+- The shared app and CLI host bootstrap registers `project.edit`, `project.grep`, `project.glob`, and `project.list_dir` in separate Runtime modules. Edit requires an exact read receipt from the prior provider tool round and writes through the staged mutation/before-image path; search and directory mapping enforce project-root, ignore, symlink, and output limits. Runtime tests cover these behaviors. Real app/CLI model-path acceptance remains open.
 
 ## Acceptance gaps
 
@@ -11,16 +12,14 @@
 - Required real-cheap-model coverage for model-path tests has not been recorded.
 
 ## Next
-1. Loop protection and the stuck item in the inbox, then demonstrate the cap through the app and `hull` acceptance paths.
-2. Read-before-edit and remaining edit-tool integration with undo snapshots.
-3. `grep`, `glob`, `list_dir`.
-4. Layered system prompt and `/context`.
-5. Context compaction, then prompt caching with per-seat hit rate.
+1. Complete the real-app and `hull` proof for editing, searching, directory mapping, compaction, loop-protection stop, and visible cache hit rate.
+2. Record required real-cheap-model coverage for model-path tests.
+3. Finish remaining Slice 10 requirements: loop protection, system prompt/context, compaction, and prompt caching.
 
 ## Undo snapshot design
 
-- Store before-images for Runtime-managed project file mutations, grouped by seat and tool round. `/undo` checks the project root and current hashes before restoring. It restores unchanged paths and reports changed paths without overwriting them. Keep at most the latest 50 rounds per seat or 256 MiB, whichever limit is reached first. Shell side effects are not undoable.
-- Shared Store capture and Runtime staged-write integration persist before-images for `project.write_file` and `project.apply_patch`, keyed by seat, run, and one-based tool round. Retention is enforced per seat across projects, evicted history is recorded, and mutations that exceed the 8 MiB per-file before-image limit are refused. The Runtime and CLI undo path is implemented. Edit-tool integration and user-facing interactive confirmation for selecting among conflicting paths remain follow-up work.
+- Store before-images for Runtime-managed project-file writes and patches, grouped by seat and tool round. `/undo` checks the project root and current hashes before restoring. It restores unchanged paths and reports changed paths without overwriting them. Keep at most the latest 50 rounds per seat or 256 MiB, whichever limit is reached first. Shell side effects are not undoable.
+- Shared Store capture and Runtime staged-write integration persist before-images for `project.write_file`, `project.edit`, and `project.apply_patch`, keyed by seat, run, and one-based tool round. Retention is enforced per seat across projects, evicted history is recorded, and mutations that exceed the 8 MiB per-file before-image limit are refused. The Runtime and CLI undo path is implemented; conflicting paths are reported and left untouched while clean paths can be restored.
 
 ## Follow-ups
 

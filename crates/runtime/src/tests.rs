@@ -11,7 +11,10 @@ use hull_providers::{
 };
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Mutex, atomic::AtomicUsize},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize},
+    },
 };
 use tokio::sync::Notify;
 
@@ -324,6 +327,13 @@ struct ConfigurableToolProvider {
     fragment: String,
 }
 
+struct ProjectReadThenEditProvider {
+    calls: Arc<AtomicUsize>,
+    saw_read_result: Arc<AtomicBool>,
+    change_file_before_edit: Option<std::path::PathBuf>,
+    saw_changed_file_error: Arc<AtomicBool>,
+}
+
 struct SkillToolProvider {
     calls: Arc<AtomicUsize>,
     saw_metadata_only_index: Arc<AtomicBool>,
@@ -580,6 +590,93 @@ impl Provider for DuplicateNativeIdProvider {
                 .chain([Ok(ProviderEvent::Completed)])
                 .collect::<Vec<Result<ProviderEvent, ProviderError>>>();
             Ok(Box::pin(stream::iter(events)) as ProviderStream)
+        })
+    }
+}
+
+impl Provider for ProjectReadThenEditProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        let saw_read_result = self.saw_read_result.clone();
+        let change_file_before_edit = self.change_file_before_edit.clone();
+        let saw_changed_file_error = self.saw_changed_file_error.clone();
+        Box::pin(async move {
+            if invocation == 1 {
+                let read_was_returned = request.messages().iter().flat_map(Message::content).any(
+                    |block| match block {
+                        ContentBlock::ToolResult(result) => match result.outcome() {
+                            hull_core::ToolOutcome::Success { content } => content.iter().any(
+                                |block| matches!(block, ContentBlock::Text { text } if text == "before"),
+                            ),
+                            _ => false,
+                        },
+                        _ => false,
+                    },
+                );
+                saw_read_result.store(read_was_returned, Ordering::SeqCst);
+                if let Some(path) = change_file_before_edit {
+                    std::fs::write(path, "external change")
+                        .map_err(|_| ProviderError::Transient)?;
+                }
+            }
+            if invocation == 2 {
+                let changed_error =
+                    request
+                        .messages()
+                        .iter()
+                        .flat_map(Message::content)
+                        .any(|block| match block {
+                            ContentBlock::ToolResult(result) => matches!(
+                                result.outcome(),
+                                hull_core::ToolOutcome::Error { code, .. } if code == "file_changed"
+                            ),
+                            _ => false,
+                        });
+                saw_changed_file_error.store(changed_error, Ordering::SeqCst);
+            }
+            if invocation >= 2 {
+                return Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::TextDelta("done".into())),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream);
+            }
+            let (name, arguments) = if invocation == 0 {
+                ("project.read_file", serde_json::json!({"path":"notes.txt"}))
+            } else {
+                (
+                    "project.edit",
+                    serde_json::json!({"path":"notes.txt","old_string":"before","new_string":"after"}),
+                )
+            };
+            let provider_call_id = ProviderCallId::new(format!("project-file-call-{invocation}"))
+                .map_err(|_| ProviderError::Transient)?;
+            let fragment =
+                serde_json::to_string(&arguments).map_err(|_| ProviderError::Transient)?;
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::ToolCallStarted {
+                    index: 0,
+                    provider_call_id: provider_call_id.clone(),
+                    name: name.into(),
+                }),
+                Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                Ok(ProviderEvent::ToolCallComplete {
+                    index: 0,
+                    provider_call_id,
+                    name: name.into(),
+                    arguments,
+                }),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
         })
     }
 }
@@ -3093,6 +3190,107 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
 }
 
 #[tokio::test]
+async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_round() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("notes.txt"), "before").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_changed_file_error = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ProjectReadThenEditProvider {
+            calls: calls.clone(),
+            saw_read_result: saw_read_result.clone(),
+            change_file_before_edit: None,
+            saw_changed_file_error: saw_changed_file_error.clone(),
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Replace before with after",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(!saw_changed_file_error.load(Ordering::SeqCst));
+    assert_eq!(
+        fs::read_to_string(project_root.join("notes.txt")).unwrap(),
+        "after"
+    );
+}
+
+#[tokio::test]
+async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let file_path = project_root.join("notes.txt");
+    fs::write(&file_path, "before").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_changed_file_error = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ProjectReadThenEditProvider {
+            calls: calls.clone(),
+            saw_read_result: saw_read_result.clone(),
+            change_file_before_edit: Some(file_path.clone()),
+            saw_changed_file_error: saw_changed_file_error.clone(),
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Edit the file only if it has not changed",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(saw_changed_file_error.load(Ordering::SeqCst));
+    assert_eq!(fs::read_to_string(file_path).unwrap(), "external change");
+}
+
+#[tokio::test]
 async fn public_project_read_returns_bounded_project_content_to_next_turn() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -5006,14 +5204,14 @@ async fn shutdown_waits_for_in_flight_store_worker_before_returning() {
 }
 
 #[tokio::test]
-async fn public_project_apply_patch_dispatch_installs_validated_file() {
+async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_restores_them() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
-    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** End Patch";
+    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** Add File: second.txt\n+second patch\n*** End Patch";
     let arguments = serde_json::json!({"patch": patch});
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -5070,6 +5268,10 @@ async fn public_project_apply_patch_dispatch_installs_validated_file() {
         fs::read_to_string(project_root.join("created.txt")).unwrap(),
         "from patch\n"
     );
+    assert_eq!(
+        fs::read_to_string(project_root.join("second.txt")).unwrap(),
+        "second patch\n"
+    );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
 
@@ -5079,10 +5281,14 @@ async fn public_project_apply_patch_dispatch_installs_validated_file() {
         .unwrap();
     assert_eq!(
         undo.restored_paths,
-        vec![ProjectRelativePath::new("created.txt").unwrap()],
+        vec![
+            ProjectRelativePath::new("created.txt").unwrap(),
+            ProjectRelativePath::new("second.txt").unwrap(),
+        ],
         "undo result: {undo:?}"
     );
     assert!(!project_root.join("created.txt").exists());
+    assert!(!project_root.join("second.txt").exists());
 }
 
 #[tokio::test]
@@ -5821,7 +6027,7 @@ async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
             "Stop": [{
                 "hooks": [{
                     "type": "command",
-                    "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}'; exit 2"
+                    "command": "cat >> stop-inputs.jsonl; printf '\\n' >> stop-inputs.jsonl; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}'; exit 2"
                 }]
             }]
         }
@@ -5895,6 +6101,14 @@ async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
         saw_reason.load(Ordering::SeqCst),
         "transcript: {transcript_text:?}"
     );
+    let hook_inputs = std::fs::read_to_string(project_root.join("stop-inputs.jsonl")).unwrap();
+    let inputs = hook_inputs
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0]["stop_hook_active"], false);
+    assert_eq!(inputs[1]["stop_hook_active"], true);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

@@ -31,7 +31,7 @@ use crate::{
         AnswerSubmissionError, ProjectLoadError, ProjectSelection, ProposalTransitionError,
         RuntimeProjectData,
     },
-    theme::Theme,
+    theme::{CONTROL_RADIUS, Theme},
 };
 
 actions!(hull_inbox, [ShowInbox]);
@@ -44,24 +44,48 @@ enum InboxKeyAction {
     Snooze,
     AcceptSelected,
     RejectSelected,
+    Retry,
     Unhandled,
 }
 
-fn inbox_key_action(
-    key: &str,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum InboxActionAvailability {
+    #[default]
+    Unavailable,
+    Available,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct InboxKeyContext {
     detail_open: bool,
     can_snooze: bool,
-    proposal_actionable: bool,
-) -> InboxKeyAction {
+    proposal_action: InboxActionAvailability,
+    retry: InboxActionAvailability,
+}
+
+fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
     match key.to_ascii_lowercase().as_str() {
-        "escape" if detail_open => InboxKeyAction::CloseDetail,
+        "escape" if context.detail_open => InboxKeyAction::CloseDetail,
         "j" | "down" => InboxKeyAction::MoveSelection(1),
         "k" | "up" => InboxKeyAction::MoveSelection(-1),
-        "h" if can_snooze => InboxKeyAction::Snooze,
-        "enter" if proposal_actionable => InboxKeyAction::AcceptSelected,
-        "x" if proposal_actionable => InboxKeyAction::RejectSelected,
+        "h" if context.can_snooze => InboxKeyAction::Snooze,
+        "enter" if context.proposal_action == InboxActionAvailability::Available => {
+            InboxKeyAction::AcceptSelected
+        }
+        "x" if context.proposal_action == InboxActionAvailability::Available => {
+            InboxKeyAction::RejectSelected
+        }
+        "r" if context.retry == InboxActionAvailability::Available => InboxKeyAction::Retry,
         _ => InboxKeyAction::Unhandled,
     }
+}
+
+fn proposal_action_is_available(
+    can_answer: bool,
+    transition_pending: bool,
+    transition_in_flight: bool,
+) -> bool {
+    can_answer && !transition_pending && !transition_in_flight
 }
 
 pub(crate) struct InboxCountInvalidated;
@@ -336,9 +360,20 @@ impl DecisionsView {
         }
         match inbox_key_action(
             &event.keystroke.key,
-            self.detail_open,
-            self.state.can_answer(),
-            self.current_proposal_is_actionable(),
+            InboxKeyContext {
+                detail_open: self.detail_open,
+                can_snooze: self.state.can_answer(),
+                proposal_action: if self.current_proposal_is_actionable() {
+                    InboxActionAvailability::Available
+                } else {
+                    InboxActionAvailability::Unavailable
+                },
+                retry: if self.can_retry_selected() {
+                    InboxActionAvailability::Available
+                } else {
+                    InboxActionAvailability::Unavailable
+                },
+            },
         ) {
             InboxKeyAction::CloseDetail => {
                 self.detail_open = false;
@@ -368,6 +403,11 @@ impl DecisionsView {
                 window.prevent_default();
                 true
             }
+            InboxKeyAction::Retry => {
+                self.retry(cx);
+                window.prevent_default();
+                true
+            }
             InboxKeyAction::Unhandled => false,
         }
     }
@@ -387,11 +427,27 @@ impl DecisionsView {
     }
 
     fn current_proposal_is_actionable(&self) -> bool {
-        self.state.can_answer()
-            && self.state.selected().is_some_and(|snapshot| {
+        proposal_action_is_available(
+            self.state.can_answer(),
+            self.proposal_transition.is_some(),
+            self.proposal_transition_in_flight,
+        ) && self.state.selected().is_some_and(|snapshot| {
+            snapshot.model_proposal.as_ref().is_some_and(|proposal| {
+                matches!(&proposal.status, ModelProposalStatus::Proposed)
+                    && proposal.request_revision == snapshot.request.revision
+            })
+        })
+    }
+
+    fn can_retry_selected(&self) -> bool {
+        self.state.can_retry_answer()
+            || self.proposal_transition.is_some()
+            || self.state.error.is_some()
+            || self.notices.error.is_some()
+            || self.state.selected().is_some_and(|snapshot| {
                 snapshot.model_proposal.as_ref().is_some_and(|proposal| {
-                    matches!(&proposal.status, ModelProposalStatus::Proposed)
-                        && proposal.request_revision == snapshot.request.revision
+                    self.proposal_evidence_errors
+                        .contains_key(&(snapshot.request.id, proposal.id))
                 })
             })
     }
@@ -649,8 +705,7 @@ impl DecisionsView {
                         this.reload(false, cx);
                     }
                     Err(ProposalTransitionError::Retry(error)) => {
-                        this.state.answer_status =
-                            Some(format!("{}. Retry the same request.", read_error(&error)));
+                        this.state.answer_status = Some(read_error(&error).to_owned());
                     }
                 }
                 cx.notify();
@@ -762,10 +817,10 @@ impl DecisionsView {
 
 fn read_error(error: &ProjectLoadError) -> &'static str {
     match error {
-        ProjectLoadError::Busy => "Runtime is busy. Retry when it is ready",
-        ProjectLoadError::ExecutorStopped => "Runtime disconnected. Reconnect before answering",
+        ProjectLoadError::Busy => "Runtime is busy. Try again when it is ready.",
+        ProjectLoadError::ExecutorStopped => "Runtime disconnected. Reconnect before answering.",
         ProjectLoadError::Runtime => {
-            "Runtime could not confirm the result. Retry checks the same answer safely"
+            "Couldn't confirm the result. Retry is safe and won't answer twice."
         }
     }
 }
@@ -886,7 +941,7 @@ impl DecisionsView {
                             })
                             .disabled(self.state.answer_in_flight)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.filter = filter;
+                                this.state.change_filter(filter);
                                 this.confirmation = None;
                                 this.reload(false, cx);
                             })),
@@ -906,7 +961,13 @@ impl DecisionsView {
                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
         );
         let proposal_hint = if self.current_proposal_is_actionable() {
-            "J/K move · Enter accept suggestion · X reject · H snooze"
+            if self.can_retry_selected() {
+                "J/K move · Enter accept suggestion · X reject · H snooze · R retry"
+            } else {
+                "J/K move · Enter accept suggestion · X reject · H snooze"
+            }
+        } else if self.can_retry_selected() {
+            "J/K move · H snooze · R retry"
         } else {
             "J/K move · H snooze"
         };
@@ -1020,7 +1081,7 @@ impl DecisionsView {
                         div().flex().child(
                             div()
                                 .px_1()
-                                .rounded_sm()
+                                .rounded(px(CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(theme.accent)
                                 .text_size(px(10.))
@@ -1195,16 +1256,38 @@ impl DecisionsView {
                 detail = detail.child(div().text_color(theme.status_waiting).child(banner));
             }
             if let Some(status) = &self.state.answer_status {
-                detail = detail.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme.text_muted)
-                        .child(status.clone()),
-                );
+                detail = detail.child(self.render_answer_status(status, theme, cx));
             }
             detail = self.render_answers(detail, &request, theme, cx);
         }
         self.render_detail_status(detail, theme, cx)
+    }
+
+    fn render_answer_status(
+        &self,
+        status: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let row = div().w_full().flex().items_center().gap_2().child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(11.))
+                .text_color(theme.text_muted)
+                .child(status.to_owned()),
+        );
+        if self.state.can_retry_answer() || self.proposal_transition.is_some() {
+            row.child(
+                Button::new("retry-inbox-inline")
+                    .label("Retry (R)")
+                    .small()
+                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
+                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+            )
+        } else {
+            row
+        }
     }
 
     fn render_answers(
@@ -1327,14 +1410,9 @@ impl DecisionsView {
         }
         if self.state.error.is_some()
             || self.notices.error.is_some()
-            || self.state.can_retry_answer()
-            || self.proposal_transition.is_some()
-            || self.state.selected().is_some_and(|snapshot| {
-                snapshot.model_proposal.as_ref().is_some_and(|proposal| {
-                    self.proposal_evidence_errors
-                        .contains_key(&(snapshot.request.id, proposal.id))
-                })
-            })
+            || (self.can_retry_selected()
+                && !self.state.can_retry_answer()
+                && self.proposal_transition.is_none())
         {
             detail = detail.child(
                 Button::new("retry-inbox")
@@ -1557,19 +1635,84 @@ mod tests {
     #[test]
     fn inbox_shortcut_mapping_preserves_native_tab_handling() {
         assert_eq!(
-            inbox_key_action("escape", true, false, false),
+            inbox_key_action(
+                "escape",
+                InboxKeyContext {
+                    detail_open: true,
+                    ..Default::default()
+                }
+            ),
             InboxKeyAction::CloseDetail
         );
         assert_eq!(
-            inbox_key_action("enter", true, false, true),
+            inbox_key_action(
+                "enter",
+                InboxKeyContext {
+                    proposal_action: InboxActionAvailability::Available,
+                    ..Default::default()
+                }
+            ),
             InboxKeyAction::AcceptSelected
         );
         assert_eq!(
-            inbox_key_action("x", true, false, true),
+            inbox_key_action(
+                "x",
+                InboxKeyContext {
+                    proposal_action: InboxActionAvailability::Available,
+                    ..Default::default()
+                }
+            ),
             InboxKeyAction::RejectSelected
         );
+        for (can_answer, transition_pending, transition_in_flight) in [
+            (true, true, false),
+            (false, false, false),
+            (true, false, true),
+        ] {
+            for key in ["enter", "x"] {
+                assert_eq!(
+                    inbox_key_action(
+                        key,
+                        InboxKeyContext {
+                            proposal_action: if proposal_action_is_available(
+                                can_answer,
+                                transition_pending,
+                                transition_in_flight,
+                            ) {
+                                InboxActionAvailability::Available
+                            } else {
+                                InboxActionAvailability::Unavailable
+                            },
+                            ..Default::default()
+                        }
+                    ),
+                    InboxKeyAction::Unhandled,
+                    "proposal shortcuts must be unavailable while an answer or transition is pending"
+                );
+            }
+        }
         assert_eq!(
-            inbox_key_action("tab", true, false, true),
+            inbox_key_action(
+                "r",
+                InboxKeyContext {
+                    retry: InboxActionAvailability::Available,
+                    ..Default::default()
+                }
+            ),
+            InboxKeyAction::Retry
+        );
+        assert_eq!(
+            inbox_key_action("r", InboxKeyContext::default()),
+            InboxKeyAction::Unhandled
+        );
+        assert_eq!(
+            inbox_key_action(
+                "tab",
+                InboxKeyContext {
+                    proposal_action: InboxActionAvailability::Available,
+                    ..Default::default()
+                }
+            ),
             InboxKeyAction::Unhandled,
             "Tab must use the native control order rather than the inbox shortcut handler"
         );

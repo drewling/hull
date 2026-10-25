@@ -242,7 +242,7 @@ async fn execute_user_model_update(
         Err(_) => {
             return (
                 None,
-                Err("A project seat could not be prepared for the update.".into()),
+                Err("A seat could not be prepared for the update. Check that the project is available, then try Update now again.".into()),
             );
         }
     };
