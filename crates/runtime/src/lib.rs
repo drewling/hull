@@ -81,9 +81,9 @@ use hull_core::{
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
-    Capability, DisclosureCategory, PRICE_CATALOG_REVISION, Provider, ProviderEffort,
-    ProviderError, ProviderEvent, ProviderId, ProviderRateLimitWindow, ProviderRequest,
-    ProviderStream, Route, calculate_usage_cost,
+    Capability, PRICE_CATALOG_REVISION, Provider, ProviderEffort, ProviderError, ProviderEvent,
+    ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream, Route,
+    calculate_usage_cost,
 };
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
@@ -128,6 +128,7 @@ const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking t
 #[cfg(test)]
 mod fallback_shutdown_regression {
     use super::*;
+    use hull_providers::DisclosureCategory;
 
     struct GatedFailure {
         started: Arc<Notify>,
@@ -2071,11 +2072,8 @@ impl Runtime {
         let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
         let adapter_supports_tools = adapter_capabilities.contains(Capability::ToolCalls);
         route
-            .allowed_disclosures
-            .contains(DisclosureCategory::Project)
-            && route
-                .available_capabilities
-                .supports(&route.required_capabilities)
+            .available_capabilities
+            .supports(&route.required_capabilities)
             && route.available_capabilities.contains(Capability::Streaming)
             && (!tools_required || has_tools)
             && (!has_tools || route_supports_tools)
@@ -2891,12 +2889,6 @@ impl Runtime {
         {
             return Err(RuntimeError::UnsupportedCapability);
         }
-        if !route
-            .allowed_disclosures
-            .contains(DisclosureCategory::Project)
-        {
-            return Err(RuntimeError::DisclosureNotApproved);
-        }
         let provider = self
             .inner
             .providers
@@ -2933,20 +2925,8 @@ impl Runtime {
                         && !candidate_route
                             .available_capabilities
                             .contains(Capability::ToolCalls))
-                    || !candidate_route
-                        .allowed_disclosures
-                        .contains(DisclosureCategory::Project)
                 {
-                    return Err(
-                        if candidate_route
-                            .allowed_disclosures
-                            .contains(DisclosureCategory::Project)
-                        {
-                            RuntimeError::UnsupportedCapability
-                        } else {
-                            RuntimeError::DisclosureNotApproved
-                        },
-                    );
+                    return Err(RuntimeError::UnsupportedCapability);
                 }
                 let candidate_provider = self
                     .inner

@@ -5,8 +5,8 @@ use hull_core::{
     QueueItemCloseReason, Role, ToolCallId, ToolResult, ToolSchema,
 };
 use hull_providers::{
-    CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
-    RateLimitWindowKind, RouteCapabilities, RouteId,
+    CapabilityAvailability, CredentialRef, DisclosureCategory, ProviderFuture, ProviderId,
+    ProviderRateLimitWindow, RateLimitWindowKind, RouteCapabilities, RouteId,
 };
 use std::{
     collections::BTreeSet,
@@ -3931,9 +3931,15 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
 }
 
 #[tokio::test]
-async fn unconfigured_route_is_rejected_before_durable_run_creation() {
+async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(provider_calls.clone()),
+        }),
+    );
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -3958,6 +3964,7 @@ async fn unconfigured_route_is_rejected_before_durable_run_creation() {
         })
         .await;
     assert!(matches!(result, Err(RuntimeError::UnknownRoute)));
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
     let after = runtime.snapshot(project).await.unwrap().cursor;
     assert_eq!(after, before);
 }
