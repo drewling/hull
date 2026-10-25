@@ -952,9 +952,24 @@ async fn test_runtime_with_hooks(
     user_data_dir: &Path,
     adapter: Arc<dyn Provider>,
 ) -> Runtime {
+    test_runtime_with_hooks_and_tools(root, project_root, user_data_dir, adapter, Vec::new()).await
+}
+
+async fn test_runtime_with_hooks_and_tools(
+    root: &Path,
+    project_root: &Path,
+    user_data_dir: &Path,
+    adapter: Arc<dyn Provider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
     let route_id = RouteId::from("scripted-route");
     let provider_id = ProviderId::from("scripted");
+    let available = if tools.is_empty() {
+        BTreeSet::from([Capability::Streaming])
+    } else {
+        BTreeSet::from([Capability::Streaming, Capability::ToolCalls])
+    };
     let route = Route::new(
         route_id,
         provider_id.clone(),
@@ -963,7 +978,7 @@ async fn test_runtime_with_hooks(
         None,
         RouteCapabilities {
             required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming]).into(),
+            available: available.into(),
         },
     );
     Runtime::new_with_mcp_servers_and_hooks(
@@ -975,7 +990,7 @@ async fn test_runtime_with_hooks(
             name: "scripted".to_owned(),
             adapter,
         }],
-        Vec::new(),
+        tools,
         Vec::new(),
         Some(crate::hooks::HookConfigPaths {
             user_data_dir: user_data_dir.to_path_buf(),
@@ -984,6 +999,74 @@ async fn test_runtime_with_hooks(
     )
     .await
     .unwrap()
+}
+
+async fn run_hooked_project_write(
+    root: &Path,
+    initial_input: serde_json::Value,
+    hook_command: &str,
+) -> (
+    Runtime,
+    ProjectId,
+    RunId,
+    std::path::PathBuf,
+    Result<CommandReceipt, RuntimeError>,
+) {
+    let project_root = root.join("project");
+    let user_data_dir = root.join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let command = hook_command.to_owned();
+    let config = serde_json::json!({
+        "hooks": {
+            "PreToolUse": [{
+                "hooks": [{"type": "command", "command": command}]
+            }]
+        }
+    });
+    fs::write(
+        user_data_dir.join("hooks.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let fragment = serde_json::to_string(&initial_input).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_hooks_and_tools(
+        root,
+        &project_root,
+        &user_data_dir,
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls,
+            saw_tool_result: saw_result,
+            arguments: initial_input,
+            fragment,
+        }),
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    )
+    .await;
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let submission = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Write the requested file",
+            Some(64),
+        ))
+        .await;
+    (runtime, project, run, project_root, submission)
 }
 
 async fn create_project_and_task(
@@ -5669,4 +5752,211 @@ async fn user_prompt_submit_exit_two_prevents_provider_dispatch() {
         "exit 2 from UserPromptSubmit must veto before the model provider is called"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn pre_tool_use_transform_reaches_file_write_after_schema_and_path_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let initial = serde_json::json!({
+        "path": "original.txt",
+        "content": "original",
+        "expected_hash": null
+    });
+    let transformed = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "updatedInput": {
+                "path": "rewritten.txt",
+                "content": "rewritten by hook",
+                "expected_hash": null
+            }
+        }
+    })
+    .to_string()
+    .replace('\'', "'\\''");
+    let command = format!("cat >/dev/null; printf '%s' '{transformed}'");
+    let (runtime, _project, run, project_root, submission) =
+        run_hooked_project_write(root.path(), initial, &command).await;
+    assert!(
+        submission.is_ok(),
+        "safe transformed input should dispatch: {submission:?}"
+    );
+
+    assert_eq!(
+        fs::read_to_string(project_root.join("rewritten.txt")).unwrap(),
+        "rewritten by hook"
+    );
+    assert!(!project_root.join("original.txt").exists());
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Success { .. }))
+        })
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error() {
+    let root = tempfile::tempdir().unwrap();
+    let initial = serde_json::json!({
+        "path": "original.txt",
+        "content": "original",
+        "expected_hash": null
+    });
+    let invalid = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "updatedInput": {"path": "missing-content.txt"}
+        }
+    })
+    .to_string()
+    .replace('\'', "'\\''");
+    let command = format!("cat >/dev/null; printf '%s' '{invalid}'");
+    let (runtime, _project, run, project_root, submission) =
+        run_hooked_project_write(root.path(), initial.clone(), &command).await;
+    assert!(
+        submission.is_ok(),
+        "schema rejection should be returned as a tool result: {submission:?}"
+    );
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(
+        transcript.iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::ToolResult(result)
+                    if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_hook_input"))
+            })
+        }),
+        "transcript should record schema rejection of transformed input: {transcript:?}"
+    );
+    assert!(!project_root.join("missing-content.txt").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _project, run, project_root, submission) =
+        run_hooked_project_write(root.path(), initial.clone(), "cat >/dev/null; exit 2").await;
+    assert!(
+        submission.is_ok(),
+        "veto should be returned as a tool result: {submission:?}"
+    );
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Denied { .. }))
+        })
+    }));
+    assert!(!project_root.join("original.txt").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let traversal = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "updatedInput": {
+                "path": "../outside-from-hook.txt",
+                "content": "must stay inside the project",
+                "expected_hash": null
+            }
+        }
+    })
+    .to_string()
+    .replace('\'', "'\\''");
+    let command = format!("cat >/dev/null; printf '%s' '{traversal}'");
+    let (runtime, _project, _run, project_root, submission) =
+        run_hooked_project_write(root.path(), initial, &command).await;
+    assert!(matches!(
+        submission,
+        Err(RuntimeError::InvalidToolArguments)
+    ));
+    assert!(
+        !project_root
+            .parent()
+            .unwrap()
+            .join("outside-from-hook.txt")
+            .exists()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn user_prompt_submit_is_not_replayed_when_same_run_reopens() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let marker_path = root.path().join("prompt-hook-count");
+    let command = format!(
+        "cat >/dev/null; printf '{{}}'; printf x >> '{}'",
+        marker_path.display()
+    );
+    let config = serde_json::json!({
+        "hooks": {
+            "UserPromptSubmit": [{
+                "hooks": [{"type": "command", "command": command}]
+            }]
+        }
+    });
+    fs::write(
+        user_data_dir.join("hooks.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let adapter = Arc::new(PromptCaptureProvider {
+        requests: requests.clone(),
+    });
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let command_id = CommandId::new();
+    let message_id = MessageId::new();
+    let first =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, adapter.clone()).await;
+    create_project_and_task(&first, project, seat, task).await;
+    first
+        .submit(generate_command(
+            command_id,
+            run,
+            attempt,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            message_id,
+            "Continue this run",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(&marker_path).unwrap(), "x");
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(first);
+
+    let reopened =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, adapter).await;
+    reopened
+        .submit(generate_command(
+            command_id,
+            run,
+            attempt,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            message_id,
+            "Continue this run",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&marker_path).unwrap(),
+        "x",
+        "replaying the same durable run after Runtime restart must not invoke UserPromptSubmit twice"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
