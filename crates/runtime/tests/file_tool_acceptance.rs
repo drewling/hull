@@ -465,14 +465,22 @@ fn assert_persisted_file_tool_correlation(
     run: RunId,
 ) {
     let records = store.transcripts_for_run(run).unwrap();
-    assert_eq!(records.len(), 3);
+    assert_eq!(records.len(), 4);
     let read_transcript = |sequence: usize| -> Message {
         serde_json::from_slice(
             &fs::read(artifacts.join(records[sequence].artifact.path.as_str())).unwrap(),
         )
         .unwrap()
     };
-    let persisted_proposal = read_transcript(0);
+    let system_prompt = read_transcript(0);
+    assert_eq!(system_prompt.role(), Role::System);
+    assert!(system_prompt.content().iter().any(|block| matches!(
+        block,
+        ContentBlock::Text { text }
+            if text.contains("Never do any of these without asking the user first")
+                && text.contains("providers or sources the user did not configure")
+    )));
+    let persisted_proposal = read_transcript(1);
     let persisted_call = persisted_proposal
         .content()
         .iter()
@@ -501,7 +509,7 @@ fn assert_persisted_file_tool_correlation(
             _ => None,
         })
         .unwrap();
-    let persisted_result = read_transcript(1);
+    let persisted_result = read_transcript(2);
     assert!(persisted_result.content().iter().any(|block| matches!(
         block,
         ContentBlock::ToolResult(result)

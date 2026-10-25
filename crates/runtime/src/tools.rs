@@ -135,6 +135,7 @@ impl McpServerRegistration {
 #[derive(Clone)]
 pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
+    ProjectShell,
     ProjectFileRead {
         project: ProjectId,
         root: PathBuf,
@@ -174,7 +175,7 @@ pub struct ProcessLimits {
 impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
-            ToolBackend::Host(_) => None,
+            ToolBackend::Host(_) | ToolBackend::ProjectShell => None,
             ToolBackend::ProjectFileRead { project, .. }
             | ToolBackend::ProjectFileWrite { project, .. }
             | ToolBackend::BoundedProcess { project, .. }
@@ -249,6 +250,28 @@ impl ToolRegistration {
                 project,
                 root: root.into(),
             },
+            schema,
+        }
+    }
+
+    /// Registers a shell that runs commands from the active project's root.
+    ///
+    /// Runtime resolves the root from the current project when the tool is invoked. The shell
+    /// command is provided by the model and is not subject to the fixed-executable argument
+    /// restrictions of [`Self::bounded_process`].
+    #[must_use]
+    pub fn project_shell() -> Self {
+        let schema = schema(
+            "shell",
+            serde_json::json!({
+                "type": "object",
+                "properties": {"command": {"type": "string"}},
+                "required": ["command"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectShell,
             schema,
         }
     }
