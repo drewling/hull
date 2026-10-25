@@ -24,7 +24,7 @@ use std::{
 use thiserror::Error;
 
 use crate::auth::{self, AuthProvider};
-use crate::{ProviderRegistration, Runtime, RuntimeError};
+use crate::{ProviderRegistration, Runtime, RuntimeError, ToolRegistration};
 
 const CONFIG_FILE: &str = "provider-routes.json";
 const MAX_ROUTES: usize = 32;
@@ -137,17 +137,22 @@ pub fn open_host_runtime(data_dir: &Path) -> Result<OpenHostRuntime, OpenHostRun
             .collect(),
         route_summaries: host_routes.route_summaries,
     };
-    let runtime = Runtime::new(
+    let runtime = Runtime::new_with_tools(
         store,
         data_dir.join("artifacts"),
         host_routes.routes,
         host_routes.providers,
+        host_tool_registrations(),
     )
     .map_err(OpenHostRuntimeError::Runtime)?;
     Ok(OpenHostRuntime {
         runtime,
         route_settings,
     })
+}
+
+fn host_tool_registrations() -> Vec<ToolRegistration> {
+    vec![ToolRegistration::project_shell()]
 }
 
 /// Optional generation defaults for one configured provider route.
@@ -589,6 +594,13 @@ mod tests {
         assert_eq!(routes.providers.len(), 0);
         assert!(routes.default_route.is_none());
         assert!(routes.route_source.is_none());
+    }
+
+    #[test]
+    fn host_runtime_registers_the_project_shell_tool() {
+        let tools = super::host_tool_registrations();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].schema().name, "shell");
     }
 
     #[test]
