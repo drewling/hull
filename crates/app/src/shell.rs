@@ -88,6 +88,10 @@ fn selected_seat_position(
 #[allow(clippy::struct_excessive_bools)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
+    inbox_subscription: Option<Subscription>,
+    capture_decision: Option<hull_core::DecisionId>,
+    capture_answered: bool,
+    capture_retry_proposal: bool,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     user_model_view: Option<gpui::Entity<UserModelView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
@@ -411,6 +415,14 @@ fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
 }
 
 impl AppShell {
+    pub(crate) fn restore_focus_after_new_work(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_handle.focus(window, cx);
+    }
+
     #[allow(clippy::too_many_lines)]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         let snapshot = launch
@@ -442,6 +454,10 @@ impl AppShell {
         });
         let mut shell = Self {
             inbox: None,
+            inbox_subscription: None,
+            capture_decision: launch.capture_decision,
+            capture_answered: launch.capture_answered,
+            capture_retry_proposal: launch.capture_retry_proposal,
             routines_view: None,
             user_model_view: None,
             new_work: None,
@@ -1633,8 +1649,12 @@ impl Render for AppShell {
             ));
         }
         root.on_action(
-            cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
+            cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
                 this.destination = AppDestination::Inbox;
+                this.initialize_inbox(window, cx);
+                if let Some(inbox) = &this.inbox {
+                    inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+                }
                 cx.notify();
             }),
         )
