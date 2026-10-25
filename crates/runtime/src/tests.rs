@@ -4946,6 +4946,16 @@ async fn public_project_apply_patch_dispatch_installs_validated_file() {
     );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
+
+    let undo = runtime
+        .undo_latest_project_turn(project, seat, project_root.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        undo.restored_paths,
+        vec![ProjectRelativePath::new("created.txt").unwrap()]
+    );
+    assert!(!project_root.join("created.txt").exists());
 }
 
 #[tokio::test]
