@@ -27,6 +27,7 @@ mod todo;
 mod tool_schema;
 mod turn_loop;
 mod user_model;
+mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use host_config::{
@@ -3591,7 +3592,6 @@ impl Runtime {
                     if turn.tool_calls.is_empty() {
                         final_text = turn.text;
                         if call_kind == turn_loop::CallKind::ToolEnabled
-                            && !stop_continuation_used
                             && tool_dispatch != ToolDispatchMode::Disabled
                             && let Some(paths) = self.inner.hook_config_paths.as_ref()
                             && let Some(reason) = self
@@ -3599,13 +3599,17 @@ impl Runtime {
                                     paths,
                                     &context,
                                     attempt,
-                                    &final_text,
+                                    serde_json::json!({
+                                        "last_assistant_message": &final_text,
+                                        "stop_hook_active": stop_continuation_used,
+                                    }),
                                     &mut transcript_sequence,
                                     cancellation.clone(),
                                 )
                                 .await?
                         {
-                            if turn_loop.can_reserve_continuation_round()
+                            if !stop_continuation_used
+                                && turn_loop.can_reserve_continuation_round()
                                 && !cancellation.is_cancelled()
                             {
                                 let continuation = Message::new(
@@ -5339,7 +5343,7 @@ impl Runtime {
         paths: &hooks::HookConfigPaths,
         context: &RunContext,
         attempt: AttemptId,
-        last_assistant_message: &str,
+        event_input: serde_json::Value,
         sequence: &mut u64,
         cancellation: CancellationToken,
     ) -> Result<Option<String>, RuntimeError> {
@@ -5362,10 +5366,6 @@ impl Runtime {
             .into_iter()
             .filter(|handler| handler.event == hooks::HookEvent::Stop)
         {
-            let event_input = serde_json::json!({
-                "last_assistant_message": last_assistant_message,
-                "stop_hook_active": false,
-            });
             let (_, outcome) = self
                 .execute_hook_handler(
                     HookExecutionSpec {
@@ -5373,7 +5373,7 @@ impl Runtime {
                         handler: &handler,
                         context,
                         attempt,
-                        event_input,
+                        event_input: event_input.clone(),
                     },
                     sequence,
                     cancellation.clone(),

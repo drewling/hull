@@ -1,6 +1,6 @@
 # Slice 03 progress
 
-Planned, not started. Follows V2 slice 02. Build seams checked against main `9e0fcd93` on 2026-10-25 and [research #495](../../../../docs/research/hull-v2-web-search.md). The SPEC's five requirements and redirect rule still apply. Lead assigns the capability steps below, in order. New paths are proposed modules, not existing APIs. No search approval feature or second HTTP path in the app.
+In progress, following V2 slice 02. Build seams checked against main `9e0fcd93` on 2026-10-25 and [research #495](../../../../docs/research/hull-v2-web-search.md). The SPEC's five requirements and redirect rule still apply. Lead assigns the capability steps below, in order. New paths are proposed modules, not existing APIs. No search approval feature or second HTTP path in the app.
 
 ## Current seams to reuse
 
@@ -13,6 +13,9 @@ Planned, not started. Follows V2 slice 02. Build seams checked against main `9e0
 ## Next, in order
 
 ### 1. Configured search through the shared tool broker
+
+- **Current implementation:** `web_search` is registered by shared host bootstrap for both app and CLI. It supports ordered Exa and Tavily adapters configured in the private data directory's `web-search.json`; absent config uses the two built-in provider references. Config stores environment-variable names only. Missing credentials leave the tool available and return a bounded unavailable result. HTTP redirects are disabled, requests send only the explicit query and provider parameters, response bodies/results are capped, and 429 responses set a per-Runtime cooldown. The Stop continuation event reports `stop_hook_active: true` on its bounded continuation turn.
+- **Current tests:** URL scheme/credential filtering, bounded UTF-8 snippets, safe environment-variable names and `Retry-After` parsing are covered. Provider HTTP fallback/cooldown wire behavior, actual app/CLI execution and model attribution still need acceptance evidence.
 
 - **Files:** new `crates/runtime/src/web_search.rs` and focused adapter submodules as needed; `host_config.rs`, module declarations in `lib.rs`, existing `tools.rs` registration seam, `crates/runtime/Cargo.toml`. Change `tool_schema.rs` only if a schema needs a deliberately supported new keyword.
 - **Build, in sequence:**
