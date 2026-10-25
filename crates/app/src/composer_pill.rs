@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{App, ClickEvent, Entity, RenderOnce, Styled, Window, div, prelude::*, px};
+use gpui_component::spinner::Spinner;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -13,6 +14,17 @@ const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
 const LINE_HEIGHT: f32 = 20.0;
 const APPROX_CHARS_PER_LINE: usize = 72;
+
+fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(12.))
+        .text_color(theme.text_muted)
+        .child(Spinner::new().small().color(theme.text_muted.into()))
+        .child(progress)
+}
 
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
@@ -27,6 +39,7 @@ pub(crate) struct ComposerPillProps {
     pub model: String,
     pub error: Option<String>,
     pub send_disabled_reason: Option<String>,
+    pub progress: Option<String>,
     pub sending: bool,
     pub model_picker_enabled: bool,
     pub theme: Theme,
@@ -226,6 +239,9 @@ impl ComposerPill {
                 theme,
             ))
             .child(div().flex_1())
+            .when_some(self.props.progress.clone(), |this, progress| {
+                this.child(progress_indicator(progress, theme))
+            })
             .when(self.voice_enabled, |this| {
                 let (icon, label, tooltip) = if self.voice_draft {
                     (
@@ -310,6 +326,7 @@ impl RenderOnce for ComposerPill {
                 Textarea::new(&self.props.editor)
                     .appearance(false)
                     .bordered(false)
+                    .disabled(self.props.sending)
                     .bg(gpui::rgba(0x0000_0000))
                     .h(editor_height)
                     .w_full()
