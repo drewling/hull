@@ -18,82 +18,52 @@ use crate::theme::{
     TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
     TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
 };
-use gpui::{AppContext as _, InteractiveElement, IntoElement, ParentElement, Render};
+use gpui::{AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render};
 
-struct RunningShortcutHarness {
-    running: bool,
-    palette_open: bool,
-    actions_seen: Vec<&'static str>,
-    focus: gpui::FocusHandle,
+struct FocusRestoreHarness {
+    shell: gpui::Entity<super::AppShell>,
+    escaped_focus: FocusHandle,
 }
 
-impl Render for RunningShortcutHarness {
-    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+impl Render for FocusRestoreHarness {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         gpui::div()
-            .capture_action(cx.listener(|this, _: &super::OpenNewWork, _, _| {
-                if this.running {
-                    this.actions_seen.push("new-work");
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &super::ToggleProjectSwitcher, _, _| {
-                this.actions_seen.push("project-switcher");
-            }))
-            .capture_action(cx.listener(|this, _: &super::ScheduleWork, _, _| {
-                this.actions_seen.push("schedule-work");
-            }))
-            .capture_action(cx.listener(|this, _: &super::ToggleSidebar, _, _| {
-                this.actions_seen.push("toggle-sidebar");
-            }))
-            .capture_action(cx.listener(|this, _: &super::ToggleCommandPalette, _, _| {
-                this.palette_open = !this.palette_open;
-            }))
-            .child(
-                gpui::div()
-                    .track_focus(&self.focus)
-                    .on_key_down(|_, _, cx| cx.stop_propagation()),
-            )
+            .child(self.shell.clone())
+            .child(gpui::div().track_focus(&self.escaped_focus))
     }
 }
 
 #[gpui::test]
-fn running_seat_global_palette_shortcut_reaches_shell_past_focused_child(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.update(|cx| cx.bind_keys(super::global_shortcut_bindings()));
-    let (harness, window) = test_cx.add_window_view(|_, cx| RunningShortcutHarness {
-        running: true,
-        palette_open: false,
-        actions_seen: Vec::new(),
-        focus: cx.focus_handle(),
+fn successful_new_work_submit_restores_focus_to_shell(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| FocusRestoreHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+        escaped_focus: cx.focus_handle(),
     });
+
     window.update(|window, cx| {
-        let focus = harness.read(cx).focus.clone();
-        window.focus(&focus, cx);
-    });
+        let (shell, escaped_focus) = {
+            let harness = harness.read(cx);
+            (harness.shell.clone(), harness.escaped_focus.clone())
+        };
+        window.focus(&escaped_focus, cx);
+        assert!(!shell.read(cx).focus_handle.contains_focused(window, cx));
 
-    window.simulate_keystrokes("cmd-k");
-    window.update(|_, cx| {
-        assert!(harness.read(cx).running);
-        assert!(harness.read(cx).palette_open);
-    });
+        shell.update(cx, |shell, cx| {
+            shell.restore_focus_after_new_work(window, cx);
+        });
 
-    window.simulate_keystrokes("cmd-k");
-    window.update(|_, cx| assert!(!harness.read(cx).palette_open));
-
-    window.simulate_keystrokes("cmd-n");
-    window.simulate_keystrokes("cmd-shift-o");
-    window.simulate_keystrokes("cmd-shift-s");
-    window.simulate_keystrokes("cmd-\\");
-    window.update(|_, cx| {
-        assert_eq!(
-            harness.read(cx).actions_seen,
-            [
-                "new-work",
-                "project-switcher",
-                "schedule-work",
-                "toggle-sidebar"
-            ]
-        );
+        assert!(shell.read(cx).focus_handle.contains_focused(window, cx));
     });
 }
 

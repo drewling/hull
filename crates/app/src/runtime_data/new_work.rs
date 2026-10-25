@@ -231,6 +231,7 @@ pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
     shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
+    window_handle: gpui::AnyWindowHandle,
     schedule_focus: FocusHandle,
     _editor_subscription: Subscription,
     status: ComposerStatus,
@@ -276,10 +277,6 @@ impl NewWorkComposer {
 
     pub(crate) fn is_open(&self) -> bool {
         self.open
-    }
-
-    pub(crate) fn debug_editor_focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.editor.read(cx).focus_handle(cx)
     }
 
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -457,6 +454,7 @@ impl NewWorkComposer {
             data,
             shell,
             editor,
+            window_handle: window.window_handle(),
             schedule_focus: cx.focus_handle(),
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
@@ -829,6 +827,8 @@ impl NewWorkComposer {
                 |item| item.name.clone(),
             );
         let (seat_ready_tx, seat_ready_rx) = tokio::sync::oneshot::channel();
+        let window_handle = self.window_handle;
+        let shell = self.shell.clone();
         cx.spawn(async move |this, cx| {
             let mut start = Box::pin(data.start_work_with_progress(plan, Some(seat_ready_tx)));
             let result_before_progress = tokio::select! {
@@ -848,27 +848,38 @@ impl NewWorkComposer {
                 Some(result) => result,
                 None => start.await,
             };
-            let _ = this.update(cx, |this, cx| {
-                this.status.submitting = false;
-                this.status.progress = None;
-                match result {
-                    Ok(run) if run.task == task => {
-                        this.status.pending = None;
-                        this.status.seat_ready_for_pending = false;
-                        this.status.started_work = Some(StartedWork { project_name, run });
-                        this.open = false;
-                    }
-                    Err(error) => {
-                        this.status.error = Some(error);
-                    }
-                    Ok(_) => {
-                        this.status.error = Some(
-                            "The run started for a different work item. Reload the project."
-                                .to_owned(),
-                        );
-                    }
+            let _ = cx.update_window(window_handle, |_, window, app| {
+                let started = this.update(app, |this, app| {
+                    this.status.submitting = false;
+                    this.status.progress = None;
+                    let started = match result {
+                        Ok(run) if run.task == task => {
+                            this.status.pending = None;
+                            this.status.seat_ready_for_pending = false;
+                            this.status.started_work = Some(StartedWork { project_name, run });
+                            this.open = false;
+                            true
+                        }
+                        Err(error) => {
+                            this.status.error = Some(error);
+                            false
+                        }
+                        Ok(_) => {
+                            this.status.error = Some(
+                                "The run started for a different work item. Reload the project."
+                                    .to_owned(),
+                            );
+                            false
+                        }
+                    };
+                    app.notify();
+                    started
+                });
+                if started.is_ok_and(|started| started) {
+                    let _ = shell.update(app, |shell, cx| {
+                        shell.restore_focus_after_new_work(window, cx);
+                    });
                 }
-                cx.notify();
             });
         })
         .detach();

@@ -64,28 +64,6 @@ use runtime_data::{
     ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun,
 };
 
-gpui::actions!(
-    hull_global,
-    [
-        OpenNewWork,
-        ToggleProjectSwitcher,
-        ScheduleWork,
-        ToggleSidebar,
-        ToggleCommandPalette
-    ]
-);
-
-pub(crate) fn global_shortcut_bindings() -> Vec<gpui::KeyBinding> {
-    use gpui::KeyBinding;
-
-    vec![
-        KeyBinding::new("cmd-n", OpenNewWork, None),
-        KeyBinding::new("cmd-shift-o", ToggleProjectSwitcher, None),
-        KeyBinding::new("cmd-shift-s", ScheduleWork, None),
-        KeyBinding::new("cmd-\\", ToggleSidebar, None),
-        KeyBinding::new("cmd-k", ToggleCommandPalette, None),
-    ]
-}
 #[allow(clippy::wildcard_imports)]
 use sidebar_rows::*;
 
@@ -434,20 +412,12 @@ fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
 }
 
 impl AppShell {
-    pub(crate) fn debug_contains_focused(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.focus_handle.contains_focused(window, cx)
-    }
-
-    pub(crate) fn debug_focus_handles(&self, window: &Window, cx: &gpui::App) -> (String, String) {
-        let focused = window
-            .focused(cx)
-            .map_or_else(|| "none".to_owned(), |handle| format!("{handle:?}"));
-        let composer_editor = self
-            .new_work
-            .as_ref()
-            .map(|composer| format!("{:?}", composer.read(cx).debug_editor_focus_handle(cx)))
-            .unwrap_or_else(|| "none".to_owned());
-        (focused, composer_editor)
+    pub(crate) fn restore_focus_after_new_work(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_handle.focus(window, cx);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1671,47 +1641,7 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
             ));
         }
-        root.capture_action(cx.listener(|this, _: &OpenNewWork, window, cx| {
-            this.open_new_work(window, cx);
-        }))
-        .capture_action(cx.listener(|this, _: &ToggleProjectSwitcher, window, cx| {
-            if !this.palette.is_open() && this.new_work.is_none() {
-                this.ui.switcher_open = !this.ui.switcher_open;
-                window.prevent_default();
-                cx.notify();
-            }
-        }))
-        .capture_action(cx.listener(|this, _: &ScheduleWork, window, cx| {
-            if this
-                .new_work
-                .as_ref()
-                .is_some_and(|composer| composer.read(cx).is_open())
-            {
-                if this.palette.is_open() {
-                    this.close_palette(window, cx);
-                }
-                if let Some(composer) = this.new_work.clone() {
-                    schedule_composer_on_next_frame(composer, window);
-                }
-            }
-        }))
-        .capture_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
-            if this.palette.is_open() {
-                this.toggle_sidebar_overlay(window, true, cx);
-                cx.notify();
-            } else {
-                this.toggle_roster_sidebar(window, cx);
-            }
-        }))
-        .capture_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
-            eprintln!(
-                "CMDK ACTION focused={} shell_contains={}",
-                window.focused(cx).is_some(),
-                this.focus_handle.contains_focused(window, cx)
-            );
-            this.toggle_command_palette(window, cx);
-        }))
-        .on_action(
+        root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
                 this.destination = AppDestination::Inbox;
                 cx.notify();
@@ -1722,15 +1652,10 @@ impl Render for AppShell {
             this.clear_keyboard_navigation(cx);
         }))
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-            if event.keystroke.key.eq_ignore_ascii_case("k") {
-                eprintln!(
-                    "CMDK KEY focused={} shell_contains={} modifiers={:?}",
-                    window.focused(cx).is_some(),
-                    this.focus_handle.contains_focused(window, cx),
-                    event.keystroke.modifiers
-                );
-            }
-            if this.palette.is_open() {
+            let key = event.keystroke.key.as_str();
+            let palette_shortcut =
+                event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k");
+            if this.palette.is_open() || palette_shortcut {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
             }
@@ -1745,33 +1670,6 @@ impl Render for AppShell {
 }
 
 impl AppShell {
-    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_open() {
-            self.close_palette(window, cx);
-        } else {
-            self.palette_notice = None;
-            self.remember_palette_focus();
-            let selected_id = self
-                .selected_index
-                .and_then(|index| self.snapshot.seats.get(index))
-                .map(|seat| seat.id.as_str());
-            let start_work_reason = self
-                .new_work
-                .as_ref()
-                .map_or(Some("Open New work first"), |composer| {
-                    composer.read(cx).palette_start_reason()
-                });
-            self.palette.replace_items(app_palette_results(
-                &self.snapshot,
-                selected_id,
-                start_work_reason,
-            ));
-            self.palette.open();
-            self.focus_handle.focus(window, cx);
-        }
-        cx.notify();
-    }
-
     fn initialize_new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_work.is_some() {
             return;

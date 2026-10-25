@@ -23,14 +23,12 @@ mod user_model_view;
 mod voice_draft;
 
 use about::AboutWindow;
-use gpui::WeakEntity;
 use gpui::{
     App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions,
     WindowBounds, WindowOptions, actions, point, px, size,
 };
 use launch::{AppLaunch, usage};
 use shell::AppShell;
-use std::{cell::RefCell, rc::Rc};
 use theme::TITLEBAR_LIGHT_POSITION;
 
 actions!(hull_app, [ShowAbout, Quit]);
@@ -55,32 +53,6 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             cx.bind_keys(routines_view::editor_tab_bindings());
-            cx.bind_keys(shell::global_shortcut_bindings());
-            let shell_probe: Rc<RefCell<Option<WeakEntity<AppShell>>>> = Rc::default();
-            let shell_probe_for_interceptor = shell_probe.clone();
-            cx.intercept_keystrokes(move |event, window, cx| {
-                if event.keystroke.key.eq_ignore_ascii_case("k")
-                    && event.keystroke.modifiers.platform
-                {
-                    let (focused_handle, composer_editor_handle) = shell_probe_for_interceptor
-                        .borrow()
-                        .as_ref()
-                        .and_then(WeakEntity::upgrade)
-                        .map_or_else(
-                            || ("none".to_owned(), "none".to_owned()),
-                            |shell| shell.read(cx).debug_focus_handles(window, cx),
-                        );
-                    let shell_contains = shell_probe_for_interceptor
-                        .borrow()
-                        .as_ref()
-                        .and_then(WeakEntity::upgrade)
-                        .is_some_and(|shell| shell.read(cx).debug_contains_focused(window, cx));
-                    eprintln!(
-                        "CMDK PRE focused={focused} shell_contains={shell_contains} focused_handle={focused_handle} composer_editor_handle={composer_editor_handle}"
-                    );
-                }
-            })
-            .detach();
             cx.on_action(show_about);
             cx.on_action(quit);
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
@@ -104,7 +76,6 @@ fn main() {
 
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let window_launch = launch.clone();
-            let shell_probe_for_window = shell_probe.clone();
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -119,11 +90,7 @@ fn main() {
                     window_min_size: Some(size(px(760.), px(480.))),
                     ..Default::default()
                 },
-                move |window, cx| {
-                    let shell = cx.new(|cx| AppShell::new(window, cx, window_launch));
-                    *shell_probe_for_window.borrow_mut() = Some(shell.downgrade());
-                    shell
-                },
+                move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
             )
             .expect("open Hull window");
         });
