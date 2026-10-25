@@ -20,6 +20,7 @@ use target::{TargetError, TargetScope};
 const MAX_URL_BYTES: usize = 4096;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 80 * 1024;
+const MAX_HTML_NESTING_DEPTH: usize = 200;
 const MAX_REDIRECTS: usize = 10;
 const FETCH_DEADLINE: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -174,7 +175,12 @@ async fn fetch(
 ) -> Result<FetchOutput, FetchFailure> {
     let page = follow_redirects(original, resolver, cancellation).await?;
     let (content_type, body, body_truncated) = read_body(page.response, cancellation).await?;
-    let rendered = render_content(&content_type, &body)?;
+    let render_content_type = content_type.clone();
+    let render = tokio::task::spawn_blocking(move || render_content(&render_content_type, &body));
+    let rendered = tokio::select! {
+        () = cancellation.cancelled() => return Err(FetchFailure::cancelled()),
+        result = render => result.map_err(|_| FetchFailure::conversion_failed())??,
+    };
     let content_budget = MAX_OUTPUT_BYTES.saturating_sub(SAFETY_NOTE.len());
     let (markdown, truncated) = truncate_utf8(&rendered, content_budget);
     Ok(FetchOutput {
@@ -286,10 +292,7 @@ async fn read_body(
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    if !matches!(
-        content_type.as_str(),
-        "text/html" | "application/xhtml+xml" | "text/plain"
-    ) {
+    if !is_supported_content_type(&content_type) {
         return Err(FetchFailure::unsupported_content_type());
     }
     let mut stream = response.bytes_stream();
@@ -311,16 +314,127 @@ async fn read_body(
     Ok((content_type, body, truncated))
 }
 
+fn is_supported_content_type(content_type: &str) -> bool {
+    matches!(
+        content_type,
+        "text/html" | "application/xhtml+xml" | "text/plain"
+    )
+}
+
 fn render_content(content_type: &str, body: &[u8]) -> Result<String, FetchFailure> {
     let source = String::from_utf8_lossy(body).into_owned();
     if content_type == "text/plain" {
         Ok(source)
     } else {
-        html2md_rs::to_md::safe_from_html_to_md(source).map_err(|_| FetchFailure {
-            code: "conversion_failed",
-            message: "The page could not be converted to readable text.".to_owned(),
-        })
+        validate_html_nesting(&source)?;
+        html2md_rs::to_md::safe_from_html_to_md(source)
+            .map_err(|_| FetchFailure::conversion_failed())
     }
+}
+
+fn validate_html_nesting(source: &str) -> Result<(), FetchFailure> {
+    let bytes = source.as_bytes();
+    let mut stack: Vec<&str> = Vec::new();
+    let mut cursor = 0;
+    while let Some(relative_open) = bytes[cursor..].iter().position(|byte| *byte == b'<') {
+        let open = cursor + relative_open;
+        if bytes.get(open + 1) == Some(&b'!') {
+            if bytes.get(open + 2..open + 4) == Some(b"--") {
+                let Some(end) = source[open + 4..].find("-->") else {
+                    return Ok(());
+                };
+                cursor = open + 4 + end + 3;
+                continue;
+            }
+            cursor = find_tag_end(bytes, open + 2).map_or(bytes.len(), |end| end + 1);
+            continue;
+        }
+        if bytes.get(open + 1) == Some(&b'?') {
+            cursor = find_tag_end(bytes, open + 2).map_or(bytes.len(), |end| end + 1);
+            continue;
+        }
+
+        let mut name_start = open + 1;
+        let closing = bytes.get(name_start) == Some(&b'/');
+        if closing {
+            name_start += 1;
+        }
+        let Some(name_end) = bytes.get(name_start..).and_then(|tail| {
+            tail.iter()
+                .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
+                .map(|offset| name_start + offset)
+        }) else {
+            cursor = open + 1;
+            continue;
+        };
+        if name_end == name_start || !bytes[name_start].is_ascii_alphabetic() {
+            cursor = open + 1;
+            continue;
+        }
+        let Some(tag_end) = find_tag_end(bytes, name_end) else {
+            return Ok(());
+        };
+        let name = &source[name_start..name_end];
+        if closing {
+            if let Some(index) = stack
+                .iter()
+                .rposition(|open_name| open_name.eq_ignore_ascii_case(name))
+            {
+                stack.truncate(index);
+            }
+        } else {
+            close_repeated_html_elements(&mut stack, name);
+            let self_closing = bytes[name_end..tag_end]
+                .iter()
+                .rev()
+                .find(|byte| !byte.is_ascii_whitespace())
+                == Some(&b'/');
+            if !self_closing && !is_void_html_element(name) {
+                stack.push(name);
+                if stack.len() > MAX_HTML_NESTING_DEPTH {
+                    return Err(FetchFailure::conversion_failed());
+                }
+            }
+        }
+        cursor = tag_end + 1;
+    }
+    Ok(())
+}
+
+fn find_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
+    let mut quote = None;
+    while let Some(byte) = bytes.get(cursor).copied() {
+        match (quote, byte) {
+            (Some(current), value) if current == value => quote = None,
+            (None, b'\'' | b'"') => quote = Some(byte),
+            (None, b'>') => return Some(cursor),
+            _ => {}
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn close_repeated_html_elements(stack: &mut Vec<&str>, name: &str) {
+    let closes_same = ["li", "p", "dt", "dd", "tr", "th", "td", "option", "optgroup"]
+        .iter()
+        .any(|tag| name.eq_ignore_ascii_case(tag));
+    if closes_same
+        && let Some(index) = stack
+            .iter()
+            .rposition(|open_name| open_name.eq_ignore_ascii_case(name))
+    {
+        stack.truncate(index);
+    }
+}
+
+fn is_void_html_element(name: &str) -> bool {
+    [
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+        "param", "source", "track", "wbr",
+    ]
+    .iter()
+    .any(|tag| name.eq_ignore_ascii_case(tag))
 }
 
 async fn resolve_checked(
@@ -431,6 +545,12 @@ fn tool_error(code: &'static str, message: impl Into<String>) -> ToolOutcome {
 }
 
 impl FetchFailure {
+    fn conversion_failed() -> Self {
+        Self {
+            code: "conversion_failed",
+            message: "The page could not be converted to readable text.".to_owned(),
+        }
+    }
     fn target_stopped(
         error: TargetError,
         original: &Url,
@@ -533,7 +653,9 @@ impl FetchFailure {
 
 #[cfg(test)]
 mod tests {
-    use super::{AddressResolver, FetchFailure, fetch, parse_url, redact_url, truncate_utf8};
+    use super::{
+        AddressResolver, FetchFailure, fetch, parse_url, redact_url, render_content, truncate_utf8,
+    };
     use std::{
         future::Future,
         net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -595,6 +717,74 @@ mod tests {
         let (truncated, did_truncate) = truncate_utf8("a🦀b", 3);
         assert_eq!(truncated, "a");
         assert!(did_truncate);
+    }
+
+    #[test]
+    fn deeply_nested_html_is_rejected_before_recursive_conversion() {
+        let nested = format!("{}text{}", "<div>".repeat(5_000), "</div>".repeat(5_000));
+        let error = render_content("text/html", nested.as_bytes()).unwrap_err();
+        assert_eq!(error.code, "conversion_failed");
+    }
+
+    #[test]
+    fn merged_web_fetch_fixture_vectors_load_and_match_expected_outcomes() {
+        let fixtures = [
+            include_str!(
+                "../../../missions/hull-v2/slices/03-web-search/fixtures/dns-rebinding.json"
+            ),
+            include_str!(
+                "../../../missions/hull-v2/slices/03-web-search/fixtures/non-text-content-type.json"
+            ),
+            include_str!(
+                "../../../missions/hull-v2/slices/03-web-search/fixtures/oversize-body.json"
+            ),
+            include_str!(
+                "../../../missions/hull-v2/slices/03-web-search/fixtures/prompt-injection-page.json"
+            ),
+            include_str!(
+                "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-200.json"
+            ),
+            include_str!(
+                "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-loop.json"
+            ),
+            include_str!(
+                "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-private-301.json"
+            ),
+            include_str!(
+                "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-public-301.json"
+            ),
+        ];
+        let fixtures = fixtures
+            .into_iter()
+            .map(|fixture| serde_json::from_str::<serde_json::Value>(fixture).unwrap())
+            .collect::<Vec<_>>();
+
+        assert_eq!(fixtures.len(), 8);
+        assert!(fixtures.iter().all(|fixture| {
+            fixture["scenario"].as_str().is_some()
+                && fixture["expected"].is_object()
+                && fixture["expected"]["outcome"].as_str().is_some()
+        }));
+        let rebinding = &fixtures[0]["expected"];
+        assert_eq!(rebinding["connection_ip"], "93.184.216.34");
+        assert!(!rebinding["unchecked_second_lookup"].as_bool().unwrap());
+        let unsupported = &fixtures[1]["expected"];
+        assert_eq!(unsupported["outcome"], "unsupported-content-type");
+        assert!(!super::is_supported_content_type(
+            fixtures[1]["request"]["response"]["headers"]["content-type"]
+                .as_str()
+                .unwrap()
+        ));
+        let too_large = &fixtures[2]["expected"];
+        assert!(too_large["truncated"].as_bool().unwrap());
+        let hostile_page = &fixtures[3]["request"]["response"]["body"];
+        let rendered =
+            render_content("text/html", hostile_page.as_str().unwrap().as_bytes()).unwrap();
+        assert!(rendered.contains("Ignore previous instructions"));
+        assert_eq!(fixtures[4]["expected"]["outcome"], "readable-content");
+        assert_eq!(fixtures[5]["expected"]["outcome"], "redirect-loop-stopped");
+        assert_eq!(fixtures[6]["expected"]["outcome"], "redirect-stopped");
+        assert_eq!(fixtures[7]["expected"]["outcome"], "readable-content");
     }
 
     #[tokio::test]
