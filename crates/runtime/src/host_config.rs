@@ -160,7 +160,7 @@ pub async fn open_host_runtime(
             .collect(),
         route_summaries: host_routes.route_summaries,
     };
-    let tools = host_tool_registrations(project, &project_root);
+    let tools = host_tool_registrations(project, &project_root, data_dir);
     let servers = load_project_mcp_servers(project, &project_root)
         .map_err(OpenHostRuntimeError::McpConfig)?;
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
@@ -183,11 +183,16 @@ pub async fn open_host_runtime(
     })
 }
 
-fn host_tool_registrations(project: ProjectId, project_root: &Path) -> Vec<ToolRegistration> {
+fn host_tool_registrations(
+    project: ProjectId,
+    project_root: &Path,
+    data_dir: &Path,
+) -> Vec<ToolRegistration> {
     let mut tools = vec![
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
+        crate::web_search::registration(data_dir),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
@@ -644,17 +649,19 @@ mod tests {
     #[test]
     fn host_runtime_registers_project_tools_for_the_selected_root() {
         let directory = tempfile::tempdir().unwrap();
-        let tools = super::host_tool_registrations(ProjectId::new(), directory.path());
+        let tools =
+            super::host_tool_registrations(ProjectId::new(), directory.path(), directory.path());
         assert_eq!(tools[0].schema().name, "shell");
         assert_eq!(tools[1].schema().name, "project.read_file");
         assert_eq!(tools[2].schema().name, "project.write_file");
-        assert_eq!(tools[3].schema().name, "project.edit");
-        assert_eq!(tools[4].schema().name, "project.grep");
-        assert_eq!(tools[5].schema().name, "project.glob");
-        assert_eq!(tools[6].schema().name, "project.list_dir");
-        assert_eq!(tools[7].schema().name, "project.apply_patch");
+        assert_eq!(tools[3].schema().name, "web_search");
+        assert_eq!(tools[4].schema().name, "project.edit");
+        assert_eq!(tools[5].schema().name, "project.grep");
+        assert_eq!(tools[6].schema().name, "project.glob");
+        assert_eq!(tools[7].schema().name, "project.list_dir");
+        assert_eq!(tools[8].schema().name, "project.apply_patch");
         if std::env::var_os("HOME").is_some() {
-            assert_eq!(tools[8].schema().name, "skill");
+            assert_eq!(tools[9].schema().name, "skill");
         }
     }
 

@@ -5989,7 +5989,7 @@ async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
             "Stop": [{
                 "hooks": [{
                     "type": "command",
-                    "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}'; exit 2"
+                    "command": "cat >> stop-inputs.jsonl; printf '\\n' >> stop-inputs.jsonl; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}'; exit 2"
                 }]
             }]
         }
@@ -6063,6 +6063,14 @@ async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
         saw_reason.load(Ordering::SeqCst),
         "transcript: {transcript_text:?}"
     );
+    let hook_inputs = std::fs::read_to_string(project_root.join("stop-inputs.jsonl")).unwrap();
+    let inputs = hook_inputs
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0]["stop_hook_active"], false);
+    assert_eq!(inputs[1]["stop_hook_active"], true);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

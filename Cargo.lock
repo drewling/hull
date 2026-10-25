@@ -3506,6 +3506,7 @@ dependencies = [
  "globset",
  "grep-regex",
  "grep-searcher",
+ "httpdate",
  "hull-core",
  "hull-mcp",
  "hull-providers",
@@ -3514,6 +3515,7 @@ dependencies = [
  "jiff",
  "libc",
  "portable-pty",
+ "reqwest",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -3521,6 +3523,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "url",
  "uuid",
 ]
 
