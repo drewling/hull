@@ -2751,7 +2751,7 @@ async fn public_bounded_process_uses_fixed_command_and_returns_bounded_output() 
 
 #[cfg(unix)]
 #[tokio::test]
-async fn project_shell_runs_model_command_from_the_project_root() {
+async fn project_shell_resolves_path_and_allows_commands_over_forty_seconds() {
     let data_dir = tempfile::tempdir().unwrap();
     let project_root = data_dir.path().join("workspace");
     fs::create_dir_all(&project_root).unwrap();
@@ -2764,9 +2764,9 @@ async fn project_shell_runs_model_command_from_the_project_root() {
             calls: provider_calls.clone(),
             saw_tool_result: saw_result.clone(),
             arguments: serde_json::json!({
-                "command": "printf 'ran in project' > shell-proof.txt && pwd"
+                "command": "sleep 41 && command -v sh > shell-path-proof.txt && printf 'ran in project' > shell-proof.txt && pwd"
             }),
-            fragment: r#"{"command":"printf 'ran in project' > shell-proof.txt && pwd"}"#.into(),
+            fragment: r#"{"command":"sleep 41 && command -v sh > shell-path-proof.txt && printf 'ran in project' > shell-proof.txt && pwd"}"#.into(),
         }),
         vec![ToolRegistration::project_shell()],
     );
@@ -2815,6 +2815,12 @@ async fn project_shell_runs_model_command_from_the_project_root() {
         fs::read_to_string(project_root.join("shell-proof.txt")).unwrap(),
         "ran in project"
     );
+    assert_eq!(
+        fs::read_to_string(project_root.join("shell-path-proof.txt"))
+            .unwrap()
+            .trim_end(),
+        "/bin/sh"
+    );
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
             message.role() == Role::System
@@ -2822,6 +2828,80 @@ async fn project_shell_runs_model_command_from_the_project_root() {
                     matches!(block, ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT)
                 })
         }));
+}
+
+#[test]
+fn project_shell_environment_keeps_login_values_and_drops_secrets() {
+    let environment = project_shell_environment([
+        (
+            OsString::from("PATH"),
+            OsString::from("/custom/bin:/usr/bin"),
+        ),
+        (OsString::from("HOME"), OsString::from("/home/test")),
+        (OsString::from("USER"), OsString::from("test")),
+        (OsString::from("SHELL"), OsString::from("/bin/sh")),
+        (OsString::from("LANG"), OsString::from("en_US.UTF-8")),
+        (OsString::from("TERM"), OsString::from("xterm")),
+        (OsString::from("TMPDIR"), OsString::from("/tmp")),
+        (
+            OsString::from("AWS_SECRET_ACCESS_KEY"),
+            OsString::from("must-not-pass"),
+        ),
+        (
+            OsString::from("OPENAI_API_KEY"),
+            OsString::from("must-not-pass"),
+        ),
+        (
+            OsString::from("UNRELATED_SETTING"),
+            OsString::from("must-not-pass"),
+        ),
+    ]);
+    let environment: HashMap<_, _> = environment.into_iter().collect();
+
+    assert_eq!(environment.len(), 7);
+    assert_eq!(
+        environment.get(std::ffi::OsStr::new("HOME")),
+        Some(&OsString::from("/home/test"))
+    );
+    assert_eq!(
+        environment.get(std::ffi::OsStr::new("USER")),
+        Some(&OsString::from("test"))
+    );
+    let path = environment.get(std::ffi::OsStr::new("PATH")).unwrap();
+    let path_entries = std::env::split_paths(path).collect::<Vec<_>>();
+    assert_eq!(path_entries[0], PathBuf::from("/custom/bin"));
+    for standard in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+        assert!(path_entries.contains(&PathBuf::from(standard)));
+    }
+    assert!(!environment.contains_key(std::ffi::OsStr::new("AWS_SECRET_ACCESS_KEY")));
+    assert!(!environment.contains_key(std::ffi::OsStr::new("OPENAI_API_KEY")));
+    assert!(!environment.contains_key(std::ffi::OsStr::new("UNRELATED_SETTING")));
+}
+
+#[test]
+fn project_shell_timeout_defaults_to_ten_minutes_and_accepts_a_longer_call_limit() {
+    assert_eq!(
+        project_shell_timeout_seconds(&serde_json::json!({"command": "true"})),
+        Some(10 * 60)
+    );
+    assert_eq!(
+        project_shell_timeout_seconds(
+            &serde_json::json!({"command": "true", "timeout_seconds": 1800})
+        ),
+        Some(1800)
+    );
+    assert_eq!(
+        project_shell_timeout_seconds(
+            &serde_json::json!({"command": "true", "timeout_seconds": 0})
+        ),
+        None
+    );
+    assert_eq!(
+        project_shell_timeout_seconds(
+            &serde_json::json!({"command": "true", "timeout_seconds": -1})
+        ),
+        None
+    );
 }
 
 #[test]

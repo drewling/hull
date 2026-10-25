@@ -256,6 +256,8 @@ impl ToolRegistration {
 
     /// Registers a shell that runs commands from the active project's root.
     ///
+    /// Calls may set `timeout_seconds` from 1 to 86,400 seconds. The default is 600 seconds.
+    ///
     /// Runtime resolves the root from the current project when the tool is invoked. The shell
     /// command is provided by the model and is not subject to the fixed-executable argument
     /// restrictions of [`Self::bounded_process`].
@@ -265,7 +267,10 @@ impl ToolRegistration {
             "shell",
             serde_json::json!({
                 "type": "object",
-                "properties": {"command": {"type": "string"}},
+                "properties": {
+                    "command": {"type": "string"},
+                    "timeout_seconds": {"type": "integer"}
+                },
                 "required": ["command"],
                 "additionalProperties": false
             }),
