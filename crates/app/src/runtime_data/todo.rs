@@ -55,9 +55,10 @@ mod tests {
     fn seat_view_data_reads_a_persisted_plan_through_runtime() {
         let root: PathBuf = std::env::temp_dir().join(format!("hull-seat-todo-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
-        let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
-        let data = host.data();
-        let project = data.project();
+        let mut setup_host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
+        let project = setup_host.data().project();
+        setup_host.shutdown_and_join();
+        drop(setup_host);
         let seat = SeatId::new();
         let store = Store::open(root.join("hull.sqlite")).unwrap();
         store
@@ -127,14 +128,18 @@ mod tests {
             })
             .unwrap()
             .plan;
+        drop(store);
 
+        let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host restarts");
+        let data = host.data();
+        assert_eq!(data.project(), project);
         let seat_plan = block_on_without_tokio(data.load_seat_todo_plan(seat))
             .expect("seat view reads the saved plan through Runtime");
         assert_eq!(seat_plan, saved);
         assert_eq!(seat_plan.items, items);
 
         host.shutdown_and_join();
-        drop(store);
+        drop(host);
         let _ = fs::remove_dir_all(root);
     }
 }
