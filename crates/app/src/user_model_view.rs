@@ -308,7 +308,7 @@ use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData, user_model::UserModelBundle},
     theme::{
         BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        PROJECT_HOME_MAX_WIDTH, Theme, spacing,
+        PROJECT_HOME_MAX_WIDTH, SURFACE_RADIUS, Theme, spacing,
     },
 };
 
@@ -1377,26 +1377,28 @@ impl Render for UserModelView {
                     ),
             );
         content = content.child(control_bar);
-        if let Some(notice) = &self.notice {
-            let notice_element = div()
-                .w_full()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(notice.clone());
-            content = content.child(
-                if self.notice_fading_revision == Some(self.notice_revision) {
-                    notice_element
-                        .with_animation(
-                            format!("user-model-saved-notice-{}", self.notice_revision),
-                            Animation::new(Duration::from_millis(240)),
-                            |element, delta| element.opacity(1.0 - delta),
-                        )
-                        .into_any_element()
-                } else {
-                    notice_element.into_any_element()
-                },
-            );
-        }
+        let notice_element = div()
+            .w_full()
+            .min_h(px(META_SIZE + spacing::XS))
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted);
+        let notice_element = if let Some(notice) = &self.notice {
+            let notice_element = notice_element.child(notice.clone());
+            if self.notice_fading_revision == Some(self.notice_revision) {
+                notice_element
+                    .with_animation(
+                        format!("user-model-saved-notice-{}", self.notice_revision),
+                        Animation::new(Duration::from_millis(240)),
+                        |element, delta| element.opacity(1.0 - delta),
+                    )
+                    .into_any_element()
+            } else {
+                notice_element.into_any_element()
+            }
+        } else {
+            notice_element.into_any_element()
+        };
+        content = content.child(notice_element);
         if snapshot.is_some_and(|snapshot| !snapshot.controls.learn_enabled()) {
             content = content.child(
                 div()
@@ -1412,7 +1414,7 @@ impl Render for UserModelView {
                     .gap(px(spacing::XS))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(div().size(px(6.)).rounded(px(3.)).bg(theme.status_waiting))
+                    .child(div().size(px(6.)).rounded_full().bg(theme.status_waiting))
                     .child(format!(
                         "{} new {} since the last update.",
                         if bundle.is_some_and(|bundle| bundle.evidence.next.is_some()) {
@@ -1437,7 +1439,7 @@ impl Render for UserModelView {
                     .p(px(spacing::SM))
                     .border_1()
                     .border_color(theme.border_strong)
-                    .rounded(px(CONTROL_RADIUS))
+                    .rounded(px(SURFACE_RADIUS))
                     .bg(theme.raised)
                     .child(
                         div()
@@ -1514,7 +1516,7 @@ impl Render for UserModelView {
                         .justify_between()
                         .gap(px(spacing::MD))
                         .p(px(spacing::MD))
-                        .rounded(px(CONTROL_RADIUS))
+                        .rounded(px(SURFACE_RADIUS))
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.raised)
@@ -1590,7 +1592,7 @@ impl Render for UserModelView {
                             .flex_col()
                             .border_1()
                             .border_color(theme.border)
-                            .rounded(px(CONTROL_RADIUS))
+                            .rounded(px(SURFACE_RADIUS))
                             .overflow_hidden();
                         if self.list_focus.is_focused(window)
                             && focused_belief_id.is_some_and(|id| id.dimension == dimension)
@@ -1724,7 +1726,9 @@ impl Render for UserModelView {
                                                 h_flex().w_full().justify_start().child(
                                                 Button::new(belief_element_id("belief-show-all", dimension, belief_index))
                                                     .label(format!("Show all {detail_count}"))
-                                                    .small().ghost().text_color(theme.text_muted).on_click(move |_, _, cx| {
+                                                    .small()
+                                                    .text()
+                                                    .text_color(theme.text_muted).on_click(move |_, _, cx| {
                                                         let _ = handler.update(cx, |view, cx| {
                                                             view.show_all_evidence = Some(row_id.clone());
                                                             cx.notify();
@@ -1870,7 +1874,6 @@ impl Render for UserModelView {
                         .gap(px(spacing::XS))
                         .px(px(spacing::SM))
                         .py(px(spacing::XS))
-                        .rounded(px(CONTROL_RADIUS))
                         .hover(|style| style.bg(theme.hover))
                         .child(
                             h_flex()

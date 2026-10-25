@@ -45,7 +45,7 @@ pub(super) fn project_switcher_header(
             this.w(px(SIDEBAR_RAIL_WIDTH)).mx(px(0.)).justify_center()
         })
         .when(compact, |this| this.px(px(0.)))
-        .rounded(px(8.))
+        .rounded(px(crate::theme::CONTROL_RADIUS))
         .justify_start()
         .when(compact, gpui::Styled::justify_center)
         .when(focused, |this| this.border_1().border_color(theme.focus))
@@ -64,7 +64,7 @@ pub(super) fn project_switcher_header(
                 .child(
                     div()
                         .size(px(crate::theme::SIDEBAR_MARK_BOX_SIZE))
-                        .rounded(px(5.))
+                        .rounded(px(crate::theme::CONTROL_RADIUS))
                         .bg(theme.raised)
                         .flex()
                         .items_center()
