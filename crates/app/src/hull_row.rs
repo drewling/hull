@@ -122,17 +122,15 @@ impl RenderOnce for HullRow {
         if let Some(on_mouse_move) = self.on_mouse_move {
             row = row.on_mouse_move(move |event, window, cx| on_mouse_move(event, window, cx));
         }
-        if let Some(focus_ring) = keyboard_focus_ring(&theme, self.keyboard_focused) {
-            row = row.shadow(vec![focus_ring]);
+        if self.keyboard_focused {
+            row = row.shadow(vec![keyboard_focus_ring(&theme)]);
         }
         if self.focusable || self.focus_handle.is_some() {
             row = row.focusable().tab_stop(true);
             if let Some(focus_handle) = self.focus_handle {
                 row = row.track_focus(&focus_handle);
             }
-            row = row.focus_visible(|style| {
-                style.shadow(vec![keyboard_focus_ring(&theme, true).expect("focus ring")])
-            });
+            row = row.focus_visible(|style| style.shadow(vec![keyboard_focus_ring(&theme)]));
         }
         if let Some(label) = self.accessibility_label {
             row = row.aria_label(label);
@@ -148,12 +146,10 @@ impl RenderOnce for HullRow {
     }
 }
 
-fn keyboard_focus_ring(theme: &Theme, keyboard_focused: bool) -> Option<BoxShadow> {
-    keyboard_focused.then(|| {
-        BoxShadow::new(px(0.), px(0.), theme.focus.into())
-            .spread_radius(px(1.))
-            .inset()
-    })
+fn keyboard_focus_ring(theme: &Theme) -> BoxShadow {
+    BoxShadow::new(px(0.), px(0.), theme.focus.into())
+        .spread_radius(px(1.))
+        .inset()
 }
 
 #[cfg(test)]
@@ -218,9 +214,7 @@ mod tests {
     #[test]
     fn keyboard_focused_row_uses_inset_ring_without_focus_handle() {
         let theme = Theme::for_appearance(WindowAppearance::Light, false);
-        assert!(keyboard_focus_ring(&theme, false).is_none());
-        let ring = keyboard_focus_ring(&theme, true)
-            .expect("keyboard-focused rows need a ring even without a FocusHandle");
+        let ring = keyboard_focus_ring(&theme);
 
         assert!(ring.inset);
         assert_eq!(ring.spread_radius, px(1.));
