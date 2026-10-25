@@ -154,8 +154,7 @@ async fn optional_saved_oauth_route_skill_and_command_use_hull_cli_and_disposabl
     let seat = seat.to_string();
     let binary = env!("CARGO_BIN_EXE_hull");
     let child_home = env::var_os("HULL_REAL_PROVIDER_CHILD_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| data_dir.to_path_buf());
+        .map_or_else(|| data_dir.to_path_buf(), PathBuf::from);
     let mut send_command = Command::new(binary);
     send_command
         .env("HULL_DATA_DIR", data_dir)
