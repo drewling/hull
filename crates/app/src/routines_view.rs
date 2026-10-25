@@ -38,6 +38,13 @@ use crate::{
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
 
+pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some("RoutineEditor > Input")),
+        gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("RoutineEditor > Input")),
+    ]
+}
+
 // Debug-only fixtures for deterministic Routines review captures.
 #[cfg(debug_assertions)]
 fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
@@ -589,44 +596,15 @@ impl RoutinesView {
             window.prevent_default();
             cx.stop_propagation();
         } else if matches!(key, EditorKeyAction::Next | EditorKeyAction::Previous) {
-            if key == EditorKeyAction::Previous {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
-            if !self.editor_focus.contains_focused(window, cx) {
-                if key == EditorKeyAction::Previous {
-                    if let Some(last_stop) = self.last_editor_tab_stop(window, cx) {
-                        last_stop.focus(window, cx);
-                    }
-                } else {
-                    self.outcome_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .focus(window, cx);
-                }
-            }
+            self.move_editor_focus(key == EditorKeyAction::Previous, window, cx);
             window.prevent_default();
             cx.stop_propagation();
         }
     }
 
-    fn last_editor_tab_stop(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<FocusHandle> {
-        self.editor_focus.focus(window, cx);
-        window.focus_next(cx);
-        let mut last_stop = None;
-        while let Some(focused) = window.focused(cx) {
-            if !self.editor_focus.contains(&focused, window) {
-                break;
-            }
-            last_stop = Some(focused);
-            window.focus_next(cx);
-        }
-        last_stop
+    fn move_editor_focus(&mut self, previous: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let first_stop = self.outcome_input.read(cx).focus_handle(cx);
+        move_focus_in_editor(&self.editor_focus, &first_stop, previous, window, cx);
     }
 
     fn cycle_target(&mut self, cx: &mut Context<Self>) {
@@ -1180,6 +1158,7 @@ impl RoutinesView {
             }))
             .child(
                 div()
+                    .key_context("RoutineEditor")
                     .track_focus(&self.editor_focus)
                     .tab_group()
                     .tab_stop(false)
@@ -1839,6 +1818,40 @@ enum EditorKeyAction {
     Unhandled,
 }
 
+fn move_focus_in_editor(
+    group: &FocusHandle,
+    first_stop: &FocusHandle,
+    previous: bool,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    if previous {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
+    if group.contains_focused(window, cx) {
+        return;
+    }
+    if previous {
+        group.focus(window, cx);
+        window.focus_next(cx);
+        let mut last_stop = None;
+        while let Some(focused) = window.focused(cx) {
+            if !group.contains(&focused, window) {
+                break;
+            }
+            last_stop = Some(focused);
+            window.focus_next(cx);
+        }
+        if let Some(last_stop) = last_stop {
+            last_stop.focus(window, cx);
+        }
+    } else {
+        first_stop.focus(window, cx);
+    }
+}
+
 fn editor_key_action(key: &str, shift: bool, other_modifiers: bool) -> EditorKeyAction {
     if key.eq_ignore_ascii_case("escape") && !shift && !other_modifiers {
         EditorKeyAction::Close
@@ -1937,10 +1950,79 @@ fn clock_label(hour: i8, minute: i8) -> String {
 mod tests {
     use super::{
         EditorKeyAction, append_zone_label, clock_label, editor_key_action, last_run_display,
-        parse_clock, short_zone_label, unchanged_one_off, weekday_label,
+        move_focus_in_editor, parse_clock, short_zone_label, unchanged_one_off, weekday_label,
     };
     use chrono::{DateTime, FixedOffset};
+    use gpui::{
+        AppContext as _, FocusHandle, Focusable as _, IntoElement, Render, div, prelude::*,
+    };
+    use gpui_component::input::{Textarea, TextareaState};
     use hull_core::{Recurrence, Timestamp};
+
+    struct FocusHarness {
+        group: FocusHandle,
+        name: FocusHandle,
+        instruction: gpui::Entity<TextareaState>,
+        instruction_focus: FocusHandle,
+        frequency: FocusHandle,
+        time: FocusHandle,
+        seat: FocusHandle,
+        cancel: FocusHandle,
+        save: FocusHandle,
+        handled_tabs: usize,
+    }
+
+    impl Render for FocusHarness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let control = |label: &'static str, focus: &FocusHandle| {
+                div().track_focus(focus).tab_stop(true).child(label)
+            };
+            div()
+                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    let action = super::editor_key_action(
+                        event.keystroke.key.as_str(),
+                        event.keystroke.modifiers.shift,
+                        event.keystroke.modifiers.control
+                            || event.keystroke.modifiers.alt
+                            || event.keystroke.modifiers.platform
+                            || event.keystroke.modifiers.function,
+                    );
+                    match action {
+                        EditorKeyAction::Next | EditorKeyAction::Previous => {
+                            this.handled_tabs += 1;
+                            move_focus_in_editor(
+                                &this.group,
+                                &this.name,
+                                action == EditorKeyAction::Previous,
+                                window,
+                                cx,
+                            );
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                        EditorKeyAction::Close | EditorKeyAction::Unhandled => {}
+                    }
+                }))
+                .child(
+                    div()
+                        .key_context("RoutineEditor")
+                        .track_focus(&self.group)
+                        .tab_group()
+                        .tab_stop(false)
+                        .child(control("Name", &self.name))
+                        .child(Textarea::new(&self.instruction).h(gpui::px(80.)))
+                        .child(control("Frequency", &self.frequency))
+                        .child(control("Time", &self.time))
+                        .child(control("Seat", &self.seat))
+                        .child(control("Cancel", &self.cancel))
+                        .child(control("Save", &self.save)),
+                )
+        }
+    }
 
     #[test]
     fn clock_input_accepts_only_hours_and_minutes_in_range() {
@@ -2022,6 +2104,53 @@ mod tests {
             editor_key_action("escape", true, false),
             EditorKeyAction::Unhandled
         );
+    }
+
+    #[gpui::test]
+    fn routine_editor_tab_moves_out_of_instruction_and_wraps_within_dialog(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.bind_keys(super::editor_tab_bindings()));
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let instruction =
+                cx.new(|cx| TextareaState::new(window, cx).default_value("Work instruction"));
+            let instruction_focus = instruction.read(cx).focus_handle(cx);
+            instruction.update(cx, |state, cx| state.focus(window, cx));
+            FocusHarness {
+                group: cx.focus_handle(),
+                name: cx.focus_handle().tab_stop(true),
+                instruction,
+                instruction_focus,
+                frequency: cx.focus_handle().tab_stop(true),
+                time: cx.focus_handle().tab_stop(true),
+                seat: cx.focus_handle().tab_stop(true),
+                cancel: cx.focus_handle().tab_stop(true),
+                save: cx.focus_handle().tab_stop(true),
+                handled_tabs: 0,
+            }
+        });
+        window.update(|window, cx| {
+            assert!(harness.read(cx).instruction_focus.is_focused(window));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(harness.read(cx).handled_tabs, 1);
+            let instruction = harness.read(cx).instruction.clone();
+            assert_eq!(instruction.read(cx).value(), "Work instruction");
+            assert!(harness.read(cx).frequency.is_focused(window));
+        });
+
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            assert!(harness.read(cx).instruction_focus.is_focused(window));
+        });
+
+        window.simulate_keystrokes("tab tab tab tab tab");
+        window.update(|window, cx| assert!(harness.read(cx).save.is_focused(window)));
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| assert!(harness.read(cx).name.is_focused(window)));
     }
 
     #[test]
