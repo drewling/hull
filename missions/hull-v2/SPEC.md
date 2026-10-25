@@ -3,20 +3,39 @@ id: OPR.99.0.18
 mission: hull-v2
 stage: planned
 created: 2026-10-24
-intent: "Extend the Hull seat harness with skills and slash commands, hooks and web search, on the shared formats so existing configs work unchanged."
+intent: "Extend the same Hull seats with reusable skills and commands, authored lifecycle hooks and source-backed web research."
 depends_on: ["OPR.99.0.17"]
 ---
 
 # Mission: Hull v2
 
-## Intent
+## What this is
 
-The harness features left over from the first mission. Source specs: [GOAL-V2.md](../../GOAL-V2.md), full original with links in `docs/research/harness-feature-specs-original.md`. Not started. Begins only after hull-v1 is accepted, unless Tayo says otherwise.
+A team can reuse the user's workflow files, run automation at known lifecycle points, and research with traceable sources, without leaving Hull or switching to another harness. The authoritative requirements and primary references are in [GOAL-V2.md](../../GOAL-V2.md). This is specification work only. Implementation starts after hull-v1 acceptance unless Tayo changes that order.
 
-## Slices
+V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish. This mission does not inherit permission to mark them complete. The preserved slice10-contract branch was merged as input, keeping current V1 files unchanged and avoiding duplicate turn-cap or mode-layer work.
 
-| # | Slice | What |
-|---|---|---|
-| 01 | skills-and-commands | `SKILL.md` skills with progressive loading, Markdown slash commands, built-ins in the command palette |
-| 02 | hooks | Claude-format hooks, six events, exit code 2 blocks, approval for project hooks |
-| 03 | web-search | `web_search` and `web_fetch` with provider failover and safe fetching |
+## Ordered slices
+
+| Order | Slice | Observable outcome |
+| --- | --- | --- |
+| 01 | [Skills and commands](slices/01-skills-and-commands/SPEC.md) | A seat loads a skill on demand and the user runs a named command with visible source and expansion. |
+| 02 | [Hooks](slices/02-hooks/SPEC.md) | Authored lifecycle automation runs once at the right event, with honest pre-action veto and post-action feedback. |
+| 03 | [Web search](slices/03-web-search/SPEC.md) | A seat searches, reads and cites pages, with explicit fallback and failures. |
+
+Build and accept in this order, after V1 slice 12, slice 04 acceptance and Open nits in the [approved queue](../hull-v1/PROGRESS.md#after-slice-11). This is queued implementation, not a spec-only end state. Independent research does not activate later slices or stop current V1 work. Each slice's PROGRESS lists its next steps; mission YAML leaves all slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
+
+## Requirements shared by every slice
+
+1. App and CLI use the same underlying Runtime behavior and durable transcript. A restart does not silently replace loaded instructions, duplicate an effect or forget the reason work stopped.
+2. The user can see the selected source/configuration, what happened, what failed and what to do next. Invalid files, unavailable tools and empty discovery have designed states and a keyboard path where interactive.
+3. Keep the one autonomy switch, three ask-first limits, project-root checks and existing cancellation/control/turn limits. No imported skill, hook result or fetched page can grant authority. No hook reapproval system or second queue.
+4. Acceptance is demonstrated through the real app and CLI. Existing behavior tests and evidence are reused, with tiny real cheap-model calls for model paths under AGENTS.md. One reviewer and the normal designer pass for UI work apply, not a new testing or approval process.
+
+## Not included
+
+A second agent engine, general plugins, browser automation, mandatory service integrations and remote/mobile access. Additional composer modes need a concrete job before being scoped. No implementation, runtime checks, screenshots or acceptance outcomes are claimed by this docs PR.
+
+## Done means
+
+All three slice proof contracts are evidenced and accepted in order, with no acceptance gaps concealed as completed work. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.

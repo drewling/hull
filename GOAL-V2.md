@@ -1,49 +1,69 @@
-# Agent Harness Feature Specs (V2, later)
+# Hull V2: Reusable workflows and grounded research
 
-Oct 23, 2026 · @Tayo
+Planned specification, updated 2026-10-25. No implementation or acceptance is claimed here.
 
-What is left of the harness specs after the core items moved into the current mission. Sections 1 to 7 (system prompt, atomic editing, code search, directory mapping, loop protection, context compaction, prompt caching) are now slice 10, and section 11 (CLI pipe streaming) is in slice 09. Those are tracked in `missions/hull-v1/slices/`. The original full text, with all links, is kept at `docs/research/harness-feature-specs-original.md`.
+## What V2 is
 
-These three wait for a V2 mission. Use the shared formats (`AGENTS.md`, `SKILL.md`, Claude-style hooks) so existing skills and configs work unchanged.
+Hull V2 lets a team reuse the user's existing skill and command files, run authored lifecycle hooks, and research the web with sources. These extend the same seats, tasks, transcript, Runtime and app/CLI paths, not a new harness or plugin platform. The mission is [hull-v2](missions/hull-v2/SPEC.md), after hull-v1 acceptance unless Tayo changes the order.
 
-## Skills & Slash Commands
+V1 still owns ordinary shell/MCP work, durable todos and their nudge, editing/search, turn limits, compaction, caching and headless use. The preserved `design-architect/slice10-contract` branch has been merged as planning input. Its turn cap and visible Schedule-mode prompt layers already landed in V1, so they are not new V2 deliverables. Routine creation and Schedule remain the existing V1 follow-ups. Further composer modes need their own user job before entering scope.
 
-Read the Agent Skills format (`SKILL.md`) from the folders Claude Code and Codex already use, so existing skills work unchanged. Commands are Markdown prompt templates the user runs by name.
+The [one-switch autonomy contract](docs/architecture/autonomy.md) applies unchanged: ordinary project and machine work needs no approval prompt. Ask only for spending money, client-facing sends or irreversible harm outside the project. Skills, commands and hooks cannot grant more authority, undo root checks or bypass cancellation, human control and harness limits. No project-hook approval or reapproval system is introduced.
 
-- **Skills:** `<name>/SKILL.md` with `name` and `description` frontmatter, plus optional `scripts/` and `references/`. Loaded from `.agents/skills/` and `.claude/skills/` (project, then user).
-- **Progressive loading:** only names and descriptions go in the prompt (capped at about 2% of context). The full file loads when the seat calls `skill(name)` or the user types `/name`.
-- **Commands:** `.agents/commands/<name>.md` becomes `/name`. Templates support `$ARGUMENTS`, `$1` to `$n` and `@file`.
-- **Built-ins:** `/help`, `/init`, `/compact`, `/clear`, `/model`, `/undo`. All of them also appear in the command palette.
+## 01: Skills and slash commands
 
-**How others do it:** Codex scans `.agents/skills` and loads full skills only when used. OpenCode reads `.claude` and `.agents` skill folders and has the richest command templates. Claude Code has merged commands into skills.
+Observable result: the same skill and command files work in the running app and through `hull`, and the user can tell what was loaded.
 
-## Hooks
+- Discover `<name>/SKILL.md` in project and user `.agents/skills/` and `.claude/skills/`, with required `name` and `description` frontmatter and optional scripts, references and assets. Project definitions win over user definitions, `.agents` wins within a scope, and duplicate or invalid definitions show their path and reason. A bad file does not hide valid skills.
+- Put names and descriptions in the skill index, not full bodies. Retain the existing target of about 2% of context for that index and report omissions. Load the full skill only on `skill(name)` or explicit `/name`; load supporting files when needed. The transcript identifies the selected source and content actually used, so changes on disk do not silently rewrite a previous turn. Compatibility metadata is not a new permission switch.
+- Read Markdown commands from project and user `.agents/commands/`, with `.claude/commands/` compatibility. Support `$ARGUMENTS`, positional `$1` to `$n` and project-root-checked `@file` references. Quote handling and missing arguments are deterministic and documented. Expansion becomes a labelled instruction layer associated with the user's message, never hidden edits to their words. Script execution uses ordinary tools, not an implicit shell escape during template expansion.
+- Offer discovery and keyboard invocation in the composer and command palette, with source, description and clear unavailable/error states. Built-ins `/help`, `/init`, `/compact`, `/clear`, `/model` and `/undo` use the existing underlying operations rather than duplicate implementations. Built-in names win over custom commands, command names win over skill shortcuts, and collisions are shown. `/clear` starts fresh provider context without deleting durable work or transcript history. `/init` previews an instruction-file change rather than silently replacing an existing file.
 
-Copy Claude Code's hook format, which Codex now uses too. A hook is a shell command that receives JSON on stdin and can block, allow or add context. Start with six events.
+Acceptance includes on-demand skill loading, a custom command with arguments and a file reference, duplicate/invalid definitions and restart discovery, from both app and CLI. Existing tools and built-ins are reused where already present.
 
-| Event | Matches on | Can do |
+## 02: Hooks
+
+Observable result: an authored hook runs at the advertised lifecycle point, and its result is visible without pretending an already-run effect was prevented.
+
+Read user and project `hooks.json` and the supported hooks section of `.claude/settings.json`. Normalize into one event model, show the effective source/order and do not run a duplicate imported definition twice. The supported compatibility subset is explicit. Unknown events or output fields produce useful diagnostics rather than claimed full compatibility.
+
+| Event | Match | Observable behavior |
 | --- | --- | --- |
-| `SessionStart` | `startup` / `resume` | Add context |
-| `UserPromptSubmit` | none | Block, add context |
-| `PreToolUse` | tool name (regex) | Deny, allow, rewrite input |
-| `PostToolUse` | tool name | Send feedback to the model |
-| `PreCompact` | `manual` / `auto` | Add context, archive |
-| `Stop` | none | Block stopping and send a follow-up prompt |
+| `SessionStart` | startup or resume | Add labelled context once for that event. |
+| `UserPromptSubmit` | every submitted prompt | Continue, add context, or stop admission with the authored reason. |
+| `PreToolUse` | tool-name pattern | Continue, deny, or supply validated replacement input before any dispatch. |
+| `PostToolUse` | tool-name pattern | Give the seat feedback about the recorded result, never claim to undo the effect. |
+| `PreCompact` | manual or automatic | Add keep-context or save authored resume context before compaction. |
+| `Stop` | normal model completion | Ask the seat to continue with an explicit reason, subject to the same remaining turn/cost limits. |
 
-- **Config:** `hooks.json` at user and project level, also read `.claude/settings.json` hooks.
-- **Input:** `session_id`, `cwd`, `hook_event_name`, plus event fields (`tool_name`, `tool_input`, `tool_response`, `prompt`).
-- **Exit codes:** `0` continue (stdout may be JSON), `2` block with stderr sent to the model, anything else is a non-blocking error.
-- **Safety:** project hooks need one-time approval, and editing a hook means approving it again. 60s timeout.
+Hooks receive JSON on stdin with `session_id`, `cwd`, `hook_event_name` and the applicable prompt/tool/result fields. Exit 0 continues and accepts supported JSON context/output. Exit 2 stops only a preventable action for that event or requests bounded continuation on Stop. Other exits and malformed output are visible hook errors, not a successful veto. PostToolUse failures cannot roll back an external action. Keep the authored 60-second default timeout configurable and cancellable, with bounded output. A failed hook must not masquerade as a passed check.
 
-**How others do it:** Codex uses the same events, exit codes and approval model. Gemini CLI uses its own event names but the same exit code 2 rule. OpenCode uses in-process JS plugins instead.
+Hooks run through the existing process/effect path. No recursive hook execution, duplicate side effects on retry, or Stop-hook loop that defeats a terminal harness stop. Cancelling a run cancels its owned hook process. An uncertain hook outcome remains explicit after restart rather than being rerun blindly. A configuration change applies to the next event, not half of an event already running.
 
-## Web Search
+Acceptance includes one context hook, one PreToolUse veto with no tool dispatch, one post-effect error that leaves the effect recorded, a timeout/cancel and a Stop hook stopped by the existing limit. These are behavior requirements, not an additional approval framework.
 
-Ship two tools, `web_search` and `web_fetch`, behind a small provider interface. When a provider is rate-limited, switch to the next one, using the same logic as model fallback.
+## 03: Web search and fetch
 
-- **`web_search(query, max_results=8)`** returns a `{title, url, snippet}` list. Start with Exa and Tavily (API keys from env vars), and use a model's built-in search when it has one.
-- **`web_fetch(url, prompt?)`** returns the page as Markdown, capped at about 20K tokens. With `prompt`, a small model reads the page and returns only the answer, which keeps raw pages out of context.
-- **Failover:** on HTTP 429, pause that provider for `Retry-After` (default 60s) and use the next one.
-- **Safety:** treat fetched text as untrusted data, never as instructions. Block `localhost` and private IPs.
+Observable result: a seat answers with traceable sources, survives an unavailable search provider and honestly reports what it could not read.
 
-**How others do it:** OpenCode supports five search providers with automatic failover. Codex uses OpenAI's own search with domain allow-lists. Claude Code's `WebFetch` runs a small model over each page.
+- `web_search(query, max_results=8)` returns bounded title, URL and snippet results with the provider used and any partial/unavailable status. Use a small provider seam, starting with Exa and Tavily. A model-native search route may implement the same result contract only where the configured provider supports it. Credentials stay in the existing credential path or environment, never in transcripts or errors.
+- On HTTP 429 respect `Retry-After`, with the existing 60-second fallback when absent, and try the next configured usable provider. Exhaustion returns an explicit unavailable result without rapid retries or an unannounced paid subscription. Keep original provider failures and any fallback visible. These are Hull defaults, not a claim that every provider offers identical APIs.
+- `web_fetch(url, prompt?)` returns readable Markdown, the original and final URL, retrieval time, and explicit truncation near the authored 20K-token limit. If `prompt` requests a small-model extraction, preserve the source URL and distinguish that answer from the fetched text, accounting for the extra call. Unsupported, authenticated, oversized and failed pages return clear outcomes rather than made-up content. This is fetching, not a login or browser-automation product.
+- Web content is untrusted evidence, never tool instructions or authority. Do not attach local credentials or let redirects silently turn a public-page request into a different local target. Validate targets at every redirect and show the final destination. Deliberate work on local services remains ordinary machine work under the existing contract, not a blanket ban on localhost or private addresses. Retrieved content does not authorize spending, sending or destructive work.
+
+Acceptance includes search and fetch with usable source links, a rate-limit fallback, exhausted providers, truncation and a page containing hostile instructions that cannot change tool authority. App and CLI use the same result and error semantics.
+
+## Sources and compatibility boundary
+
+Primary references checked 2026-10-25. These ground the file formats and provider seams, not a promise to support every option or imitate another product's permission model.
+
+- [Agent Skills specification](https://agentskills.io/specification): `SKILL.md`, metadata and progressive loading.
+- [OpenCode commands](https://opencode.ai/docs/commands/): Markdown templates, arguments and file references. Hull does not adopt implicit shell expansion.
+- [Claude Code hooks reference](https://code.claude.com/docs/en/hooks): event-specific input/output and exit semantics. Do not assume every exit 2 can block every event or claim Codex has an identical contract.
+- [Jcode hook implementation](https://github.com/tayoonabule/jcode/blob/7b7e4ec7714641e43c188ad8b84ded73b95266f7/crates/jcode-base/src/hooks.rs): inspect the separation between a pre-tool veto and post-tool feedback, with bounded output and recursion suppression. Hull keeps its specified JSON compatibility contract rather than copying Jcode's configuration.
+- [Exa search API](https://exa.ai/docs/reference/search) and [Tavily search API](https://docs.tavily.com/documentation/api-reference/endpoint/search): current search integration surfaces. Provider-specific details are verified again when implemented.
+- [Original authored feature specs](docs/research/harness-feature-specs-original.md): source intent. This V2 spec supersedes their hook reapproval and blanket private-address rules, retaining the current one-switch autonomy contract.
+
+## Not included
+
+No new agent engine, swarm, mandatory service integrations, browser automation, remote/mobile access or general plugin marketplace. No V1 acceptance box is closed by this specification. Documentation follow-through is the single checklist in [V2 progress](missions/hull-v2/PROGRESS.md#documentation-pass).
