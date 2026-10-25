@@ -1,0 +1,488 @@
+use crate::{ProjectMutationContext, Runtime, RuntimeError};
+use hull_core::{
+    ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, SeatId, ToolCall,
+    ToolOutcome,
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+};
+use tokio_util::sync::CancellationToken;
+
+const MAX_READ_LEDGER_ENTRIES: usize = 4096;
+type ReadReceiptKey = (ProjectId, SeatId, RunId, u64, String);
+
+#[derive(Default)]
+pub(super) struct ReadLedger {
+    receipts: HashMap<ReadReceiptKey, ContentHash>,
+    insertion_order: VecDeque<ReadReceiptKey>,
+}
+
+impl ReadLedger {
+    fn record(
+        &mut self,
+        project: ProjectId,
+        seat: SeatId,
+        run: RunId,
+        tool_round: u64,
+        path: &str,
+        hash: ContentHash,
+    ) {
+        let key = (project, seat, run, tool_round, path.to_owned());
+        if let Some(index) = self.insertion_order.iter().position(|saved| saved == &key) {
+            self.insertion_order.remove(index);
+        }
+        self.receipts.insert(key.clone(), hash);
+        self.insertion_order.push_back(key);
+        while self.receipts.len() > MAX_READ_LEDGER_ENTRIES {
+            let Some(oldest) = self.insertion_order.pop_front() else {
+                break;
+            };
+            self.receipts.remove(&oldest);
+        }
+    }
+
+    fn take_for_edit(
+        &mut self,
+        project: ProjectId,
+        seat: SeatId,
+        run: RunId,
+        edit_round: u64,
+        path: &str,
+    ) -> Option<ContentHash> {
+        let preceding_round = edit_round.checked_sub(1).filter(|round| *round > 0);
+        let eligible_key =
+            preceding_round.map(|round| (project, seat, run, round, path.to_owned()));
+        let eligible = eligible_key
+            .as_ref()
+            .and_then(|key| self.receipts.remove(key));
+        self.remove_path_receipts(project, seat, run, path);
+        eligible
+    }
+
+    fn remove_path_receipts(&mut self, project: ProjectId, seat: SeatId, run: RunId, path: &str) {
+        self.receipts
+            .retain(|(saved_project, saved_seat, saved_run, _, saved_path), _| {
+                !(*saved_project == project
+                    && *saved_seat == seat
+                    && *saved_run == run
+                    && saved_path == path)
+            });
+        self.insertion_order
+            .retain(|key| !(key.0 == project && key.1 == seat && key.2 == run && key.4 == path));
+    }
+}
+
+pub(super) fn record_read(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    run: RunId,
+    tool_round: u64,
+    path: &ProjectRelativePath,
+    hash: ContentHash,
+) {
+    runtime
+        .inner
+        .project_file_reads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .record(project, seat, run, tool_round, path.as_str(), hash);
+}
+
+fn take_read_hash(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    run: RunId,
+    edit_round: u64,
+    path: &str,
+) -> Option<ContentHash> {
+    runtime
+        .inner
+        .project_file_reads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take_for_edit(project, seat, run, edit_round, path)
+}
+
+pub(super) fn invalidate_read(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    run: RunId,
+    path: &str,
+) {
+    runtime
+        .inner
+        .project_file_reads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove_path_receipts(project, seat, run, path);
+}
+
+pub(super) async fn edit(
+    runtime: &Runtime,
+    project: ProjectId,
+    root: PathBuf,
+    run: &RunContext,
+    mutation: &ProjectMutationContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "edit was admitted but did not start".into(),
+        };
+    }
+    if run.scope.project() != project {
+        return ToolOutcome::Denied {
+            reason: "project edit is outside the authorized project".into(),
+        };
+    }
+    let Ok(path) = ProjectRelativePath::new(
+        call.arguments()["path"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    ) else {
+        return error("invalid_path", "project-relative path is invalid");
+    };
+    let old_string = call.arguments()["old_string"].as_str().unwrap_or_default();
+    let new_string = call.arguments()["new_string"].as_str().unwrap_or_default();
+    let replace_all = call.arguments()["replace_all"].as_bool().unwrap_or(false);
+    if old_string.is_empty() || old_string.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return error(
+            "invalid_edit",
+            "old_string must be non-empty and within the edit limit",
+        );
+    }
+    if new_string.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return error("edit_too_large", "new_string exceeds the edit limit");
+    }
+
+    let Some(read_hash) = take_read_hash(
+        runtime,
+        project,
+        run.owner.seat,
+        run.run,
+        mutation.tool_round,
+        path.as_str(),
+    ) else {
+        return error("read_required", "read the project file before editing it");
+    };
+    let root_for_read = root.clone();
+    let path_for_read = path.clone();
+    let current = match tokio::task::spawn_blocking(move || {
+        super::read_project_text(&root_for_read, &path_for_read)
+    })
+    .await
+    {
+        Ok(Ok(current)) => current,
+        _ => {
+            return error(
+                "edit_read_failed",
+                "project file could not be read for editing",
+            );
+        }
+    };
+    let current_hash = ContentHash::sha256(current.as_bytes());
+    if current_hash != read_hash {
+        invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
+        return error(
+            "file_changed",
+            "project file changed since it was read; read it again",
+        );
+    }
+    let Some((updated, count)) = replace_text(&current, old_string, new_string, replace_all) else {
+        return error(
+            "edit_match_failed",
+            "old_string must match the file exactly once unless replace_all is true",
+        );
+    };
+    if updated.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return error(
+            "edit_too_large",
+            "edited file exceeds the project file limit",
+        );
+    }
+
+    match runtime
+        .write_project_file_for_turn(
+            project,
+            root,
+            mutation,
+            path.clone(),
+            Some(current_hash),
+            updated.into_bytes(),
+            cancellation,
+        )
+        .await
+    {
+        Ok(Some(record)) if record.status == hull_core::FileWriteStatus::Installed => {
+            invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: format!(
+                        "edited {path} ({count} match{})",
+                        if count == 1 { "" } else { "es" }
+                    ),
+                }],
+            }
+        }
+        Ok(Some(_)) | Ok(None) => {
+            invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
+            error(
+                "edit_conflict",
+                "project file changed before the edit could be installed",
+            )
+        }
+        Err(RuntimeError::Provider(hull_providers::ProviderError::Cancelled)) => {
+            ToolOutcome::Unknown {
+                reason: "edit was admitted but did not start".into(),
+            }
+        }
+        Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
+            reason: "project edit installation outcome requires reconciliation".into(),
+        },
+        Err(_) => error("edit_failed", "project edit could not be staged"),
+    }
+}
+
+fn error(code: &str, message: &str) -> ToolOutcome {
+    ToolOutcome::Error {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option<(String, usize)> {
+    if old.is_empty() {
+        return None;
+    }
+    let exact: Vec<_> = source
+        .match_indices(old)
+        .map(|(at, _)| at..at + old.len())
+        .collect();
+    let matches = if exact.is_empty() {
+        let (normalized_source, source_map) = normalize_with_offsets(source);
+        let normalized_old = normalize_with_offsets(old).0;
+        if normalized_old.is_empty() {
+            return None;
+        }
+        let normalized_matches: Vec<_> = normalized_source
+            .match_indices(&normalized_old)
+            .map(|(at, _)| source_map[at]..source_map[at + normalized_old.len()])
+            .collect();
+        normalized_matches
+    } else {
+        exact
+    };
+    if matches.is_empty() || (!replace_all && matches.len() != 1) {
+        return None;
+    }
+    let count = matches.len();
+    let mut result = source.to_owned();
+    let normalized_replacement = new.replace("\r\n", "\n").replace('\r', "\n");
+    for range in matches.into_iter().rev() {
+        let replacement =
+            adapt_line_endings(&normalized_replacement, &source[range.clone()], source);
+        result.replace_range(range, &replacement);
+    }
+    Some((result, count))
+}
+
+fn normalize_with_offsets(source: &str) -> (String, Vec<usize>) {
+    let bytes = source.as_bytes();
+    let mut normalized = String::with_capacity(source.len());
+    let mut source_offsets = vec![0];
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        let line_end = bytes[cursor..]
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .map_or(bytes.len(), |offset| cursor + offset);
+        let body = &source[cursor..line_end];
+        let kept = body.trim_end_matches(char::is_whitespace).len();
+        normalized.push_str(&body[..kept]);
+        source_offsets.extend(cursor + 1..=cursor + kept);
+        if line_end == bytes.len() {
+            cursor = line_end;
+            continue;
+        }
+        let newline_end = if bytes[line_end] == b'\r' && bytes.get(line_end + 1) == Some(&b'\n') {
+            line_end + 2
+        } else {
+            line_end + 1
+        };
+        normalized.push('\n');
+        source_offsets.push(newline_end);
+        cursor = newline_end;
+    }
+    (normalized, source_offsets)
+}
+
+fn adapt_line_endings(replacement: &str, matched: &str, source: &str) -> String {
+    let crlf = matched.matches("\r\n").count();
+    let lf = matched.matches('\n').count().saturating_sub(crlf);
+    let cr = matched.matches('\r').count().saturating_sub(crlf);
+    let (crlf, lf, cr) = if crlf + lf + cr == 0 {
+        let crlf = source.matches("\r\n").count();
+        (
+            crlf,
+            source.matches('\n').count().saturating_sub(crlf),
+            source.matches('\r').count().saturating_sub(crlf),
+        )
+    } else {
+        (crlf, lf, cr)
+    };
+    if crlf >= lf && crlf >= cr && crlf > 0 {
+        replacement.replace('\n', "\r\n")
+    } else if cr > lf && cr > 0 {
+        replacement.replace('\n', "\r")
+    } else {
+        replacement.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReadLedger, replace_text};
+    use hull_core::{ProjectId, RunId, SeatId};
+
+    #[test]
+    fn edit_receipt_is_one_shot_and_scoped_to_the_immediately_following_round_and_run() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let run = RunId::new();
+        let other_run = RunId::new();
+        let hash = ContentHash::sha256(b"content");
+        let mut ledger = ReadLedger::default();
+        ledger.record(project, seat, run, 1, "src/lib.rs", hash.clone());
+
+        assert!(
+            ledger
+                .take_for_edit(project, seat, other_run, 2, "src/lib.rs")
+                .is_none()
+        );
+        assert_eq!(
+            ledger.take_for_edit(project, seat, run, 2, "src/lib.rs"),
+            Some(hash)
+        );
+        assert!(
+            ledger
+                .take_for_edit(project, seat, run, 2, "src/lib.rs")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn same_round_or_stale_read_receipt_is_consumed_and_cannot_authorize_a_later_edit() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let run = RunId::new();
+        let mut ledger = ReadLedger::default();
+        ledger.record(
+            project,
+            seat,
+            run,
+            1,
+            "src/lib.rs",
+            ContentHash::sha256(b"content"),
+        );
+
+        assert!(
+            ledger
+                .take_for_edit(project, seat, run, 1, "src/lib.rs")
+                .is_none()
+        );
+        assert!(
+            ledger
+                .take_for_edit(project, seat, run, 2, "src/lib.rs")
+                .is_none()
+        );
+
+        ledger.record(
+            project,
+            seat,
+            run,
+            3,
+            "src/lib.rs",
+            ContentHash::sha256(b"content"),
+        );
+        assert!(
+            ledger
+                .take_for_edit(project, seat, run, 5, "src/lib.rs")
+                .is_none()
+        );
+        assert!(
+            ledger
+                .take_for_edit(project, seat, run, 4, "src/lib.rs")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn no_runtime_read_receipt_means_external_reads_cannot_authorize_edit() {
+        let mut ledger = ReadLedger::default();
+        assert!(
+            ledger
+                .take_for_edit(
+                    ProjectId::new(),
+                    SeatId::new(),
+                    RunId::new(),
+                    2,
+                    "src/lib.rs"
+                )
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn exact_edit_requires_unique_match_unless_replace_all_is_enabled() {
+        assert!(replace_text("one one", "one", "two", false).is_none());
+        assert_eq!(
+            replace_text("one one", "one", "two", true),
+            Some(("two two".into(), 2))
+        );
+    }
+
+    #[test]
+    fn edit_falls_back_to_line_endings_and_trailing_whitespace_only() {
+        let (edited, matches) = replace_text(
+            "alpha  \r\nbeta\r\n",
+            "alpha\nbeta\n",
+            "gamma\ndelta\n",
+            false,
+        )
+        .unwrap();
+        assert_eq!(matches, 1);
+        assert_eq!(edited, "gamma\r\ndelta\r\n");
+    }
+
+    #[test]
+    fn replacement_normalizes_crlf_input_without_duplicating_carriage_returns() {
+        let (edited, matches) = replace_text(
+            "before\r\nafter\r\n",
+            "before",
+            "first\r\nsecond\r\n",
+            false,
+        )
+        .unwrap();
+        assert_eq!(matches, 1);
+        assert_eq!(edited, "first\r\nsecond\r\nafter\r\n");
+    }
+
+    #[test]
+    fn replacement_uses_the_matched_lines_local_line_ending() {
+        let (edited, matches) =
+            replace_text("alpha\r\nbeta\ngamma\r\n", "beta\n", "one\ntwo\n", false).unwrap();
+        assert_eq!(matches, 1);
+        assert_eq!(edited, "alpha\r\none\ntwo\ngamma\r\n");
+    }
+
+    #[test]
+    fn normalized_ambiguous_edit_is_rejected() {
+        assert!(replace_text("x  \ny  \nx\ny", "x\ny", "z", false).is_none());
+    }
+}
