@@ -192,6 +192,7 @@ fn host_tool_registrations(project: ProjectId, project_root: &Path) -> Vec<ToolR
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
         ToolRegistration::project_list_dir(project, project_root),
+        ToolRegistration::project_apply_patch(project, project_root),
     ];
     if let Some(user_root) = std::env::var_os("HOME") {
         tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
@@ -651,8 +652,9 @@ mod tests {
         assert_eq!(tools[4].schema().name, "project.grep");
         assert_eq!(tools[5].schema().name, "project.glob");
         assert_eq!(tools[6].schema().name, "project.list_dir");
+        assert_eq!(tools[7].schema().name, "project.apply_patch");
         if std::env::var_os("HOME").is_some() {
-            assert_eq!(tools[7].schema().name, "skill");
+            assert_eq!(tools[8].schema().name, "skill");
         }
     }
 

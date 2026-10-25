@@ -1043,6 +1043,46 @@ fn test_runtime_with_tools(
     .unwrap()
 }
 
+async fn test_runtime_with_hooks(
+    root: &Path,
+    project_root: &Path,
+    user_data_dir: &Path,
+    adapter: Arc<dyn Provider>,
+) -> Runtime {
+    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let route_id = RouteId::from("scripted-route");
+    let provider_id = ProviderId::from("scripted");
+    let route = Route::new(
+        route_id,
+        provider_id.clone(),
+        "https://example.invalid",
+        "test-model",
+        None,
+        RouteCapabilities {
+            required: BTreeSet::from([Capability::Streaming]).into(),
+            available: BTreeSet::from([Capability::Streaming]).into(),
+        },
+    );
+    Runtime::new_with_mcp_servers_and_hooks(
+        store,
+        root.join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".to_owned(),
+            adapter,
+        }],
+        Vec::new(),
+        Vec::new(),
+        Some(crate::hooks::HookConfigPaths {
+            user_data_dir: user_data_dir.to_path_buf(),
+            project_root: project_root.to_path_buf(),
+        }),
+    )
+    .await
+    .unwrap()
+}
+
 async fn create_project_and_task(
     runtime: &Runtime,
     project: ProjectId,
@@ -5057,6 +5097,56 @@ async fn shutdown_waits_for_in_flight_store_worker_before_returning() {
 }
 
 #[tokio::test]
+async fn public_project_apply_patch_dispatch_installs_validated_file() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** End Patch";
+    let arguments = serde_json::json!({"patch": patch});
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            fragment: serde_json::to_string(&arguments).unwrap(),
+            arguments,
+        }),
+        vec![ToolRegistration::project_apply_patch(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "create the file with a patch",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(project_root.join("created.txt")).unwrap(),
+        "from patch\n"
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "This stress test repeats the complete public Runtime generate/shutdown/reopen path."
@@ -5621,3 +5711,160 @@ async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
 
 #[cfg(unix)]
 mod shell_background;
+
+#[tokio::test]
+async fn session_start_hook_context_is_recorded_and_not_replayed_on_runtime_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let stdin_path = root.path().join("session-start-stdin.json");
+    let marker_path = root.path().join("session-start-count");
+    let additional_context = "SessionStart context from the fixture";
+    let output = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": additional_context,
+        }
+    })
+    .to_string();
+    let command = format!(
+        "cat > '{}'; printf x >> '{}'; printf '%s' '{}'",
+        stdin_path.display(),
+        marker_path.display(),
+        output
+    );
+    let config = serde_json::json!({
+        "hooks": {
+            "SessionStart": [{
+                "matcher": "startup",
+                "hooks": [{"type": "command", "command": command}]
+            }]
+        }
+    });
+    std::fs::write(
+        user_data_dir.join("hooks.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let adapter = Arc::new(PromptCaptureProvider {
+        requests: requests.clone(),
+    });
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, adapter.clone()).await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Use startup context",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    let input: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&stdin_path).unwrap()).unwrap();
+    assert_eq!(input["session_id"], run.to_string());
+    assert_eq!(input["cwd"], project_root.to_string_lossy().as_ref());
+    assert_eq!(input["hook_event_name"], "SessionStart");
+    assert_eq!(std::fs::read_to_string(&marker_path).unwrap(), "x");
+    assert!(requests.lock().unwrap().iter().any(|request| {
+        request.iter().any(|message| {
+            message.role() == Role::System
+                && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains(additional_context))
+                })
+        })
+    }));
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolCall(call) if call.name() == "hull_hook.SessionStart")
+        })
+    }));
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.starts_with("hull_hook.SessionStartComplete:"))
+        })
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let restarted =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, adapter).await;
+    assert_eq!(
+        std::fs::read_to_string(&marker_path).unwrap(),
+        "x",
+        "opening a Runtime must not replay an already recorded hook"
+    );
+    restarted.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn user_prompt_submit_exit_two_prevents_provider_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let config = serde_json::json!({
+        "hooks": {
+            "UserPromptSubmit": [{
+                "hooks": [{"type": "command", "command": "exit 2"}]
+            }]
+        }
+    });
+    std::fs::write(
+        user_data_dir.join("hooks.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "This prompt must be vetoed",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert!(
+        requests.lock().unwrap().is_empty(),
+        "exit 2 from UserPromptSubmit must veto before the model provider is called"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
