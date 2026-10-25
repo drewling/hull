@@ -16,6 +16,7 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#where-it-is-today">Status</a> ·
+  <a href="docs/usage.md">Using Hull</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#contributing">Contributing</a>
 </p>
@@ -53,7 +54,7 @@ Hull learns from the choices you make and the times you correct it, and keeps a 
 
 ### Keyboard first
 
-Press ⌘K to search your seats and run actions such as switching project or hiding the sidebar, each with its shortcut shown.
+Press ⌘K to search seats, app actions, project commands and skills. Choose an action to run it, or select a prompt command or skill to start work. App actions show their shortcuts. See [Using Hull](docs/usage.md) for command and skill locations, saved work plans, background shell behavior and current Away-mode limits.
 
 <img src="assets/readme/palette.webp" width="100%" alt="The command palette open over the project home, with a search field and actions listed with their shortcuts">
 
@@ -68,12 +69,13 @@ Hull is built in slices under [`missions/hull-v1`](missions/hull-v1/NOTES.md). E
 - Runtime, storage that survives quitting and crashes, OpenAI and Anthropic providers with fallback, and MCP tools.
 - The app in light and dark: sidebar, project home, seat view with transcript and terminal, and the command palette.
 - New work from the composer, the decision inbox, routines (with next-run preview, pause, Run now and delete), and the "What Hull has learned" page.
+- Saved seat work plans in the seat view and project home, plus project-scoped foreground and background shell tools in Runtime.
 - The `hull` command line, including `hull -p` pipe mode.
 
 **Not there yet**
 
 - Taking control of a seat and handing it back still needs its final check in the release app.
-- Suggested answers in the inbox, away mode and the return briefing.
+- Suggested answers in the inbox, the complete Away switch and return briefing, and end-to-end proof of autonomy guardrails. Unattended Runtime work currently has a fixed 20-tool-round ceiling followed by one tools-off final response; this is not a limit you set in an Away screen.
 - Catching up on routine runs missed while the Mac was asleep.
 - Voice input. The plumbing exists, real speech recognition does not.
 - Seat tools for editing, search, loop protection, context compaction and prompt caching.
@@ -118,7 +120,7 @@ On first launch Hull opens an empty project. Press ⌘N, type a first job and se
 
 ## How it works
 
-You talk to a lead about an idea. When it is worth doing, the lead hands it to the seats on that project's team. Seats work on their own, and anything that needs a person comes back to your inbox. Every answer you give also teaches the user model, which Hull will use to suggest answers (not built yet).
+You talk to a lead about an idea. When it is worth doing, the lead hands it to the seats on that project's team. Seats work on their own, and anything that needs a person comes back to your inbox. Every answer you give also teaches the user model, which Hull will use to suggest answers (not built yet). Saved work plans keep a seat's steps visible across the seat view and project home. The Runtime also includes a project-scoped shell tool for foreground and background seat work.
 
 ```mermaid
 flowchart LR
@@ -171,6 +173,7 @@ Other folders: [`missions/hull-v1`](missions/hull-v1/NOTES.md) holds the slices 
 
 ## Docs
 
+- [Using Hull](docs/usage.md): command palette, prompt commands and skills, saved plans, project shell and Away-mode status
 - [Architecture](docs/architecture/README.md): runtime, durability, terminal, user model, autonomy, voice
 - [Decisions](DECISIONS.md) and [ADRs](docs/adr)
 - [Conventions](docs/CONVENTIONS.md)
