@@ -1,3 +1,4 @@
+use super::palette_rows::{palette_results_rows, palette_search_header};
 use super::*;
 
 pub(super) fn app_shell_palette_overlay(
