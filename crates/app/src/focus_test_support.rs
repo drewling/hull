@@ -10,7 +10,10 @@ pub(crate) fn assert_tab_cycle(
     start: usize,
 ) {
     assert!(!stops.is_empty(), "focus cycle must have at least one stop");
-    assert!(start < stops.len(), "starting focus stop index is out of bounds");
+    assert!(
+        start < stops.len(),
+        "starting focus stop index is out of bounds"
+    );
     assert_focused(window, stops, start);
 
     for step in 1..=stops.len() {
