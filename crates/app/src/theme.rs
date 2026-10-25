@@ -304,7 +304,44 @@ pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 mod tests {
     use super::Theme;
     use crate::fixtures::AppSeatStatus;
-    use gpui::WindowAppearance;
+    use gpui::{IntoElement, Modifiers, Render, WindowAppearance, div, point, prelude::*, px};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct ListRowHoverHarness {
+        transitions: Rc<RefCell<Vec<bool>>>,
+    }
+
+    impl Render for ListRowHoverHarness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let transitions = self.transitions.clone();
+            let theme = Theme::for_appearance(WindowAppearance::Light, false);
+            div().size_full().child(
+                theme
+                    .list_row(div().id("list-row").h(px(40.)), false)
+                    .on_hover(move |hovered, _, _| {
+                        transitions.borrow_mut().push(*hovered);
+                    }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn list_row_hover_covers_its_full_width_without_a_real_pointer(cx: &mut gpui::TestAppContext) {
+        let transitions = Rc::new(RefCell::new(Vec::new()));
+        let (view, cx) = cx.add_window_view(|_, _| ListRowHoverHarness {
+            transitions: transitions.clone(),
+        });
+        cx.run_until_parked();
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        cx.run_until_parked();
+
+        assert_eq!(&*transitions.borrow(), &[true]);
+        drop(view);
+    }
 
     #[test]
     fn overrides_apply_in_debug_or_capture_runs_never_in_a_plain_release_launch() {

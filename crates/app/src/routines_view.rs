@@ -883,7 +883,7 @@ impl RoutinesView {
             .w_full()
             .border_1()
             .border_color(theme.border)
-            .rounded(px(SURFACE_RADIUS));
+            .rounded_none();
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
             rows = rows.child(self.render_row(
