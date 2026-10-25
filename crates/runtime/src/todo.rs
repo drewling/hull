@@ -591,8 +591,15 @@ mod tests {
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
-    #[tokio::test]
-    async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_finishes() {
+    async fn run_unfinished_plan_fixture() -> (
+        tempfile::TempDir,
+        Runtime,
+        ProjectId,
+        SeatId,
+        Arc<TodoToolProvider>,
+        TodoItem,
+        TodoItem,
+    ) {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
@@ -604,14 +611,12 @@ mod tests {
             status: TodoStatus::InProgress,
             blocked_reason: None,
         };
-        let remaining_item = TodoItem {
+        let pending_item = TodoItem {
             id: hull_core::TodoItemId::new(),
             title: "Verify the remaining step".into(),
             status: TodoStatus::Pending,
             blocked_reason: None,
         };
-        let observed_outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let observed_messages = Arc::new(std::sync::Mutex::new(Vec::new()));
         let route_id = RouteId::from("todo-test-route");
         let provider_id = ProviderId::from("todo-test-provider");
         let route = Route::new(
@@ -625,13 +630,12 @@ mod tests {
                 available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
             },
         );
-        let provider = Arc::new(TodoToolProvider {
-            calls: AtomicUsize::new(0),
-            observed_outcomes: observed_outcomes.clone(),
-            observed_messages: observed_messages.clone(),
-            items: vec![active_item.clone(), remaining_item.clone()],
-            block_second_call: None,
-        });
+        let provider = todo_provider(
+            vec![active_item.clone(), pending_item.clone()],
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            None,
+        );
         let runtime = Runtime::new(
             store,
             root.path().join("artifacts"),
@@ -644,7 +648,6 @@ mod tests {
         )
         .unwrap();
         create_todo_work(&runtime, project, seat, task).await;
-        let scope = Scope::new(project, None, None).unwrap();
         let route_source = SourceRevision::new(
             ProjectRelativePath::new("route.toml").unwrap(),
             ContentHash::sha256(b"todo route"),
@@ -655,7 +658,7 @@ mod tests {
                 run: RunId::new(),
                 attempt: AttemptId::new(),
                 task,
-                scope,
+                scope: Scope::new(project, None, None).unwrap(),
                 owner: seat,
                 route: route_id,
                 route_source,
@@ -671,22 +674,39 @@ mod tests {
             })
             .await
             .unwrap();
+        (
+            root,
+            runtime,
+            project,
+            seat,
+            provider,
+            active_item,
+            pending_item,
+        )
+    }
 
+    #[tokio::test]
+    async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_finishes() {
+        let (_root, runtime, project, seat, provider, active_item, pending_item) =
+            run_unfinished_plan_fixture().await;
         assert!(provider.calls.load(Ordering::SeqCst) >= 2);
-        let outcomes = observed_outcomes.lock().unwrap();
-        let seat_plan = outcomes
-            .iter()
-            .find_map(|outcome| match outcome {
-                ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
-                    ContentBlock::Text { text } => {
-                        serde_json::from_str::<hull_core::TodoPlan>(text).ok()
+        let seat_plan = {
+            let outcomes = provider.observed_outcomes.lock().unwrap();
+            outcomes
+                .iter()
+                .find_map(|outcome| match outcome {
+                    ToolOutcome::Success { content } => {
+                        content.iter().find_map(|block| match block {
+                            ContentBlock::Text { text } => {
+                                serde_json::from_str::<hull_core::TodoPlan>(text).ok()
+                            }
+                            _ => None,
+                        })
                     }
                     _ => None,
-                }),
-                _ => None,
-            })
-            .expect("the seat receives its saved plan through the todo tool result");
-        drop(outcomes);
+                })
+                .expect("the seat receives its saved plan through the todo tool result")
+        };
         let plan = runtime
             .inner
             .store
@@ -697,10 +717,7 @@ mod tests {
             .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
             .unwrap();
         assert_eq!(plan.revision, 1);
-        assert_eq!(
-            plan.items,
-            vec![active_item.clone(), remaining_item.clone()]
-        );
+        assert_eq!(plan.items, vec![active_item.clone(), pending_item.clone()]);
         assert_eq!(
             seat_plan, plan,
             "seat and lead read the same saved projection"
@@ -708,8 +725,8 @@ mod tests {
         drop(seat_plan);
         assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
 
-        let messages = observed_messages.lock().unwrap().clone();
-        assert_unfinished_plan_nudge(&messages, &active_item.title, &remaining_item.title);
+        let messages = provider.observed_messages.lock().unwrap().clone();
+        assert_unfinished_plan_nudge(&messages, &active_item.title, &pending_item.title);
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
