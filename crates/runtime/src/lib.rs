@@ -35,8 +35,9 @@ pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use routines::RoutineNextRunPreview;
 pub use seat_view::{
-    ControlLease, EnsureNativeSeatForStart, SeatControlAcquisition, SubmitHeldDeliveryInput,
-    TranscriptContentPage, TranscriptMessageBlock,
+    ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
+    SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput, TranscriptContentPage,
+    TranscriptMessageBlock,
 };
 pub use terminal::{
     StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
@@ -399,6 +400,16 @@ pub enum RuntimeError {
     InvalidUserModelRewriteOutput,
     #[error("user-model state or source permissions changed during rewrite")]
     UserModelRewriteStale,
+    #[error("seat message must be a non-empty user text message")]
+    InvalidSeatMessage,
+}
+
+enum GenerateOutcome {
+    Submitted(CommandReceipt),
+    Held {
+        record: Box<hull_core::HeldDeliveryRecord>,
+        receipt: CommandReceipt,
+    },
 }
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
@@ -2567,7 +2578,7 @@ impl Runtime {
         owner: SeatId,
         route_id: RouteId,
         route_source: SourceRevision,
-        mut messages: Vec<Message>,
+        messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
         retry_interrupted: bool,
@@ -2577,13 +2588,115 @@ impl Runtime {
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<UserModelRewriteDispatchPin>,
     ) -> Result<CommandReceipt, RuntimeError> {
+        match self
+            .generate_inner(
+                command_id,
+                run,
+                attempt,
+                task,
+                scope,
+                owner,
+                route_id,
+                route_source,
+                messages,
+                max_output_tokens,
+                effort,
+                retry_interrupted,
+                route_plan,
+                held_submission,
+                wake_admission,
+                tool_dispatch,
+                rewrite_pin,
+                None,
+            )
+            .await?
+        {
+            GenerateOutcome::Submitted(receipt) => Ok(receipt),
+            GenerateOutcome::Held { .. } => Err(StoreError::InvalidTransition.into()),
+        }
+    }
+
+    async fn generate_for_seat_message(
+        &self,
+        input: crate::DeliverSeatMessageInput,
+        seat_message: hull_store::SeatMessageAdmissionInput,
+    ) -> Result<GenerateOutcome, RuntimeError> {
+        let execution = input.execution;
+        self.generate_inner(
+            input.command_id,
+            execution.run,
+            execution.attempt,
+            execution.task,
+            execution.scope,
+            input.seat,
+            execution.route,
+            execution.route_source,
+            vec![input.message],
+            execution.max_output_tokens,
+            None,
+            false,
+            None,
+            None,
+            None,
+            ToolDispatchMode::Enabled,
+            None,
+            Some(seat_message),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn generate_inner(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        route_id: RouteId,
+        route_source: SourceRevision,
+        mut messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
+        retry_interrupted: bool,
+        route_plan: Option<Vec<(AttemptId, RouteId)>>,
+        held_submission: Option<hull_store::HeldGenerateAdmission>,
+        wake_admission: Option<hull_store::WakeGenerateAdmission>,
+        tool_dispatch: ToolDispatchMode,
+        rewrite_pin: Option<UserModelRewriteDispatchPin>,
+        seat_message: Option<hull_store::SeatMessageAdmissionInput>,
+    ) -> Result<GenerateOutcome, RuntimeError> {
         let route_plan_hash = route_plan.as_ref().map(|routes| {
             routes
                 .iter()
                 .map(|(attempt, route)| (attempt.to_string(), route.as_str().to_owned()))
                 .collect::<Vec<_>>()
         });
-        let payload_bytes = if tool_dispatch == ToolDispatchMode::Disabled {
+        if seat_message.is_some()
+            && (retry_interrupted
+                || held_submission.is_some()
+                || wake_admission.is_some()
+                || route_plan.is_some()
+                || tool_dispatch == ToolDispatchMode::Disabled)
+        {
+            return Err(RuntimeError::InvalidRouteSet);
+        }
+        let payload_bytes = if let Some(seat_message) = seat_message.as_ref() {
+            serde_json::to_vec(&(
+                "deliver_seat_message_v1",
+                run,
+                attempt,
+                task,
+                &scope,
+                owner,
+                route_id.as_str(),
+                &route_source,
+                &messages,
+                max_output_tokens,
+                seat_message,
+            ))
+        } else if tool_dispatch == ToolDispatchMode::Disabled {
             if wake_admission.is_some() || held_submission.is_some() || route_plan.is_some() {
                 return Err(RuntimeError::InvalidRouteSet);
             }
@@ -2676,9 +2789,10 @@ impl Runtime {
         .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
         let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
         let hash_for_replay = external_payload_hash.clone();
-        if let Some(admission) = self
-            .store_call(move |store| store.replay_generate(command_id, &hash_for_replay))
-            .await?
+        if seat_message.is_none()
+            && let Some(admission) = self
+                .store_call(move |store| store.replay_generate(command_id, &hash_for_replay))
+                .await?
         {
             if let Some(cursor) = admission.receipt.last_cursor {
                 let attempt_state = self
@@ -2727,7 +2841,7 @@ impl Runtime {
                     }
                 }
             }
-            return Ok(admission.receipt);
+            return Ok(GenerateOutcome::Submitted(admission.receipt));
         }
 
         // Held-submit replay is resolved from the command receipt above. Only a first admission
@@ -2933,7 +3047,8 @@ impl Runtime {
             let route_source_for_admission = route_source.clone();
             let held_for_admission = held_submission;
             let wake_for_admission = wake_admission.clone();
-            let admission = self
+            let seat_message_for_admission = seat_message.clone();
+            let admission_decision = self
                 .store_call(move |store| {
                     let mut sources = vec![route_source_for_admission];
                     if let Some(wake) = &wake_for_admission {
@@ -2941,6 +3056,21 @@ impl Runtime {
                             wake.input.path.clone(),
                             wake.input.content_hash.clone(),
                         ));
+                    }
+                    if let Some(message) = seat_message_for_admission {
+                        return store.admit_seat_message(
+                            command_id,
+                            &hash_for_admission,
+                            run,
+                            attempt,
+                            task,
+                            &scope_for_admission,
+                            sources,
+                            owner,
+                            &holder_for_admission,
+                            expiry,
+                            &message,
+                        );
                     }
                     match (held_for_admission, wake_for_admission) {
                         (_, Some(wake)) => store.admit_wake_generate(
@@ -2981,8 +3111,18 @@ impl Runtime {
                             expiry,
                         ),
                     }
+                    .map(hull_store::SeatMessageAdmission::Admitted)
                 })
                 .await?;
+            let admission = match admission_decision {
+                hull_store::SeatMessageAdmission::Held { record, receipt } => {
+                    return Ok(GenerateOutcome::Held {
+                        record: Box::new(record),
+                        receipt,
+                    });
+                }
+                hull_store::SeatMessageAdmission::Admitted(admission) => admission,
+            };
             let lease = OwnerLease {
                 fence: admission.context.owner,
                 expires_at: expiry,
@@ -2996,7 +3136,7 @@ impl Runtime {
             newly_admitted,
         } = admission;
         if !newly_admitted {
-            return Ok(admission_receipt);
+            return Ok(GenerateOutcome::Submitted(admission_receipt));
         }
         {
             let mut reservations = self
@@ -3545,11 +3685,11 @@ impl Runtime {
             if let Some(error) = provider_error {
                 return Err(error);
             }
-            return Ok(if retry_interrupted {
+            return Ok(GenerateOutcome::Submitted(if retry_interrupted {
                 start_receipt
             } else {
                 admission_receipt
-            });
+            }));
         }
         Err(RuntimeError::Provider(ProviderError::Transient))
     }
@@ -5247,8 +5387,8 @@ mod tests {
     use super::*;
     use futures_util::stream;
     use hull_core::{
-        ContentHash, EffectId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, Scope,
-        ToolCallId, ToolResult, ToolSchema,
+        ContentHash, EffectId, HeldDeliveryId, MessageId, ProjectRelativePath, ProviderCallId,
+        QueueItemCloseReason, Role, ToolCallId, ToolResult, ToolSchema,
     };
     use hull_providers::{
         CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
@@ -5259,6 +5399,172 @@ mod tests {
         sync::{Arc, atomic::AtomicUsize},
     };
     use tokio::sync::Notify;
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let route = Route::new(
+            RouteId::from("seat-message-test"),
+            ProviderId::from("openai"),
+            "https://api.openai.com/v1",
+            "fixture-model",
+            None,
+            RouteCapabilities {
+                required: [Capability::Streaming].into_iter().collect(),
+                available: [Capability::Streaming].into_iter().collect(),
+            },
+            [DisclosureCategory::Project].into_iter().collect(),
+        );
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let runtime = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            vec![route],
+            vec![ProviderRegistration {
+                id: ProviderId::from("openai"),
+                name: "OpenAI fixture".into(),
+                adapter: Arc::new(ScriptedProvider {
+                    calls: Some(provider_calls.clone()),
+                }),
+            }],
+        )
+        .unwrap();
+        runtime
+            .store_call(move |store| store.create_project(CommandId::new(), project, "Messages"))
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
+                store.create_seat(CommandId::new(), project, seat, "Builder", "builder")
+            })
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
+                store.create_task(
+                    CommandId::new(),
+                    project,
+                    task,
+                    "Review feedback",
+                    QueueItemId::new(),
+                    seat,
+                )
+            })
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
+                store.set_seat_delivery_policy(
+                    CommandId::new(),
+                    project,
+                    seat,
+                    None,
+                    0,
+                    hull_core::DeliveryPolicy::Paused,
+                )
+            })
+            .await
+            .unwrap();
+
+        let delivery = HeldDeliveryId::new();
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Review the latest customer feedback".into(),
+            }],
+        );
+        let input = DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            delivery,
+            project,
+            seat,
+            expected_generation: None,
+            expected_control_revision: 1,
+            message,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                attempt: AttemptId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                route: RouteId::from("seat-message-test"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("provider-routes.json").unwrap(),
+                    ContentHash::sha256(b"fixture route"),
+                ),
+                max_output_tokens: Some(32),
+            },
+        };
+        let result = runtime.deliver_seat_message(input.clone()).await.unwrap();
+        let SeatMessageDelivery::Held { record, receipt } = result else {
+            panic!("paused user message should be held");
+        };
+        assert_eq!(record.source.actor, Actor::User);
+        assert_eq!(record.source.command, input.command_id);
+        assert_eq!(record.id, delivery);
+        let artifact_path = root
+            .path()
+            .join("artifacts")
+            .join(record.payload.path.as_str());
+        let artifact_bytes = std::fs::read(artifact_path).unwrap();
+        assert_eq!(
+            ContentHash::sha256(&artifact_bytes),
+            record.payload.content_hash
+        );
+        assert_eq!(
+            serde_json::from_slice::<Message>(&artifact_bytes).unwrap(),
+            input.message
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+
+        runtime
+            .store_call(move |store| {
+                store.set_seat_delivery_policy(
+                    CommandId::new(),
+                    project,
+                    seat,
+                    None,
+                    1,
+                    hull_core::DeliveryPolicy::Automatic,
+                )
+            })
+            .await
+            .unwrap();
+        let replay = runtime.deliver_seat_message(input.clone()).await.unwrap();
+        assert_eq!(
+            replay,
+            SeatMessageDelivery::Held { record, receipt },
+            "retry must return the original held disposition even after policy changes"
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+
+        let mut admitted_input = input;
+        admitted_input.command_id = CommandId::new();
+        admitted_input.delivery = HeldDeliveryId::new();
+        admitted_input.expected_control_revision = 2;
+        admitted_input.message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Review the latest customer feedback again".into(),
+            }],
+        );
+        admitted_input.execution.run = RunId::new();
+        admitted_input.execution.attempt = AttemptId::new();
+        let admitted = runtime
+            .deliver_seat_message(admitted_input.clone())
+            .await
+            .unwrap();
+        assert!(matches!(
+            admitted,
+            SeatMessageDelivery::Submitted { run, .. } if run == admitted_input.execution.run
+        ));
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    }
 
     struct ScriptedProvider {
         calls: Option<Arc<AtomicUsize>>,

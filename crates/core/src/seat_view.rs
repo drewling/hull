@@ -92,6 +92,7 @@ pub enum DeliveryPolicy {
 pub enum HeldDeliveryReason {
     DeliveryPaused,
     HumanControlActive,
+    SeatBusy,
     GenerationChanged,
     ControlStateUnknown,
 }
