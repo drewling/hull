@@ -23,7 +23,7 @@ use gpui::{AppContext as _, InteractiveElement, IntoElement, ParentElement, Rend
 struct RunningShortcutHarness {
     running: bool,
     palette_open: bool,
-    new_work_open: bool,
+    actions_seen: Vec<&'static str>,
     focus: gpui::FocusHandle,
 }
 
@@ -32,14 +32,20 @@ impl Render for RunningShortcutHarness {
         gpui::div()
             .capture_action(cx.listener(|this, _: &super::OpenNewWork, _, _| {
                 if this.running {
-                    this.new_work_open = true;
+                    this.actions_seen.push("new-work");
                 }
             }))
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if super::is_command_palette_shortcut(event) {
-                    this.palette_open = !this.palette_open;
-                    cx.stop_propagation();
-                }
+            .capture_action(cx.listener(|this, _: &super::ToggleProjectSwitcher, _, _| {
+                this.actions_seen.push("project-switcher");
+            }))
+            .capture_action(cx.listener(|this, _: &super::ScheduleWork, _, _| {
+                this.actions_seen.push("schedule-work");
+            }))
+            .capture_action(cx.listener(|this, _: &super::ToggleSidebar, _, _| {
+                this.actions_seen.push("toggle-sidebar");
+            }))
+            .capture_action(cx.listener(|this, _: &super::ToggleCommandPalette, _, _| {
+                this.palette_open = !this.palette_open;
             }))
             .child(
                 gpui::div()
@@ -57,7 +63,7 @@ fn running_seat_global_palette_shortcut_reaches_shell_past_focused_child(
     let (harness, window) = test_cx.add_window_view(|_, cx| RunningShortcutHarness {
         running: true,
         palette_open: false,
-        new_work_open: false,
+        actions_seen: Vec::new(),
         focus: cx.focus_handle(),
     });
     window.update(|window, cx| {
@@ -75,7 +81,20 @@ fn running_seat_global_palette_shortcut_reaches_shell_past_focused_child(
     window.update(|_, cx| assert!(!harness.read(cx).palette_open));
 
     window.simulate_keystrokes("cmd-n");
-    window.update(|_, cx| assert!(harness.read(cx).new_work_open));
+    window.simulate_keystrokes("cmd-shift-o");
+    window.simulate_keystrokes("cmd-shift-s");
+    window.simulate_keystrokes("cmd-\\");
+    window.update(|_, cx| {
+        assert_eq!(
+            harness.read(cx).actions_seen,
+            [
+                "new-work",
+                "project-switcher",
+                "schedule-work",
+                "toggle-sidebar"
+            ]
+        );
+    });
 }
 
 struct PaletteActivationHarness {

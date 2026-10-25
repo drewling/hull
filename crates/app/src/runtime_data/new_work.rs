@@ -278,6 +278,10 @@ impl NewWorkComposer {
         self.open
     }
 
+    pub(crate) fn debug_editor_focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.editor.read(cx).focus_handle(cx)
+    }
+
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
     }

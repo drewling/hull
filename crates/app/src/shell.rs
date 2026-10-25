@@ -67,7 +67,8 @@ gpui::actions!(
         OpenNewWork,
         ToggleProjectSwitcher,
         ScheduleWork,
-        ToggleSidebar
+        ToggleSidebar,
+        ToggleCommandPalette
     ]
 );
 
@@ -79,11 +80,8 @@ pub(crate) fn global_shortcut_bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new("cmd-shift-o", ToggleProjectSwitcher, None),
         KeyBinding::new("cmd-shift-s", ScheduleWork, None),
         KeyBinding::new("cmd-\\", ToggleSidebar, None),
+        KeyBinding::new("cmd-k", ToggleCommandPalette, None),
     ]
-}
-
-fn is_command_palette_shortcut(event: &gpui::KeyDownEvent) -> bool {
-    event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("k")
 }
 #[allow(clippy::wildcard_imports)]
 use sidebar_rows::*;
@@ -450,6 +448,22 @@ fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
 }
 
 impl AppShell {
+    pub(crate) fn debug_contains_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus_handle.contains_focused(window, cx)
+    }
+
+    pub(crate) fn debug_focus_handles(&self, window: &Window, cx: &gpui::App) -> (String, String) {
+        let focused = window
+            .focused(cx)
+            .map_or_else(|| "none".to_owned(), |handle| format!("{handle:?}"));
+        let composer_editor = self
+            .new_work
+            .as_ref()
+            .map(|composer| format!("{:?}", composer.read(cx).debug_editor_focus_handle(cx)))
+            .unwrap_or_else(|| "none".to_owned());
+        (focused, composer_editor)
+    }
+
     #[allow(clippy::too_many_lines)]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         let snapshot = launch
@@ -1703,6 +1717,14 @@ impl Render for AppShell {
                 this.toggle_roster_sidebar(window, cx);
             }
         }))
+        .capture_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+            eprintln!(
+                "CMDK ACTION focused={} shell_contains={}",
+                window.focused(cx).is_some(),
+                this.focus_handle.contains_focused(window, cx)
+            );
+            this.toggle_command_palette(window, cx);
+        }))
         .on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, _, cx| {
                 this.destination = AppDestination::Inbox;
@@ -1714,10 +1736,15 @@ impl Render for AppShell {
             this.clear_keyboard_navigation(cx);
         }))
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-            if is_command_palette_shortcut(event) {
-                this.toggle_command_palette(window, cx);
-                cx.stop_propagation();
-            } else if this.palette.is_open() {
+            if event.keystroke.key.eq_ignore_ascii_case("k") {
+                eprintln!(
+                    "CMDK KEY focused={} shell_contains={} modifiers={:?}",
+                    window.focused(cx).is_some(),
+                    this.focus_handle.contains_focused(window, cx),
+                    event.keystroke.modifiers
+                );
+            }
+            if this.palette.is_open() {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
             }
