@@ -187,12 +187,17 @@ pub(crate) fn append_prompt_commands(
                 entry.shadowed_sources.len()
             )
         };
+        let detail = if entry.description.trim().is_empty() {
+            source.to_owned()
+        } else {
+            format!("{source} · {}", entry.description)
+        };
         results.push(PaletteResult::new(
             PaletteResultId::PromptCommand(entry.name.clone()),
-            "Commands",
+            "Commands and skills",
             format!("/{}", entry.name),
-            format!("{source} · {}{shadowed}", entry.description),
-            &["command", "skill", "slash", "prompt"],
+            format!("{detail}{shadowed}"),
+            &[],
             None,
             Availability::Available,
         ));
@@ -1215,10 +1220,73 @@ mod tests {
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].label, "/review");
+        assert_eq!(results[0].group, "Commands and skills");
         assert!(results[0].detail.contains("Project command"));
         assert!(results[0].detail.contains("Review the current change"));
         assert!(results[0].detail.contains("lower-priority"));
         assert_eq!(rank_results(&results, "/review current diff").len(), 1);
+    }
+
+    #[test]
+    fn prompt_command_name_match_ranks_before_unrelated_skill_and_skill_name_stays_searchable() {
+        let mut commands = Vec::new();
+        append_prompt_commands(
+            &mut commands,
+            &[
+                CommandEntry {
+                    name: "review-diff".to_owned(),
+                    description: "Review the current change".to_owned(),
+                    source: None,
+                    kind: CommandKind::Custom,
+                    scope: Some(CommandScope::Project),
+                    shadowed_sources: Vec::new(),
+                },
+                CommandEntry {
+                    name: "impeccable".to_owned(),
+                    description: "A general interface design guide".to_owned(),
+                    source: None,
+                    kind: CommandKind::Skill,
+                    scope: Some(CommandScope::User),
+                    shadowed_sources: Vec::new(),
+                },
+                CommandEntry {
+                    name: "polish".to_owned(),
+                    description: "Use when reviewing a visual design".to_owned(),
+                    source: None,
+                    kind: CommandKind::Skill,
+                    scope: Some(CommandScope::User),
+                    shadowed_sources: Vec::new(),
+                },
+            ],
+        );
+
+        let ranked = rank_results(&commands, "review");
+
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(
+            ranked[0].id,
+            PaletteResultId::PromptCommand("review-diff".to_owned())
+        );
+        assert_eq!(
+            ranked[1].id,
+            PaletteResultId::PromptCommand("polish".to_owned())
+        );
+        assert_eq!(
+            rank_results(&commands, "impeccable")[0].id,
+            PaletteResultId::PromptCommand("impeccable".to_owned())
+        );
+        assert_eq!(
+            commands[0].detail,
+            "Project command · Review the current change"
+        );
+        assert_eq!(
+            commands[1].detail,
+            "User skill · A general interface design guide"
+        );
+        assert_eq!(
+            commands[2].detail,
+            "User skill · Use when reviewing a visual design"
+        );
     }
 
     #[test]

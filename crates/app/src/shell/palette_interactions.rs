@@ -1,6 +1,17 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+fn prompt_command_arguments(query: &str, name: &str) -> String {
+    query
+        .trim()
+        .strip_prefix('/')
+        .and_then(|query| query.strip_prefix(name))
+        .filter(|suffix| suffix.is_empty() || suffix.starts_with(char::is_whitespace))
+        .map(str::trim_start)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 impl AppShell {
     pub(super) fn selected_control_action_state(
         &self,
@@ -269,16 +280,7 @@ impl AppShell {
     }
 
     fn execute_prompt_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let arguments = self
-            .palette
-            .query()
-            .trim()
-            .strip_prefix('/')
-            .and_then(|query| query.strip_prefix(name))
-            .filter(|suffix| suffix.is_empty() || suffix.starts_with(char::is_whitespace))
-            .map(str::trim_start)
-            .unwrap_or_default()
-            .to_owned();
+        let arguments = prompt_command_arguments(self.palette.query(), name);
         self.close_palette(window, cx);
         self.initialize_new_work(window, cx);
         if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
@@ -310,5 +312,22 @@ impl AppShell {
             self.destination = AppDestination::Seats;
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_command_arguments;
+
+    #[test]
+    fn prompt_command_keeps_arguments_typed_after_palette_selection() {
+        assert_eq!(
+            prompt_command_arguments("/review-diff src/main.rs --base main", "review-diff"),
+            "src/main.rs --base main"
+        );
+        assert_eq!(
+            prompt_command_arguments("/review-diffish", "review-diff"),
+            ""
+        );
     }
 }

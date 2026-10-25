@@ -273,6 +273,9 @@ fn palette_result_label(
     div()
         .flex_1()
         .min_w(px(0.0))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
         .text_color(if available {
             theme.text
         } else {
