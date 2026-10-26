@@ -10,6 +10,20 @@ State 2026-10-25: slices 04 to 11 retain their existing implementation and accep
 
 This is the remaining queue, not a reason to stop in-flight work or undo earlier fixes. Implementation stays in numeric slice order. Finishing a later slice does not mark earlier acceptance complete.
 
+### Screen fixes (interleaved)
+
+These run alongside the numbered queue below as normal slices. They do not displace slice 12 or in-flight work. Worst screen first. Each item is one PR a person can see working, built to [its spec](../../docs/design/screens/) and the [shared patterns](../../docs/design/patterns.md), with light, dark and 900 wide captures.
+
+1. **Seat view header and control (ui-impl).** Add the screen header, status chip and button tiers to `theme.rs` or components. Move Take control and Hand back into the header as the one primary action, add the `...` overflow and delete the footer control bar. [Spec](../../docs/design/screens/seat-view.md) marks 1, 3 and 7.
+2. **Seat view plan strip (ui-impl).** Collapsed by default to one row, plan items with state icons and no state words, and Refresh as an icon button shown only after a failed load. Marks 2 and 3.
+3. **Seat view transcript (ui-impl).** Message blocks (your turn in a card, the reply as plain text, tool lines compact), a centred column, no rules between turns, and one rule under the tabs. Marks 4, 5 and 6.
+4. **Sidebar seat rows (ui-impl).** Every seat row the same height, selected or not, with the task title first and the role muted on the same line. Opening a seat from the palette opens it rather than only focusing its sidebar row. The Hull switcher menu gets Settings and Providers, which the copy already points to. Mark 8.
+5. **Project home (ui-impl-2).** Screen header pattern with New work as the primary action. One age format everywhere ("Waiting 3h", not a mix with "Active 2h" and "3 hr"). Seat strip chips use the status chip.
+6. **Inbox (ui-impl-2).** Screen header pattern. Focus lands on the first Needs-you row when the main pane takes focus. The light focus outline reaches 3:1 contrast.
+7. **Routines and New work (ui-impl-2).** Button tiers (one primary per screen), "Show all" aligned to the row inset, and the routine editor's hover and radius from `theme.rs`.
+
+### Numbered queue
+
 1. **12: Harness completeness.** Persistent per-seat todos first, then the essential gaps in [its SPEC](slices/12-harness-completeness/SPEC.md).
 2. **Slice 04 acceptance.** Close the remaining recorded-run and running-app proof gaps in [its PROGRESS](slices/04-ui-and-seat-view/PROGRESS.md). Preserve earlier sidebar fixes and their evidence.
 3. **Open nits.** Work the remaining [NOTES.md list](NOTES.md#open-nits), deleting items already fixed by polish rather than rebuilding them.
