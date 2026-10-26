@@ -25,7 +25,10 @@ struct Fixture {
     non_choice_event: hull_core::EventId,
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "The fixture builds the durable model, source, run, and authorization graph shared by acceptance scenarios."
+)]
 fn fixture() -> Fixture {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("user-model.sqlite3");
@@ -262,7 +265,10 @@ fn record(
         .unwrap()
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One fixture helper constructs a completed generation with its persisted attempt and evidence."
+)]
 fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -423,7 +429,10 @@ fn seat_episode(
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One public workflow verifies bootstrap, durable record, exact replay, and reopen deduplication."
+)]
 fn public_store_bootstraps_records_replays_and_deduplicates_atomically_across_reopen() {
     let mut fixture = fixture();
     let initial = fixture
@@ -855,7 +864,10 @@ fn replacement_is_rejected_when_learning_was_disabled_after_generation_admission
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One restart-safe workflow proves forgetting a source purges dependent content before rebuild."
+)]
 fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
     let (_directory, database, model, scope, forgotten_source, forgotten_episode, replacement_id) = {
         let fixture = fixture();

@@ -155,7 +155,10 @@ fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One transaction test verifies monotonic usage upgrades against revision and attempt authority."
+)]
 fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
@@ -335,7 +338,10 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One reopen scenario verifies transcript artifact, event, and receipt replay as one durable commit."
+)]
 fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
@@ -472,7 +478,10 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One transaction scenario checks immutable run-fence receipts across release and handoff."
+)]
 fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
@@ -575,7 +584,10 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One recovery test verifies terminal-run history and unsettled effects survive reopening."
+)]
 fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_terminal_run() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -904,7 +916,10 @@ fn run_cancellation_after_attempt_completion_uses_the_no_active_attempt_path() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One concurrency scenario proves wake claims are project-scoped, idempotent, and exclusive while live."
+)]
 fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
