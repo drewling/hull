@@ -42,6 +42,29 @@ fn manager_with_jwks(
     discovery_endpoint: Url,
     jwks_endpoint: Url,
 ) -> OpenAiSiwcSessionManager {
+    manager_with_jwks_at_lock_root(
+        store,
+        token_endpoint,
+        discovery_endpoint,
+        jwks_endpoint,
+        test_lock_root(),
+    )
+}
+
+fn test_lock_root() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "hull-openai-siwc-test-locks-{}",
+        std::process::id()
+    ))
+}
+
+fn manager_with_jwks_at_lock_root(
+    store: KeychainOpenAiSiwcStore,
+    token_endpoint: Url,
+    discovery_endpoint: Url,
+    jwks_endpoint: Url,
+    lock_root: std::path::PathBuf,
+) -> OpenAiSiwcSessionManager {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -58,6 +81,7 @@ fn manager_with_jwks(
                 discovery: discovery_endpoint,
             },
             host_id_lock: AsyncMutex::new(()),
+            lock_root,
         }),
     }
 }
@@ -815,6 +839,56 @@ async fn managers_sharing_the_keychain_serialize_refresh_for_one_registration() 
         "shared-new-access"
     );
     server.await.expect("single refresh fixture task");
+}
+
+#[tokio::test]
+async fn refresh_waiter_uses_keychain_profile_rotated_by_another_process() {
+    use super::super::oauth_file_lock::OAuthFileLock;
+
+    let root = tempfile::tempdir().expect("temporary lock root");
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
+    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let reference = CredentialRef::from("oaiapp_cross-process-refresh-test");
+    store
+        .save_profile(&reference, &stored_profile(&required_scopes(), 1))
+        .expect("save expired profile");
+    let sessions = manager_with_jwks_at_lock_root(
+        store.clone(),
+        Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
+        Url::parse("https://auth.openai.com/.well-known/openid-configuration")
+            .expect("discovery endpoint"),
+        Url::parse("https://auth.openai.com/.well-known/jwks.json").expect("JWKS endpoint"),
+        root.path().to_path_buf(),
+    );
+    let process_a_lock = OAuthFileLock::acquire(root.path(), "openai", reference.as_str())
+        .await
+        .expect("hold the other process lock");
+    let waiting_sessions = sessions.clone();
+    let waiting_reference = reference.clone();
+    let waiter = tokio::spawn(async move {
+        waiting_sessions
+            .valid_access_token(&waiting_reference)
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(
+        !waiter.is_finished(),
+        "refresh waits for the other process lock"
+    );
+
+    let mut rotated = stored_profile(&required_scopes(), unix_now().saturating_add(3600));
+    rotated.access_token = "rotated-access-from-other-process".to_owned();
+    rotated.refresh_token = "rotated-refresh-from-other-process".to_owned();
+    store
+        .save_profile(&reference, &rotated)
+        .expect("save profile rotated by the other process");
+    drop(process_a_lock);
+
+    let token = waiter
+        .await
+        .expect("refresh task")
+        .expect("fresh access token");
+    assert_eq!(token.expose(), "rotated-access-from-other-process");
 }
 
 #[tokio::test]

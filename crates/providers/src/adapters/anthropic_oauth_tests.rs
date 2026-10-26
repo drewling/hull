@@ -43,18 +43,34 @@ impl OAuthStore for MemoryStore {
 }
 
 fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager {
+    manager_with_lock_root(
+        store,
+        token,
+        std::env::temp_dir().join(format!(
+            "hull-anthropic-oauth-test-locks-{}",
+            std::process::id()
+        )),
+    )
+}
+
+fn manager_with_lock_root(
+    store: Arc<MemoryStore>,
+    token: Url,
+    lock_root: std::path::PathBuf,
+) -> AnthropicOAuthSessionManager {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(HULL_USER_AGENT)
         .build()
         .expect("fixture HTTP client");
-    AnthropicOAuthSessionManager::with_parts(
+    AnthropicOAuthSessionManager::with_parts_and_lock_root(
         client,
         store,
         Endpoints {
             authorization: Url::parse(AUTHORIZATION_URL).unwrap(),
             token,
         },
+        lock_root,
     )
 }
 
@@ -323,6 +339,63 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
     let saved = store.load(&reference).unwrap().unwrap();
     assert_eq!(saved.access_token, "refreshed-access-test");
     assert_eq!(saved.refresh_token, "retained-refresh-test");
+}
+
+#[tokio::test]
+async fn refresh_waiter_uses_keychain_tokens_rotated_by_another_process() {
+    use super::super::oauth_file_lock::OAuthFileLock;
+
+    let root = tempfile::tempdir().unwrap();
+    let reference = CredentialRef::from("anthropic-cross-process-refresh-test");
+    let store = Arc::new(MemoryStore::default());
+    store
+        .save(
+            &reference,
+            &StoredTokens {
+                access_token: "stale-access-test".to_owned(),
+                refresh_token: "stale-refresh-test".to_owned(),
+                expires_at: 1,
+                scopes: vec!["user:inference".to_owned()],
+            },
+        )
+        .unwrap();
+    let no_network = Url::parse("http://127.0.0.1:1/oauth/token").unwrap();
+    let sessions =
+        manager_with_lock_root(Arc::clone(&store), no_network, root.path().to_path_buf());
+    let process_a_lock = OAuthFileLock::acquire(root.path(), "anthropic", reference.as_str())
+        .await
+        .unwrap();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let waiting_sessions = sessions.clone();
+    let waiting_reference = reference.clone();
+    let waiter = tokio::spawn(async move {
+        started_tx.send(()).unwrap();
+        waiting_sessions
+            .valid_access_token(&waiting_reference)
+            .await
+    });
+    started_rx.await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert!(
+        !waiter.is_finished(),
+        "refresh waits for the other process lock"
+    );
+
+    store
+        .save(
+            &reference,
+            &StoredTokens {
+                access_token: "rotated-access-test".to_owned(),
+                refresh_token: "rotated-refresh-test".to_owned(),
+                expires_at: unix_now().saturating_add(3600),
+                scopes: vec!["user:inference".to_owned()],
+            },
+        )
+        .unwrap();
+    drop(process_a_lock);
+
+    let access_token = waiter.await.unwrap().unwrap();
+    assert_eq!(access_token.expose(), "rotated-access-test");
 }
 
 #[tokio::test]
