@@ -390,6 +390,7 @@ fn focus_ring_visibility(roster: &RosterUiState, narrow: bool) -> (bool, bool, b
             roster.sidebar_overlay || roster.wide_focus_target == Some(WideFocusTarget::Roster)
         };
     let detail = keyboard_navigation_active
+        && narrow
         && detail_focus_is_visible(
             narrow,
             roster.narrow_detail_focus_active,
@@ -1451,6 +1452,21 @@ impl AppShell {
         cx.notify();
     }
 
+    fn focus_wide_target(
+        &self,
+        target: WideFocusTarget,
+        reverse: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            WideFocusTarget::ProjectSwitcher => self.focus_handle.focus(window, cx),
+            WideFocusTarget::Roster => self.overlay_focus_handle.focus(window, cx),
+            WideFocusTarget::Detail if reverse => window.focus_prev(cx),
+            WideFocusTarget::Detail => window.focus_next(cx),
+        }
+    }
+
     fn handle_roster_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -1501,9 +1517,10 @@ impl AppShell {
             }
             "tab" if wide_mode => {
                 self.ui.roster.narrow_detail_focus_active = false;
+                let reverse = event.keystroke.modifiers.shift;
                 let target = step_wide_focus_target(
                     self.ui.roster.wide_focus_target,
-                    event.keystroke.modifiers.shift,
+                    reverse,
                     sidebar_is_visible(
                         false,
                         self.ui.roster.sidebar_overlay,
@@ -1514,11 +1531,8 @@ impl AppShell {
                 );
                 self.ui.roster.wide_focus_target = Some(target);
                 set_keyboard_navigation_active(&mut self.ui.roster, true);
-                if target == WideFocusTarget::Roster {
-                    self.overlay_focus_handle.focus(window, cx);
-                } else {
-                    self.focus_handle.focus(window, cx);
-                }
+                self.focus_wide_target(target, reverse, window, cx);
+                window.prevent_default();
                 cx.notify();
             }
             "enter" if !self.snapshot.seats.is_empty() => {

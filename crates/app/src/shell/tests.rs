@@ -575,14 +575,14 @@ fn wide_focus_traversal_cycles_project_roster_detail_and_reverses() {
 }
 
 #[test]
-fn detail_focus_ring_is_visible_in_wide_keyboard_navigation() {
+fn wide_detail_focus_uses_the_focused_control_not_a_pane_outline() {
     let roster = RosterUiState {
         keyboard_navigation_active: true,
         wide_focus_target: Some(WideFocusTarget::Detail),
         ..RosterUiState::default()
     };
 
-    assert_eq!(focus_ring_visibility(&roster, false), (false, false, true));
+    assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
     assert_eq!(focus_ring_visibility(&roster, true), (false, true, false));
 }
 
