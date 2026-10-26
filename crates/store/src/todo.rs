@@ -127,7 +127,7 @@ impl Store {
             input
                 .content
                 .validate()
-                .map_err(|_| StoreError::InvalidTodoPlan)?;
+                .map_err(|source| StoreError::caused(StoreError::InvalidTodoPlan, source))?;
             crate::validate_project_seat(&transaction, input.project, input.seat)?;
             let current = load_plan(&transaction, input.project, input.seat)?;
             if current.revision != input.expected_revision {
@@ -144,7 +144,7 @@ impl Store {
                 items: input.content.items.clone(),
             };
             let scope = Scope::new(input.project, None, None)
-                .map_err(|_| StoreError::MalformedRecord)?;
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = crate::append_event(
                 &transaction,
                 &scope,
@@ -165,10 +165,10 @@ impl Store {
                 params![
                     input.project.to_string(),
                     input.seat.to_string(),
-                    i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     serde_json::to_string(&plan.items)?,
                     Timestamp::now().as_utc().to_rfc3339(),
-                    i64::try_from(cursor.get()).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             let receipt = CommitReceipt {
@@ -199,7 +199,8 @@ fn load_plan(
         .optional()?;
     let (revision, items) = match row {
         Some((revision, items)) => (
-            u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+            u64::try_from(revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             serde_json::from_str::<Vec<TodoItem>>(&items)?,
         ),
         None => (0, Vec::new()),
@@ -214,6 +215,6 @@ fn load_plan(
         items: plan.items.clone(),
     }
     .validate()
-    .map_err(|_| StoreError::MalformedRecord)?;
+    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     Ok(plan)
 }

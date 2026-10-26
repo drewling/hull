@@ -276,7 +276,9 @@ fn journal_scope(scope: &ModelScope) -> Result<JournalScope, super::StoreError> 
         ModelScope::OwnerGlobal => Ok(JournalScope::OwnerGlobal),
         ModelScope::Project(project) => hull_core::Scope::new(*project, None, None)
             .map(JournalScope::Project)
-            .map_err(|_| super::StoreError::MalformedRecord),
+            .map_err(|source| {
+                super::StoreError::caused(super::StoreError::MalformedRecord, source)
+            }),
     }
 }
 
@@ -358,14 +360,15 @@ fn load_snapshot(
     Ok(UserModelSnapshot {
         model,
         scope: stored_scope,
-        state_revision: ModelStateRevision::new(
-            u64::try_from(state).map_err(|_| super::StoreError::MalformedRecord)?,
-        ),
-        evidence_cursor: EvidenceCursor::new(
-            u64::try_from(evidence).map_err(|_| super::StoreError::MalformedRecord)?,
-        ),
-        source_set_revision: u64::try_from(source_set)
-            .map_err(|_| super::StoreError::MalformedRecord)?,
+        state_revision: ModelStateRevision::new(u64::try_from(state).map_err(|source| {
+            super::StoreError::caused(super::StoreError::MalformedRecord, source)
+        })?),
+        evidence_cursor: EvidenceCursor::new(u64::try_from(evidence).map_err(|source| {
+            super::StoreError::caused(super::StoreError::MalformedRecord, source)
+        })?),
+        source_set_revision: u64::try_from(source_set).map_err(|source| {
+            super::StoreError::caused(super::StoreError::MalformedRecord, source)
+        })?,
         controls: serde_json::from_str(&controls)?,
         active_revision,
         last_actor: last_actor
@@ -429,7 +432,9 @@ pub(super) fn validate_proposal_pins(
             return Err(super::StoreError::RevisionConflict);
         };
         let episode: EvidenceEpisode = serde_json::from_str(&episode_json)?;
-        let cursor = u64::try_from(cursor).map_err(|_| super::StoreError::MalformedRecord)?;
+        let cursor = u64::try_from(cursor).map_err(|source| {
+            super::StoreError::caused(super::StoreError::MalformedRecord, source)
+        })?;
         if episode.id() != *evidence_id
             || !sources.contains(&episode.source())
             || cursor > proposal.evidence_cursor.get()
@@ -648,7 +653,9 @@ fn validate_imported_batch(input: &AdoptImportedEvidenceInput) -> Result<(), sup
 
 fn advance_n(value: u64, count: usize) -> Result<u64, super::StoreError> {
     value
-        .checked_add(u64::try_from(count).map_err(|_| super::StoreError::LimitExceeded)?)
+        .checked_add(u64::try_from(count).map_err(|source| {
+            super::StoreError::caused(super::StoreError::LimitExceeded, source)
+        })?)
         .ok_or(super::StoreError::LimitExceeded)
 }
 
@@ -701,11 +708,15 @@ fn read_state_controls(
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
     )?;
     Ok((
-        ModelStateRevision::new(
-            u64::try_from(row.0).map_err(|_| super::StoreError::MalformedRecord)?,
-        ),
-        EvidenceCursor::new(u64::try_from(row.1).map_err(|_| super::StoreError::MalformedRecord)?),
-        u64::try_from(row.2).map_err(|_| super::StoreError::MalformedRecord)?,
+        ModelStateRevision::new(u64::try_from(row.0).map_err(|source| {
+            super::StoreError::caused(super::StoreError::MalformedRecord, source)
+        })?),
+        EvidenceCursor::new(u64::try_from(row.1).map_err(|source| {
+            super::StoreError::caused(super::StoreError::MalformedRecord, source)
+        })?),
+        u64::try_from(row.2).map_err(|source| {
+            super::StoreError::caused(super::StoreError::MalformedRecord, source)
+        })?,
         serde_json::from_str(&row.3)?,
         row.4,
     ))
@@ -1185,7 +1196,7 @@ impl super::Store {
                     params![
                         input.model.to_string(),
                         source.id().to_string(),
-                        to_i64(source_set + u64::try_from(index + 1).map_err(|_| super::StoreError::LimitExceeded)?)?,
+                        to_i64(source_set + u64::try_from(index + 1).map_err(|source| super::StoreError::caused(super::StoreError::LimitExceeded, source))?)?,
                         source_json,
                     ],
                 )?;
@@ -1194,7 +1205,7 @@ impl super::Store {
             let mut last_cursor = None;
             for (index, (source, episode, episode_json)) in episodes_to_insert.iter().enumerate() {
                 let evidence_cursor = EvidenceCursor::new(
-                    evidence.get() + u64::try_from(index + 1).map_err(|_| super::StoreError::LimitExceeded)?,
+                    evidence.get() + u64::try_from(index + 1).map_err(|source| super::StoreError::caused(super::StoreError::LimitExceeded, source))?,
                 );
                 transaction.execute(
                     "INSERT INTO user_model_episodes(model_id,evidence_cursor,episode_id,source_id,dedup_key,episode_json) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -1659,7 +1670,7 @@ impl super::Store {
                 SourceStatus::Removed,
                 source.recorded_at(),
             )
-            .map_err(|_| super::StoreError::MalformedRecord)?;
+            .map_err(|source| super::StoreError::caused(super::StoreError::MalformedRecord, source))?;
             let invalidate = purge_source_content(
                 &transaction,
                 input.model,
@@ -1764,7 +1775,7 @@ impl super::Store {
                 }
             }
             let query_limit = i64::try_from(limit.saturating_add(1))
-                .map_err(|_| super::StoreError::LimitExceeded)?;
+                .map_err(|source| super::StoreError::caused(super::StoreError::LimitExceeded, source))?;
             let mut statement = transaction.prepare(
                 "SELECT evidence_cursor,episode_json FROM user_model_episodes WHERE model_id=?1 AND evidence_cursor>?2 AND evidence_cursor<=?3 ORDER BY evidence_cursor LIMIT ?4",
             )?;
@@ -1782,7 +1793,7 @@ impl super::Store {
                 let (sequence, json) = row?;
                 candidates.push((
                     EvidenceCursor::new(
-                        u64::try_from(sequence).map_err(|_| super::StoreError::MalformedRecord)?,
+                        u64::try_from(sequence).map_err(|source| super::StoreError::caused(super::StoreError::MalformedRecord, source))?,
                     ),
                     serde_json::from_str::<EvidenceEpisode>(&json)?,
                 ));
@@ -1952,7 +1963,7 @@ impl super::Store {
                 }
             }
             let query_limit = i64::try_from(limit.saturating_add(1))
-                .map_err(|_| super::StoreError::LimitExceeded)?;
+                .map_err(|source| super::StoreError::caused(super::StoreError::LimitExceeded, source))?;
             let mut statement = transaction.prepare(
                 "SELECT source_json FROM user_model_sources WHERE model_id=?1 AND registered_revision<=?2 AND (?3 IS NULL OR source_id>?3) ORDER BY source_id LIMIT ?4",
             )?;
@@ -1995,5 +2006,6 @@ impl super::Store {
 }
 
 fn to_i64(value: u64) -> Result<i64, super::StoreError> {
-    i64::try_from(value).map_err(|_| super::StoreError::LimitExceeded)
+    i64::try_from(value)
+        .map_err(|source| super::StoreError::caused(super::StoreError::LimitExceeded, source))
 }

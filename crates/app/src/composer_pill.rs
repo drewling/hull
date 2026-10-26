@@ -9,8 +9,8 @@ use gpui_component::{
 };
 
 use crate::theme::{
-    COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, COMPOSER_MAX_WIDTH, CONTROL_HEIGHT_SM,
-    CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
+    COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM,
+    META_SIZE, SURFACE_RADIUS, Theme, spacing,
 };
 
 const MIN_LINES: usize = 3;
@@ -53,6 +53,11 @@ pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut A
 pub(crate) struct ComposerPillProps {
     pub id_prefix: String,
     pub editor: Entity<TextareaState>,
+    pub input_label: String,
+    pub send_label: String,
+    pub empty_send_label: String,
+    pub max_width: f32,
+    pub show_schedule: bool,
     pub project: String,
     pub seat: String,
     pub model: String,
@@ -292,42 +297,19 @@ impl ComposerPill {
             .when_some(self.props.progress.clone(), |this, progress| {
                 this.child(progress_indicator(progress, theme))
             })
-            .child(Self::schedule_button(
-                id("schedule"),
-                self.handlers.schedule.clone(),
-                self.handlers.schedule_key.clone(),
-                &self.props.schedule_focus,
-                theme,
-            ))
-            .when(self.voice_enabled, |this| {
-                let (icon, label, tooltip) = if self.voice_draft {
-                    (
-                        IconName::Close,
-                        "Discard sample voice draft",
-                        "Discard sample voice draft",
-                    )
-                } else {
-                    (
-                        IconName::Mic,
-                        "Preview sample voice draft (sample, not speech)",
-                        "Preview sample voice draft (sample, not speech)",
-                    )
-                };
-                this.child(
-                    Button::new(id("voice-preview"))
-                        .accessibility_id(id("voice-preview"))
-                        .accessibility_label(label)
-                        .icon(icon)
-                        .size(px(COMPOSER_ACTION_SIZE))
-                        .ghost()
-                        .rounded_full()
-                        .tooltip(tooltip)
-                        .disabled(self.handlers.voice_action.is_none())
-                        .when_some(self.handlers.voice_action.clone(), |button, handler| {
-                            button.on_click(move |event, window, cx| handler(event, window, cx))
-                        }),
-                )
+            .when(self.props.show_schedule, |this| {
+                this.child(Self::schedule_button(
+                    id("schedule"),
+                    self.handlers.schedule.clone(),
+                    self.handlers.schedule_key.clone(),
+                    &self.props.schedule_focus,
+                    theme,
+                ))
             })
+            .when_some(
+                self.voice_preview_button(id("voice-preview")),
+                gpui::ParentElement::child,
+            )
             .child(
                 Button::new(id("send"))
                     .accessibility_id(id("send"))
@@ -348,18 +330,60 @@ impl ComposerPill {
             )
             .into_any_element()
     }
+
+    fn voice_preview_button(&self, id: String) -> Option<gpui::AnyElement> {
+        if !self.voice_enabled {
+            return None;
+        }
+        let (icon, label) = if self.voice_draft {
+            (IconName::Close, "Discard sample voice draft")
+        } else {
+            (
+                IconName::Mic,
+                "Preview sample voice draft (sample, not speech)",
+            )
+        };
+        Some(
+            Button::new(id.clone())
+                .accessibility_id(id)
+                .accessibility_label(label)
+                .icon(icon)
+                .size(px(COMPOSER_ACTION_SIZE))
+                .ghost()
+                .rounded_full()
+                .tooltip(label)
+                .disabled(self.handlers.voice_action.is_none())
+                .when_some(self.handlers.voice_action.clone(), |button, handler| {
+                    button.on_click(move |event, window, cx| handler(event, window, cx))
+                })
+                .into_any_element(),
+        )
+    }
 }
 
 impl RenderOnce for ComposerPill {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
-        let presentation = presentation(
+        let mut presentation = presentation(
             &ask,
             self.props.sending,
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
+        if self.props.send_label != "Send work" {
+            presentation.send_accessibility_label = if self.props.sending {
+                format!("Sending {}", self.props.send_label.to_lowercase())
+            } else if let Some(reason) = self.props.send_disabled_reason.as_deref() {
+                format!("{} unavailable: {reason}", self.props.send_label)
+            } else if ask.trim().is_empty() {
+                self.props.empty_send_label.clone()
+            } else if presentation.send_disabled {
+                format!("{} unavailable", self.props.send_label)
+            } else {
+                self.props.send_label.clone()
+            };
+        }
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 4.0);
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
@@ -368,7 +392,7 @@ impl RenderOnce for ComposerPill {
         let mut pill = div()
             .id(id("surface"))
             .w_full()
-            .max_w(px(COMPOSER_MAX_WIDTH))
+            .max_w(px(self.props.max_width))
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
@@ -390,7 +414,7 @@ impl RenderOnce for ComposerPill {
                     .text_size(px(COMPOSER_INPUT_SIZE))
                     .text_color(theme.text)
                     .accessibility_id(id("input"))
-                    .aria_label("Describe the work"),
+                    .aria_label(self.props.input_label),
             );
 
         if let Some(status) = self.voice_status {

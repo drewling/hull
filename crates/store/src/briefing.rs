@@ -106,9 +106,9 @@ impl Store {
                         project.to_string(),
                         to_i64(EventCursor::ZERO)?,
                         to_i64(high_water)?,
-                        i64::try_from(remaining + 1).map_err(|_| StoreError::LimitExceeded)?,
+                        i64::try_from(remaining + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                         i64::try_from(MAX_EVENT_PAYLOAD_BYTES)
-                            .map_err(|_| StoreError::LimitExceeded)?,
+                            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     ],
                     |row| {
                         Ok((
@@ -121,7 +121,7 @@ impl Store {
                 for row in rows {
                     let (stored_cursor, payload, payload_bytes) = row?;
                     let payload_bytes = usize::try_from(payload_bytes)
-                        .map_err(|_| StoreError::LimitExceeded)?;
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
                     scanned_bytes = scanned_bytes
                         .checked_add(payload_bytes)
                         .ok_or(StoreError::LimitExceeded)?;
@@ -133,8 +133,8 @@ impl Store {
                     }
                     let payload = payload.ok_or(StoreError::LimitExceeded)?;
                     let envelope: EventEnvelope = serde_json::from_str(&payload)
-                        .map_err(|_| StoreError::MalformedRecord)?;
-                    if u64::try_from(stored_cursor).map_err(|_| StoreError::MalformedRecord)?
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+                    if u64::try_from(stored_cursor).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                         != envelope.cursor.get()
                         || envelope.scope.project() != Some(*project)
                     {
@@ -333,8 +333,10 @@ fn load_work_evidence(
             item.to_string(),
             project.to_string(),
             to_i64(completion_cursor)?,
-            i64::try_from(MAX_BRIEFING_EVIDENCE + 1).map_err(|_| StoreError::LimitExceeded)?,
-            i64::try_from(MAX_EVENT_PAYLOAD_BYTES).map_err(|_| StoreError::LimitExceeded)?,
+            i64::try_from(MAX_BRIEFING_EVIDENCE + 1)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+            i64::try_from(MAX_EVENT_PAYLOAD_BYTES)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
         ],
         |row| row.get::<_, Option<String>>(0),
     )?;
@@ -347,7 +349,10 @@ fn load_work_evidence(
         if encoded.len() > MAX_EVENT_PAYLOAD_BYTES {
             return Err(StoreError::LimitExceeded);
         }
-        evidence.push(serde_json::from_str(&encoded).map_err(|_| StoreError::MalformedRecord)?);
+        evidence.push(
+            serde_json::from_str(&encoded)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        );
     }
     Ok(evidence)
 }
@@ -367,7 +372,7 @@ fn decision_evidence(
             params![
                 project.to_string(),
                 decision.to_string(),
-                i64::try_from(MAX_EVENT_PAYLOAD_BYTES).map_err(|_| StoreError::LimitExceeded)?,
+                i64::try_from(MAX_EVENT_PAYLOAD_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             ],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -376,8 +381,8 @@ fn decision_evidence(
         return Ok(Vec::new());
     };
     let current = current.ok_or(StoreError::LimitExceeded)?;
-    let snapshot: hull_core::DecisionSnapshot =
-        serde_json::from_str(&current).map_err(|_| StoreError::MalformedRecord)?;
+    let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&current)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     if snapshot.request.scope.project() != project || snapshot.request.id != decision {
         return Err(StoreError::MalformedRecord);
     }
@@ -418,15 +423,18 @@ fn decode_page_cursor(cursor: &BriefingCursor) -> Result<BriefingCursorClaims, S
     if cursor.as_encoded().len() > MAX_BRIEFING_CURSOR_BYTES {
         return Err(StoreError::InvalidBriefingCursor);
     }
-    serde_json::from_str(cursor.as_encoded()).map_err(|_| StoreError::InvalidBriefingCursor)
+    serde_json::from_str(cursor.as_encoded())
+        .map_err(|source| StoreError::caused(StoreError::InvalidBriefingCursor, source))
 }
 
 fn to_i64(cursor: EventCursor) -> Result<i64, StoreError> {
-    i64::try_from(cursor.get()).map_err(|_| StoreError::MalformedRecord)
+    i64::try_from(cursor.get())
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn parse_task(value: &str) -> Result<TaskId, StoreError> {
-    serde_json::from_str(&format!("\"{value}\"")).map_err(|_| StoreError::MalformedRecord)
+    serde_json::from_str(&format!("\"{value}\""))
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 #[cfg(test)]

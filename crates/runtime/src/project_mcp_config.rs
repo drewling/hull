@@ -15,6 +15,8 @@ pub enum HostMcpConfigError {
     Read(#[source] std::io::Error),
     #[error("project MCP configuration is invalid")]
     Invalid,
+    #[error("project MCP configuration is invalid")]
+    InvalidJson(#[source] serde_json::Error),
     #[error("project MCP server registration is invalid")]
     Registration,
 }
@@ -54,7 +56,7 @@ pub(crate) fn load_project_mcp_servers(
         Err(error) => return Err(HostMcpConfigError::Read(error)),
     };
     let config: ProjectMcpFile =
-        serde_json::from_slice(&contents).map_err(|_| HostMcpConfigError::Invalid)?;
+        serde_json::from_slice(&contents).map_err(HostMcpConfigError::InvalidJson)?;
     let revision = ContentHash::sha256(&contents);
     config
         .servers
@@ -300,6 +302,23 @@ mod tests {
                 panic!("HTTP config should register a Streamable HTTP transport");
             }
         }
+    }
+
+    #[test]
+    fn invalid_json_preserves_parse_cause_and_public_message() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join(".mcp.json"), b"{").unwrap();
+
+        let Err(error) = load_project_mcp_servers(ProjectId::new(), directory.path()) else {
+            panic!("invalid JSON should be rejected");
+        };
+
+        assert_eq!(error.to_string(), "project MCP configuration is invalid");
+        assert!(
+            std::error::Error::source(&error)
+                .and_then(|source| source.downcast_ref::<serde_json::Error>())
+                .is_some()
+        );
     }
 
     #[test]
