@@ -8,6 +8,8 @@ Build specifications reconciled on 2026-10-25 against current main and the one-s
 
 ## Ordered next steps
 
+First after the quality pass: **[Claude CLI provider adapter](CLAUDE-CLI-SPEC.md)**. Use the official unmodified subprocess and a Hull-owned MCP tool bridge, retaining the API-key adapter and the existing subscription path until replacement proof. This approved priority precedes the previously queued slices below; no implementation starts during the pass.
+
 1. **01 Skills and commands.** Discover and load existing skills, expand named commands visibly, then wire the same discovery and invocation into app/CLI.
 2. **02 Hooks.** Normalize the supported configuration, run the six event types through existing process ownership, then show their honest results and failures.
 3. **03 Web search.** Add source-attributed search/fetch with provider fallback, then show citations, truncation and clear unavailable results in app/CLI.
