@@ -430,4 +430,26 @@ mod tests {
                 .contains(&(ActionId::OpenCommandPalette, ActionId::OpenSettings))
         );
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_and_secondary_chord_spellings_conflict() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        assert_eq!(
+            state.set(ActionId::OpenSettings, Some("cmd-k".to_owned())),
+            Err("Command palette".to_owned())
+        );
+
+        state.overrides.insert(
+            ActionId::OpenSettings.key().to_owned(),
+            Some("cmd-k".to_owned()),
+        );
+        assert!(
+            state
+                .conflicts()
+                .contains(&(ActionId::OpenCommandPalette, ActionId::OpenSettings))
+        );
+    }
 }
