@@ -8,6 +8,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Project work and queue transitions | [project_work.rs](src/project_work.rs) |
 | Lifecycle, control and roster | [lifecycle.rs](src/lifecycle.rs), [seat_view.rs](src/seat_view.rs) |
 | Filesystem intents and undo | [staged_write.rs](src/staged_write.rs), [project_mutation.rs](src/project_mutation.rs) |
+| Project schema migrations | [migration.rs](src/migration.rs), with subsystem migrations in their owning modules |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
 
 ## Mutation and recovery
