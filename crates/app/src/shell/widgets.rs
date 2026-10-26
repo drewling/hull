@@ -34,7 +34,10 @@ pub(super) fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoE
         .child(notice.to_owned())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Passes the complete existing sidebar state once into the overlay composition."
+)]
 pub(super) fn sidebar_overlay(
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
@@ -173,8 +176,15 @@ pub(super) fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -
 
 #[allow(
     clippy::fn_params_excessive_bools,
+    reason = "The independent loading, error, and busy flags represent separate sidebar states."
+)]
+#[allow(
     clippy::too_many_arguments,
-    clippy::too_many_lines
+    reason = "The sidebar composes its existing state and callbacks without rebuilding a parallel context object."
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keeps ordered sidebar sections and their destination-specific visibility together."
 )]
 pub(super) fn sidebar(
     width: f32,

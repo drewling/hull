@@ -83,7 +83,10 @@ use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
     ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
 };
-#[allow(clippy::wildcard_imports)]
+#[allow(
+    clippy::wildcard_imports,
+    reason = "Keeps the established sidebar row variants in scope without repeating each name."
+)]
 use sidebar_rows::*;
 
 #[derive(Clone)]
@@ -110,7 +113,10 @@ struct SidebarSelection {
 #[path = "shell/tests.rs"]
 mod tests;
 
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "AppShell stores independent UI state flags for concurrently active shell surfaces."
+)]
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     inbox_subscription: Option<Subscription>,
@@ -225,7 +231,10 @@ impl AppShell {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Initializes the shell's owned views, focus handles, and runtime state as one setup sequence."
+    )]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         if cx.try_global::<KeymapState>().is_none() {
             cx.set_global(KeymapState::load());

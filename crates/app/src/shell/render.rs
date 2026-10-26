@@ -55,7 +55,10 @@ fn render_titlebar(
 }
 
 impl Render for AppShell {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps shell layer composition and input/focus dispatch in one ordered render pass."
+    )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let appearance = self
             .ui
@@ -194,7 +197,10 @@ impl Render for AppShell {
     }
 }
 impl AppShell {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps mutually exclusive top-level destination layouts in their established order."
+    )]
     fn render_body(
         &mut self,
         layout: ShellLayout,
