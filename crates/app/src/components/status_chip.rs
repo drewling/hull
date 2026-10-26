@@ -1,0 +1,35 @@
+use gpui::{IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui_component::tooltip::Tooltip;
+
+use crate::{
+    fixtures::AppSeatStatus,
+    theme::{META_SIZE, Theme, spacing},
+};
+
+/// Compact, non-interactive seat status for project and seat overview rows.
+pub(crate) fn status_chip(status: AppSeatStatus, theme: &Theme) -> impl IntoElement {
+    let mark_color = theme.status_mark_color(status, theme.increase_contrast);
+    let description = match status {
+        AppSeatStatus::Running => "Seat is working.",
+        AppSeatStatus::Waiting => "Seat is waiting.",
+        AppSeatStatus::Idle => "Seat is idle.",
+        AppSeatStatus::Failed => "The seat's latest run failed.",
+        AppSeatStatus::Stale => "The seat's status may be out of date.",
+        AppSeatStatus::Human => "You have control of this seat.",
+        AppSeatStatus::Unknown => "Seat status is unavailable.",
+    };
+    div()
+        .h(px(20.))
+        .px(px(spacing::SM))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::XS))
+        .rounded_full()
+        .bg(theme.surface)
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(div().size(px(6.)).flex_none().rounded_full().bg(mark_color))
+        .child(status.label())
+        .tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
+}
