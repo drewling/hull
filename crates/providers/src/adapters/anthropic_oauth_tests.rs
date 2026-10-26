@@ -10,6 +10,22 @@ use tokio::{
     net::TcpListener,
 };
 
+#[test]
+fn oauth_error_retains_source_without_exposing_it_in_safe_diagnostics() {
+    let marker = "private transport detail";
+    let error = AnthropicOAuthError::with_source(std::io::Error::other(marker));
+
+    assert_eq!(error.to_string(), "Anthropic sign-in failed");
+    assert!(!format!("{error:?}").contains(marker));
+    assert_eq!(
+        std::error::Error::source(&error)
+            .expect("original source")
+            .to_string(),
+        marker
+    );
+    assert_eq!(error, AnthropicOAuthError::Other);
+}
+
 #[derive(Default)]
 struct MemoryStore {
     tokens: Mutex<HashMap<String, StoredTokens>>,

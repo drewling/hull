@@ -8,6 +8,22 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+#[test]
+fn siwc_error_retains_source_without_exposing_it_in_safe_diagnostics() {
+    let marker = "private transport detail";
+    let error = OpenAiSiwcError::with_source(std::io::Error::other(marker));
+
+    assert_eq!(error.to_string(), "OpenAI sign-in failed");
+    assert!(!format!("{error:?}").contains(marker));
+    assert_eq!(
+        std::error::Error::source(&error)
+            .expect("original source")
+            .to_string(),
+        marker
+    );
+    assert_eq!(error, OpenAiSiwcError::Other);
+}
+
 fn memory_store() -> KeychainOpenAiSiwcStore {
     let backend: Arc<CredentialStore> =
         mock::Store::new().expect("create in-memory Keychain store");
