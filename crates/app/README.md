@@ -7,7 +7,7 @@ The macOS GPUI viewport. Start at [src/main.rs](src/main.rs) and [shell.rs](src/
 - [project_home.rs](src/project_home.rs), [decisions_view.rs](src/decisions_view.rs) and [routines_view.rs](src/routines_view.rs): work surfaces.
 - [theme.rs](src/theme.rs): shared visual tokens and interaction styling.
 
-The intended boundary is core values plus the Runtime facade. At the start of the [quality pass](../../missions/hull-v2/QUALITY-PASS.md), Cargo still lists a Store dependency and a provider dev-dependency. A1 removes these, this guide does not claim that refactor has landed.
+The app uses core values and the Runtime facade, including for test fixtures. Store- and provider-backed operations and DTOs cross that facade, not direct Store/provider dependencies. See the [quality pass](../../missions/hull-v2/QUALITY-PASS.md) for remaining refactors.
 
 Selection, scroll, follow-latest and focus are presentation state. They never grant a control lease, wake a seat or make a restored terminal process live. Cursor gaps rebuild projections, provisional output cannot replace durable history, and unavailable artifacts remain visible rather than becoming empty success.
 
