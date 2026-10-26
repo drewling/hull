@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream,
-    RateLimitWindowKind,
+    ProviderFuture, ProviderId, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
+    ProviderRequest, ProviderStream, RateLimitWindowKind,
 };
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome, ToolSchema};
 use reqwest::{Client, Response};
@@ -618,7 +618,7 @@ impl AnthropicStreamState {
                         .and_then(Value::as_str)
                         .map(safe_delta_type),
                 )
-                .with_protocol_diagnostic_source(source),
+                .with_protocol_diagnostic_source(*source),
             ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => self
                 .protocol_diagnostic(
                     safe_type,
@@ -648,15 +648,17 @@ impl AnthropicStreamState {
         delta_type: Option<&'static str>,
     ) -> ProviderError {
         ProviderError::ProtocolDiagnostic {
-            http_status: Some(self.http_status),
-            error_type: self.error_type,
-            event_type,
-            block_type,
-            delta_type,
-            event_types: self.event_types.clone().into_boxed_slice(),
-            open_tool_blocks: self.tools.len(),
-            stop_reason: self.stop_reason,
-            stop_seen: self.stop_seen,
+            diagnostic: Box::new(ProviderProtocolDiagnostic {
+                http_status: Some(self.http_status),
+                error_type: self.error_type,
+                event_type,
+                block_type,
+                delta_type,
+                event_types: self.event_types.clone().into_boxed_slice(),
+                open_tool_blocks: self.tools.len(),
+                stop_reason: self.stop_reason,
+                stop_seen: self.stop_seen,
+            }),
             source: None,
         }
     }
