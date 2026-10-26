@@ -1,6 +1,6 @@
 //! Inbox presentation state. Runtime remains the authority for every durable fact.
 use hull_core::{Actor, CommandId, DecisionId, DecisionSnapshot, DecisionState, ProjectId, SeatId};
-use hull_store::{
+use hull_runtime::{
     AnswerDecisionInput, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
 };
 use std::{
