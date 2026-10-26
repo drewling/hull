@@ -121,7 +121,7 @@ fn store_rejects_unfinished_todo_plan_without_exactly_one_active_item() {
 
     assert!(matches!(
         replace(&fixture, CommandId::new(), initial.revision, invalid),
-        Err(StoreError::InvalidTodoPlan)
+        Err(error) if error.is_kind(&StoreError::InvalidTodoPlan)
     ));
     assert_eq!(
         fixture
