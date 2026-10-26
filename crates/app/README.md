@@ -7,6 +7,8 @@ The macOS GPUI viewport. Start at [src/main.rs](src/main.rs) and [shell.rs](src/
 - [project_home.rs](src/project_home.rs), [decisions_view.rs](src/decisions_view.rs) and [routines_view.rs](src/routines_view.rs): work surfaces.
 - [theme.rs](src/theme.rs): shared visual tokens and interaction styling.
 
+Runtime-data loading keeps operational causes available for diagnostics without exposing them in UI copy. `ProjectLoadError::Runtime` retains its `RuntimeError` source, and `TaskFailed` retains the Tokio `JoinError` produced by failed async reads. Their `Display` text stays generic; views should map error variants to safe user-facing messages instead of rendering the cause. Busy and stopped-executor states carry no source cause.
+
 The app uses core values and the Runtime facade, including for test fixtures. Store- and provider-backed operations and DTOs cross that facade, not direct Store/provider dependencies. See the [quality pass](../../missions/hull-v2/QUALITY-PASS.md) for remaining refactors.
 
 Selection, scroll, follow-latest and focus are presentation state. They never grant a control lease, wake a seat or make a restored terminal process live. Cursor gaps rebuild projections, provisional output cannot replace durable history, and unavailable artifacts remain visible rather than becoming empty success.
