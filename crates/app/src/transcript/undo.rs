@@ -194,7 +194,7 @@ impl TranscriptView {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.surface)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 match confirmation_key_action(
                     event.keystroke.key.as_str(),
                     this.undo_confirm_focus.is_focused(window),
@@ -205,6 +205,7 @@ impl TranscriptView {
                         let focus = this.undo_button_focus.clone();
                         cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
                         cx.notify();
+                        window.prevent_default();
                         cx.stop_propagation();
                     }
                     ConfirmationAction::Focus(next) => {
@@ -213,6 +214,7 @@ impl TranscriptView {
                             ConfirmationFocus::Cancel => this.undo_cancel_focus.clone(),
                         };
                         focus.focus(window, cx);
+                        window.prevent_default();
                         cx.stop_propagation();
                     }
                     ConfirmationAction::Ignore => {}
@@ -258,25 +260,16 @@ impl TranscriptView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut feedback = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.surface);
+        let mut details = div().flex_1().min_w_0().flex().flex_col().gap_1();
         match result {
-            Ok(result) => feedback = Self::append_undo_success(feedback, result, theme),
+            Ok(result) => details = Self::append_undo_success(details, result, theme),
             Err(error) => {
-                feedback = feedback.child(
+                details = details.child(
                     div()
                         .text_color(theme.status_error)
                         .child(format!("Couldn't undo file changes: {error}")),
                 );
-                feedback = feedback.child(
+                details = details.child(
                     div().flex().items_center().gap_2().child(
                         Button::new("transcript-undo-retry")
                             .label("Retry")
@@ -290,21 +283,24 @@ impl TranscriptView {
                 );
             }
         }
-        feedback.child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1())
-                .child(
-                    Button::new("transcript-undo-dismiss")
-                        .label("Dismiss")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_undo_result(cx))),
-                ),
-        )
+        div()
+            .w_full()
+            .flex()
+            .items_start()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .child(details)
+            .child(
+                Button::new("transcript-undo-dismiss")
+                    .label("Dismiss")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_undo_result(cx))),
+            )
     }
 
     fn append_undo_success(
