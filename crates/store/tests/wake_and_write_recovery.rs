@@ -93,7 +93,10 @@ fn prepare_staged_write(
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One reopen scenario verifies stopped-wake history and exact command replay."
+)]
 fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -206,7 +209,10 @@ fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One integration scenario checks cursor, snapshot, and live-blocker revalidation before dormancy."
+)]
 fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -357,7 +363,10 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One restart scenario checks pending staged-write visibility and owner-takeover reconciliation."
+)]
 fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -646,7 +655,10 @@ fn pending_staged_write_blocks_dormancy_until_reconciled() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One timing-controlled scenario proves only due retry wakes block dormancy."
+)]
 fn only_due_retry_wakes_block_dormancy() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

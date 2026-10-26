@@ -10,6 +10,7 @@ mod auto_seat;
 pub mod cli;
 pub mod commands;
 pub mod diagnostics;
+mod generation_admission;
 mod generation_payload;
 mod generation_setup;
 mod hooks;
@@ -35,6 +36,7 @@ mod skill_tool;
 pub mod skills;
 pub mod terminal;
 mod todo;
+mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
@@ -114,10 +116,11 @@ use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
+#[cfg(test)]
+use hull_store::GeneratePayloadHashV1;
 use hull_store::{
-    GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions, OwnerLease,
-    SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeFailure, WakeState,
-    WakeStopReason,
+    HumanControlLease, LifecyclePreconditions, OwnerLease, SeatLifecycleState, SnapshotWithCursor,
+    StartupSnapshot, WakeClaim, WakeFailure, WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use project_mutation::ProjectMutationContext;
@@ -406,6 +409,8 @@ pub enum RuntimeError {
     StoreWorkerFailedCause(#[source] tokio::task::JoinError),
     #[error("Generate command payload could not be encoded")]
     CommandPayloadEncoding,
+    #[error("Generate command payload could not be encoded")]
+    CommandPayloadEncodingCause(#[source] serde_json::Error),
     #[error("provisional event subscribers lagged behind the bounded stream")]
     SubscriberLagged,
     #[error("decision read context must contain 1 to 100 authorized projects")]
@@ -2845,7 +2850,7 @@ impl Runtime {
 
     #[allow(
         clippy::too_many_lines,
-        reason = "Generation lifecycle ordering remains centralized while route preparation is extracted as a phase."
+        reason = "Generation lifecycle ordering remains centralized while route preparation and admission are extracted as phases."
     )]
     #[tracing::instrument(
         name = "runtime.run",
@@ -2863,7 +2868,20 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let payload_bytes = generation_payload::encode(&input)?;
+        let prepared = match generation_admission::prepare(self, input).await? {
+            generation_admission::AdmissionResult::Replayed(outcome) => return Ok(outcome),
+            generation_admission::AdmissionResult::Prepared(prepared) => prepared,
+        };
+        let generation_admission::PreparedGenerationAdmission {
+            input,
+            payload_hash: external_payload_hash,
+            routes: prepared_routes,
+            route_plan,
+            admission,
+            lease,
+            mut transcript_history,
+            mut prior_transcript_sequence,
+        } = *prepared;
         let generation_payload::GenerateInnerInput {
             command_id,
             run,
@@ -2871,261 +2889,25 @@ impl Runtime {
             task,
             scope,
             owner,
-            route_id,
             route_source,
-            mut messages,
+            messages,
             max_output_tokens,
             effort,
             retry_interrupted,
-            route_plan,
-            held_submission,
-            wake_admission,
             tool_dispatch,
             rewrite_pin,
             seat_message,
+            ..
         } = input;
-        let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
-        let hash_for_replay = external_payload_hash.clone();
-        if seat_message.is_none()
-            && let Some(admission) = self
-                .store_call(move |store| store.replay_generate(command_id, &hash_for_replay))
-                .await?
-        {
-            if let Some(cursor) = admission.receipt.last_cursor {
-                let attempt_state = self
-                    .attempt_terminal_state(scope.project(), admission.attempt, cursor)
-                    .await?;
-                if route_plan.is_none() {
-                    match attempt_state {
-                        Some(AttemptState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-                        Some(AttemptState::Cancelled) => {
-                            return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                        }
-                        Some(AttemptState::Interrupted) => {
-                            return Err(RuntimeError::PreviousRunUncertain);
-                        }
-                        Some(AttemptState::Running | AttemptState::Completed) | None => {
-                            match self
-                                .run_terminal_state(scope.project(), run, cursor)
-                                .await?
-                            {
-                                Some(RunState::Failed) => {
-                                    return Err(RuntimeError::PreviousRunFailed);
-                                }
-                                Some(RunState::Cancelled) => {
-                                    return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                                }
-                                Some(RunState::Interrupted | RunState::Uncertain) => {
-                                    return Err(RuntimeError::PreviousRunUncertain);
-                                }
-                                Some(RunState::Running | RunState::Completed) | None => {}
-                            }
-                        }
-                    }
-                } else {
-                    match self
-                        .run_terminal_state(scope.project(), run, cursor)
-                        .await?
-                    {
-                        Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-                        Some(RunState::Cancelled) => {
-                            return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                        }
-                        Some(RunState::Interrupted | RunState::Uncertain) => {
-                            return Err(RuntimeError::PreviousRunUncertain);
-                        }
-                        Some(RunState::Running | RunState::Completed) | None => {}
-                    }
-                }
-            }
-            return Ok(GenerateOutcome::Submitted(admission.receipt));
-        }
-
-        // Held-submit replay is resolved from the command receipt above. Only a first admission
-        // needs to reopen and verify the immutable artifact bytes.
-        if let Some(held) = held_submission.as_ref() {
-            let artifact_root = self.inner.artifact_root.clone();
-            let payload = held.payload.clone();
-            messages.push(
-                self.blocking_call(move || {
-                    crate::seat_view::load_held_delivery_message(&artifact_root, &payload)
-                })
-                .await?,
-            );
-        }
-
-        let prepared_routes = self
-            .prepare_generation_routes(generation_setup::RoutePreparationInput {
-                run,
-                attempt,
-                scope: &scope,
-                route_id: &route_id,
-                route_plan: route_plan.as_deref(),
-                wake_admission: wake_admission.as_ref(),
-                tool_dispatch,
-            })
-            .await?;
         let generation_setup::PreparedGenerationRoutes {
             route,
             provider,
             has_tools,
             candidate_routes,
             route_deadline,
-            expiry,
             admission_holder,
+            ..
         } = prepared_routes;
-        let hash_for_admission = external_payload_hash.clone();
-        let (admission, lease, mut transcript_history, mut prior_transcript_sequence) =
-            if retry_interrupted {
-                let project = scope.project();
-                let snapshot = self
-                    .store_call(move |store| {
-                        store.startup_snapshot(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
-                    })
-                    .await?;
-                let run_record = snapshot
-                    .runs
-                    .iter()
-                    .find(|record| record.context.run == run)
-                    .ok_or(RuntimeError::StartupReconciliationRequired)?;
-                if run_record.state != RunState::Interrupted
-                    || run_record.context.task != task
-                    || run_record.context.scope != scope
-                    || run_record.context.owner.seat != owner
-                {
-                    return Err(RuntimeError::StartupReconciliationRequired);
-                }
-                let route_snapshot = AttemptRouteSnapshot {
-                    provider: provider.name.clone(),
-                    route: route.id.as_str().to_owned(),
-                    model: route.model.clone(),
-                    source_revision: route_source.clone(),
-                    credential_ref: None,
-                };
-                let prior_attempt = snapshot
-                    .attempts
-                    .iter()
-                    .rev()
-                    .find(|record| record.run == run)
-                    .ok_or(RuntimeError::StartupReconciliationRequired)?;
-                if prior_attempt.route != route_snapshot {
-                    return Err(RuntimeError::StartupReconciliationRequired);
-                }
-                let transcript_history = self.load_transcript_history(run).await?;
-                let prior_transcript_sequence = self
-                    .store_call(move |store| store.latest_transcript_sequence(run))
-                    .await?
-                    .unwrap_or_default();
-                let holder = admission_holder.clone();
-                let owner_lease = self
-                    .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
-                    .await?;
-                let admission = hull_store::GenerateAdmission {
-                    receipt: CommitReceipt {
-                        command_id,
-                        first_cursor: None,
-                        last_cursor: None,
-                        task: Some(task),
-                        queue_item: None,
-                    },
-                    context: run_record.context.clone(),
-                    attempt,
-                    newly_admitted: true,
-                };
-                (
-                    admission,
-                    owner_lease,
-                    transcript_history,
-                    prior_transcript_sequence,
-                )
-            } else {
-                let holder_for_admission = admission_holder.clone();
-                let scope_for_admission = scope.clone();
-                let route_source_for_admission = route_source.clone();
-                let held_for_admission = held_submission;
-                let wake_for_admission = wake_admission.clone();
-                let seat_message_for_admission = seat_message.clone();
-                let admission_decision = self
-                    .store_call(move |store| {
-                        let mut sources = vec![route_source_for_admission];
-                        if let Some(wake) = &wake_for_admission {
-                            sources.push(SourceRevision::new(
-                                wake.input.path.clone(),
-                                wake.input.content_hash.clone(),
-                            ));
-                        }
-                        if let Some(message) = seat_message_for_admission {
-                            return store.admit_seat_message(
-                                command_id,
-                                &hash_for_admission,
-                                run,
-                                attempt,
-                                task,
-                                &scope_for_admission,
-                                sources,
-                                owner,
-                                &holder_for_admission,
-                                expiry,
-                                &message,
-                            );
-                        }
-                        match (held_for_admission, wake_for_admission) {
-                            (_, Some(wake)) => store.admit_wake_generate(
-                                command_id,
-                                &hash_for_admission,
-                                run,
-                                attempt,
-                                task,
-                                &scope_for_admission,
-                                sources,
-                                owner,
-                                expiry,
-                                &wake,
-                            ),
-                            (Some(held), None) => store.admit_held_generate(
-                                command_id,
-                                &hash_for_admission,
-                                run,
-                                attempt,
-                                task,
-                                &scope_for_admission,
-                                sources,
-                                owner,
-                                &holder_for_admission,
-                                expiry,
-                                &held,
-                            ),
-                            (None, None) => store.admit_generate(
-                                command_id,
-                                &hash_for_admission,
-                                run,
-                                attempt,
-                                task,
-                                &scope_for_admission,
-                                sources,
-                                owner,
-                                &holder_for_admission,
-                                expiry,
-                            ),
-                        }
-                        .map(hull_store::SeatMessageAdmission::Admitted)
-                    })
-                    .await?;
-                let admission = match admission_decision {
-                    hull_store::SeatMessageAdmission::Held { record, receipt } => {
-                        return Ok(GenerateOutcome::Held {
-                            record: Box::new(record),
-                            receipt,
-                        });
-                    }
-                    hull_store::SeatMessageAdmission::Admitted(admission) => admission,
-                };
-                let lease = OwnerLease {
-                    fence: admission.context.owner,
-                    expires_at: expiry,
-                };
-                (admission, lease, Vec::new(), 0)
-            };
         let hull_store::GenerateAdmission {
             receipt: admission_receipt,
             context,
@@ -4210,346 +3992,6 @@ impl Runtime {
                 Box::new(turn),
             ))
         }
-    }
-
-    #[allow(
-        clippy::too_many_lines,
-        reason = "The intent, dispatch marker, execution and settlement sequence must remain auditable in one broker path."
-    )]
-    #[tracing::instrument(
-        name = "runtime.tool",
-        skip_all,
-        fields(
-            run_id = %context.run,
-            attempt_id = %attempt,
-            tool_call_id = %call.id(),
-            tool_round,
-        )
-    )]
-    async fn dispatch_tool(
-        &self,
-        context: &RunContext,
-        attempt: AttemptId,
-        mut call: ToolCall,
-        tool_round: u64,
-        transcript_sequence: &mut u64,
-        cancellation: CancellationToken,
-    ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
-        let project = context.scope.project();
-        let registration = self
-            .inner
-            .tools
-            .get(&(Some(project), call.name().to_owned()))
-            .or_else(|| self.inner.tools.get(&(None, call.name().to_owned())))
-            .cloned();
-        let Some(registration) = registration else {
-            if self
-                .inner
-                .tools
-                .keys()
-                .any(|(tool_project, name)| *tool_project != Some(project) && name == call.name())
-            {
-                return Ok((
-                    call.clone(),
-                    hull_core::ToolResult::new(
-                        call.id(),
-                        EffectId::new(),
-                        ToolOutcome::Denied {
-                            reason: "tool is not authorized for this project".into(),
-                        },
-                    ),
-                ));
-            }
-            return Err(RuntimeError::UnknownTool);
-        };
-        let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
-        if call.provider_call_id().is_none()
-            || (!is_mcp
-                && !tool_schema::tool_arguments_match(
-                    &registration.schema().schema,
-                    call.arguments(),
-                ))
-        {
-            return Err(RuntimeError::InvalidToolArguments);
-        }
-        if let Some(paths) = self.inner.hook_config_paths.clone() {
-            match self
-                .run_pre_tool_use_hooks(PreToolUseSpec {
-                    paths: &paths,
-                    context,
-                    attempt,
-                    schema: &registration.schema().schema,
-                    call: call.clone(),
-                    sequence: transcript_sequence,
-                    cancellation: cancellation.clone(),
-                })
-                .await?
-            {
-                Ok(transformed) => call = transformed,
-                Err(outcome) => {
-                    return Ok((
-                        call.clone(),
-                        hull_core::ToolResult::new(call.id(), EffectId::new(), outcome),
-                    ));
-                }
-            }
-        }
-        if let ToolBackend::Mcp { project, .. } = &registration.backend
-            && *project != context.scope.project()
-        {
-            return Ok((
-                call.clone(),
-                hull_core::ToolResult::new(
-                    call.id(),
-                    EffectId::new(),
-                    ToolOutcome::Denied {
-                        reason: "MCP server is not authorized for this project".into(),
-                    },
-                ),
-            ));
-        }
-        validate_tool_backend(&registration.backend, context, &call)?;
-        let project_shell_root = if matches!(&registration.backend, ToolBackend::ProjectShell)
-            && matches!(
-                call.arguments()
-                    .get("action")
-                    .and_then(serde_json::Value::as_str),
-                None | Some("run" | "start")
-            ) {
-            let roster = self.project_roster(project, 1).await?;
-            let root = roster.project.root;
-            let root = self
-                .blocking_call(move || {
-                    let root = match root {
-                        Some(root) => root,
-                        None => {
-                            std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?
-                        }
-                    };
-                    let root =
-                        fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                    if !root.is_dir() {
-                        return Err(RuntimeError::InvalidProjectRoot);
-                    }
-                    Ok(root)
-                })
-                .await?;
-            Some(root)
-        } else {
-            None
-        };
-
-        let arguments = serde_json::to_vec(call.arguments())
-            .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let arguments_hash = ContentHash::sha256(&arguments);
-        let effect = EffectId::new();
-        let run = context.run;
-        let fence = context.owner;
-        let call_id = call.id();
-        let tool_name = call.name().to_owned();
-        if !is_mcp {
-            let arguments_hash = arguments_hash.clone();
-            self.store_call(move |store| {
-                store.record_effect_intent(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    effect,
-                    call_id,
-                    &tool_name,
-                    arguments_hash.clone(),
-                    fence,
-                )
-            })
-            .await?;
-
-            if cancellation.is_cancelled() {
-                return Err(RuntimeError::Provider(ProviderError::Cancelled));
-            }
-            let effect_for_dispatch = effect;
-            self.store_call(move |store| {
-                store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
-            })
-            .await
-            .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
-        }
-
-        let outcome = if cancellation.is_cancelled() && !is_mcp {
-            ToolOutcome::Unknown {
-                reason: "dispatch was admitted but execution did not start".into(),
-            }
-        } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
-            match self
-                .project_file_read(
-                    *project,
-                    root.clone(),
-                    context,
-                    tool_round,
-                    &call,
-                    cancellation.clone(),
-                )
-                .await
-            {
-                Ok(outcome) => outcome,
-                Err(_) => ToolOutcome::Error {
-                    code: "file_read_failed".into(),
-                    message: "project file could not be read".into(),
-                },
-            }
-        } else if let ToolBackend::ProjectFileWrite { project, root } = &registration.backend {
-            self.project_file_write(
-                *project,
-                root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
-                &call,
-                cancellation.clone(),
-            )
-            .await
-        } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
-            project_edit::edit(
-                self,
-                *project,
-                root.clone(),
-                context,
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
-                &call,
-                cancellation.clone(),
-            )
-            .await
-        } else if let ToolBackend::ProjectApplyPatch { project, root } = &registration.backend {
-            self.apply_project_patch(
-                *project,
-                root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
-                &call,
-                cancellation.clone(),
-            )
-            .await
-        } else if let ToolBackend::ProjectGrep { project, root } = &registration.backend {
-            project_search::grep(*project, root.clone(), context, &call, cancellation.clone()).await
-        } else if let ToolBackend::ProjectGlob { project, root } = &registration.backend {
-            project_search::glob(*project, root.clone(), context, &call, cancellation.clone()).await
-        } else if let ToolBackend::ProjectListDir { project, root } = &registration.backend {
-            project_list_dir::list_dir(*project, root.clone(), context, &call, cancellation.clone())
-                .await
-        } else if let ToolBackend::Skill { user_root } = &registration.backend {
-            let roster = self.project_roster(project, 1).await?;
-            let project_root = roster.project.root;
-            let user_root = user_root.clone();
-            let name = call.arguments()["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-            skill_tool::dispatch(
-                cancellation.clone(),
-                self.blocking_call(move || {
-                    Ok(skill_tool::load(project_root.as_deref(), &user_root, &name))
-                }),
-            )
-            .await
-        } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
-            self.execute_project_shell(project_shell_root, context, &call, cancellation.clone())
-                .await
-        } else if let ToolBackend::BoundedProcess {
-            project,
-            root,
-            executable,
-            fixed_args,
-            timeout,
-            max_input_bytes,
-            max_output_bytes,
-        } = &registration.backend
-        {
-            run_bounded_process(
-                ProcessRunConfig {
-                    project: *project,
-                    root: root.clone(),
-                    executable: executable.clone(),
-                    fixed_args: fixed_args.clone(),
-                    stdin_data: Some(
-                        call.arguments()["input"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-                    timeout: *timeout,
-                    environment: Vec::new(),
-                    max_input_bytes: *max_input_bytes,
-                    max_output_bytes: *max_output_bytes,
-                    capture_error_output: false,
-                },
-                context,
-                cancellation.clone(),
-            )
-            .await
-        } else if let ToolBackend::Mcp {
-            session,
-            catalog_revision,
-            ..
-        } = &registration.backend
-        {
-            self.invoke_mcp_tool(
-                context,
-                attempt,
-                &call,
-                effect,
-                arguments_hash,
-                &registration.schema().schema_hash,
-                catalog_revision,
-                session,
-                cancellation,
-            )
-            .await?
-        } else {
-            match &registration.backend {
-                ToolBackend::Host(tool) => match tool
-                    .invoke(
-                        ToolExecutionContext {
-                            run: context.clone(),
-                            attempt,
-                            effect,
-                        },
-                        call.clone(),
-                        cancellation,
-                    )
-                    .await
-                {
-                    Ok(ToolOutcome::Cancelled) => ToolOutcome::Unknown {
-                        reason: "tool execution was cancelled after dispatch admission".into(),
-                    },
-                    Ok(outcome) => outcome,
-                    Err(ToolFailure) => ToolOutcome::Unknown {
-                        reason: "tool execution returned no definitive outcome".into(),
-                    },
-                },
-                _ => ToolOutcome::Error {
-                    code: "tool_backend_unavailable".into(),
-                    message: "registered tool backend could not be invoked".into(),
-                },
-            }
-        };
-        tracing::info!(
-            outcome = tool_outcome_class(&outcome),
-            "tool execution finished"
-        );
-        let effect_for_settlement = effect;
-        let recorded_dispatch_fence = fence;
-        let outcome_for_settlement = outcome.clone();
-        self.store_call(move |store| {
-            store.settle_effect(
-                CommandId::new(),
-                effect_for_settlement,
-                outcome_for_settlement,
-                recorded_dispatch_fence,
-            )
-        })
-        .await
-        .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
-        Ok((call, hull_core::ToolResult::new(call_id, effect, outcome)))
     }
 
     #[allow(

@@ -87,7 +87,10 @@ fn start_attempt(store: &Store, run: RunId, fence: OwnerFence) -> AttemptId {
 }
 
 // Mirrors public lifecycle command fields so each race setup stays explicit.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The race harness passes each command, seat, fence, and clock value explicitly to vary competing transitions."
+)]
 fn set_lifecycle(
     store: &Store,
     command: CommandId,
