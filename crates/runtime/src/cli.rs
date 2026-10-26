@@ -4,11 +4,11 @@ use crate::SeatTurnLimit;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
-    DecisionValue, DeliveryPolicy, DomainEvent, EventCursor, HeldDeliveryId, HeldDeliveryReason,
-    HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
-    OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId,
-    Role, RoutineDefinition, RoutineId, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SliceId,
-    SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
+    DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
+    MessageId, MissionId, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
+    OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition,
+    RoutineId, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SliceId, SourceRevision, TaskId,
+    Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
@@ -36,7 +36,6 @@ const PROJECT_LIST_LIMIT: usize = 500;
 const TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 const STARTUP_LIMIT: usize = 10_000;
-const MISSION_HISTORY_EVENT_LIMIT: usize = 100_000;
 
 #[derive(Debug)]
 pub struct CliError(pub String);
@@ -140,6 +139,7 @@ pub enum CliCommand {
 
 mod args;
 pub use args::{parse_args, usage};
+mod mission_history;
 mod pipe;
 #[cfg(test)]
 use pipe::usage_delta;
@@ -264,7 +264,7 @@ pub async fn execute(
     .await
 }
 
-/// Executes a CLI request while allowing transcript traversal to stop at a page boundary.
+/// Executes a CLI request with cancellation-aware transcript and mission-history reads.
 ///
 /// # Errors
 /// Returns an error when Runtime cannot load or submit the requested operation.
@@ -319,7 +319,9 @@ pub async fn execute_with_cancellation(
         }
         CliCommand::Projects => projects(runtime).await,
         CliCommand::MissionCreate { name } => mission_create(runtime, project, name).await,
-        CliCommand::MissionList => mission_list(runtime, project).await,
+        CliCommand::MissionList => {
+            mission_history::mission_list(runtime, project, cancellation).await
+        }
         CliCommand::MissionSlice { mission, name } => {
             mission_slice(runtime, project, mission, name).await
         }
@@ -427,55 +429,6 @@ async fn mission_slice(
 async fn projects(runtime: &Runtime) -> Result<Value, CliError> {
     let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
     serde_json::to_value(page).map_err(json_error)
-}
-
-async fn mission_list(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
-    let mut cursor = EventCursor::ZERO;
-    let mut missions = std::collections::BTreeMap::<String, Value>::new();
-    let mut event_count = 0;
-    loop {
-        let page = runtime.events_after(project, cursor).await?;
-        if page.events.is_empty() {
-            break;
-        }
-        event_count += page.events.len();
-        if event_count > MISSION_HISTORY_EVENT_LIMIT {
-            return Err(CliError(
-                "mission history exceeds the CLI listing limit".into(),
-            ));
-        }
-        for envelope in page.events {
-            match envelope.event {
-                DomainEvent::MissionCreated { mission, name } => {
-                    missions.insert(
-                        mission.to_string(),
-                        json!({"id": mission, "name": name, "slices": []}),
-                    );
-                }
-                DomainEvent::SliceCreated {
-                    mission,
-                    slice,
-                    name,
-                } => {
-                    let Some(mission_value) = missions.get_mut(&mission.to_string()) else {
-                        return Err(CliError(
-                            "mission history is missing a parent mission event".into(),
-                        ));
-                    };
-                    mission_value["slices"]
-                        .as_array_mut()
-                        .expect("mission slices are initialized as an array")
-                        .push(json!({"id": slice, "name": name}));
-                }
-                _ => {}
-            }
-        }
-        if page.next_cursor == cursor {
-            return Err(CliError("mission history cursor did not advance".into()));
-        }
-        cursor = page.next_cursor;
-    }
-    Ok(json!({"project": project, "missions": missions.into_values().collect::<Vec<_>>() }))
 }
 
 async fn selected_project(
@@ -1572,50 +1525,6 @@ mod tests {
         assert_eq!(delta["tokens"]["input"], 3);
         assert_eq!(delta["tokens"]["output"], 5);
         assert_eq!(delta["costs"][0]["micros"], 15);
-    }
-
-    #[tokio::test]
-    async fn mission_commands_create_slice_and_list_from_runtime_events() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            crate::host_provider_routes_path(directory.path()),
-            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
-        )
-        .unwrap();
-        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-        let artifacts = directory.path().join("artifacts");
-        let created = execute(
-            &runtime,
-            project,
-            &artifacts,
-            &CliCommand::MissionCreate {
-                name: "Slice 05".into(),
-            },
-        )
-        .await
-        .unwrap();
-        let mission = created["mission"].as_str().unwrap().to_owned();
-        let created_slice = execute(
-            &runtime,
-            project,
-            &artifacts,
-            &CliCommand::MissionSlice {
-                mission: mission.clone(),
-                name: "CLI commands".into(),
-            },
-        )
-        .await
-        .unwrap();
-        let listed = execute(&runtime, project, &artifacts, &CliCommand::MissionList)
-            .await
-            .unwrap();
-        assert_eq!(listed["missions"][0]["id"], mission);
-        assert_eq!(
-            listed["missions"][0]["slices"][0]["id"],
-            created_slice["slice"]
-        );
-        assert_eq!(listed["missions"][0]["slices"][0]["name"], "CLI commands");
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
