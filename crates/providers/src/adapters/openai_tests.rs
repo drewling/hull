@@ -269,7 +269,9 @@ async fn idle_read_timeout_maps_to_transient_error() {
         first_event,
         Some(Ok(ProviderEvent::TextDelta(ref text))) if text == "before stall"
     ));
-    assert!(matches!(timeout_event, Some(Err(ProviderError::Transient))));
+    assert!(
+        matches!(timeout_event, Some(Err(error)) if error.failure_kind() == crate::FailureKind::Transient)
+    );
 }
 
 #[tokio::test]
