@@ -13,6 +13,8 @@ A separate headless `hull` process may run the one operator for staffing, repair
 | `hull-runtime` | Seat and run supervisor, harness loop, cancellation, tool effects, PTY, command and query facade | core, store, providers, mcp | GPUI, treating UI focus as authority |
 | `hull-app` | macOS app, GPUI views, palette, projections, OS integration | core, runtime | SQL writes, provider sessions, its own queue |
 
+`hull-app` must use `hull-runtime` for Store- or provider-backed operations and their request/result types. Its direct dependencies remain `hull-core` and `hull-runtime`; it must not depend on `hull-store`, `hull-providers`, or `hull-mcp`, including for test fixtures when an equivalent Runtime-owned type is available. Runtime public exports are the app boundary, not permission for views to own persistence or provider sessions.
+
 `crates/voice` holds the local speech engine adapter behind the core `Transcriber` seam.
 
 ## Contracts
