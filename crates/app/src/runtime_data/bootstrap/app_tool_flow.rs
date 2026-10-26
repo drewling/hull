@@ -168,6 +168,10 @@ fn tool_events(
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One acceptance scenario connects app dispatch, shared tool execution, transcript, and saved projection."
+)]
 async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_todos() {
     let temp = tempfile::tempdir().unwrap();
     let project_root = temp.path().join("project");
@@ -351,6 +355,8 @@ async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_to
         "project.glob",
         "project.list_dir",
         "shell",
+        "APP_FLOW_COMMAND_OK",
+        "AFTER",
         "Inspect and update the source file",
         "App tool flow completed with saved progress.",
     ] {
