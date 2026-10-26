@@ -1045,7 +1045,7 @@ impl RoutinesView {
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
                     .small()
-                    .outline()
+                    .secondary()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_now(&routine_for_run, cx);
                     })),
@@ -1485,7 +1485,7 @@ impl RoutinesView {
                     .child(
                         Button::new("routines-new")
                             .label("New routine")
-                            .outline()
+                            .primary()
                             .flex_shrink_0()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_editor(None, window, cx);
