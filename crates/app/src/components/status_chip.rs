@@ -6,7 +6,7 @@ use gpui_component::tooltip::Tooltip;
 
 use crate::{
     fixtures::AppSeatStatus,
-    theme::{META_SIZE, Theme, spacing},
+    theme::{CHIP_HEIGHT, META_SIZE, STATUS_DOT_SIZE, Theme, spacing},
 };
 
 /// Compact, non-interactive seat status for project and seat overview rows.
@@ -27,7 +27,7 @@ pub(crate) fn status_chip(
     };
     div()
         .id(id)
-        .h(px(20.))
+        .h(px(CHIP_HEIGHT))
         .px(px(spacing::SM))
         .flex()
         .flex_none()
@@ -37,7 +37,13 @@ pub(crate) fn status_chip(
         .bg(theme.surface)
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(div().size(px(6.)).flex_none().rounded_full().bg(mark_color))
+        .child(
+            div()
+                .size(px(STATUS_DOT_SIZE))
+                .flex_none()
+                .rounded_full()
+                .bg(mark_color),
+        )
         .child(status.label())
         .tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
 }

@@ -408,7 +408,7 @@ pub fn default_data_dir() -> Result<PathBuf, CliError> {
 /// # Errors
 /// Returns an error when the data directory, Store, or Runtime cannot be opened.
 pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
-    open_runtime_inner(data_dir, None).await
+    Box::pin(open_runtime_inner(data_dir, None)).await
 }
 
 /// Opens the app-compatible Runtime for a work-create command and explains coordinator contention.
@@ -419,10 +419,10 @@ pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliEr
 pub async fn open_runtime_for_work_create(
     data_dir: &Path,
 ) -> Result<(Runtime, ProjectId), CliError> {
-    open_runtime_inner(
+    Box::pin(open_runtime_inner(
         data_dir,
         Some("work not started: the app holds this project; start it from the app"),
-    )
+    ))
     .await
 }
 
@@ -509,7 +509,7 @@ pub async fn execute(
             effort,
             max_output_tokens,
         } => {
-            send(
+            Box::pin(send(
                 runtime,
                 project,
                 artifact_root,
@@ -520,7 +520,7 @@ pub async fn execute(
                 *effort,
                 *max_output_tokens,
                 true,
-            )
+            ))
             .await
         }
         CliCommand::SeatStop { seat } => stop(runtime, project, seat).await,
@@ -565,7 +565,16 @@ pub async fn execute(
             decision,
             option,
             response,
-        } => answer_inbox(runtime, project, decision, option, response.as_deref()).await,
+        } => {
+            Box::pin(answer_inbox(
+                runtime,
+                project,
+                decision,
+                option,
+                response.as_deref(),
+            ))
+            .await
+        }
     }
 }
 
@@ -768,7 +777,12 @@ async fn work_create(
         })
         .await?;
     let start_result = if let Some(route) = start_route {
-        Some(start_created_work(runtime, project, task, seat, scope, prompt, route).await?)
+        Some(
+            Box::pin(start_created_work(
+                runtime, project, task, seat, scope, prompt, route,
+            ))
+            .await?,
+        )
     } else {
         None
     };
@@ -1598,7 +1612,7 @@ pub async fn run_pipe_prompt(
         .await?;
     let seat = receipt.seat;
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
-    let submitted = send(
+    let submitted = Box::pin(send(
         runtime,
         project,
         artifact_root,
@@ -1609,7 +1623,7 @@ pub async fn run_pipe_prompt(
         None,
         None,
         false,
-    )
+    ))
     .await?;
     if submitted["held"] == true {
         return Err(CliError(
