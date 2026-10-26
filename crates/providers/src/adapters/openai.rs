@@ -828,6 +828,7 @@ fn map_api_error(event: &Value) -> ProviderError {
         "rate_limit_exceeded" => ProviderError::RateLimited { retry_after: None },
         "server_error" | "service_unavailable" => ProviderError::Transient,
         "invalid_api_key" | "authentication_error" => ProviderError::Authentication,
+        "context_length_exceeded" => ProviderError::ContextWindowExceeded,
         "invalid_request_error" => ProviderError::InvalidRequest,
         _ => ProviderError::Protocol,
     }

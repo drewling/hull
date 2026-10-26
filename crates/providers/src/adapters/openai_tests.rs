@@ -67,6 +67,51 @@ fn responses_request_maps_effort_and_output_cap() {
     assert_eq!(body["max_output_tokens"], 128);
 }
 
+#[test]
+fn only_explicit_context_length_code_maps_to_context_window_error() {
+    let nested_code = json!({
+        "response": {
+            "error": { "code": "context_length_exceeded" }
+        }
+    });
+    assert_eq!(
+        super::map_api_error(&nested_code),
+        ProviderError::ContextWindowExceeded
+    );
+
+    let top_level_code = json!({
+        "error": { "code": "context_length_exceeded" }
+    });
+    assert_eq!(
+        super::map_api_error(&top_level_code),
+        ProviderError::ContextWindowExceeded
+    );
+
+    let generic_invalid_request = json!({
+        "response": {
+            "error": {
+                "code": "invalid_request_error",
+                "message": "context length exceeded"
+            }
+        }
+    });
+    assert_eq!(
+        super::map_api_error(&generic_invalid_request),
+        ProviderError::InvalidRequest
+    );
+
+    let status_without_code = json!({
+        "response": {
+            "status": 413,
+            "error": { "message": "context length exceeded" }
+        }
+    });
+    assert_eq!(
+        super::map_api_error(&status_without_code),
+        ProviderError::Protocol
+    );
+}
+
 fn text(role: Role, value: &str) -> Message {
     Message::new(
         MessageId::new(),
