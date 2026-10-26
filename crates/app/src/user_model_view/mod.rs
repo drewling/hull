@@ -7,6 +7,8 @@
 mod beliefs;
 mod evidence;
 mod interaction;
+#[cfg(test)]
+mod recovery_focus_tests;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -128,11 +130,14 @@ impl UserModelView {
             _correction_subscription: correction_subscription,
             _why_subscription: why_subscription,
             load_task: None,
-            list_focus: cx.focus_handle(),
-            scope_focus: cx.focus_handle(),
-            learn_focus: cx.focus_handle(),
-            suggest_focus: cx.focus_handle(),
-            update_focus: cx.focus_handle(),
+            // `tab_stop(true)` on a div only applies to handles it creates, so
+            // tracked handles must carry it too or the window tab order skips
+            // them when it moves to or from Retry and Go to Inbox.
+            list_focus: cx.focus_handle().tab_stop(true),
+            scope_focus: cx.focus_handle().tab_stop(true),
+            learn_focus: cx.focus_handle().tab_stop(true),
+            suggest_focus: cx.focus_handle().tab_stop(true),
+            update_focus: cx.focus_handle().tab_stop(true),
             selected_belief: None,
         };
         view.reload(cx);
@@ -165,6 +170,14 @@ impl UserModelView {
         self.scope_focus.focus(window, cx);
     }
 
+    /// Whether `render_body` draws the belief list, the only body tab stop
+    /// this view routes to itself.
+    fn shows_belief_list(&self) -> bool {
+        self.bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
+    }
+
     pub(crate) fn focus_tab_stop(
         &self,
         backwards: bool,
@@ -190,6 +203,14 @@ impl UserModelView {
         let Some(next) = next_user_model_tab_stop(current, backwards) else {
             return false;
         };
+        // Without a belief list the body shows its own control instead
+        // (Retry or Go to Inbox). Move to the next stop actually drawn so
+        // focus never lands on a list that is not on screen.
+        if next == UserModelTabStop::Beliefs && !self.shows_belief_list() {
+            window.focus_next(cx);
+            cx.notify();
+            return true;
+        }
         let next_focus = match next {
             UserModelTabStop::Scope => &self.scope_focus,
             UserModelTabStop::Learn => &self.learn_focus,
