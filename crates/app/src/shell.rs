@@ -31,11 +31,11 @@ use crate::{
         append_prompt_commands, label_match_ranges,
     },
     theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE, LABEL_SIZE,
-        LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PALETTE_SEARCH_HEIGHT,
-        PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT,
-        PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
-        SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
+        LABEL_SIZE, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
+        PALETTE_SEARCH_HEIGHT, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
+        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH,
+        SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
         TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
     },
@@ -3192,8 +3192,8 @@ fn status_mark_path(status: AppSeatStatus) -> &'static str {
 
 fn disabled_detail_action(label: &'static str, theme: &Theme) -> impl IntoElement {
     div()
-        .h(px(28.))
-        .px(px(8.))
+        .h(px(CONTROL_HEIGHT))
+        .px(px(spacing::XS))
         .flex()
         .items_center()
         .rounded(px(CONTROL_RADIUS))
@@ -3213,7 +3213,7 @@ fn empty_state(title: &'static str, body: &'static str, theme: &Theme) -> gpui::
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(8.))
+        .gap(px(spacing::XS))
         .child(
             div()
                 .text_size(px(TITLE_SIZE))
@@ -3237,8 +3237,8 @@ fn action_button(
         .id(label)
         .focusable()
         .on_click(on_click)
-        .h(px(28.))
-        .px(px(12.))
+        .h(px(CONTROL_HEIGHT))
+        .px(px(spacing::SM))
         .flex()
         .items_center()
         .rounded(px(CONTROL_RADIUS))
@@ -3249,10 +3249,10 @@ fn action_button(
 
 fn disconnected_banner(theme: &Theme) -> impl IntoElement {
     div()
-        .h(px(28.))
+        .h(px(CONTROL_HEIGHT))
         .w_full()
         .pl(px(10.))
-        .pr(px(12.))
+        .pr(px(spacing::SM))
         .border_l_2()
         .border_color(theme.status_waiting)
         .flex()
