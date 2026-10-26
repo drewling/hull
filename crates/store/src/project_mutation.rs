@@ -333,7 +333,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, the root or path is unsafe, or persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The capture boundary receives distinct project, run, actor, path, and fence values needed for authorization and snapshot identity."
+    )]
     pub fn capture_project_mutation_before(
         &self,
         project_root: impl AsRef<std::path::Path>,
@@ -449,7 +452,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, the snapshot does not exist, or persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The snapshot completion boundary validates distinct command, mutation, file, and owner-fence identities."
+    )]
     pub fn complete_project_mutation_snapshot(
         &self,
         project: ProjectId,
@@ -479,7 +485,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, any snapshot is missing, or persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The batch completion boundary validates each snapshot against its command and owner-fence identity."
+    )]
     pub fn complete_project_mutation_snapshots(
         &self,
         project: ProjectId,
@@ -527,7 +536,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid or persistence fails.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Discard validates distinct mutation, command, project, and owner-fence identities before changing state."
+    )]
     pub fn discard_project_mutation_capture(
         &self,
         project: ProjectId,
