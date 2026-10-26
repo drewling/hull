@@ -74,6 +74,7 @@ struct SearchConfigEntry {
 struct SearchProvider {
     kind: ProviderKind,
     key: Option<Arc<str>>,
+    endpoint: String,
 }
 
 struct WebSearchTool {
@@ -146,6 +147,10 @@ struct SearchOutput {
 impl WebSearchTool {
     fn from_data_dir(data_dir: &Path) -> Self {
         let (providers, configuration_error) = load_providers(data_dir);
+        Self::with_providers(providers, configuration_error)
+    }
+
+    fn with_providers(providers: Vec<SearchProvider>, configuration_error: bool) -> Self {
         let schema_value: Value =
             serde_json::from_str(TOOL_SCHEMA).expect("the static web_search schema is valid JSON");
         let schema_hash = ContentHash::sha256(
@@ -215,7 +220,7 @@ impl WebSearchTool {
             }
             usable += 1;
             match self
-                .search_provider(provider.kind, key, query, max_results, cancellation)
+                .search_provider(provider, key, query, max_results, cancellation)
                 .await
             {
                 Ok(found) if found.is_empty() => attempts.push(SearchAttempt {
@@ -282,16 +287,16 @@ impl WebSearchTool {
 
     async fn search_provider(
         &self,
-        provider: ProviderKind,
+        provider: &SearchProvider,
         key: &str,
         query: &str,
         max_results: usize,
         cancellation: &CancellationToken,
     ) -> Result<Vec<SearchResult>, SearchFailure> {
-        let request = match provider {
+        let request = match provider.kind {
             ProviderKind::Exa => self
                 .client
-                .post(provider.endpoint())
+                .post(&provider.endpoint)
                 .header("x-api-key", key)
                 .json(&json!({
                     "query": query,
@@ -301,7 +306,7 @@ impl WebSearchTool {
                 })),
             ProviderKind::Tavily => {
                 self.client
-                    .post(provider.endpoint())
+                    .post(&provider.endpoint)
                     .bearer_auth(key)
                     .json(&json!({
                         "query": query,
@@ -323,7 +328,7 @@ impl WebSearchTool {
             return Err(SearchFailure::Unavailable);
         }
         let body = bounded_body(response, cancellation).await?;
-        match provider {
+        match provider.kind {
             ProviderKind::Exa => {
                 let response: ExaResponse =
                     serde_json::from_slice(&body).map_err(|_| SearchFailure::Unavailable)?;
@@ -332,7 +337,7 @@ impl WebSearchTool {
                     .into_iter()
                     .filter_map(|result| {
                         let snippet = result.highlights.join(" ");
-                        normalized_result(&result.title, &result.url, &snippet, provider)
+                        normalized_result(&result.title, &result.url, &snippet, provider.kind)
                     })
                     .take(max_results)
                     .collect())
@@ -344,7 +349,12 @@ impl WebSearchTool {
                     .results
                     .into_iter()
                     .filter_map(|result| {
-                        normalized_result(&result.title, &result.url, &result.content, provider)
+                        normalized_result(
+                            &result.title,
+                            &result.url,
+                            &result.content,
+                            provider.kind,
+                        )
                     })
                     .take(max_results)
                     .collect())
@@ -491,6 +501,7 @@ fn providers_from_entries(entries: Vec<SearchConfigEntry>) -> Option<Vec<SearchP
         providers.push(SearchProvider {
             kind: entry.provider,
             key,
+            endpoint: entry.provider.endpoint().to_owned(),
         });
     }
     Some(providers)
@@ -640,3 +651,7 @@ mod tests {
         assert!(!valid_environment_name(""));
     }
 }
+
+#[cfg(test)]
+#[path = "web_search/acceptance.rs"]
+mod acceptance;
