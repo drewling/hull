@@ -7,7 +7,7 @@ use hull_core::{
     CostAmount, DecisionSnapshot, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageCoverage,
     ViewAvailability,
 };
-use hull_store::ProjectRecord;
+use hull_runtime::ProjectRecord;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,

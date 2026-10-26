@@ -47,7 +47,7 @@ mod tests {
         Actor, CommandId, ContentHash, OwnerFence, ProjectRelativePath, RunContext, RunId, Scope,
         SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
     };
-    use hull_store::{ReplaceSeatTodoPlanInput, Store};
+    use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
     use std::{fs, path::PathBuf};
     use uuid::Uuid;
 

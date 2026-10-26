@@ -82,9 +82,9 @@ impl AppShell {
             && let Some(data) = self.runtime_data.clone()
         {
             let filter = if self.capture_answered {
-                hull_store::DecisionInboxFilter::Answered
+                hull_runtime::DecisionInboxFilter::Answered
             } else {
-                hull_store::DecisionInboxFilter::WaitingOnYou
+                hull_runtime::DecisionInboxFilter::WaitingOnYou
             };
             let capture_retry_proposal = self.capture_retry_proposal;
             let inbox = cx.new(|cx| {

@@ -13,7 +13,7 @@ use hull_core::{
     Scope, SeatId, SeatViewSnapshot, TaskId, ViewAvailability,
 };
 use hull_runtime::eligible_seat_ids;
-use hull_store::{CreateWorkInput, ProjectListItem};
+use hull_runtime::{CreateWorkInput, ProjectListItem};
 
 use crate::{
     composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
@@ -1224,7 +1224,7 @@ mod tests {
             .build()
             .expect("test runtime executor");
         let runtime = hull_runtime::Runtime::new(
-            hull_store::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+            hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
             root.path().join("artifacts"),
             vec![],
             vec![],
