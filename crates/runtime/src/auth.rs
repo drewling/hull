@@ -117,8 +117,14 @@ pub enum AuthError {
     ProfileNotConfigured,
     #[error("provider authentication metadata is invalid")]
     InvalidMetadata,
+    #[error("provider authentication metadata is invalid")]
+    InvalidMetadataJson(#[source] serde_json::Error),
+    #[error("provider authentication metadata is invalid")]
+    SerializeMetadata(#[source] serde_json::Error),
     #[error("could not update provider authentication metadata")]
     MetadataIo,
+    #[error("could not update provider authentication metadata")]
+    MetadataIoCause(#[source] std::io::Error),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,7 +149,7 @@ fn read_metadata(data_dir: &Path) -> Result<AuthMetadata, AuthError> {
     match fs::read(metadata_path(data_dir)) {
         Ok(bytes) => {
             let metadata: AuthMetadata =
-                serde_json::from_slice(&bytes).map_err(|_| AuthError::InvalidMetadata)?;
+                serde_json::from_slice(&bytes).map_err(AuthError::InvalidMetadataJson)?;
             if metadata.version != AUTH_FILE_VERSION {
                 return Err(AuthError::InvalidMetadata);
             }
@@ -153,7 +159,7 @@ fn read_metadata(data_dir: &Path) -> Result<AuthMetadata, AuthError> {
             version: AUTH_FILE_VERSION,
             profiles: BTreeMap::new(),
         }),
-        Err(_) => Err(AuthError::MetadataIo),
+        Err(error) => Err(AuthError::MetadataIoCause(error)),
     }
 }
 
@@ -212,8 +218,8 @@ fn set_credential(
             credential_ref: credential_ref.as_str().to_owned(),
         },
     );
-    let bytes = serde_json::to_vec(&metadata).map_err(|_| AuthError::InvalidMetadata)?;
-    fs::create_dir_all(data_dir).map_err(|_| AuthError::MetadataIo)?;
+    let bytes = serde_json::to_vec(&metadata).map_err(AuthError::SerializeMetadata)?;
+    fs::create_dir_all(data_dir).map_err(AuthError::MetadataIoCause)?;
     let destination = metadata_path(data_dir);
     let temporary = data_dir.join(format!(
         ".{AUTH_FILE}.tmp-{}-{}",
@@ -230,10 +236,10 @@ fn set_credential(
     let write_result = (|| {
         let mut file = options
             .open(&temporary)
-            .map_err(|_| AuthError::MetadataIo)?;
-        file.write_all(&bytes).map_err(|_| AuthError::MetadataIo)?;
-        file.sync_all().map_err(|_| AuthError::MetadataIo)?;
-        fs::rename(&temporary, &destination).map_err(|_| AuthError::MetadataIo)?;
+            .map_err(AuthError::MetadataIoCause)?;
+        file.write_all(&bytes).map_err(AuthError::MetadataIoCause)?;
+        file.sync_all().map_err(AuthError::MetadataIoCause)?;
+        fs::rename(&temporary, &destination).map_err(AuthError::MetadataIoCause)?;
         Ok::<(), AuthError>(())
     })();
     if write_result.is_err() {
@@ -257,8 +263,8 @@ fn remove_credential(
         return Err(AuthError::InvalidMetadata);
     }
     metadata.profiles.remove(&key);
-    let bytes = serde_json::to_vec(&metadata).map_err(|_| AuthError::InvalidMetadata)?;
-    fs::create_dir_all(data_dir).map_err(|_| AuthError::MetadataIo)?;
+    let bytes = serde_json::to_vec(&metadata).map_err(AuthError::SerializeMetadata)?;
+    fs::create_dir_all(data_dir).map_err(AuthError::MetadataIoCause)?;
     let destination = metadata_path(data_dir);
     let temporary = data_dir.join(format!(
         ".{AUTH_FILE}.tmp-{}-{}",
@@ -275,10 +281,10 @@ fn remove_credential(
     let result = (|| {
         let mut file = options
             .open(&temporary)
-            .map_err(|_| AuthError::MetadataIo)?;
-        file.write_all(&bytes).map_err(|_| AuthError::MetadataIo)?;
-        file.sync_all().map_err(|_| AuthError::MetadataIo)?;
-        fs::rename(&temporary, &destination).map_err(|_| AuthError::MetadataIo)
+            .map_err(AuthError::MetadataIoCause)?;
+        file.write_all(&bytes).map_err(AuthError::MetadataIoCause)?;
+        file.sync_all().map_err(AuthError::MetadataIoCause)?;
+        fs::rename(&temporary, &destination).map_err(AuthError::MetadataIoCause)
     })();
     if result.is_err() {
         let _ = fs::remove_file(temporary);
@@ -523,5 +529,48 @@ mod tests {
             read_metadata(directory.path()),
             Err(AuthError::InvalidMetadata)
         ));
+    }
+
+    #[test]
+    fn malformed_auth_metadata_retains_parse_cause_without_changing_message() {
+        use std::error::Error as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("provider-auth.json"), b"not json").unwrap();
+
+        let Err(error) = read_metadata(directory.path()) else {
+            panic!("malformed auth metadata should be rejected");
+        };
+        assert_eq!(
+            error.to_string(),
+            "provider authentication metadata is invalid"
+        );
+        assert!(
+            error
+                .source()
+                .is_some_and(|source| { source.downcast_ref::<serde_json::Error>().is_some() })
+        );
+    }
+
+    #[test]
+    fn auth_metadata_io_retains_cause_without_changing_message() {
+        use std::error::Error as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let not_a_directory = directory.path().join("file");
+        std::fs::write(&not_a_directory, b"file").unwrap();
+
+        let Err(error) = read_metadata(&not_a_directory) else {
+            panic!("a file used as the data directory should fail");
+        };
+        assert_eq!(
+            error.to_string(),
+            "could not update provider authentication metadata"
+        );
+        assert!(
+            error
+                .source()
+                .is_some_and(|source| source.downcast_ref::<std::io::Error>().is_some())
+        );
     }
 }
