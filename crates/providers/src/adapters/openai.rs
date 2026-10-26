@@ -224,7 +224,9 @@ impl Provider for OpenAiAdapter {
                 .header("content-type", "application/json")
                 .json(&body);
             let response = super::shared::send_cancellable(request, &cancellation).await?;
-            let response = super::shared::checked_response(response, |_, error, _| error).await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, |_, error, _| error)
+                    .await?;
             if response
                 .content_length()
                 .is_some_and(|length| length > 4096)
@@ -309,7 +311,9 @@ impl Provider for OpenAiAdapter {
                     .json(&body);
                 super::shared::send_cancellable(request, &cancellation).await?
             };
-            let response = super::shared::checked_response(response, |_, error, _| error).await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, |_, error, _| error)
+                    .await?;
             let rate_limits = if siwc {
                 crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
             } else {

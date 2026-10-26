@@ -154,6 +154,44 @@ fn partial_error_body_fixture() -> (String, mpsc::Sender<()>, thread::JoinHandle
     (format!("http://{address}"), shutdown_sender, handle)
 }
 
+fn stalled_error_body_fixture() -> (
+    String,
+    mpsc::Receiver<()>,
+    mpsc::Sender<()>,
+    thread::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalled error fixture");
+    let address = listener
+        .local_addr()
+        .expect("stalled error fixture address");
+    let (headers_sender, headers_receiver) = mpsc::channel();
+    let (release_sender, release_receiver) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept provider request");
+        let _ = read_http_request(&mut stream);
+        stream
+            .write_all(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nx",
+            )
+            .expect("write incomplete error response");
+        stream.flush().expect("flush incomplete error response");
+        headers_sender.send(()).expect("signal error response sent");
+        release_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("wait for stalled body release");
+        stream
+            .write_all(b"y")
+            .expect("finish incomplete error response");
+        stream.flush().expect("flush completed error response");
+    });
+    (
+        format!("http://{address}"),
+        headers_receiver,
+        release_sender,
+        handle,
+    )
+}
+
 fn stalled_stream_fixture(data: &str) -> (String, mpsc::Sender<()>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalled stream fixture");
     let address = listener
@@ -1335,6 +1373,60 @@ async fn openai_large_error_body_is_not_read_to_completion() {
     server.join().expect("partial error fixture joined");
     let result = result.expect("error mapping must not wait for the complete provider body");
     assert!(matches!(result, Err(ProviderError::InvalidRequest)));
+}
+
+#[tokio::test]
+async fn anthropic_error_body_read_observes_adapter_cancellation() {
+    let (endpoint, headers_sent, release_body, server) = stalled_error_body_fixture();
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let cancellation = CancellationToken::new();
+    let task_cancellation = cancellation.clone();
+    let request = request(endpoint, vec![text_message(Role::User, "hi")], Vec::new());
+    let mut call = tokio::spawn(async move { adapter.stream(request, task_cancellation).await });
+
+    tokio::task::spawn_blocking(move || headers_sent.recv_timeout(Duration::from_secs(2)))
+        .await
+        .expect("header wait task joined")
+        .expect("error headers reached fixture");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    cancellation.cancel();
+    let result = tokio::time::timeout(Duration::from_millis(100), &mut call).await;
+    let _ = release_body.send(());
+    server.join().expect("stalled error fixture joined");
+    assert!(matches!(result, Ok(Ok(Err(ProviderError::Cancelled)))));
+}
+
+#[tokio::test]
+async fn openai_error_body_read_observes_adapter_cancellation() {
+    let (endpoint, headers_sent, release_body, server) = stalled_error_body_fixture();
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let cancellation = CancellationToken::new();
+    let request = request_with_route(
+        route_for_provider(endpoint, "openai"),
+        vec![text_message(Role::User, "hi")],
+        Vec::new(),
+    );
+    let task_cancellation = cancellation.clone();
+    let mut call = tokio::spawn(async move { adapter.stream(request, task_cancellation).await });
+
+    tokio::task::spawn_blocking(move || headers_sent.recv_timeout(Duration::from_secs(2)))
+        .await
+        .expect("header wait task joined")
+        .expect("error headers reached fixture");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    cancellation.cancel();
+    let result = tokio::time::timeout(Duration::from_millis(100), &mut call).await;
+    let _ = release_body.send(());
+    server.join().expect("stalled error fixture joined");
+    assert!(matches!(result, Ok(Ok(Err(ProviderError::Cancelled)))));
 }
 
 #[tokio::test]

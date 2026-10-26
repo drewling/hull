@@ -38,6 +38,7 @@ pub(crate) async fn send_cancellable(
 /// Checks common HTTP status and retry semantics, leaving provider error envelopes to each adapter.
 pub(crate) async fn checked_response(
     response: Response,
+    cancellation: &CancellationToken,
     map_error: impl FnOnce(u16, ProviderError, &[u8]) -> ProviderError,
 ) -> Result<Response, ProviderError> {
     let status = response.status();
@@ -54,7 +55,7 @@ pub(crate) async fn checked_response(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
     let mut response = response;
-    let body = consume_error_body_prefix(&mut response).await;
+    let body = consume_error_body_prefix(&mut response, cancellation).await?;
     let source = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
@@ -78,11 +79,25 @@ pub(crate) fn map_transport_error(error: &reqwest::Error) -> ProviderError {
     }
 }
 
-async fn consume_error_body_prefix(response: &mut Response) -> Vec<u8> {
+async fn consume_error_body_prefix(
+    response: &mut Response,
+    cancellation: &CancellationToken,
+) -> Result<Vec<u8>, ProviderError> {
     let mut consumed = 0;
     let mut body = Vec::with_capacity(MAX_ERROR_BODY_BYTES);
     while consumed < MAX_ERROR_BODY_BYTES {
-        match response.chunk().await {
+        let chunk = {
+            let next = response.chunk();
+            pin_mut!(next);
+            let cancellation_wait = cancellation.clone();
+            let cancelled = cancellation_wait.cancelled();
+            pin_mut!(cancelled);
+            match select(cancelled, next).await {
+                Either::Left(_) => return Err(ProviderError::Cancelled),
+                Either::Right((chunk, _)) => chunk,
+            }
+        };
+        match chunk {
             Ok(Some(chunk)) => {
                 let count = chunk.len().min(MAX_ERROR_BODY_BYTES - consumed);
                 body.extend_from_slice(&chunk[..count]);
@@ -91,7 +106,7 @@ async fn consume_error_body_prefix(response: &mut Response) -> Vec<u8> {
             Ok(None) | Err(_) => break,
         }
     }
-    body
+    Ok(body)
 }
 
 /// Cancellation-aware SSE framing shared by providers while each adapter owns its event schema.
