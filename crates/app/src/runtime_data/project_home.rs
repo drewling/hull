@@ -7,6 +7,7 @@ use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
 use std::sync::Arc;
 
+#[derive(Clone)]
 pub(crate) struct ProjectHomeLoadOutcome {
     pub selection: super::ProjectSelection,
     pub roster: Result<ProjectRoster, ProjectLoadError>,
@@ -16,6 +17,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub observed_at: Timestamp,
 }
 
+#[derive(Clone)]
 pub(crate) struct ProjectHomeTodo {
     pub seat: hull_core::SeatId,
     pub seat_name: String,
@@ -52,27 +54,34 @@ async fn load_project_home_sources(
     selection: super::ProjectSelection,
     project: ProjectId,
 ) -> ProjectHomeLoadOutcome {
+    // Read the cursor-bearing snapshot first. Every other section read is started only after this
+    // barrier, so an event page cannot be acknowledged with metadata, decisions, or plans read
+    // from before the page's committed state.
+    let seat_view = runtime
+        .seat_view_snapshot(project, super::PROJECT_SEAT_LIMIT)
+        .await
+        .map_err(Arc::new);
     let roster = runtime.project_roster(project, super::PROJECT_SEAT_LIMIT);
-    let seat_view = runtime.seat_view_snapshot(project, super::PROJECT_SEAT_LIMIT);
     let needs_you = async {
         let context = DecisionReadContext::for_local_user(vec![project])?;
         runtime
             .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
             .await
     };
-    let (roster, seat_view, needs_you) = tokio::join!(roster, seat_view, needs_you);
-    let roster = roster.map_err(Arc::new);
-    let seat_view = seat_view.map_err(Arc::new);
-    let needs_you = needs_you.map_err(Arc::new);
-    let todo_plans = match &seat_view {
-        Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
-            load_todo_plans(runtime, project, &snapshot.seats).await
+    let todo_plans = async {
+        match &seat_view {
+            Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
+                load_todo_plans(runtime.clone(), project, &snapshot.seats).await
+            }
+            Ok(_) => Err(ProjectLoadError::from(
+                hull_runtime::RuntimeError::InvalidProjectCommand,
+            )),
+            Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
         }
-        Ok(_) => Err(ProjectLoadError::from(
-            hull_runtime::RuntimeError::InvalidProjectCommand,
-        )),
-        Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
     };
+    let (roster, needs_you, todo_plans) = tokio::join!(roster, needs_you, todo_plans);
+    let roster = roster.map_err(Arc::new);
+    let needs_you = needs_you.map_err(Arc::new);
     ProjectHomeLoadOutcome {
         selection,
         roster: roster.map_err(ProjectLoadError::Runtime),
