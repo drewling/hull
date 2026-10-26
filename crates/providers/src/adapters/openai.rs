@@ -31,7 +31,7 @@ pub(super) enum OpenAiCredentials {
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 
 impl OpenAiAdapter {
     /// Creates an adapter for the configured provider id with injected credentials and base URL.
@@ -53,6 +53,26 @@ impl OpenAiAdapter {
         )
     }
 
+    /// Creates an adapter with an optional per-read idle timeout.
+    ///
+    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
+    /// remain active.
+    #[must_use]
+    pub fn new_with_idle_timeout(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_timeouts(
+            provider_id,
+            base_url,
+            OpenAiCredentials::ApiKey(credentials),
+            DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout,
+        )
+    }
+
     /// Creates an adapter that uses Hull's validated `ChatGPT` plan session.
     /// The adapter is pinned to `OpenAI`'s public Responses API and disables response storage.
     #[must_use]
@@ -66,6 +86,25 @@ impl OpenAiAdapter {
         )
     }
 
+    /// Creates a SIWC adapter with an optional per-read idle timeout.
+    ///
+    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
+    /// remain active.
+    #[must_use]
+    pub fn with_siwc_and_idle_timeout(
+        provider_id: ProviderId,
+        sessions: Arc<OpenAiSiwcSessionManager>,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_timeouts(
+            provider_id,
+            "https://api.openai.com/v1",
+            OpenAiCredentials::Siwc(sessions),
+            DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout,
+        )
+    }
+
     pub(super) fn with_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
@@ -73,13 +112,32 @@ impl OpenAiAdapter {
         connect_timeout: Duration,
         idle_timeout: Duration,
     ) -> Self {
+        Self::with_optional_timeouts(
+            provider_id,
+            base_url,
+            credentials,
+            connect_timeout,
+            Some(idle_timeout),
+        )
+    }
+
+    fn with_optional_timeouts(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: OpenAiCredentials,
+        connect_timeout: Duration,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        let mut builder = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(connect_timeout);
+        if let Some(idle_timeout) = idle_timeout {
+            builder = builder.read_timeout(idle_timeout);
+        }
         Self {
             // Client construction can fail while initializing the TLS backend. Its policy and
             // timeouts are fixed here, so this is not request- or project-data dependent.
-            client: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(connect_timeout)
-                .read_timeout(idle_timeout)
+            client: builder
                 .build()
                 .expect("static reqwest client configuration is valid"),
             provider_id,
@@ -201,8 +259,10 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
-            let mut body = request_body(&request, siwc)?;
+            let OpenAiCredentials::ApiKey(source) = credentials else {
+                return Err(ProviderError::UnsupportedCapability);
+            };
+            let mut body = request_body(&request, false)?;
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("stream");
@@ -212,14 +272,9 @@ impl Provider for OpenAiAdapter {
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("reasoning");
-            let secret = match credentials {
-                OpenAiCredentials::ApiKey(source) => {
-                    source.resolve(credential_ref).map_err(|source| {
-                        ProviderError::with_source(ProviderErrorClass::Authentication, source)
-                    })?
-                }
-                OpenAiCredentials::Siwc(_) => return conservative_input_token_estimate(&body),
-            };
+            let secret = source.resolve(credential_ref).map_err(|source| {
+                ProviderError::with_source(ProviderErrorClass::Authentication, source)
+            })?;
             let request = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -250,12 +305,7 @@ impl Provider for OpenAiAdapter {
             let value: Value = serde_json::from_slice(&bytes).map_err(|source| {
                 ProviderError::with_source(ProviderErrorClass::Protocol, source)
             })?;
-            let count = value
-                .get("input_tokens")
-                .and_then(Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok())
-                .ok_or(ProviderError::Protocol)?;
-            Ok(count)
+            parse_input_token_count(&value)
         })
     }
 
@@ -332,13 +382,17 @@ impl Provider for OpenAiAdapter {
     }
 }
 
-fn conservative_input_token_estimate(body: &Value) -> Result<u32, ProviderError> {
-    const TOKEN_MARGIN: usize = 256;
-    let serialized = serde_json::to_vec(body)
-        .map_err(|source| ProviderError::with_source(ProviderErrorClass::InvalidRequest, source))?;
-    let estimate = serialized.len().div_ceil(3).saturating_add(TOKEN_MARGIN);
-    u32::try_from(estimate)
-        .map_err(|source| ProviderError::with_source(ProviderErrorClass::InvalidRequest, source))
+fn parse_input_token_count(value: &Value) -> Result<u32, ProviderError> {
+    let count = value
+        .get("input_tokens")
+        .and_then(Value::as_u64)
+        .ok_or(ProviderError::Protocol)?;
+    response_u32(count)
+}
+
+fn response_u32(value: u64) -> Result<u32, ProviderError> {
+    u32::try_from(value)
+        .map_err(|source| ProviderError::with_source(ProviderErrorClass::Protocol, source))
 }
 
 fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
@@ -765,11 +819,11 @@ impl OpenAiStreamState {
 }
 
 fn output_index(event: &Value) -> Result<u32, ProviderError> {
-    event
+    let value = event
         .get("output_index")
         .and_then(Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or(ProviderError::Protocol)
+        .ok_or(ProviderError::Protocol)?;
+    response_u32(value)
 }
 
 fn map_api_error(event: &Value) -> ProviderError {
@@ -782,6 +836,7 @@ fn map_api_error(event: &Value) -> ProviderError {
         "rate_limit_exceeded" => ProviderError::RateLimited { retry_after: None },
         "server_error" | "service_unavailable" => ProviderError::Transient,
         "invalid_api_key" | "authentication_error" => ProviderError::Authentication,
+        "context_length_exceeded" => ProviderError::ContextWindowExceeded,
         "invalid_request_error" => ProviderError::InvalidRequest,
         _ => ProviderError::Protocol,
     }

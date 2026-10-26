@@ -5,7 +5,8 @@ use hull_providers::{
     Capability, CredentialRef, ProviderEffort, ProviderId, Route, RouteCapabilities, RouteId,
     adapters::{
         AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError,
-        CredentialSource, OpenAiAdapter, OpenAiSiwcError, OpenAiSiwcSessionManager, Secret,
+        CredentialSource, EnvCredentialSource, OpenAiAdapter, OpenAiSiwcError,
+        OpenAiSiwcSessionManager, Secret,
     },
 };
 use hull_store::Store;
@@ -19,6 +20,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use thiserror::Error;
 
@@ -30,6 +32,7 @@ use crate::{ProviderRegistration, Runtime, RuntimeError, ToolRegistration};
 const CONFIG_FILE: &str = "provider-routes.json";
 const MAX_CONFIG_BYTES: usize = 1_048_576;
 const CONFIG_SOURCE: &str = "hull-cli/provider-routes.json";
+const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
 struct UnavailableCredentials;
 
 impl CredentialSource for UnavailableCredentials {
@@ -50,7 +53,8 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "model": "gpt-6-luna",
       "auth": "openai_siwc",
       "effort": "low",
-      "max_output_tokens": 256
+      "max_output_tokens": 256,
+      "stream_idle_timeout_seconds": 600
     },
     {
       "id": "anthropic_subscription_oauth",
@@ -60,7 +64,8 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "model": "claude-haiku-5-5",
       "auth": "anthropic_subscription_oauth",
       "effort": "low",
-      "max_output_tokens": 256
+      "max_output_tokens": 256,
+      "stream_idle_timeout_seconds": 600
     }
   ]
 }"#;
@@ -255,6 +260,32 @@ struct RouteEntry {
     auth: Option<RouteAuth>,
     effort: Option<ProviderEffort>,
     max_output_tokens: Option<u32>,
+    #[serde(default = "default_stream_idle_timeout_seconds")]
+    stream_idle_timeout_seconds: Option<u64>,
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "Serde uses Option to preserve explicit null while this default covers only an omitted field."
+)]
+fn default_stream_idle_timeout_seconds() -> Option<u64> {
+    Some(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS)
+}
+
+fn configured_stream_idle_timeout(
+    seconds: Option<u64>,
+) -> Result<Option<Duration>, HostProviderConfigError> {
+    let Some(seconds) = seconds else {
+        return Ok(None);
+    };
+    if seconds == 0 {
+        return Err(HostProviderConfigError::Invalid);
+    }
+    let timeout = Duration::from_secs(seconds);
+    if Instant::now().checked_add(timeout).is_none() {
+        return Err(HostProviderConfigError::Invalid);
+    }
+    Ok(Some(timeout))
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
@@ -296,7 +327,11 @@ impl ProviderKind {
 /// `auth` is `api_key` (the legacy default), `openai_siwc`, or
 /// `anthropic_subscription_oauth`. OAuth modes are provider-specific and require a Hull-managed
 /// Keychain profile bound to the route. API keys remain in the provider's credential source, not
-/// in this file. A missing file means routes are not yet configured.
+/// in this file. A missing `stream_idle_timeout_seconds` uses the documented Hull default of 600
+/// seconds. Set it to `null` to disable only the stream read-idle timeout for that route. The
+/// connection timeout and explicit cancellation remain active. This is a Hull policy default, not
+/// a provider guarantee about maximum thinking time. A missing file means routes are not yet
+/// configured.
 ///
 /// # Errors
 /// Returns an error for unreadable or invalid configuration. Error text intentionally omits
@@ -370,21 +405,27 @@ fn load_host_provider_routes_with_siwc_manager(
         if entry.max_output_tokens == Some(0) {
             return Err(HostProviderConfigError::Invalid);
         }
+        let stream_idle_timeout =
+            configured_stream_idle_timeout(entry.stream_idle_timeout_seconds)?;
         let auth_mode = entry.auth.unwrap_or(RouteAuth::ApiKey);
         let (credential_ref, adapter): (Option<CredentialRef>, Arc<dyn hull_providers::Provider>) =
             match (entry.provider, auth_mode) {
                 (ProviderKind::Openai, RouteAuth::ApiKey) => (
                     Some(CredentialRef::from(entry.provider_id.as_str())),
-                    Arc::new(OpenAiAdapter::from_env(
+                    Arc::new(OpenAiAdapter::new_with_idle_timeout(
                         provider_id.clone(),
                         entry.endpoint.clone(),
+                        Arc::new(EnvCredentialSource::openai()),
+                        stream_idle_timeout,
                     )),
                 ),
                 (ProviderKind::Anthropic, RouteAuth::ApiKey) => (
                     Some(CredentialRef::from(entry.provider_id.as_str())),
-                    Arc::new(AnthropicAdapter::from_env(
+                    Arc::new(AnthropicAdapter::new_with_idle_timeout(
                         provider_id.clone(),
                         entry.endpoint.clone(),
+                        Arc::new(EnvCredentialSource::anthropic()),
+                        stream_idle_timeout,
                     )),
                 ),
                 (ProviderKind::Openai, RouteAuth::OpenaiSiwc)
@@ -399,12 +440,17 @@ fn load_host_provider_routes_with_siwc_manager(
                                 new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
                                     .map_err(HostProviderConfigError::OpenAiSession)?,
                             );
-                            Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions))
+                            Arc::new(OpenAiAdapter::with_siwc_and_idle_timeout(
+                                provider_id.clone(),
+                                sessions,
+                                stream_idle_timeout,
+                            ))
                         }
-                        None => Arc::new(OpenAiAdapter::new(
+                        None => Arc::new(OpenAiAdapter::new_with_idle_timeout(
                             provider_id.clone(),
                             entry.endpoint.clone(),
                             Arc::new(UnavailableCredentials),
+                            stream_idle_timeout,
                         )),
                     };
                     (credential, adapter)
@@ -426,15 +472,17 @@ fn load_host_provider_routes_with_siwc_manager(
                                 )
                                 .map_err(HostProviderConfigError::AnthropicSession)?,
                             );
-                            Arc::new(AnthropicAdapter::with_subscription_oauth(
+                            Arc::new(AnthropicAdapter::with_subscription_oauth_and_idle_timeout(
                                 provider_id.clone(),
                                 sessions,
+                                stream_idle_timeout,
                             ))
                         }
-                        None => Arc::new(AnthropicAdapter::new(
+                        None => Arc::new(AnthropicAdapter::new_with_idle_timeout(
                             provider_id.clone(),
                             entry.endpoint.clone(),
                             Arc::new(UnavailableCredentials),
+                            stream_idle_timeout,
                         )),
                     };
                     (credential, adapter)
@@ -515,6 +563,7 @@ pub fn configured_oauth_profiles(
     let mut provider_ids = HashSet::new();
     let mut has_default = false;
     for route in file.routes {
+        configured_stream_idle_timeout(route.stream_idle_timeout_seconds)?;
         if !valid_token(&route.id)
             || !valid_token(&route.provider_id)
             || !valid_token(&route.model)
@@ -663,12 +712,13 @@ pub fn initialize_host_provider_routes(data_dir: &Path) -> Result<(), HostProvid
 #[cfg(test)]
 mod tests {
     use super::{
-        HostProviderConfigError, configured_oauth_profiles, host_provider_routes_path,
-        initialize_host_provider_routes, load_host_provider_routes,
+        HostProviderConfigError, RouteEntry, configured_oauth_profiles,
+        configured_stream_idle_timeout, host_provider_routes_path, initialize_host_provider_routes,
+        load_host_provider_routes,
     };
     use hull_core::ProjectId;
     use hull_providers::ProviderEffort;
-    use std::fs;
+    use std::{fs, time::Duration};
 
     #[test]
     fn missing_host_config_is_a_valid_unconfigured_runtime() {
@@ -714,11 +764,13 @@ mod tests {
         assert_eq!(config["routes"][0]["auth"], "openai_siwc");
         assert_eq!(config["routes"][0]["effort"], "low");
         assert_eq!(config["routes"][0]["max_output_tokens"], 256);
+        assert_eq!(config["routes"][0]["stream_idle_timeout_seconds"], 600);
         assert_eq!(config["routes"][1]["endpoint"], "https://api.anthropic.com");
         assert_eq!(config["routes"][1]["model"], "claude-haiku-5-5");
         assert_eq!(config["routes"][1]["auth"], "anthropic_subscription_oauth");
         assert_eq!(config["routes"][1]["effort"], "low");
         assert_eq!(config["routes"][1]["max_output_tokens"], 256);
+        assert_eq!(config["routes"][1]["stream_idle_timeout_seconds"], 600);
         let profiles = configured_oauth_profiles(&data_dir).unwrap();
         assert_eq!(profiles.len(), 2);
 
@@ -751,6 +803,63 @@ mod tests {
             Some(ProviderEffort::Low)
         );
         assert_eq!(routes.request_defaults[0].1.max_output_tokens, Some(128));
+    }
+
+    #[test]
+    fn stream_idle_timeout_distinguishes_omitted_null_and_explicit_value() {
+        const ROUTE: &str = r#"{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}"#;
+        let omitted: RouteEntry = serde_json::from_str(ROUTE).unwrap();
+        assert_eq!(
+            configured_stream_idle_timeout(omitted.stream_idle_timeout_seconds).unwrap(),
+            Some(Duration::from_secs(600))
+        );
+
+        let null: RouteEntry =
+            serde_json::from_str(&ROUTE.replace('}', ",\"stream_idle_timeout_seconds\":null}"))
+                .unwrap();
+        assert_eq!(
+            configured_stream_idle_timeout(null.stream_idle_timeout_seconds).unwrap(),
+            None
+        );
+
+        let explicit: RouteEntry =
+            serde_json::from_str(&ROUTE.replace('}', ",\"stream_idle_timeout_seconds\":900}"))
+                .unwrap();
+        assert_eq!(
+            configured_stream_idle_timeout(explicit.stream_idle_timeout_seconds).unwrap(),
+            Some(Duration::from_mins(15))
+        );
+    }
+
+    #[test]
+    fn rejects_zero_and_unrepresentable_stream_idle_timeouts() {
+        assert!(matches!(
+            configured_stream_idle_timeout(Some(0)),
+            Err(HostProviderConfigError::Invalid)
+        ));
+        assert!(matches!(
+            configured_stream_idle_timeout(Some(u64::MAX)),
+            Err(HostProviderConfigError::Invalid)
+        ));
+    }
+
+    #[test]
+    fn rejects_zero_stream_idle_timeout_in_route_and_oauth_readers() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","stream_idle_timeout_seconds":0}]}"#,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            load_host_provider_routes(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+        assert!(matches!(
+            configured_oauth_profiles(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
     }
 
     #[test]

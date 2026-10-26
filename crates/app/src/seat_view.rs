@@ -1,17 +1,11 @@
 //! Composed seat detail surface, independent of shell navigation.
 
-use std::{rc::Rc, time::Duration};
+mod presentation;
 
-use gpui::{
-    ClipboardItem, Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window,
-    div, prelude::*, px,
-};
-use gpui_component::{
-    Disableable, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    input::{InputEvent, TextareaState},
-    menu::{DropdownMenu, PopupMenuItem},
-};
+use std::time::Duration;
+
+use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
+use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
     CommandId, ControlHolderId, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
     ViewAvailability,
@@ -19,12 +13,9 @@ use hull_core::{
 use hull_runtime::ControlLease;
 
 use crate::{
-    composer_pill::{
-        ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
-        ComposerPillProps,
-    },
+    composer_pill::ComposerPillFocusHandles,
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
-    theme::{META_SIZE, TITLE_SIZE, Theme, spacing},
+    theme::Theme,
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -129,201 +120,6 @@ impl SeatView {
         ]
         .into_iter()
         .any(|focus| focus.is_focused(window))
-    }
-
-    fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
-        match self.control {
-            ControlPresentation::YouHaveControl => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Hand back")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.hand_back(cx))),
-            ),
-            ControlPresentation::ControlReady => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Take control")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
-            ControlPresentation::Blocked => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Retry")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
-            ControlPresentation::HandingBack => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Hand back")
-                    .small()
-                    .primary()
-                    .disabled(true),
-            ),
-            ControlPresentation::Observing | ControlPresentation::TakingControl => None,
-        }
-    }
-
-    fn render_seat_overflow(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let seat_id = self.target.seat.to_string();
-        let undo_enabled = self.transcript.read(cx).undo_menu_item_enabled();
-        let undo = Rc::new(cx.listener(|this, _, window, cx| {
-            this.request_undo_file_changes(window, cx);
-        }));
-        let overflow = Button::new("seat-overflow")
-            .accessibility_id("seat-overflow")
-            .accessibility_label("Seat actions")
-            .icon(IconName::Ellipsis)
-            .small()
-            .ghost()
-            .tooltip("Seat actions")
-            .dropdown_menu(move |menu, _, _| {
-                menu.item(
-                    PopupMenuItem::new("Undo file changes")
-                        .disabled(!undo_enabled)
-                        .on_click({
-                            let undo = Rc::clone(&undo);
-                            move |event, window, app| undo(event, window, app)
-                        }),
-                )
-                .item(PopupMenuItem::new("Copy seat ID").on_click({
-                    let seat_id = seat_id.clone();
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
-                    }
-                }))
-            });
-        crate::theme::focus_ring(
-            div().child(overflow),
-            &self.undo_menu_focus,
-            window,
-            &self.theme,
-        )
-    }
-
-    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.task_title().to_owned();
-        let metadata = [
-            Some(self.seat.display_name.clone()),
-            Some(self.data.project_name().to_owned()),
-            self.model_label().map(str::to_owned),
-            self.cost_label(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-        let status = match self.control {
-            ControlPresentation::Observing | ControlPresentation::ControlReady => div()
-                .w(px(CONTROL_CHIP_WIDTH))
-                .flex()
-                .justify_center()
-                .child(crate::components::status_chip(
-                    crate::fixtures::app_seat_status_for_view(&self.seat),
-                    format!("seat-view-status-{}", self.target.seat),
-                    &self.theme,
-                ))
-                .into_any_element(),
-            ControlPresentation::TakingControl => self.control_status("Taking control"),
-            ControlPresentation::YouHaveControl => self.control_status("You have control"),
-            ControlPresentation::HandingBack => self.control_status("Handing back"),
-            ControlPresentation::Blocked => self.control_status("Control protected"),
-        };
-        let action = self.control_action(cx);
-        let overflow = self.render_seat_overflow(window, cx);
-
-        div()
-            .w_full()
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .border_b_1()
-            .border_color(self.theme.border)
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_size(px(TITLE_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(self.theme.text)
-                            .child(title),
-                    )
-                    .child(status)
-                    .when_some(action, gpui::ParentElement::child)
-                    .child(overflow),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .text_size(px(META_SIZE))
-                    .text_color(self.theme.text_muted)
-                    .child(metadata),
-            )
-    }
-
-    fn control_status(&self, label: &'static str) -> gpui::AnyElement {
-        let (status, label, description, accent) = match self.control {
-            ControlPresentation::TakingControl => (
-                crate::fixtures::AppSeatStatus::Unknown,
-                "Taking control",
-                "Control request is in progress.",
-                false,
-            ),
-            ControlPresentation::YouHaveControl => (
-                crate::fixtures::AppSeatStatus::Human,
-                "You have control",
-                "You have control of this seat.",
-                true,
-            ),
-            ControlPresentation::HandingBack => (
-                crate::fixtures::AppSeatStatus::Human,
-                "Handing back",
-                "Control is being handed back to the seat.",
-                false,
-            ),
-            ControlPresentation::Blocked => (
-                crate::fixtures::AppSeatStatus::Waiting,
-                "Control protected",
-                "Control could not be acquired. Protected input is unavailable.",
-                false,
-            ),
-            ControlPresentation::Observing | ControlPresentation::ControlReady => (
-                crate::fixtures::AppSeatStatus::Unknown,
-                label,
-                "Seat status is unavailable.",
-                false,
-            ),
-        };
-        crate::components::status_chip_with_label(
-            status,
-            label,
-            description,
-            format!("seat-view-status-{}", self.target.seat),
-            &self.theme,
-            accent,
-        )
-        .into_any_element()
     }
 
     pub(crate) fn request_undo_file_changes(
@@ -852,85 +648,11 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
     })
 }
 
-impl Render for SeatView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_active_task = matches!(
-            &self.seat.current_task,
-            ViewAvailability::Available(Some(_))
-        );
-        let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
-        let composer = ComposerPill::new(ComposerPillProps {
-            id_prefix: "seat-chat".to_owned(),
-            editor: self.editor.clone(),
-            input_label: format!("Message {}", self.seat.display_name),
-            send_label: "Send message".to_owned(),
-            empty_send_label: "Send message unavailable: Write a message".to_owned(),
-            max_width: 720.,
-            show_schedule: false,
-            project: self.data.project_name().to_owned(),
-            seat: self.seat.display_name.clone(),
-            model: self.model_label().unwrap_or("Model unavailable").to_owned(),
-            error: feedback
-                .inline_notice
-                .or_else(|| self.composer_error.clone()),
-            send_disabled_reason: feedback.disabled_reason,
-            progress: None,
-            sending: self.composer_sending,
-            model_picker_enabled: false,
-            theme: self.theme,
-            schedule_focus: self.schedule_focus.clone(),
-            focus_handles: self.composer_focus_handles.clone(),
-            focus_mode: ComposerFocusMode::Inline,
-        })
-        .handlers(ComposerPillHandlers {
-            send: Some(std::rc::Rc::new(cx.listener(|this, _, window, cx| {
-                let _ = window;
-                this.send_message(cx);
-            }))),
-            ..Default::default()
-        });
-        let held_count = match self.seat.delivery.held_delivery_count {
-            ViewAvailability::Available(count) if count > 0 => Some(count),
-            _ => None,
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(self.theme.bg)
-            .child(self.render_header(window, cx))
-            .child(self.todo_view.clone())
-            .child(self.transcript.clone())
-            .when_some(held_count, |this, count| {
-                this.child(
-                    div()
-                        .px(px(spacing::MD))
-                        .py(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .text_color(self.theme.text_muted)
-                        .child(format!(
-                            "Automatic messages wait while you have control · {count} {} waiting",
-                            if count == 1 { "message" } else { "messages" }
-                        )),
-                )
-            })
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .px(px(spacing::MD))
-                    .py(px(spacing::SM))
-                    .child(composer),
-            )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use futures_util::stream;
-    use gpui::Modifiers;
+    use gpui::{Modifiers, Render, div};
     use hull_core::{
         Actor, AttemptId, ContentBlock, ContentHash, DeliveryGuardState, DeliveryPolicy,
         HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, Message, MessageId,
