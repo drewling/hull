@@ -29,12 +29,12 @@ Every refactor updates the one document that describes changed behavior in the s
 
 ## State
 
-Checked through main `0e2db73b` on 2026-10-26, including merged #632-#642 and #645. #641 makes bounded provider error-body reads cancellation-aware; it does not close the whole B8 audit. The owner column above governs the remaining work, with design-designer currently building the A4 shared-state consumer.
+Checked through main `8c77efb4` on 2026-10-26, including merged #632-#643 and #645. #641 makes bounded provider error-body reads cancellation-aware; it does not close the whole B8 audit. #643 establishes shared loading/empty/error components with Routines as their first consumer, not whole-app adoption.
 
 | Scope | Landed evidence | Still to finish |
 | --- | --- | --- |
 | A1/A2 | #608 removes app Store/provider dependencies; #609 supplies the Runtime cursor stream. | ui-impl-2: app adoption and real reconnect/catch-up without a competing projection path. |
-| A3/A4 | #621 supplies named actions, editable bindings and Settings > Shortcuts. #635 shares relative ages, Inbox/palette/sidebar stepping and pressed list styling. | ui-impl-2: remaining command paths; design-designer: shared loading/empty/error consumer. Local text editing and focus traversal stay separate. |
+| A3/A4 | #621 supplies named actions, editable bindings and Settings > Shortcuts. #635 shares relative ages, Inbox/palette/sidebar stepping and pressed list styling. #643 adds shared loading/empty/error presentation in Routines only. | ui-impl-2: remaining command paths; screen owners coordinated by main-lead: Inbox/project-home/seat-view shared-state adoption. Local text editing and focus traversal stay separate. |
 | A5 | #602/#622/#623 supply tokens and consumers; #640 applies them to Inbox details and proposals. | ui-impl: remaining touched surfaces and running-app evidence. No all-screen completion claim. |
 | B6/B7 | #610/#613/#617-#620 retain causes or remove specific hot-path expects; #629 covers app project errors; #637 retains project-read I/O, UTF-8 and worker causes. | core-impl: Runtime; core-impl-3: app. core-impl-2 reports no other concrete Store/provider cause or hot-path panic gap. #646's claimed Anthropic path is under review for reachability, not evidence of a demonstrated production panic or completed fix. Retained causes remain subject to the [redacted diagnostic boundary](../../docs/architecture/durability-and-events.md). |
 | B8/B9 | #632/#633 offload skills and hook configuration; #634/#639 offload CLI send and routine-definition file I/O; #645 offloads ProjectShell root validation. #604 shares adapter mechanics without merging wire protocols; #641 adds cancellation to bounded error-body reads. | core-impl-3: remaining blocking paths and cancellation accounting; no further concrete B9 transport gap reported by core-impl-2. Offloading is not proof a running filesystem operation can be interrupted. |
