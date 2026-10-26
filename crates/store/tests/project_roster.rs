@@ -331,26 +331,46 @@ fn project_list_persists_roots_mutations_and_active_first_order() {
 }
 
 #[test]
-fn reorder_project_propagates_sort_read_failure_without_mutation_or_event() {
+fn reorder_project_propagates_late_sort_read_failure_without_mutation_or_event_or_receipt() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
+    let first = ProjectId::new();
+    let second = ProjectId::new();
+    let malformed = ProjectId::new();
     let store = Store::open(&database).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Project")
-        .unwrap();
+    for (project, name) in [
+        (&first, "First"),
+        (&second, "Second"),
+        (&malformed, "Malformed"),
+    ] {
+        store
+            .create_project(CommandId::new(), *project, name)
+            .unwrap();
+    }
 
     let connection = Connection::open(&database).unwrap();
     connection
         .execute(
+            "UPDATE projects SET sort_order=0 WHERE id=?1",
+            [first.to_string()],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE projects SET sort_order=1 WHERE id=?1",
+            [second.to_string()],
+        )
+        .unwrap();
+    connection
+        .execute(
             "UPDATE projects SET sort_order='broken' WHERE id=?1",
-            [project.to_string()],
+            [malformed.to_string()],
         )
         .unwrap();
     drop(connection);
 
     let error = store
-        .reorder_project(CommandId::new(), project, None)
+        .reorder_project(CommandId::new(), second, Some(first))
         .unwrap_err();
     assert!(matches!(
         error,
@@ -358,19 +378,40 @@ fn reorder_project_propagates_sort_read_failure_without_mutation_or_event() {
     ));
 
     let connection = Connection::open(&database).unwrap();
-    let (sort_order, storage_class): (String, String) = connection
-        .query_row(
-            "SELECT sort_order, typeof(sort_order) FROM projects WHERE id=?1",
-            [project.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
+    let project_orders = [&first, &second, &malformed]
+        .iter()
+        .map(|project| {
+            connection
+                .query_row(
+                    "SELECT sort_order, typeof(sort_order) FROM projects WHERE id=?1",
+                    [project.to_string()],
+                    |row| {
+                        Ok((
+                            row.get::<_, rusqlite::types::Value>(0)?,
+                            row.get::<_, String>(1)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
     let event_count: i64 = connection
         .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
         .unwrap();
+    let receipt_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM receipts", [], |row| row.get(0))
+        .unwrap();
     assert_eq!(
-        (sort_order.as_str(), storage_class.as_str()),
-        ("broken", "text")
+        project_orders,
+        vec![
+            (rusqlite::types::Value::Integer(0), "integer".to_owned()),
+            (rusqlite::types::Value::Integer(1), "integer".to_owned()),
+            (
+                rusqlite::types::Value::Text("broken".to_owned()),
+                "text".to_owned()
+            ),
+        ]
     );
-    assert_eq!(event_count, 1);
+    assert_eq!(event_count, 3);
+    assert_eq!(receipt_count, 3);
 }
