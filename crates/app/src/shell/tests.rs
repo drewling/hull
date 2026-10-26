@@ -30,6 +30,26 @@ struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
 
+fn new_shortcuts_shell(
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<PaletteActivationHarness>,
+) -> gpui::Entity<super::AppShell> {
+    cx.new(|cx| {
+        super::AppShell::new(
+            window,
+            cx,
+            crate::launch::AppLaunch {
+                data_dir: None,
+                fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                capture_decision: None,
+                capture_answered: false,
+                capture_retry_proposal: false,
+                provider_usage_fixture: None,
+            },
+        )
+    })
+}
+
 impl Render for PaletteActivationHarness {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         gpui::div().size_full().child(self.shell.clone())
@@ -456,60 +476,220 @@ fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-fn recording_refuses_global_shortcut_before_shell_dispatch(test_cx: &mut gpui::TestAppContext) {
+fn rendered_shortcut_conflict_waits_for_choice_then_swaps_dispatch(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    let mut initial = crate::keymap::KeymapState::with_path(path.clone());
+    initial
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("seed the current Toggle Sidebar binding");
+    let saved_before_conflict = std::fs::read(&path).expect("seeded keymap is saved");
     test_cx.update(gpui_kit::init);
-    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone()));
+    });
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
-        shell: cx.new(|cx| {
-            super::AppShell::new(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
-                    capture_retry_proposal: false,
-                    provider_usage_fixture: None,
-                },
-            )
-        }),
+        shell: new_shortcuts_shell(window, cx),
     });
 
-    window.simulate_keystrokes("cmd-, down down enter");
-    window.update(|_, cx| {
-        let shortcuts = harness
-            .read(cx)
-            .shell
-            .read(cx)
-            .shortcuts_view
-            .as_ref()
-            .expect("Settings creates the Shortcuts view")
-            .clone();
-        assert!(shortcuts.read(cx).is_recording());
-    });
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window.update(|_, cx| {
+            harness.read(cx).shell.read(cx).destination == super::AppDestination::Settings
+        }),
+        "the real Settings key dispatch opens Settings"
+    );
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_some()
+    );
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-cancel-toggle_sidebar")
+            .is_some()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let cancel = window
+        .debug_bounds("shortcut-conflict-cancel-toggle_sidebar")
+        .expect("the pending conflict offers Cancel");
+    window.simulate_click(cancel.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_none()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("the key field remains available after cancel");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let swap = window
+        .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+        .expect("the pending conflict offers Swap");
+    window.simulate_click(swap.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let state = window.update(|_, cx| cx.global::<crate::keymap::KeymapState>().clone());
+    assert_eq!(
+        state.chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-k")
+    );
+    assert_eq!(
+        state.chord(crate::keymap::ActionId::OpenCommandPalette),
+        Some("secondary-p")
+    );
+    let reloaded = crate::keymap::KeymapState::load_from_path(path);
+    assert_eq!(
+        reloaded.chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-k")
+    );
+    assert_eq!(
+        reloaded.chord(crate::keymap::ActionId::OpenCommandPalette),
+        Some("secondary-p")
+    );
 
     window.simulate_keystrokes("cmd-k");
-    window.update(|_, cx| {
-        let shell = harness.read(cx).shell.clone();
-        let shell = shell.read(cx);
-        assert!(!shell.palette.is_open());
-        let shortcuts = shell
-            .shortcuts_view
-            .as_ref()
-            .expect("Settings keeps the Shortcuts view")
-            .read(cx);
-        assert!(!shortcuts.is_recording());
-        assert_eq!(
-            shortcuts.notice_text(),
-            Some("⌘K is already used by Command palette.")
-        );
-        assert_eq!(
-            cx.global::<crate::keymap::KeymapState>()
-                .chord(crate::keymap::ActionId::ToggleSidebar),
-            Some("secondary-\\")
-        );
+    let palette_stays_closed =
+        window.update(|_, cx| !harness.read(cx).shell.read(cx).palette.is_open());
+    assert!(
+        palette_stays_closed,
+        "the rebound chord no longer opens the palette"
+    );
+    window.simulate_keystrokes("cmd-p");
+    assert!(window.update(|_, cx| harness.read(cx).shell.read(cx).palette.is_open()));
+}
+
+#[gpui::test]
+fn rendered_shortcut_recording_cancels_clears_and_stops_on_click_away(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    let mut initial = crate::keymap::KeymapState::with_path(path.clone());
+    initial
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("seed the existing binding");
+    let saved_initial = std::fs::read(&path).expect("seeded keymap is saved");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone()));
     });
+    let (_harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window.debug_bounds("shortcut-chip-toggle_sidebar").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
+    assert_eq!(std::fs::read(&path).unwrap(), saved_initial);
+    assert_eq!(
+        crate::keymap::KeymapState::load_from_path(path.clone())
+            .chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-p")
+    );
+
+    let chip = window.debug_bounds("shortcut-chip-toggle_sidebar").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("backspace");
+    assert_eq!(
+        crate::keymap::KeymapState::load_from_path(path.clone())
+            .chord(crate::keymap::ActionId::ToggleSidebar),
+        None
+    );
+
+    let chip = window.debug_bounds("shortcut-chip-toggle_sidebar").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_click(
+        gpui::point(gpui::px(12.), gpui::px(300.)),
+        gpui::Modifiers::default(),
+    );
+    window.simulate_keystrokes("z");
+    assert_eq!(
+        crate::keymap::KeymapState::load_from_path(path)
+            .chord(crate::keymap::ActionId::ToggleSidebar),
+        None,
+        "a key typed after clicking away must not become the binding"
+    );
+}
+
+#[gpui::test]
+fn rendered_shortcut_reset_and_row_undo_persist_across_reload(test_cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    let mut initial = crate::keymap::KeymapState::with_path(path.clone());
+    initial
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("seed the customized binding");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone()));
+    });
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let reset = window
+        .debug_bounds("shortcut-reset-toggle_sidebar")
+        .expect("customized row exposes Reset");
+    window.simulate_click(reset.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        !window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .shortcuts_view
+                .as_ref()
+                .expect("Settings keeps the Shortcuts view")
+                .read(cx)
+                .is_recording()
+        }),
+        "Reset does not bubble into starting a new recording"
+    );
+    let reloaded = crate::keymap::KeymapState::load_from_path(path.clone());
+    assert_eq!(
+        reloaded.chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-\\")
+    );
+
+    let undo = window
+        .debug_bounds("shortcut-undo-toggle_sidebar")
+        .expect("row change exposes Undo beside that row");
+    window.simulate_click(undo.center(), gpui::Modifiers::default());
+    let reloaded = crate::keymap::KeymapState::load_from_path(path);
+    assert_eq!(
+        reloaded.chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-p")
+    );
 }
 
 #[gpui::test]

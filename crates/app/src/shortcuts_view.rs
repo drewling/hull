@@ -1,6 +1,6 @@
 use gpui::{
-    Context, FocusHandle, Focusable, InteractiveElement, Keystroke, Render, Window, div,
-    prelude::*, px,
+    Context, FocusHandle, Focusable, InteractiveElement, Keystroke, Render, Subscription, Window,
+    div, prelude::*, px,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
@@ -21,11 +21,32 @@ pub(crate) struct ShortcutsView {
     filter: gpui::Entity<InputState>,
     focus: FocusHandle,
     list_focus: FocusHandle,
-    recording: Option<ActionId>,
+    _focus_out: Subscription,
+    edit: Option<ShortcutEdit>,
     selected: Option<ActionId>,
     conflicts_only: bool,
     notice: Option<(ActionId, String)>,
     undo_state: Option<KeymapState>,
+    undo_action: Option<ActionId>,
+}
+
+#[derive(Clone, Debug)]
+enum ShortcutEdit {
+    Recording(ActionId),
+    Conflict {
+        action: ActionId,
+        chord: String,
+        display: String,
+        conflict: ActionId,
+    },
+}
+
+impl ShortcutEdit {
+    fn action(&self) -> ActionId {
+        match self {
+            Self::Recording(action) | Self::Conflict { action, .. } => *action,
+        }
+    }
 }
 
 impl ShortcutsView {
@@ -39,20 +60,28 @@ impl ShortcutsView {
             }
         })
         .detach();
+        let focus = cx.focus_handle();
+        let focus_out = cx.on_focus_out(&focus, window, |this, _, _, cx| {
+            if this.edit.take().is_some() {
+                cx.notify();
+            }
+        });
         Self {
             filter,
-            focus: cx.focus_handle(),
+            focus,
             list_focus: cx.focus_handle().tab_stop(true),
-            recording: None,
+            _focus_out: focus_out,
+            edit: None,
             selected: None,
             conflicts_only: false,
             notice: None,
             undo_state: None,
+            undo_action: None,
         }
     }
 
     fn start_recording(&mut self, id: ActionId, window: &mut Window, cx: &mut Context<Self>) {
-        self.recording = Some(id);
+        self.edit = Some(ShortcutEdit::Recording(id));
         self.selected = Some(id);
         self.notice = None;
         window.focus(&self.focus, cx);
@@ -64,7 +93,14 @@ impl ShortcutsView {
     }
 
     pub(crate) fn is_recording(&self) -> bool {
-        self.recording.is_some()
+        matches!(self.edit.as_ref(), Some(ShortcutEdit::Recording(_)))
+    }
+
+    pub(crate) fn cancel_recording_for_pointer_down(&mut self, cx: &mut Context<Self>) {
+        if self.is_recording() {
+            self.edit = None;
+            cx.notify();
+        }
     }
 
     pub(crate) fn intercept_recording_key(
@@ -73,14 +109,9 @@ impl ShortcutsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.recording.is_some() {
+        if self.is_recording() {
             self.key_down(event, window, cx);
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn notice_text(&self) -> Option<&str> {
-        self.notice.as_ref().map(|(_, text)| text.as_str())
     }
 
     pub(crate) fn filter_has_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
@@ -93,24 +124,37 @@ impl ShortcutsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(recording) = self.recording {
-            self.record_shortcut_key(recording, event, cx);
-            cx.stop_propagation();
-            return;
+        match self.edit.clone() {
+            Some(ShortcutEdit::Recording(_)) => {
+                self.record_shortcut_key(event, cx);
+                cx.stop_propagation();
+                return;
+            }
+            Some(ShortcutEdit::Conflict { .. }) => {
+                if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                    self.cancel_edit(cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            None => {}
         }
         self.navigate_shortcuts_key(event, window, cx);
     }
 
-    fn record_shortcut_key(
-        &mut self,
-        recording: ActionId,
-        event: &gpui::KeyDownEvent,
-        cx: &mut Context<Self>,
-    ) {
+    fn record_shortcut_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(ShortcutEdit::Recording(recording)) = self.edit.clone() else {
+            return;
+        };
         let key = event.keystroke.key.as_str();
         if key.eq_ignore_ascii_case("escape") {
-            self.recording = None;
+            self.edit = None;
+            self.notice = None;
             cx.notify();
+            return;
+        }
+        if matches!(key.to_ascii_lowercase().as_str(), "backspace" | "delete") {
+            self.clear_shortcut(recording, cx);
             return;
         }
         if matches!(
@@ -135,26 +179,96 @@ impl ShortcutsView {
         }
         parts.push(key.to_ascii_lowercase());
         let chord = parts.join("-");
-        self.undo_state = Some(cx.global::<KeymapState>().clone());
+        let Ok(parsed) = Keystroke::parse(&chord) else {
+            self.edit = None;
+            self.notice = Some((recording, "That key combination cannot be used.".to_owned()));
+            cx.notify();
+            return;
+        };
+        if let Some(conflict) = cx
+            .global::<KeymapState>()
+            .conflicting_action(recording, &parsed)
+        {
+            self.edit = Some(ShortcutEdit::Conflict {
+                action: recording,
+                chord,
+                display: display_chord(&event.keystroke),
+                conflict,
+            });
+            self.notice = None;
+            cx.notify();
+            return;
+        }
+        let previous = cx.global::<KeymapState>().clone();
         match cx.global_mut::<KeymapState>().set(recording, Some(chord)) {
             Ok(()) => {
-                self.recording = None;
+                self.edit = None;
                 self.notice = None;
+                self.undo_state = Some(previous);
+                self.undo_action = Some(recording);
             }
-            Err(conflict) => {
-                self.undo_state = None;
-                let message = if conflict == "That key combination cannot be used" {
-                    conflict
-                } else {
-                    format!(
-                        "{} is already used by {conflict}.",
-                        display_chord(&event.keystroke)
-                    )
-                };
-                self.notice = Some((recording, message));
-                self.recording = None;
+            Err(error) => {
+                self.notice = Some((recording, format!("Could not save keymap: {error}")));
+                self.edit = None;
             }
         }
+        cx.notify();
+    }
+
+    fn clear_shortcut(&mut self, id: ActionId, cx: &mut Context<Self>) {
+        let previous = cx.global::<KeymapState>().clone();
+        let had_binding = previous.chord(id).is_some();
+        let result = cx.global_mut::<KeymapState>().set(id, None);
+        self.notice = result
+            .err()
+            .map(|error| (id, format!("Could not save keymap: {error}")));
+        if self.notice.is_none() && had_binding {
+            self.undo_state = Some(previous);
+            self.undo_action = Some(id);
+        }
+        self.edit = None;
+        cx.notify();
+    }
+
+    fn cancel_edit(&mut self, cx: &mut Context<Self>) {
+        self.edit = None;
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn swap_conflict(&mut self, cx: &mut Context<Self>) {
+        let Some(ShortcutEdit::Conflict {
+            action,
+            chord,
+            conflict,
+            ..
+        }) = self.edit.clone()
+        else {
+            return;
+        };
+        let previous = cx.global::<KeymapState>().clone();
+        match cx.global_mut::<KeymapState>().swap(action, chord, conflict) {
+            Ok(()) => {
+                self.undo_state = Some(previous);
+                self.undo_action = Some(action);
+                self.notice = None;
+                self.edit = None;
+            }
+            Err(error) => {
+                self.notice = Some((action, format!("Could not save keymap: {error}")));
+                self.edit = None;
+            }
+        }
+        cx.notify();
+    }
+
+    fn undo_shortcut_change(&mut self, cx: &mut Context<Self>) {
+        let action = self.undo_action.unwrap_or(ActionId::OpenCommandPalette);
+        if let Some(previous) = self.undo_state.take() {
+            let result = cx.global_mut::<KeymapState>().restore_from(&previous);
+            self.set_save_error(action, result);
+        }
+        self.undo_action = None;
         cx.notify();
     }
 
@@ -212,12 +326,7 @@ impl ShortcutsView {
         if matches!(key.as_str(), "backspace" | "delete")
             && let Some(id) = self.selected
         {
-            self.undo_state = Some(cx.global::<KeymapState>().clone());
-            let result = cx.global_mut::<KeymapState>().set(id, None);
-            self.notice = result
-                .err()
-                .map(|error| (id, format!("Could not save keymap: {error}")));
-            cx.notify();
+            self.clear_shortcut(id, cx);
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -229,8 +338,12 @@ impl ShortcutsView {
     }
 
     fn reset(&mut self, id: ActionId, cx: &mut Context<Self>) {
-        self.undo_state = Some(cx.global::<KeymapState>().clone());
+        let previous = cx.global::<KeymapState>().clone();
         let result = cx.global_mut::<KeymapState>().reset(id);
+        if result.is_ok() {
+            self.undo_state = Some(previous);
+            self.undo_action = Some(id);
+        }
         self.set_save_error(id, result);
         cx.notify();
     }
@@ -324,7 +437,10 @@ impl Render for ShortcutsView {
         let conflict_count = conflicts.len();
         let groups = render_shortcut_groups(self, &keymap, &theme, &weak, cx, &conflicts);
         let no_results = groups.is_empty();
-        let recording = self.recording;
+        let show_global_undo = self.undo_state.is_some()
+            && self
+                .undo_action
+                .is_none_or(|id| !self.visible_actions(cx).contains(&id));
         div()
             .id("settings-shortcuts-page")
             .track_focus(&self.focus)
@@ -373,13 +489,10 @@ impl Render for ShortcutsView {
                             .gap(px(spacing::MD))
                             .children(groups),
                     )
-                    .when(recording.is_some(), |page| {
-                        page.child(render_recording_hint(&theme))
-                    })
                     .when(keymap.customized(), |page| {
                         page.child(render_restore_defaults(cx))
                     })
-                    .when(self.undo_state.is_some(), |page| {
+                    .when(show_global_undo, |page| {
                         page.child(render_undo_shortcut_change(cx))
                     })
                     .when_some(self.notice.clone(), |page, (id, text)| {
@@ -412,8 +525,13 @@ fn render_shortcut_groups(
             }
             current_section = binding.section;
         }
-        let display = keymap::display_state_chord(binding.id, keymap)
+        let edit = view.edit.clone().filter(|edit| edit.action() == binding.id);
+        let current_display = keymap::display_state_chord(binding.id, keymap)
             .unwrap_or_else(|| "Add shortcut".to_owned());
+        let display = match &edit {
+            Some(ShortcutEdit::Conflict { display, .. }) => display.clone(),
+            _ => current_display.clone(),
+        };
         let matching_conflict = conflicts
             .iter()
             .find(|(first, second)| *first == binding.id || *second == binding.id)
@@ -423,9 +541,10 @@ fn render_shortcut_groups(
             .unwrap_or_default()
             .to_ascii_lowercase();
         let search = normalize_query(&format!(
-            "{} {} {}",
+            "{} {} {} {}",
             binding.label.to_lowercase(),
             display.to_lowercase(),
+            current_display.to_lowercase(),
             raw.replace("secondary", "cmd")
         ));
         if (!query.is_empty() && !search.contains(&query))
@@ -439,8 +558,9 @@ fn render_shortcut_groups(
                     binding,
                     display,
                     conflict: matching_conflict,
-                    recording: view.recording == Some(binding.id),
+                    edit,
                     selected: view.selected == Some(binding.id),
+                    undo: view.undo_action == Some(binding.id),
                     notice: view
                         .notice
                         .as_ref()
@@ -582,20 +702,17 @@ fn render_no_shortcut_matches(
         )
 }
 
-fn render_recording_hint(theme: &Theme) -> impl IntoElement {
-    div()
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
-        .child("Press Escape to cancel.")
-}
-
 fn render_restore_defaults(cx: &mut Context<ShortcutsView>) -> impl IntoElement {
     Button::new("restore-default-shortcuts")
         .label("Restore defaults")
         .ghost()
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.undo_state = Some(cx.global::<KeymapState>().clone());
+            let previous = cx.global::<KeymapState>().clone();
             let result = cx.global_mut::<KeymapState>().restore_defaults();
+            if result.is_ok() {
+                this.undo_state = Some(previous);
+                this.undo_action = None;
+            }
             this.set_save_error(ActionId::OpenCommandPalette, result);
             cx.notify();
         }))
@@ -605,13 +722,7 @@ fn render_undo_shortcut_change(cx: &mut Context<ShortcutsView>) -> impl IntoElem
     Button::new("undo-shortcut-change")
         .label("Undo")
         .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Some(previous) = this.undo_state.take() {
-                let result = cx.global_mut::<KeymapState>().restore_from(&previous);
-                this.set_save_error(ActionId::OpenCommandPalette, result);
-            }
-            cx.notify();
-        }))
+        .on_click(cx.listener(|this, _, _, cx| this.undo_shortcut_change(cx)))
 }
 
 fn render_shortcut_notice(id: ActionId, text: String, theme: &Theme) -> impl IntoElement {
@@ -644,8 +755,9 @@ struct ShortcutRow<'a> {
     binding: &'static ActionBinding,
     display: String,
     conflict: Option<(ActionId, ActionId)>,
-    recording: bool,
+    edit: Option<ShortcutEdit>,
     selected: bool,
+    undo: bool,
     notice: Option<&'a str>,
 }
 
@@ -659,12 +771,17 @@ fn render_row(
         binding,
         display,
         conflict,
-        recording,
+        edit,
         selected,
+        undo,
         notice,
     } = row;
     let id = binding.id;
     let customized = state.is_customized(id);
+    let pending_conflict = match &edit {
+        Some(ShortcutEdit::Conflict { conflict, .. }) => Some(*conflict),
+        _ => None,
+    };
     let row = theme.list_row(
         div()
             .id(format!("shortcut-row-{}", binding.id.key()))
@@ -710,6 +827,15 @@ fn render_row(
         .when_some(conflict, |this, (first, second)| {
             this.child(render_conflict_detail(id, first, second, theme))
         })
+        .when_some(pending_conflict, |this, conflict| {
+            let other = keymap::binding(conflict).map_or("Unknown action", |item| item.label);
+            this.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(format!("Used by {other}")),
+            )
+        })
         .when_some(notice, |this, notice| {
             this.child(
                 div()
@@ -718,20 +844,107 @@ fn render_row(
                     .child(notice.to_owned()),
             )
         });
-    let mut result = row.child(left);
-    if customized && !recording {
+    let result = row.child(left);
+    render_row_actions(
+        result,
+        ShortcutRow {
+            binding,
+            display,
+            conflict,
+            edit,
+            selected,
+            undo,
+            notice,
+        },
+        customized,
+        theme,
+        weak,
+    )
+}
+
+fn render_row_actions(
+    mut result: gpui::Stateful<gpui::Div>,
+    row: ShortcutRow<'_>,
+    customized: bool,
+    theme: &Theme,
+    weak: &gpui::WeakEntity<ShortcutsView>,
+) -> gpui::Stateful<gpui::Div> {
+    let id = row.binding.id;
+    let recording = matches!(row.edit.as_ref(), Some(ShortcutEdit::Recording(_)));
+    let pending_conflict = match &row.edit {
+        Some(ShortcutEdit::Conflict { conflict, .. }) => Some(*conflict),
+        _ => None,
+    };
+    if customized && row.edit.is_none() {
         let weak = (*weak).clone();
         result = result.child(
-            Button::new(format!("shortcut-reset-{}", binding.id.key()))
-                .label("Reset")
-                .ghost()
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| this.reset(id, cx));
-                }),
+            div()
+                .debug_selector(|| format!("shortcut-reset-{}", id.key()))
+                .child(
+                    Button::new(format!("shortcut-reset-{}", id.key()))
+                        .label("Reset")
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |this, cx| this.reset(id, cx));
+                            cx.stop_propagation();
+                        }),
+                ),
         );
     }
-    result = result.child(render_shortcut_chip(binding, display, recording, weak));
-    if conflict.is_some() {
+    result = result.child(render_shortcut_chip(
+        row.binding,
+        row.display,
+        recording,
+        theme,
+        weak,
+    ));
+    if pending_conflict.is_some() {
+        let weak_swap = (*weak).clone();
+        result = result.child(
+            div()
+                .debug_selector(|| format!("shortcut-conflict-swap-{}", id.key()))
+                .child(
+                    Button::new(format!("shortcut-conflict-swap-{}", id.key()))
+                        .label("Swap")
+                        .primary()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_swap.update(cx, ShortcutsView::swap_conflict);
+                            cx.stop_propagation();
+                        }),
+                ),
+        );
+        let weak_cancel = (*weak).clone();
+        result = result.child(
+            div()
+                .debug_selector(|| format!("shortcut-conflict-cancel-{}", id.key()))
+                .child(
+                    Button::new(format!("shortcut-conflict-cancel-{}", id.key()))
+                        .label("Cancel")
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_cancel.update(cx, ShortcutsView::cancel_edit);
+                            cx.stop_propagation();
+                        }),
+                ),
+        );
+    }
+    if row.undo && row.edit.is_none() {
+        let weak = (*weak).clone();
+        result = result.child(
+            div()
+                .debug_selector(|| format!("shortcut-undo-{}", id.key()))
+                .child(
+                    Button::new(format!("shortcut-undo-{}", id.key()))
+                        .label("Undo")
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, ShortcutsView::undo_shortcut_change);
+                            cx.stop_propagation();
+                        }),
+                ),
+        );
+    }
+    if row.conflict.is_some() {
         result = result.child(div().text_color(theme.status_error).child("Conflict"));
     }
     result
@@ -756,11 +969,12 @@ fn render_shortcut_chip(
     binding: &ActionBinding,
     display: String,
     recording: bool,
+    theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
 ) -> impl IntoElement {
     let id = binding.id;
     let label = if recording {
-        "Press keys…".to_owned()
+        "Type shortcut".to_owned()
     } else {
         display
     };
@@ -773,9 +987,24 @@ fn render_shortcut_chip(
     let button = Button::new(format!("shortcut-chip-{}", binding.id.key()))
         .label(label)
         .tooltip(format!("Change shortcut for {}", binding.label));
-    if recording {
+    let button = if recording {
         button.primary().on_click(click)
     } else {
         button.ghost().on_click(click)
-    }
+    };
+    div()
+        .debug_selector(|| format!("shortcut-chip-{}", binding.id.key()))
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(spacing::XXXS))
+        .child(button)
+        .when(recording, |column| {
+            column.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Press Escape to cancel. Backspace or Delete clears."),
+            )
+        })
 }
