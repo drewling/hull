@@ -112,6 +112,41 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
     );
 }
 
+#[test]
+fn openai_response_integer_overflow_retains_source_without_changing_safe_diagnostic() {
+    assert_eq!(
+        super::parse_input_token_count(&json!({"input_tokens": 17})),
+        Ok(17)
+    );
+    assert_eq!(super::output_index(&json!({"output_index": 17})), Ok(17));
+
+    let overflow = u64::from(u32::MAX) + 1;
+    let assert_redacted_overflow = |error: ProviderError| {
+        assert_eq!(error, ProviderError::Protocol);
+        assert_eq!(error.to_string(), "provider returned an invalid response");
+        assert!(!format!("{error:?}").contains(&overflow.to_string()));
+
+        let redacted_source = std::error::Error::source(&error).expect("retained cause wrapper");
+        assert_eq!(
+            redacted_source.to_string(),
+            "provider error source ([REDACTED])"
+        );
+        assert!(
+            std::error::Error::source(redacted_source)
+                .expect("typed integer conversion cause")
+                .is::<std::num::TryFromIntError>()
+        );
+    };
+    assert_redacted_overflow(
+        super::parse_input_token_count(&json!({"input_tokens": overflow}))
+            .expect_err("oversized provider count must be rejected"),
+    );
+    assert_redacted_overflow(
+        super::output_index(&json!({"output_index": overflow}))
+            .expect_err("oversized output index must be rejected"),
+    );
+}
+
 fn text(role: Role, value: &str) -> Message {
     Message::new(
         MessageId::new(),
