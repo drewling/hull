@@ -10,6 +10,8 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Seat control and terminal | [seat_view.rs](src/seat_view.rs), [terminal.rs](src/terminal.rs) |
 | Routines and todos | [routines.rs](src/routines.rs), [routine_scheduler.rs](src/routine_scheduler.rs), [todo.rs](src/todo.rs) |
 | Authored context and extensions | [skills.rs](src/skills.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
+| Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
+| Transcript history and durable artifact persistence | [transcript_artifacts.rs](src/transcript_artifacts.rs) |
 
 ## Run ordering
 
