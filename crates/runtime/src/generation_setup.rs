@@ -1,10 +1,10 @@
 use crate::{
-    Capability, DEFAULT_STARTUP_RECOVERY_LIMIT, OWNER_LEASE_SECONDS, ProviderRegistration,
-    ROUTE_SET_DEADLINE_SECONDS, Route, RouteId, Runtime, RuntimeError, ToolDispatchMode,
+    Capability, DEFAULT_STARTUP_RECOVERY_LIMIT, OWNER_LEASE_SECONDS, ProviderRegistration, Route,
+    RouteId, Runtime, RuntimeError, ToolDispatchMode,
 };
 use hull_core::{AttemptId, RunId, Scope, Timestamp};
 use hull_store::WakeGenerateAdmission;
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 type CandidateRoute = (AttemptId, Route, ProviderRegistration);
 
@@ -23,7 +23,6 @@ pub(super) struct PreparedGenerationRoutes {
     pub(super) provider: ProviderRegistration,
     pub(super) has_tools: bool,
     pub(super) candidate_routes: Vec<CandidateRoute>,
-    pub(super) route_deadline: Option<tokio::time::Instant>,
     pub(super) expiry: Timestamp,
     pub(super) admission_holder: String,
 }
@@ -45,9 +44,6 @@ impl Runtime {
 
         let primary = resolve_primary_route(self, &input)?;
         let candidate_routes = resolve_candidate_routes(self, &input, &primary)?;
-        let route_deadline = input
-            .route_plan
-            .map(|_| tokio::time::Instant::now() + Duration::from_secs(ROUTE_SET_DEADLINE_SECONDS));
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
@@ -61,7 +57,6 @@ impl Runtime {
             provider: primary.provider,
             has_tools: primary.has_tools,
             candidate_routes,
-            route_deadline,
             expiry,
             admission_holder,
         })
@@ -76,7 +71,6 @@ fn validate_route_plan(input: &RoutePreparationInput<'_>) -> Result<(), RuntimeE
     let mut route_ids = HashSet::new();
     let mut attempt_ids = HashSet::new();
     if routes.is_empty()
-        || routes.len() > super::MAX_ROUTE_ATTEMPTS
         || routes.first() != Some(&(input.attempt, input.route_id.clone()))
         || routes.iter().any(|(candidate_attempt, candidate_route)| {
             !route_ids.insert(candidate_route.clone()) || !attempt_ids.insert(*candidate_attempt)
