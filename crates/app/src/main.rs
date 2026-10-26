@@ -1,5 +1,6 @@
 mod about;
 mod assets;
+mod components;
 mod composer_pill;
 mod control_bar;
 mod decisions;
