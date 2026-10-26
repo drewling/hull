@@ -1,0 +1,484 @@
+use super::{
+    CURRENT_SCHEMA_VERSION, StoreError, migration, project_mutation, routine, seat_turn, todo,
+    user_model,
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+
+// Keep schema-version checks and transaction boundaries together in their historical order.
+#[allow(clippy::too_many_lines)]
+pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
+    let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > CURRENT_SCHEMA_VERSION {
+        return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
+    }
+    if version == 0 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+             CREATE TABLE tasks(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL);
+             CREATE TABLE queue_items(id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), owner TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','completed','cancelled','handed_off')), predecessor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED, successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED, version INTEGER NOT NULL DEFAULT 1);
+             CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
+             CREATE TABLE events(cursor INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL REFERENCES projects(id), payload TEXT NOT NULL);
+             CREATE TABLE receipts(command_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, receipt_json TEXT NOT NULL);
+             CREATE TABLE wake_intents(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), task_id TEXT NOT NULL REFERENCES tasks(id), target_seat TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','delivered')), attempts INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE owner_leases(seat_id TEXT PRIMARY KEY, generation INTEGER NOT NULL CHECK(generation > 0), holder TEXT NOT NULL, expires_at TEXT NOT NULL);
+             PRAGMA user_version=1;"
+        )?;
+        transaction.commit()?;
+        version = 1;
+    }
+    if version == 1 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE runs(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 task_id TEXT NOT NULL REFERENCES tasks(id),
+                 context_json TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','uncertain')),
+                 owner_seat TEXT NOT NULL,
+                 owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
+                 UNIQUE(project_id,id)
+             );
+             CREATE INDEX runs_by_project_state ON runs(project_id,state);
+             CREATE TABLE attempts(
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 attempt_id TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','interrupted')),
+                 route_json TEXT NOT NULL,
+                 owner_seat TEXT NOT NULL,
+                 owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
+                 PRIMARY KEY(run_id,attempt_id)
+             );
+             CREATE TABLE effects(
+                 effect_id TEXT PRIMARY KEY,
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 attempt_id TEXT NOT NULL,
+                 call_id TEXT NOT NULL,
+                 tool_name TEXT NOT NULL,
+                 arguments_hash TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('intent','dispatched','settled','unknown')),
+                 outcome_json TEXT,
+                 dispatch_seat TEXT,
+                 dispatch_generation INTEGER,
+                 FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
+             );
+             CREATE INDEX effects_by_run_state ON effects(run_id,state);
+             CREATE TABLE staged_writes(
+                 command_id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 root_identity TEXT NOT NULL,
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 path TEXT NOT NULL,
+                 expected_hash TEXT,
+                 new_hash TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('pending','settled')),
+                 status TEXT CHECK(status IN ('installed','conflict','missing_stage','corrupt_stage')),
+                 observed_hash TEXT,
+                 conflict_reason TEXT CHECK(conflict_reason IN ('target_changed','post_install_hash_mismatch','project_root_changed')),
+                 FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id)
+             );
+             CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);
+             CREATE TABLE wake_claims(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 wake_id TEXT NOT NULL REFERENCES wake_intents(id),
+                 command_id TEXT NOT NULL,
+                 seat_id TEXT NOT NULL,
+                 holder TEXT NOT NULL,
+                 generation INTEGER NOT NULL CHECK(generation > 0),
+                 expires_at TEXT NOT NULL,
+                 PRIMARY KEY(project_id,wake_id)
+             );
+             PRAGMA user_version=2;"
+        )?;
+        transaction.commit()?;
+        version = 2;
+    }
+    if version == 2 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE usage_records(
+                 run_id TEXT NOT NULL,
+                 attempt_id TEXT NOT NULL,
+                 report_key TEXT NOT NULL,
+                 payload_json TEXT NOT NULL,
+                 PRIMARY KEY(run_id,attempt_id,report_key),
+                 FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
+             );
+             PRAGMA user_version=3;",
+        )?;
+        transaction.commit()?;
+        version = 3;
+    }
+    if version == 3 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE usage_records ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0);
+             CREATE TABLE transcripts(
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 sequence INTEGER NOT NULL CHECK(sequence >= 0),
+                 artifact_json TEXT NOT NULL,
+                 PRIMARY KEY(run_id,sequence)
+             );
+             PRAGMA user_version=4;",
+        )?;
+        transaction.commit()?;
+        version = 4;
+    }
+    if version == 4 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE generate_admissions(
+                 command_id TEXT PRIMARY KEY REFERENCES receipts(command_id),
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 attempt_id TEXT NOT NULL
+             );
+             PRAGMA user_version=5;",
+        )?;
+        transaction.commit()?;
+        version = 5;
+    }
+    if version == 5 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE wake_intents ADD COLUMN next_attempt_at TEXT;
+             ALTER TABLE wake_intents ADD COLUMN last_failure TEXT
+                 CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled'));
+             CREATE TABLE seat_lifecycle(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('awake','idle_pending','dormant')),
+                 last_activity_utc TEXT NOT NULL,
+                 source_revision TEXT NOT NULL,
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 PRIMARY KEY(project_id,seat_id)
+             );
+             CREATE TABLE human_control_leases(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL,
+                 generation INTEGER NOT NULL CHECK(generation > 0),
+                 control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
+                 expires_at TEXT NOT NULL,
+                 PRIMARY KEY(project_id,seat_id)
+             );
+             PRAGMA user_version=6;",
+        )?;
+        transaction.commit()?;
+        version = 6;
+    }
+    if version == 6 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE wake_intents ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0);
+             CREATE TABLE human_control_state(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL,
+                 generation INTEGER CHECK(generation IS NULL OR generation > 0),
+                 control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
+                 expires_at TEXT,
+                 PRIMARY KEY(project_id,seat_id)
+             );
+             INSERT INTO human_control_state(project_id,seat_id,generation,control_revision,expires_at)
+                 SELECT project_id,seat_id,generation,control_revision,expires_at FROM human_control_leases;
+             PRAGMA user_version=7;",
+        )?;
+        transaction.commit()?;
+        version = 7;
+    }
+    if version == 7 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE wake_intents ADD COLUMN stop_reason TEXT
+                 CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted'));
+             PRAGMA user_version=8;",
+        )?;
+        transaction.commit()?;
+        version = 8;
+    }
+    if version == 8 {
+        connection.pragma_update(None, "foreign_keys", "OFF")?;
+        let migration_result = (|| -> Result<(), StoreError> {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            transaction.execute_batch(
+                "CREATE TABLE runs_with_interrupted(
+                     id TEXT PRIMARY KEY,
+                     project_id TEXT NOT NULL REFERENCES projects(id),
+                     task_id TEXT NOT NULL REFERENCES tasks(id),
+                     context_json TEXT NOT NULL,
+                     state TEXT NOT NULL CHECK(state IN ('running','interrupted','completed','failed','cancelled','uncertain')),
+                     owner_seat TEXT NOT NULL,
+                     owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
+                     UNIQUE(project_id,id)
+                 );
+                 INSERT INTO runs_with_interrupted(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
+                     SELECT id,project_id,task_id,context_json,state,owner_seat,owner_generation FROM runs;
+                 DROP TABLE runs;
+                 ALTER TABLE runs_with_interrupted RENAME TO runs;
+                 CREATE INDEX runs_by_project_state ON runs(project_id,state);
+                 PRAGMA user_version=9;",
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        migration_result?;
+        let has_foreign_key_violations: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_foreign_key_violations {
+            return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
+        }
+        version = 9;
+    }
+    if version == 9 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE projects ADD COLUMN created_at TEXT;
+             CREATE TABLE seats(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 name TEXT NOT NULL,
+                 role TEXT NOT NULL,
+                 created_at TEXT NOT NULL
+             );
+             CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
+             PRAGMA user_version=10;",
+        )?;
+        transaction.commit()?;
+        version = 10;
+    }
+    if version == 10 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE seat_delivery_controls(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL REFERENCES seats(id),
+                 desired_policy TEXT CHECK(desired_policy IS NULL OR desired_policy IN ('automatic','paused')),
+                 control_revision INTEGER NOT NULL DEFAULT 0 CHECK(control_revision >= 0),
+                 PRIMARY KEY(project_id,seat_id)
+             );
+             CREATE TABLE held_deliveries(
+                 sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                 id TEXT NOT NULL UNIQUE,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL REFERENCES seats(id),
+                 original_generation INTEGER CHECK(original_generation IS NULL OR original_generation > 0),
+                 source_command_id TEXT NOT NULL,
+                 created_at TEXT NOT NULL,
+                 control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 disposition TEXT NOT NULL CHECK(disposition IN ('held','retired','submitted')),
+                 retired_reason TEXT CHECK(retired_reason IS NULL OR retired_reason IN ('user_discarded','superseded')),
+                 retired_actor TEXT,
+                 disposition_command_id TEXT,
+                 disposition_at TEXT,
+                 record_json TEXT NOT NULL,
+                 CHECK((disposition='held' AND disposition_command_id IS NULL AND disposition_at IS NULL)
+                    OR (disposition!='held' AND disposition_command_id IS NOT NULL AND disposition_at IS NOT NULL))
+             );
+             CREATE INDEX held_deliveries_by_project_seat_sequence
+                 ON held_deliveries(project_id,seat_id,sequence);
+             PRAGMA user_version=11;",
+        )?;
+        transaction.commit()?;
+        version = 11;
+    }
+    if version == 11 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE seat_control_sessions(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL REFERENCES seats(id),
+                 request_id TEXT NOT NULL,
+                 expected_generation INTEGER CHECK(expected_generation IS NULL OR expected_generation > 0),
+                 control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
+                 holder TEXT NOT NULL,
+                 runtime_epoch TEXT NOT NULL,
+                 actor_json TEXT NOT NULL,
+                 outcome TEXT NOT NULL CHECK(outcome IN ('pending','blocked','acquired','released')),
+                 reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','stale_generation','store_unavailable','unsupported_operation')),
+                 lease_hash TEXT,
+                 PRIMARY KEY(project_id,seat_id),
+                 CHECK((outcome='acquired' AND lease_hash IS NOT NULL) OR (outcome!='acquired' AND lease_hash IS NULL))
+             );
+             PRAGMA user_version=12;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 12 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE missions(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 name TEXT NOT NULL,
+                 UNIQUE(project_id,id)
+             );
+             CREATE TABLE slices(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 mission_id TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 UNIQUE(project_id,mission_id,id),
+                 FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id)
+             );
+             CREATE TABLE work_intents(
+                 task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 mission_id TEXT,
+                 slice_id TEXT,
+                 outcome TEXT NOT NULL,
+                 done_condition TEXT NOT NULL,
+                 source_revision_json TEXT,
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
+                 FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id)
+             );
+             CREATE TABLE work_evidence(
+                 task_id TEXT NOT NULL REFERENCES work_intents(task_id),
+                 item_id TEXT NOT NULL REFERENCES queue_items(id),
+                 artifact_json TEXT NOT NULL,
+                 actor_json TEXT NOT NULL,
+                 attached_at TEXT NOT NULL,
+                 PRIMARY KEY(task_id,item_id,artifact_json)
+             );
+             CREATE TABLE work_acceptances(
+                 task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 actor_json TEXT NOT NULL,
+                 accepted_at TEXT NOT NULL,
+                 evidence_json TEXT NOT NULL
+             );
+             ALTER TABLE queue_items ADD COLUMN blocked_reason TEXT;
+             PRAGMA user_version=13;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 13 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE decision_snapshots(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 decision_id TEXT NOT NULL,
+                 cursor INTEGER NOT NULL REFERENCES events(cursor),
+                 urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
+                 created_at TEXT NOT NULL,
+                 current_holder_json TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
+                 snapshot_json TEXT NOT NULL,
+                 PRIMARY KEY(decision_id,cursor)
+             );
+             CREATE INDEX decision_snapshots_by_project_cursor
+                 ON decision_snapshots(project_id,cursor,decision_id);
+             CREATE INDEX decision_snapshots_by_inbox
+                 ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
+             PRAGMA user_version=14;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 14 {
+        let prior_event_sequence: Option<i64> = connection
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name='events'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        connection.pragma_update(None, "foreign_keys", "OFF")?;
+        let migration_result = (|| -> Result<(), StoreError> {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            transaction.execute_batch(
+                r#"CREATE TABLE events_with_global_scope(
+                     cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+                     event_id TEXT NOT NULL UNIQUE,
+                     project_id TEXT REFERENCES projects(id),
+                     payload TEXT NOT NULL,
+                     CHECK(
+                         COALESCE(
+                             (project_id IS NULL
+                                 AND json_type(payload,'$.scope')='object'
+                                 AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
+                             OR
+                             (project_id IS NOT NULL
+                                 AND json_type(payload,'$.scope')='object'
+                                 AND json_type(payload,'$.scope.kind') IS NULL
+                                 AND json_type(payload,'$.scope.project')='text'
+                                 AND json_extract(payload,'$.scope.project')=project_id),
+                             0
+                         )
+                     )
+                 );
+                 INSERT INTO events_with_global_scope(cursor,event_id,project_id,payload)
+                     SELECT cursor,event_id,project_id,payload FROM events ORDER BY cursor;
+                 DROP TABLE events;
+                 ALTER TABLE events_with_global_scope RENAME TO events;"#,
+            )?;
+            let maximum_cursor: i64 =
+                transaction.query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
+                    row.get(0)
+                })?;
+            let event_sequence = prior_event_sequence.unwrap_or_default().max(maximum_cursor);
+            transaction.execute("DELETE FROM sqlite_sequence WHERE name='events'", [])?;
+            if prior_event_sequence.is_some() || maximum_cursor > 0 {
+                transaction.execute(
+                    "INSERT INTO sqlite_sequence(name,seq) VALUES('events',?1)",
+                    [event_sequence],
+                )?;
+            }
+            transaction.execute_batch("PRAGMA user_version=15;")?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        migration_result?;
+        let has_foreign_key_violations: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_foreign_key_violations {
+            return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
+        }
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 15 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE INDEX events_by_project_cursor ON events(project_id,cursor); PRAGMA user_version=16;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 16 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE work_evidence ADD COLUMN event_cursor INTEGER REFERENCES events(cursor);
+             UPDATE work_evidence
+                SET event_cursor=(
+                    SELECT MIN(e.cursor) FROM events e
+                     WHERE e.project_id=(SELECT t.project_id FROM tasks t WHERE t.id=work_evidence.task_id)
+                       AND json_extract(e.payload,'$.event.kind')='work_evidence_attached'
+                       AND json_extract(e.payload,'$.event.data.task')=work_evidence.task_id
+                       AND json_extract(e.payload,'$.event.data.item')=work_evidence.item_id
+                       AND json(json_extract(e.payload,'$.event.data.artifact'))=json(work_evidence.artifact_json)
+                );
+             PRAGMA user_version=17;",
+        )?;
+        transaction.commit()?;
+    }
+    user_model::migrate(connection)?;
+    migration::migrate_project_list(connection)?;
+    migration::migrate_work_execution_inputs(connection)?;
+    routine::migrate(connection)?;
+    todo::migrate(connection)?;
+    seat_turn::migrate(connection)?;
+    project_mutation::migrate(connection)?;
+    Ok(())
+}
