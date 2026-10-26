@@ -1,4 +1,9 @@
 use super::*;
+use crate::{
+    Capability, CredentialRef, Provider, ProviderError, ProviderId, ProviderRequest, Route,
+    RouteCapabilities, RouteId, adapters::OpenAiAdapter,
+};
+use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
 use keyring_core::{api::CredentialStore, mock};
 use serde_json::json;
@@ -7,6 +12,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
+use tokio_util::sync::CancellationToken;
 
 #[test]
 fn siwc_error_retains_source_without_exposing_it_in_safe_diagnostics() {
@@ -100,6 +106,48 @@ fn manager_with_jwks_at_lock_root(
             lock_root,
         }),
     }
+}
+
+#[tokio::test]
+async fn siwc_exact_input_count_is_unsupported() {
+    let sessions = manager(
+        memory_store(),
+        Url::parse("https://auth.openai.com/api/accounts/oauth/token").expect("token URL"),
+    );
+    let adapter = OpenAiAdapter::with_siwc(ProviderId::from("openai"), Arc::new(sessions));
+    let route = Route::new(
+        RouteId::from("siwc-count-route"),
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        "gpt-6-luna",
+        Some(CredentialRef::from("siwc-profile")),
+        RouteCapabilities {
+            required: [Capability::Streaming].into_iter().collect(),
+            available: [Capability::Streaming, Capability::ToolCalls]
+                .into_iter()
+                .collect(),
+        },
+    );
+    let request = ProviderRequest::new(
+        RunId::new(),
+        AttemptId::new(),
+        route,
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "count this input".to_owned(),
+            }],
+        )],
+        Vec::new(),
+        Some(128),
+    );
+
+    let result = adapter
+        .count_input_tokens(request, CancellationToken::new())
+        .await;
+
+    assert!(matches!(result, Err(ProviderError::UnsupportedCapability)));
 }
 
 fn test_signing_key() -> EncodingKey {
