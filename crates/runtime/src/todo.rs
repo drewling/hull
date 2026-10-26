@@ -47,7 +47,11 @@ impl Runtime {
                 TodoStatus::Pending => "pending",
                 TodoStatus::Completed | TodoStatus::Cancelled => continue,
             };
-            let _ = writeln!(text, "- {status}: {:?}", item.title);
+            if let Some(reason) = item.blocked_reason.as_deref() {
+                let _ = writeln!(text, "- {status} (blocked: {reason:?}): {:?}", item.title);
+            } else {
+                let _ = writeln!(text, "- {status}: {:?}", item.title);
+            }
         }
         if unfinished.len() > NUDGE_ITEM_LIMIT {
             let _ = writeln!(
@@ -638,20 +642,23 @@ mod tests {
         Runtime,
         ProjectId,
         SeatId,
+        TaskId,
         Arc<TodoToolProvider>,
         TodoItem,
         TodoItem,
     ) {
-        run_plan_fixture(false).await
+        run_plan_fixture(false, None).await
     }
 
     async fn run_plan_fixture(
         finish_after_nudge: bool,
+        active_blocked_reason: Option<String>,
     ) -> (
         tempfile::TempDir,
         Runtime,
         ProjectId,
         SeatId,
+        TaskId,
         Arc<TodoToolProvider>,
         TodoItem,
         TodoItem,
@@ -665,7 +672,7 @@ mod tests {
             id: hull_core::TodoItemId::new(),
             title: "Persist the active step".into(),
             status: TodoStatus::InProgress,
-            blocked_reason: None,
+            blocked_reason: active_blocked_reason,
         };
         let pending_item = TodoItem {
             id: hull_core::TodoItemId::new(),
@@ -738,6 +745,7 @@ mod tests {
             runtime,
             project,
             seat,
+            task,
             provider,
             active_item,
             pending_item,
@@ -746,7 +754,7 @@ mod tests {
 
     #[tokio::test]
     async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_finishes() {
-        let (_root, runtime, project, seat, provider, active_item, pending_item) =
+        let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
             run_unfinished_plan_fixture().await;
         assert!(provider.calls.load(Ordering::SeqCst) >= 2);
         let seat_plan = {
@@ -790,9 +798,98 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn open_todo_nudge_includes_the_saved_blocker_reason() {
+        let blocker = "Waiting for repository access";
+        let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
+            run_plan_fixture(false, Some(blocker.to_owned())).await;
+
+        let messages = provider.observed_messages.lock().unwrap().clone();
+        assert_unfinished_plan_nudge(&messages, &active_item.title, &pending_item.title);
+        let nudge = messages
+            .iter()
+            .flat_map(|request| request.iter())
+            .find_map(|(role, blocks)| {
+                (*role == Role::System)
+                    .then(|| blocks.iter().find(|text| text.contains(&active_item.title)))
+                    .flatten()
+            })
+            .expect("the saved-plan nudge is included in provider context");
+        assert!(nudge.contains(blocker));
+        let saved_plan = runtime
+            .seat_todo_plan_for_user(
+                &DecisionReadContext::for_local_user(vec![project]).unwrap(),
+                project,
+                seat,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            saved_plan.items[0].blocked_reason.as_deref(),
+            Some(blocker),
+            "the reason shown to the provider is the persisted plan reason"
+        );
+
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn held_human_control_prevents_an_open_todo_nudge_dispatch() {
+        let (_root, runtime, project, seat, task, provider, _active_item, _pending_item) =
+            run_unfinished_plan_fixture().await;
+        let calls_before_hold = provider.calls.load(Ordering::SeqCst);
+        let messages_before_hold = provider.observed_messages.lock().unwrap().clone();
+        let holder = "todo-nudge-human-control".to_owned();
+        let expiry =
+            hull_core::Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(300));
+        let owner = runtime
+            .acquire_owner(seat, holder.clone(), expiry)
+            .await
+            .unwrap();
+        runtime
+            .set_human_control_lease(
+                CommandId::new(),
+                project,
+                seat,
+                0,
+                Some(crate::HumanControlLease {
+                    project,
+                    seat,
+                    generation: owner.fence.generation,
+                    control_revision: 1,
+                    expires_at: expiry,
+                }),
+            )
+            .await
+            .unwrap();
+        runtime.release_owner(owner.fence, holder).await.unwrap();
+
+        let result = generate_todo_run(
+            &runtime,
+            RouteId::from("todo-test-route"),
+            project,
+            seat,
+            task,
+            RunId::new(),
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Store(StoreError::HumanControlActive))
+        ));
+        assert_eq!(provider.calls.load(Ordering::SeqCst), calls_before_hold);
+        assert_eq!(
+            *provider.observed_messages.lock().unwrap(),
+            messages_before_hold,
+            "held control must prevent a follow-up request carrying the todo nudge"
+        );
+
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
-        let (root, runtime, project, seat, provider, active_item, pending_item) =
-            run_plan_fixture(true).await;
+        let (root, runtime, project, seat, _task, provider, active_item, pending_item) =
+            run_plan_fixture(true, None).await;
         assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
 
         let requests = provider.observed_messages.lock().unwrap().clone();
