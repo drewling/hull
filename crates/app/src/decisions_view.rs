@@ -31,7 +31,9 @@ use crate::{
         AnswerSubmissionError, ProjectLoadError, ProjectSelection, ProposalTransitionError,
         RuntimeProjectData,
     },
-    theme::{CONTROL_RADIUS, INBOX_DECISION_ROW_HEIGHT, Theme},
+    theme::{
+        CONTROL_RADIUS, INBOX_DECISION_ROW_HEIGHT, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, Theme, spacing,
+    },
 };
 
 actions!(hull_inbox, [ShowInbox]);
@@ -99,6 +101,8 @@ enum CaptureRetryInjection {
 
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
+    row_focus_handle: FocusHandle,
+    focus_first_row_pending: bool,
     state: InboxState,
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
@@ -133,6 +137,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
+        let row_focus_handle = cx.focus_handle();
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -165,6 +170,8 @@ impl DecisionsView {
         });
         let mut view = Self {
             focus_handle,
+            row_focus_handle,
+            focus_first_row_pending: false,
             state: InboxState::default(),
             data,
             editor,
@@ -193,14 +200,21 @@ impl DecisionsView {
         };
         view.state.filter = initial_filter;
         view.reload(false, cx);
-        cx.on_next_frame(window, |view, window, cx| {
-            view.focus_handle.focus(window, cx);
-        });
+        cx.on_next_frame(window, Self::focus);
         view
     }
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus_handle.focus(window, cx);
+        self.focus_first_row_pending = true;
+        if window.bounds().size.width < px(1100.) {
+            self.detail_open = false;
+        }
+        if let Some(id) = first_visible_decision_id(&self.state) {
+            self.state.select(Some(id));
+        } else {
+            self.focus_handle.focus(window, cx);
+        }
+        cx.notify();
     }
 
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
@@ -416,6 +430,7 @@ impl DecisionsView {
         if self.state.select(Some(id)) {
             self.detail_open = true;
             self.editor_decision = Some(id);
+            focus_inbox_after_selection(window.bounds().size.width, &self.focus_handle, window, cx);
             self.confirmation = None;
             let draft = self.state.draft.clone();
             self.editor
@@ -894,6 +909,31 @@ fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) ->
 }
 
 impl DecisionsView {
+    fn schedule_pending_row_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus_first_row_pending {
+            return;
+        }
+        if first_visible_decision_id(&self.state).is_some() {
+            self.focus_first_row_pending = false;
+            cx.on_next_frame(window, |view, window, cx| {
+                view.row_focus_handle.focus(window, cx);
+            });
+        } else if self.state.status != InboxStatus::Loading {
+            self.focus_first_row_pending = false;
+        }
+    }
+
+    fn render_header() -> gpui::Div {
+        div()
+            .w_full()
+            .h(px(PAGE_TITLE_LINE + spacing::SM * 2.))
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .flex()
+            .items_center()
+            .child(div().text_size(px(PAGE_TITLE_SIZE)).child("Inbox"))
+    }
+
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut tabs = div()
             .h(px(32.))
@@ -1011,6 +1051,7 @@ impl DecisionsView {
         &self,
         id: DecisionId,
         index: usize,
+        window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
@@ -1028,7 +1069,7 @@ impl DecisionsView {
             format!("{requester} · {summary}")
         };
         let selected = self.state.selected == Some(id);
-        let row = HullRow::new(("decision", index), theme)
+        let mut row = HullRow::new(("decision", index), theme)
             .selected(selected)
             .accessibility_label(request.question.clone())
             .w_full()
@@ -1093,14 +1134,20 @@ impl DecisionsView {
                             .child(status),
                     )
                 }
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select(id, window, cx);
-            }));
+            });
+        if selected {
+            row = row
+                .track_focus(&self.row_focus_handle)
+                .focusable()
+                .keyboard_focused(self.row_focus_handle.is_focused(window));
+        }
+        row = row.on_click(cx.listener(move |this, _, window, cx| {
+            this.select(id, window, cx);
+        }));
         Some(row.into_any_element())
     }
 
-    fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_list(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let theme = *theme;
         let mut list = div()
             .w(px(350.))
@@ -1152,7 +1199,7 @@ impl DecisionsView {
                     continue;
                 }
                 let Some(id) = decision else { continue };
-                if let Some(row) = self.render_decision_row(id, index, &theme, cx) {
+                if let Some(row) = self.render_decision_row(id, index, window, &theme, cx) {
                     rows.push(row);
                 }
             }
@@ -1434,8 +1481,9 @@ impl Render for DecisionsView {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
+        self.schedule_pending_row_focus(window, cx);
         let tabs = self.render_tabs(&theme, cx);
-        let list = self.render_list(&theme, cx);
+        let list = self.render_list(window, &theme, cx);
         let detail = self.render_detail(&theme, cx);
         let narrow = window.bounds().size.width < px(1100.);
         let content = if narrow && self.detail_open {
@@ -1471,6 +1519,7 @@ impl Render for DecisionsView {
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(13.))
+            .child(Self::render_header())
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
                 root.child(render_answer_confirmation(message, &theme))
@@ -1534,6 +1583,21 @@ fn render_answer_confirmation(message: &str, theme: &Theme) -> impl IntoElement 
 
 fn continuation_wake(payload: &DecisionResponsePayload) -> Option<WakeId> {
     matches!(payload, DecisionResponsePayload::ResolveBlock { .. }).then(WakeId::new)
+}
+
+fn focus_inbox_after_selection(
+    width: gpui::Pixels,
+    focus_handle: &FocusHandle,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    if width < px(1100.) {
+        focus_handle.focus(window, cx);
+    }
+}
+
+fn first_visible_decision_id(state: &InboxState) -> Option<DecisionId> {
+    state.visible_rows().next().map(|row| row.request.id)
 }
 
 fn value_label(value: &DecisionValue) -> String {
@@ -1754,6 +1818,73 @@ mod tests {
         window.update(|window, cx| stops[0].1.focus(window, cx));
 
         crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+    }
+
+    struct InboxRootFocusHarness {
+        focus: FocusHandle,
+    }
+
+    impl Render for InboxRootFocusHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().track_focus(&self.focus).child("Inbox detail")
+        }
+    }
+
+    #[gpui::test]
+    fn narrow_inbox_keeps_root_focus_for_j_then_k_in_detail(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let focus_for_window = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let focus_for_setup = focus_for_window.clone();
+        let (_root, window) = test_cx.add_window_view(move |window, cx| {
+            let focus = cx.focus_handle();
+            *focus_for_setup.borrow_mut() = Some(focus.clone());
+            let content = cx.new(|_| InboxRootFocusHarness { focus });
+            gpui_kit::base::Root::new(content, window, cx)
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+
+        let focus = focus_for_window
+            .borrow()
+            .clone()
+            .expect("Inbox root focus handle is created");
+        window.update(|window, cx| {
+            focus_inbox_after_selection(px(900.), &focus, window, cx);
+            assert!(focus.is_focused(window));
+        });
+
+        let (first, _) = crate::decisions::tests::fixture();
+        let (mut second, _) = crate::decisions::tests::fixture();
+        second.request.scope = first.request.scope.clone();
+        let first_id = first.request.id;
+        let second_id = second.request.id;
+        let mut state = InboxState::default();
+        state.rows = vec![first, second];
+        state.select(Some(first_id));
+        let detail_context = InboxKeyContext {
+            detail_open: true,
+            ..InboxKeyContext::default()
+        };
+
+        let InboxKeyAction::MoveSelection(1) = inbox_key_action("j", detail_context) else {
+            panic!("J should move selection while narrow detail is open");
+        };
+        assert_eq!(state.move_selection(1), Some(second_id));
+        let InboxKeyAction::MoveSelection(-1) = inbox_key_action("k", detail_context) else {
+            panic!("K should move selection while narrow detail is open");
+        };
+        assert_eq!(state.move_selection(-1), Some(first_id));
+    }
+
+    #[test]
+    fn inbox_focus_targets_the_first_visible_needs_you_row() {
+        let (first, _) = crate::decisions::tests::fixture();
+        let (mut second, _) = crate::decisions::tests::fixture();
+        second.request.scope = first.request.scope.clone();
+        let first_id = first.request.id;
+        let mut state = InboxState::default();
+        state.rows = vec![first, second];
+
+        assert_eq!(first_visible_decision_id(&state), Some(first_id));
     }
 
     #[test]
