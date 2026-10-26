@@ -145,12 +145,9 @@ impl RuntimeTool for WebFetchTool {
                     "web_fetch accepts only HTTP or HTTPS URLs without embedded credentials.",
                 ));
             };
-            match tokio::select! {
-                () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
-                result = tokio::time::timeout(FETCH_DEADLINE, fetch(&url, self.resolver.as_ref(), &cancellation)) => {
-                    result.unwrap_or(Err(FetchFailure::deadline()))
-                }
-            } {
+            match fetch_with_deadline(&url, self.resolver.as_ref(), &cancellation, FETCH_DEADLINE)
+                .await
+            {
                 Ok(output) => match serde_json::to_string(&output) {
                     Ok(text) => Ok(ToolOutcome::Success {
                         content: vec![ContentBlock::Text { text }],
@@ -168,12 +165,51 @@ pub(crate) fn registration() -> ToolRegistration {
     ToolRegistration::new(Arc::new(WebFetchTool::new(Arc::new(SystemResolver))))
 }
 
+async fn fetch_with_deadline(
+    url: &Url,
+    resolver: &dyn AddressResolver,
+    cancellation: &CancellationToken,
+    deadline: Duration,
+) -> Result<FetchOutput, FetchFailure> {
+    tokio::select! {
+        () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
+        result = tokio::time::timeout(deadline, fetch(url, resolver, cancellation)) => {
+            result.unwrap_or(Err(FetchFailure::deadline()))
+        }
+    }
+}
+
 async fn fetch(
     original: &Url,
     resolver: &dyn AddressResolver,
     cancellation: &CancellationToken,
 ) -> Result<FetchOutput, FetchFailure> {
-    let page = follow_redirects(original, resolver, cancellation).await?;
+    fetch_with_sender(
+        original,
+        resolver,
+        cancellation,
+        |client, url, cancellation| {
+            let client = client.clone();
+            let url = url.clone();
+            let cancellation = cancellation.clone();
+            Box::pin(async move { send_get(&client, &url, &cancellation).await })
+        },
+    )
+    .await
+}
+
+type SendFuture = Pin<Box<dyn Future<Output = Result<reqwest::Response, FetchFailure>> + Send>>;
+
+async fn fetch_with_sender<F>(
+    original: &Url,
+    resolver: &dyn AddressResolver,
+    cancellation: &CancellationToken,
+    send: F,
+) -> Result<FetchOutput, FetchFailure>
+where
+    F: Fn(&reqwest::Client, &Url, &CancellationToken) -> SendFuture + Copy,
+{
+    let page = follow_redirects_with_sender(original, resolver, cancellation, send).await?;
     let (content_type, body, body_truncated) = read_body(page.response, cancellation).await?;
     let render_content_type = content_type.clone();
     let render = tokio::task::spawn_blocking(move || render_content(&render_content_type, &body));
@@ -201,11 +237,15 @@ struct FetchedPage {
     response: reqwest::Response,
 }
 
-async fn follow_redirects(
+async fn follow_redirects_with_sender<F>(
     original: &Url,
     resolver: &dyn AddressResolver,
     cancellation: &CancellationToken,
-) -> Result<FetchedPage, FetchFailure> {
+    send: F,
+) -> Result<FetchedPage, FetchFailure>
+where
+    F: Fn(&reqwest::Client, &Url, &CancellationToken) -> SendFuture + Copy,
+{
     let mut current = original.clone();
     let initial_addresses = resolve_checked(resolver, &current).await?;
     let scope = TargetScope::initial(&current, &initial_addresses)
@@ -225,7 +265,7 @@ async fn follow_redirects(
             .validate_hop(&current, &addresses)
             .map_err(|error| FetchFailure::target_stopped(error, original, &current, &redirects))?;
         let client = pinned_client(&current, &addresses)?;
-        let response = send_get(&client, &current, cancellation).await?;
+        let response = send(&client, &current, cancellation).await?;
         let status = response.status();
         if !is_redirect(status) {
             if !status.is_success() {
@@ -729,6 +769,31 @@ mod tests {
     }
 
     #[test]
+    fn deeply_nested_page_does_not_abort_the_test_process() {
+        const CHILD: &str = "HULL_WEB_FETCH_NESTING_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let nested = format!("{}text{}", "<div>".repeat(5_000), "</div>".repeat(5_000));
+            assert_eq!(
+                render_content("text/html", nested.as_bytes())
+                    .unwrap_err()
+                    .code,
+                "conversion_failed"
+            );
+            return;
+        }
+
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "deeply_nested_page_does_not_abort_the_test_process",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "deep nesting child exited with {status}");
+    }
+
+    #[test]
     fn merged_web_fetch_fixture_vectors_load_and_match_expected_outcomes() {
         let fixtures = [
             include_str!(
@@ -914,29 +979,312 @@ mod tests {
 
     #[tokio::test]
     async fn redirect_loop_stops_before_repeating_the_request() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-loop.json"
+        ))
+        .unwrap();
+        let expected_requests =
+            usize::try_from(fixture["expected"]["requests_made"].as_u64().unwrap()).unwrap();
+        let requests = fixture["requests"].as_array().unwrap();
+        let first_path = Url::parse(requests[0]["url"].as_str().unwrap())
+            .unwrap()
+            .path()
+            .to_owned();
+        let locations = requests
+            .iter()
+            .map(|request| {
+                request["response"]["headers"]["location"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = [0; 1024];
-            let _ = stream.read(&mut request).await.unwrap();
-            stream
-                .write_all(
-                    b"HTTP/1.1 302 Found\r\nLocation: /start\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                )
-                .await
-                .unwrap();
+            for location in locations {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                read_request(&mut stream).await;
+                let response = format!(
+                    "HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
         });
         let resolver = RecordingResolver {
             answers: vec![vec![address]],
             urls: Mutex::new(Vec::new()),
         };
-        let url = Url::parse(&format!("http://article.test:{}/start", address.port())).unwrap();
+        let url = Url::parse(&format!(
+            "http://article.test:{}{first_path}",
+            address.port()
+        ))
+        .unwrap();
         let error = fetch(&url, &resolver, &CancellationToken::new())
             .await
             .unwrap_err();
         server.await.unwrap();
         assert_eq!(error.code, "redirect_loop");
-        assert_eq!(resolver.urls.lock().unwrap().len(), 1);
+        assert_eq!(resolver.urls.lock().unwrap().len(), expected_requests);
+    }
+
+    #[tokio::test]
+    async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
+        let unsupported: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../missions/hull-v2/slices/03-web-search/fixtures/non-text-content-type.json"
+        ))
+        .unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope",
+            unsupported["request"]["response"]["headers"]["content-type"]
+                .as_str()
+                .unwrap()
+        );
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let resolver = resolver_for(address);
+        let url = local_test_url(address);
+        let error = fetch(&url, &resolver, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert_eq!(error.code, "unsupported_content_type");
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let error = fetch(
+            &local_test_url(address),
+            &resolver_for(address),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        server.await.unwrap();
+        assert_eq!(error.code, "http_error");
+    }
+
+    #[tokio::test]
+    async fn fetch_streaming_body_cap_matches_the_oversize_fixture() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../missions/hull-v2/slices/03-web-search/fixtures/oversize-body.json"
+        ))
+        .unwrap();
+        let expected = fixture["expected"]["truncated"].as_bool().unwrap();
+        assert!(expected);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            let header = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+            stream.write_all(header).await.unwrap();
+            let chunk = vec![b'x'; 64 * 1024];
+            for _ in 0..40 {
+                let prefix = format!("{:x}\r\n", chunk.len());
+                if stream.write_all(prefix.as_bytes()).await.is_err()
+                    || stream.write_all(&chunk).await.is_err()
+                    || stream.write_all(b"\r\n").await.is_err()
+                {
+                    break;
+                }
+            }
+            let _ = stream.write_all(b"0\r\n\r\n").await;
+        });
+        let result = fetch(
+            &local_test_url(address),
+            &resolver_for(address),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(result.truncated, expected);
+        assert!(result.markdown.len() <= super::MAX_OUTPUT_BYTES);
+    }
+
+    #[tokio::test]
+    async fn fetch_exhausts_the_ten_redirect_hop_limit() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for index in 0..11 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                read_request(&mut stream).await;
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: /hop-{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    index + 1
+                );
+                if stream.write_all(response.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let error = fetch(
+            &local_test_url(address),
+            &resolver_for(address),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        server.await.unwrap();
+        assert_eq!(error.code, "redirect_limit");
+    }
+
+    #[tokio::test]
+    async fn fetch_stops_a_public_to_loopback_redirect_before_the_second_request() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-private-301.json"
+        ))
+        .unwrap();
+        let fixture_target = fixture["requests"][0]["response"]["headers"]["location"]
+            .as_str()
+            .unwrap();
+        assert!(fixture_target.starts_with("http://127.0.0.1:"));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let target =
+            fixture_target.replace("127.0.0.1:8080", &format!("127.0.0.1:{}", address.port()));
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            let response = format!(
+                "HTTP/1.1 301 Moved Permanently\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let resolver = RecordingResolver {
+            answers: vec![
+                vec![SocketAddr::new("93.184.216.34".parse().unwrap(), 443)],
+                vec![address],
+            ],
+            urls: Mutex::new(Vec::new()),
+        };
+        let url = Url::parse(fixture["requests"][0]["url"].as_str().unwrap()).unwrap();
+        let send = move |_: &reqwest::Client,
+                         _: &Url,
+                         cancellation: &CancellationToken|
+              -> super::SendFuture {
+            let local_url = format!("http://127.0.0.1:{}/first", address.port());
+            let cancellation = cancellation.clone();
+            Box::pin(async move {
+                tokio::select! {
+                    () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
+                    response = reqwest::Client::builder()
+                        .redirect(reqwest::redirect::Policy::none())
+                        .build()
+                        .map_err(|_| FetchFailure::client_failed())?
+                        .get(local_url)
+                        .send() => response.map_err(|_| FetchFailure::request_failed()),
+                }
+            })
+        };
+        let error = super::fetch_with_sender(&url, &resolver, &CancellationToken::new(), send)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert_eq!(error.code, "redirect_stopped");
+        assert_eq!(resolver.urls.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn fetch_cancellation_interrupts_a_response_body() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nstart\r\n").await.unwrap();
+            let _ = started_tx.send(());
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let cancellation = CancellationToken::new();
+        let request = tokio::spawn({
+            let cancellation = cancellation.clone();
+            async move {
+                fetch(
+                    &local_test_url(address),
+                    &resolver_for(address),
+                    &cancellation,
+                )
+                .await
+            }
+        });
+        started_rx.await.unwrap();
+        cancellation.cancel();
+        let error = tokio::time::timeout(Duration::from_secs(1), request)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.code, "cancelled");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn fetch_overall_deadline_stops_a_slow_loopback_response() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                )
+                .await;
+        });
+        let error = super::fetch_with_deadline(
+            &local_test_url(address),
+            &resolver_for(address),
+            &CancellationToken::new(),
+            Duration::from_millis(20),
+        )
+        .await
+        .unwrap_err();
+        server.await.unwrap();
+        assert_eq!(error.code, "deadline_exceeded");
+    }
+
+    fn resolver_for(address: SocketAddr) -> RecordingResolver {
+        RecordingResolver {
+            answers: vec![vec![address]],
+            urls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn local_test_url(address: SocketAddr) -> Url {
+        Url::parse(&format!("http://article.test:{}/start", address.port())).unwrap()
+    }
+
+    async fn read_request(stream: &mut tokio::net::TcpStream) {
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        loop {
+            let count = stream.read(&mut chunk).await.unwrap();
+            if count == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..count]);
+            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
     }
 }
