@@ -2,6 +2,10 @@
 
 User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree (Tayo, 2026-10-26): project, then its missions with their slices, then its pods with their seats. Nothing new to invent. References: Zed's threads sidebar (project groups with a chevron, a waiting count on the header, 20 px indent per level in its panels), Linear's sidebar (a team expands to its views), and the WAI-ARIA tree view pattern for keyboard behaviour.
 
+## Display only
+
+Agents manage the team: they create, rename and remove pods, seats, missions and slices (Tayo, 2026-10-26). The sidebar shows the team and never edits it. No manage-pods screen, no New pod, New seat or New mission buttons, no rename, no drag to move a seat between pods. The one manual team control is a seat's provider and model: the seat row's `...` menu has "Change model", which opens the same provider and model picker the composer uses. Project rows keep their own menu (Rename, Archive, Settings, Open in Finder), since a project is a folder, not part of the team.
+
 ## Words
 
 Project is a folder or workspace. A mission has slices. A pod is a group of seats. A seat is one agent. These four words are the only labels the sidebar uses for structure.

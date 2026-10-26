@@ -8,7 +8,7 @@ Specs: [Seat view](screens/seat-view.md), [Sidebar](screens/sidebar.md).
 
 ## Structure
 
-The sidebar holds Inbox at the top, then **projects** as a collapsible tree ([spec](screens/sidebar.md)): project, then Needs you, Missions (each mission expands to its slices) and Pods (each pod expands to its seats). A project with one pod or none lists its seats flat. Needs-you counts roll up to every level. The main area shows whatever is selected. Seat rows say what the seat is doing (the current task title), with the role second. Never "impl-2" alone, never a bare age, never "held". When the task is unknown, the row says "No current task", never an invented one.
+The sidebar holds Inbox at the top, then **projects** as a collapsible tree ([spec](screens/sidebar.md)): project, then Needs you, Missions (each mission expands to its slices) and Pods (each pod expands to its seats). A project with one pod or none lists its seats flat. Needs-you counts roll up to every level. Agents manage the team, so the tree only displays it. The one manual team control is changing a seat's provider and model. The main area shows whatever is selected. Seat rows say what the seat is doing (the current task title), with the role second. Never "impl-2" alone, never a bare age, never "held". When the task is unknown, the row says "No current task", never an invented one.
 
 ## Radius and row treatment
 
@@ -42,7 +42,7 @@ Single column, max width 880 px, centered in the main area, 24 px side padding. 
 
 Section headers use small-caps muted labels with a count, the same as the sidebar. 32 px between sections, 36 px rows, with the hover state from kit `ListItem`.
 
-States: loading shows skeleton rows in each section, with the header name real and the counts as skeletons. Error shows an inline "Couldn't load this project" with Retry, in place of the sections, and the header stays. A project with no seats and no work shows a single empty block, "Nothing running here yet", with New work and Add seats. Partial data renders what is known and marks unknown counts as loading, never as 0.
+States: loading shows skeleton rows in each section, with the header name real and the counts as skeletons. Error shows an inline "Couldn't load this project" with Retry, in place of the sections, and the header stays. A project with no seats and no work shows a single empty block, "Nothing running here yet", with New work. Agents add the seats the work needs. Partial data renders what is known and marks unknown counts as loading, never as 0.
 
 Data today: the header, Seats and cost come from `seat_view_snapshot` (once `current_task` is carried through). Needs you comes from the Inbox load filtered by project. Active work and Recently done need a mission and thread projection by project, which does not exist yet. Until it does, build the header, Needs you and Seats, and hide the other sections. Do not fake them.
 
