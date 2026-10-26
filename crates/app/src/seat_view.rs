@@ -1,6 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
     ClipboardItem, Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window,
@@ -64,6 +64,7 @@ pub(crate) struct SeatView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     seat: RuntimeSeatView,
+    undo_menu_focus: FocusHandle,
     control: ControlPresentation,
     control_request: Option<PendingControlRequest>,
     control_lease: Option<ControlLease>,
@@ -124,7 +125,44 @@ impl SeatView {
         }
     }
 
-    fn render_header(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn render_seat_overflow(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let seat_id = self.target.seat.to_string();
+        let undo_enabled = self.transcript.read(cx).undo_menu_item_enabled();
+        let undo = Rc::new(cx.listener(|this, _, window, cx| {
+            this.request_undo_file_changes(window, cx);
+        }));
+        let overflow = Button::new("seat-overflow")
+            .accessibility_id("seat-overflow")
+            .accessibility_label("Seat actions")
+            .icon(IconName::Ellipsis)
+            .small()
+            .ghost()
+            .tooltip("Seat actions")
+            .dropdown_menu(move |menu, _, _| {
+                menu.item(
+                    PopupMenuItem::new("Undo file changes")
+                        .disabled(!undo_enabled)
+                        .on_click({
+                            let undo = Rc::clone(&undo);
+                            move |event, window, app| undo(event, window, app)
+                        }),
+                )
+                .item(PopupMenuItem::new("Copy seat ID").on_click({
+                    let seat_id = seat_id.clone();
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
+                    }
+                }))
+            });
+        crate::theme::focus_ring(
+            div().child(overflow),
+            &self.undo_menu_focus,
+            window,
+            &self.theme,
+        )
+    }
+
+    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.task_title().to_owned();
         let metadata = [
             Some(self.seat.display_name.clone()),
@@ -153,22 +191,7 @@ impl SeatView {
             ControlPresentation::Blocked => self.control_status("Control protected"),
         };
         let action = self.control_action(cx);
-        let seat_id = self.target.seat.to_string();
-        let overflow = Button::new("seat-overflow")
-            .accessibility_id("seat-overflow")
-            .accessibility_label("Seat actions")
-            .icon(IconName::Ellipsis)
-            .small()
-            .ghost()
-            .tooltip("Seat actions")
-            .dropdown_menu(move |menu, _, _| {
-                menu.item(PopupMenuItem::new("Copy seat ID").on_click({
-                    let seat_id = seat_id.clone();
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
-                    }
-                }))
-            });
+        let overflow = self.render_seat_overflow(window, cx);
 
         div()
             .w_full()
@@ -255,6 +278,30 @@ impl SeatView {
         .into_any_element()
     }
 
+    pub(crate) fn request_undo_file_changes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.request_undo_file_changes(window, cx);
+        });
+    }
+
+    pub(crate) fn request_undo_file_changes_for(
+        &mut self,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.target.project != project || self.target.seat != seat {
+            return false;
+        }
+        self.request_undo_file_changes(window, cx);
+        true
+    }
+
     pub(crate) fn control_action_state(&self) -> ControlActionState {
         ControlActionState {
             presentation: self.control,
@@ -291,11 +338,14 @@ impl SeatView {
     ) -> Self {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
+        let undo_menu_focus = cx.focus_handle().tab_stop(true);
+        let undo_button_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
             crate::transcript::TranscriptView::new(
                 transcript_data,
                 target,
                 transcript_seat,
+                undo_button_focus,
                 window,
                 cx,
             )
@@ -335,6 +385,7 @@ impl SeatView {
             data,
             target,
             seat,
+            undo_menu_focus,
             control: ControlPresentation::Observing,
             control_request: None,
             control_lease: None,
@@ -720,7 +771,7 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 }
 
 impl Render for SeatView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_active_task = matches!(
             &self.seat.current_task,
             ViewAvailability::Available(Some(_))
@@ -767,7 +818,7 @@ impl Render for SeatView {
             .flex()
             .flex_col()
             .bg(self.theme.bg)
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             .child(self.todo_view.clone())
             .child(self.transcript.clone())
             .when_some(held_count, |this, count| {

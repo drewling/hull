@@ -449,7 +449,7 @@ async fn f5c_interrupted_child_process_entrypoint() {
     let root = database.parent().unwrap();
     match mode.as_str() {
         "run-first-turn" => run_first_child(root, ids).await,
-        "recover-and-retry" => recover_and_retry(root, ids).await,
+        "recover-and-retry" => Box::pin(recover_and_retry(root, ids)).await,
         _ => panic!("unknown child mode {mode}"),
     }
 }

@@ -1493,8 +1493,8 @@ async fn seeded_ingestion_fixture(
         .await
         .unwrap();
 
-    let automatic = create_routed_decision(&runtime, &store, project, requester).await;
-    let manual = create_routed_decision(&runtime, &store, project, requester).await;
+    let automatic = Box::pin(create_routed_decision(&runtime, &store, project, requester)).await;
+    let manual = Box::pin(create_routed_decision(&runtime, &store, project, requester)).await;
     let model = UserModelId::new();
     let scope = ModelScope::Project(project);
     runtime
