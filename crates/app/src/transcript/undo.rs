@@ -1,16 +1,18 @@
 use gpui::{Context, Window, div, prelude::*, px};
 use gpui_component::{
-    Disableable, IconName, Sizable,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
+    Sizable,
+    button::{Button, ButtonVariants},
 };
 
 use super::UndoPhase;
-use crate::{
-    theme::{CONTROL_RADIUS, META_SIZE, Theme, focus_ring},
-    transcript::TranscriptView,
-};
+use crate::{theme::Theme, transcript::TranscriptView};
 
 impl TranscriptView {
+    pub(crate) fn undo_menu_item_enabled(&self) -> bool {
+        (self.undo_phase == UndoPhase::Ready && self.undo_file_count.is_some_and(|count| count > 0))
+            || self.undo_check_error.is_some()
+    }
+
     pub(crate) fn request_undo_file_changes(
         &mut self,
         window: &mut Window,
@@ -104,89 +106,6 @@ impl TranscriptView {
     fn dismiss_undo_result(&mut self, cx: &mut Context<Self>) {
         self.undo_result = None;
         cx.notify();
-    }
-
-    pub(super) fn render_undo_button(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let undo_available = self.undo_phase == UndoPhase::Ready
-            && self.undo_file_count.is_some_and(|count| count > 0);
-        let undo_label = if self.undo_phase == UndoPhase::Checking {
-            "Checking…"
-        } else if self.undo_phase == UndoPhase::Restoring {
-            "Restoring…"
-        } else {
-            "Undo file changes"
-        };
-        let undo_reason = if self.undo_phase == UndoPhase::Disabled {
-            "Available when the seat is idle"
-        } else if self.undo_phase == UndoPhase::Checking {
-            "Checking for file changes"
-        } else if self.undo_file_count.is_none() {
-            "No file changes to undo"
-        } else {
-            "Restore files from this seat's last change. Shell commands aren't undone."
-        };
-        let mut undo_button = Button::new("transcript-undo-file-changes")
-            .icon(IconName::Undo2)
-            .label(undo_label)
-            .small()
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .foreground(theme.text_muted.into())
-                    .hover(theme.hover.into())
-                    .active(theme.selected.into()),
-            )
-            .tooltip(undo_reason)
-            .h(px(28.))
-            .rounded(px(CONTROL_RADIUS))
-            .text_size(px(META_SIZE))
-            .text_color(if undo_available || self.undo_check_error.is_some() {
-                theme.text_muted
-            } else {
-                theme.disabled_text
-            })
-            .disabled(!undo_available);
-        if self.undo_check_error.is_some() && self.undo_phase == UndoPhase::Ready {
-            undo_button = Button::new("transcript-undo-file-changes")
-                .icon(IconName::Undo2)
-                .label("Undo file changes")
-                .small()
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .foreground(theme.text_muted.into())
-                        .hover(theme.hover.into())
-                        .active(theme.selected.into()),
-                )
-                .tooltip("Couldn't check for file changes. Retry.")
-                .h(px(28.))
-                .rounded(px(CONTROL_RADIUS))
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.request_undo_file_changes(window, cx);
-                }));
-        } else {
-            undo_button = undo_button.on_click(cx.listener(|this, _, window, cx| {
-                this.request_undo_file_changes(window, cx);
-            }));
-        }
-        focus_ring(
-            div()
-                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        this.request_undo_file_changes(window, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(undo_button.tab_stop(false)),
-            &self.undo_button_focus,
-            window,
-            theme,
-        )
     }
 
     pub(super) fn render_undo_feedback(

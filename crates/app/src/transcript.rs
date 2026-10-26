@@ -72,6 +72,7 @@ impl TranscriptView {
         data: RuntimeProjectData,
         target: SeatViewTarget,
         seat: RuntimeSeatView,
+        undo_button_focus: FocusHandle,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -106,7 +107,7 @@ impl TranscriptView {
             undo_result: None,
             undo_generation: 0,
             undo_task: None,
-            undo_button_focus: cx.focus_handle().tab_stop(true),
+            undo_button_focus,
             undo_confirmation_focus: cx.focus_handle().tab_stop(true),
         };
         view.list.set_follow_mode(FollowMode::Tail);
@@ -366,7 +367,7 @@ impl TranscriptView {
         transcript_truncation_notice(self.next_cursor.is_some()).map(str::to_owned)
     }
 
-    fn render_toolbar(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut toolbar = div()
             .w_full()
             .flex()
@@ -429,7 +430,7 @@ impl TranscriptView {
                 );
             }
         }
-        toolbar.child(self.render_undo_button(theme, window, cx))
+        toolbar
     }
 
     fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -548,7 +549,7 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .bg(theme.bg)
-            .child(self.render_toolbar(&theme, window, cx))
+            .child(self.render_toolbar(&theme, cx))
             .children(self.render_undo_feedback(&theme, cx))
             .child(self.render_content(&theme, cx))
     }

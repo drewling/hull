@@ -1,8 +1,13 @@
 //! Composed seat detail surface, independent of shell navigation.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{Context, Entity, FocusHandle, Render, Task, Window, div, prelude::*, px};
+use gpui_component::{
+    IconName, Sizable,
+    button::{Button, ButtonVariants},
+    menu::{DropdownMenu, PopupMenuItem},
+};
 use hull_core::{
     CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
     SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
@@ -63,6 +68,7 @@ pub(crate) struct SeatView {
     tab: SeatViewTab,
     transcript_tab_focus: FocusHandle,
     terminal_tab_focus: FocusHandle,
+    undo_menu_focus: FocusHandle,
     control: ControlPresentation,
     control_request: Option<PendingControlRequest>,
     control_lease: Option<ControlLease>,
@@ -80,6 +86,35 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    fn render_header_actions(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let undo_enabled = self.transcript.read(cx).undo_menu_item_enabled();
+        let undo = Rc::new(cx.listener(|this, _, window, cx| {
+            this.request_undo_file_changes(window, cx);
+        }));
+        let button = Button::new("seat-header-actions")
+            .icon(IconName::Ellipsis)
+            .small()
+            .ghost()
+            .tooltip("Seat actions")
+            .accessibility_label("Seat actions")
+            .dropdown_menu(move |menu, _, _| {
+                menu.item(
+                    PopupMenuItem::new("Undo file changes")
+                        .disabled(!undo_enabled)
+                        .on_click({
+                            let undo = Rc::clone(&undo);
+                            move |event, window, app| undo(event, window, app)
+                        }),
+                )
+            });
+        focus_ring(
+            div().child(button),
+            &self.undo_menu_focus,
+            window,
+            &self.theme,
+        )
+    }
+
     pub(crate) fn request_undo_file_changes(
         &mut self,
         window: &mut Window,
@@ -140,11 +175,13 @@ impl SeatView {
     ) -> Self {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
+        let undo_menu_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
             crate::transcript::TranscriptView::new(
                 transcript_data,
                 target,
                 transcript_seat,
+                undo_menu_focus.clone(),
                 window,
                 cx,
             )
@@ -158,6 +195,7 @@ impl SeatView {
             tab: SeatViewTab::Transcript,
             transcript_tab_focus: cx.focus_handle().tab_stop(true),
             terminal_tab_focus: cx.focus_handle().tab_stop(true),
+            undo_menu_focus,
             control: ControlPresentation::Observing,
             control_request: None,
             control_lease: None,
@@ -719,7 +757,22 @@ impl Render for SeatView {
             .flex()
             .flex_col()
             .gap(px(spacing::XXS))
-            .child(div().text_size(px(16.)).child(self.task_title().to_owned()))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(px(16.))
+                            .child(self.task_title().to_owned()),
+                    )
+                    .child(self.render_header_actions(window, cx)),
+            )
             .child(
                 div()
                     .text_size(px(12.))
