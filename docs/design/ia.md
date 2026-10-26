@@ -65,7 +65,7 @@ All are in-app screenshots, not docs pages. Mobbin shots are public curated capt
 - [sidebar.png](ia/sidebar.png): Linear. Teams expand like a dropdown into their contents. Hull projects copy this, with Needs you, Missions and Pods as the children.
 - [inbox.png](ia/inbox.png): Linear Inbox. Count in the sidebar, list and detail side by side, title plus a one-line reason plus age on each row.
 - [project-home.png](ia/project-home.png): Linear project overview. Header properties, latest update, progress and activity.
-- [seat-view-zed.webp](ia/seat-view-zed.webp): Zed agent panel, from zed.dev/agentic. A full-width thread, your message in a card, the reply as plain text, a compact edits bar and the composer at the bottom.
+- [seat-view-zed.webp](ia/seat-view-zed.webp): Zed agent panel thread, cropped from the review poster on zed.dev/agentic, with numbered notes. A one-row header, the reply as plain text, code in bordered blocks, a compact edits bar and the composer pinned to the bottom.
 - [new-work.png](ia/new-work.png): Cursor agents. The composer sits on top, then recent agents with status, model and repo. The sidebar has New Agent and Automations.
 
 ## Data gaps (from design.architect)

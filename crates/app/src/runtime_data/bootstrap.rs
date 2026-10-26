@@ -1067,3 +1067,7 @@ fn load_or_create_project_id(root: &Path) -> Result<ProjectId, String> {
 #[cfg(test)]
 #[path = "bootstrap/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bootstrap/app_tool_flow.rs"]
+mod app_tool_flow;
