@@ -374,6 +374,14 @@ impl TranscriptView {
     }
 
     fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        if self.page_label().is_none()
+            && (self.list.is_following_tail() || self.blocks.is_empty())
+            && self.next_cursor.is_none()
+            && !self.loading
+            && self.error.is_none()
+        {
+            return div();
+        }
         let mut toolbar = div()
             .w_full()
             .flex()
@@ -516,7 +524,7 @@ impl TranscriptView {
             .min_h_0()
             .w_full()
             .flex()
-            .justify_start()
+            .justify_center()
             .child(
                 chat_column().child(
                     list(self.list.clone(), move |index, _, _| {
@@ -551,7 +559,8 @@ impl Render for TranscriptView {
         div()
             .id("transcript-view")
             .w_full()
-            .h_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .bg(theme.bg)
@@ -599,11 +608,9 @@ fn render_block(block: &TranscriptMessageBlock, theme: &Theme) -> gpui::Div {
         .w_full()
         .flex()
         .flex_col()
-        .gap_1()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(theme.border)
+        .gap(px(crate::theme::spacing::XS))
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::SM))
         .child(
             div()
                 .text_size(px(12.))

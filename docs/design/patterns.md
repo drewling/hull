@@ -41,4 +41,4 @@ Snap off-scale values to the nearest token, never add a token for one stray numb
 | dialog width 400 to 460 | `DIALOG_WIDTH` |
 | a dialog with `CONTROL_RADIUS` | `SURFACE_RADIUS` |
 
-Worked example: `composer_pill.rs`, `components/status_chip.rs`, `shell/palette_rows.rs`, and the rename dialog, detail actions and disconnected banner in `shell.rs`. Remaining files, in order: `routines_view.rs`, `shell.rs`, `decisions_view.rs`, `shell/sidebar_rendering.rs`, `shell/project_home_rendering.rs`, `terminal.rs`, `shell/sidebar_rows.rs`, `proposal.rs`, `seat_view.rs`, `transcript.rs`, then the rest by `rg -c 'px\([0-9]'`.
+Worked example: `composer_pill.rs`, `components/status_chip.rs`, `shell/palette_rows.rs`, and the rename dialog, detail actions and disconnected banner in `shell.rs`. Remaining files, in order: `routines_view.rs`, `shell.rs`, `decisions_view.rs`, `shell/sidebar_rendering.rs`, `shell/project_home_rendering.rs`, `shell/sidebar_rows.rs`, `proposal.rs`, `seat_view.rs`, `transcript.rs`, then the rest by `rg -c 'px\([0-9]'`.

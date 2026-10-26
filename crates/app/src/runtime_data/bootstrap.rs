@@ -8,8 +8,6 @@ mod project_home;
 pub(crate) mod routines;
 #[path = "seat_control.rs"]
 mod seat_control;
-#[path = "terminal.rs"]
-pub(crate) mod terminal;
 #[path = "todo.rs"]
 pub(crate) mod todo;
 #[path = "transcript.rs"]
@@ -22,12 +20,14 @@ pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use todo::TodoPlanLoadState;
 
 use hull_core::{
-    Actor, AttemptId, CommandId, Message, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
+    Actor, AttemptId, CommandId, ContentBlock, HeldDeliveryId, Message, MessageId, ProjectId,
+    QueueItemId, Role, RunId, Scope, SeatId, SeatView as RuntimeSeatView, SeatViewSnapshot, TaskId,
+    ViewAvailability,
 };
 use hull_runtime::{
-    CommandReceipt, ConfiguredRouteSummary, HostProviderRouteSettings, ProjectListPage,
-    ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, ShutdownMode,
-    open_host_runtime,
+    CommandReceipt, ConfiguredRouteSummary, DeliverSeatMessageInput, HostProviderRouteSettings,
+    ProjectListPage, ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand,
+    RuntimeError, SeatMessageDelivery, SeatMessageExecution, ShutdownMode, open_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use std::{
@@ -67,6 +67,11 @@ pub(crate) struct StartedRun {
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
     pub finished: tokio::sync::watch::Receiver<bool>,
+}
+
+pub(crate) enum SeatMessageResult {
+    Started(StartedRun),
+    Held,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -315,6 +320,143 @@ impl RuntimeProjectData {
     }
     pub fn project_name(&self) -> &str {
         &self.project_name
+    }
+
+    pub(crate) async fn send_seat_message(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+    ) -> Result<SeatMessageResult, String> {
+        let text = text.trim().to_owned();
+        if text.is_empty() || seat.project != self.project {
+            return Err("Write a message for the selected seat.".to_owned());
+        }
+        if !matches!(&seat.current_task, ViewAvailability::Available(Some(_))) {
+            return self.start_seat_work(seat, text).await;
+        }
+
+        let ViewAvailability::Available(Some(task)) = seat.current_task else {
+            return Err("This seat has no current task. Try again after it reloads.".to_owned());
+        };
+        let ViewAvailability::Available(generation) = seat.generation else {
+            return Err("Seat generation is unavailable. Refresh and try again.".to_owned());
+        };
+        let ViewAvailability::Available(expected_control_revision) = seat.delivery.control_revision
+        else {
+            return Err("Seat control state is unavailable. Refresh and try again.".to_owned());
+        };
+        let route = self.resolve_start_route()?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let task_id = task.id;
+        let work = self
+            .executor
+            .spawn(async move { runtime.work_snapshot(project, task_id, 100).await })
+            .await
+            .map_err(|_| "The Runtime stopped before the message could be prepared.".to_owned())?
+            .map_err(|_| "The seat task could not be loaded. Refresh and try again.".to_owned())?;
+        let guard = self.tracker.begin_operation().ok_or_else(|| {
+            "The Runtime is shutting down. Reopen the project to send a message.".to_owned()
+        })?;
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let provisional = self.runtime.subscribe_provisional();
+        let runtime = self.runtime.clone();
+        let input = DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            delivery: HeldDeliveryId::new(),
+            project,
+            seat: seat.seat,
+            expected_generation: generation,
+            expected_control_revision,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text { text }],
+            ),
+            execution: SeatMessageExecution {
+                run,
+                attempt,
+                task: task_id,
+                scope: work.scope,
+                route: route.route,
+                route_source: route.route_source,
+                max_output_tokens: route.defaults.max_output_tokens,
+            },
+        };
+        let delivery = self
+            .executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.deliver_seat_message(input).await
+            })
+            .await
+            .map_err(|_| "The Runtime stopped before the message was submitted.".to_owned())?
+            .map_err(|error| format!("The message could not be sent: {error}"))?;
+        let SeatMessageDelivery::Submitted { run, receipt, .. } = delivery else {
+            return Ok(SeatMessageResult::Held);
+        };
+        let (completion_tx, completion) = oneshot::channel();
+        let _ = completion_tx.send(Ok(receipt));
+        let (finished_tx, finished) = tokio::sync::watch::channel(true);
+        let _ = finished_tx.send(true);
+        Ok(SeatMessageResult::Started(StartedRun {
+            project,
+            task: task_id,
+            owner: seat.seat,
+            run,
+            attempt,
+            provisional,
+            completion,
+            finished,
+        }))
+    }
+
+    async fn start_seat_work(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+    ) -> Result<SeatMessageResult, String> {
+        self.resolve_start_route()?;
+        let task = TaskId::new();
+        let scope = Scope::new(self.project, None, None)
+            .map_err(|_| "The project scope could not be prepared for this seat.".to_owned())?;
+        let authored_message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.clone() }],
+        );
+        self.start_work_with_progress(
+            WorkStartPlan {
+                create: CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope,
+                    title: text
+                        .lines()
+                        .next()
+                        .unwrap_or(&text)
+                        .chars()
+                        .take(96)
+                        .collect(),
+                    outcome: text,
+                    done_condition: "The requested work is complete and verified.".to_owned(),
+                    first_obligation: QueueItemId::new(),
+                    owner: seat.seat,
+                    source_revision: None,
+                },
+                seat_request_id: CommandId::new(),
+                explicit_seat: Some(seat.seat),
+                authored_message,
+                pin_command: CommandId::new(),
+                run: RunId::new(),
+                attempt: AttemptId::new(),
+                generate_command: CommandId::new(),
+            },
+            None,
+        )
+        .await
+        .map(SeatMessageResult::Started)
     }
 
     pub(crate) async fn discover_commands(

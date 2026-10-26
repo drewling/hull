@@ -2,37 +2,36 @@
 
 use std::{rc::Rc, time::Duration};
 
-use gpui::{Context, Entity, FocusHandle, Render, Task, Window, div, prelude::*, px};
+use gpui::{
+    ClipboardItem, Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window,
+    div, prelude::*, px,
+};
 use gpui_component::{
-    IconName, Sizable,
+    Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
+    input::{InputEvent, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
 };
 use hull_core::{
-    CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
-    SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
+    CommandId, ControlHolderId, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
+    ViewAvailability,
 };
 use hull_runtime::ControlLease;
 
 use crate::{
+    composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
-    theme::{CONTROL_RADIUS, Theme, focus_ring, spacing},
+    theme::{META_SIZE, TITLE_SIZE, Theme, spacing},
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
+const CONTROL_CHIP_WIDTH: f32 = 156.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
     pub project: hull_core::ProjectId,
     pub seat: hull_core::SeatId,
     pub epoch: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum SeatViewTab {
-    #[default]
-    Transcript,
-    Terminal,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -65,38 +64,108 @@ pub(crate) struct SeatView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     seat: RuntimeSeatView,
-    tab: SeatViewTab,
-    transcript_tab_focus: FocusHandle,
-    terminal_tab_focus: FocusHandle,
     undo_menu_focus: FocusHandle,
     control: ControlPresentation,
     control_request: Option<PendingControlRequest>,
     control_lease: Option<ControlLease>,
     handback_command: Option<CommandId>,
     control_task: Option<Task<()>>,
+    message_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
-    terminal: crate::terminal::TerminalPanel,
-    terminal_task: Option<Task<()>>,
-    terminal_start_task: Option<Task<()>>,
-    terminal_request_target: Option<SeatViewTarget>,
-    terminal_cursor: Option<hull_runtime::TerminalCursor>,
-    terminal_starting: bool,
+    editor: Entity<TextareaState>,
+    _editor_subscription: Subscription,
+    schedule_focus: FocusHandle,
+    window_handle: gpui::AnyWindowHandle,
+    composer_sending: bool,
+    composer_error: Option<String>,
     theme: Theme,
 }
 
 impl SeatView {
-    fn render_header_actions(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
+        match self.control {
+            ControlPresentation::YouHaveControl => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Hand back")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| this.hand_back(cx))),
+            ),
+            ControlPresentation::ControlReady => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Take control")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
+            ),
+            ControlPresentation::Blocked => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Retry")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
+            ),
+            ControlPresentation::HandingBack => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Hand back")
+                    .small()
+                    .primary()
+                    .disabled(true),
+            ),
+            ControlPresentation::Observing | ControlPresentation::TakingControl => None,
+        }
+    }
+
+    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = self.task_title().to_owned();
+        let metadata = [
+            Some(self.seat.display_name.clone()),
+            Some(self.data.project_name().to_owned()),
+            self.model_label().map(str::to_owned),
+            self.cost_label(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let status = match self.control {
+            ControlPresentation::Observing | ControlPresentation::ControlReady => div()
+                .w(px(CONTROL_CHIP_WIDTH))
+                .flex()
+                .justify_center()
+                .child(crate::components::status_chip(
+                    crate::fixtures::app_seat_status_for_view(&self.seat),
+                    format!("seat-view-status-{}", self.target.seat),
+                    &self.theme,
+                ))
+                .into_any_element(),
+            ControlPresentation::TakingControl => self.control_status("Taking control"),
+            ControlPresentation::YouHaveControl => self.control_status("You have control"),
+            ControlPresentation::HandingBack => self.control_status("Handing back"),
+            ControlPresentation::Blocked => self.control_status("Control protected"),
+        };
+        let action = self.control_action(cx);
+        let seat_id = self.target.seat.to_string();
         let undo_enabled = self.transcript.read(cx).undo_menu_item_enabled();
         let undo = Rc::new(cx.listener(|this, _, window, cx| {
             this.request_undo_file_changes(window, cx);
         }));
-        let button = Button::new("seat-header-actions")
+        let overflow = Button::new("seat-overflow")
+            .accessibility_id("seat-overflow")
+            .accessibility_label("Seat actions")
             .icon(IconName::Ellipsis)
             .small()
             .ghost()
             .tooltip("Seat actions")
-            .accessibility_label("Seat actions")
             .dropdown_menu(move |menu, _, _| {
                 menu.item(
                     PopupMenuItem::new("Undo file changes")
@@ -106,13 +175,103 @@ impl SeatView {
                             move |event, window, app| undo(event, window, app)
                         }),
                 )
+                .item(PopupMenuItem::new("Copy seat ID").on_click({
+                    let seat_id = seat_id.clone();
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
+                    }
+                }))
             });
-        focus_ring(
-            div().child(button),
+        let overflow = crate::theme::focus_ring(
+            div().child(overflow),
             &self.undo_menu_focus,
             window,
             &self.theme,
+        );
+
+        div()
+            .w_full()
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .border_b_1()
+            .border_color(self.theme.border)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(TITLE_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(self.theme.text)
+                            .child(title),
+                    )
+                    .child(status)
+                    .when_some(action, gpui::ParentElement::child)
+                    .child(overflow),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.text_muted)
+                    .child(metadata),
+            )
+    }
+
+    fn control_status(&self, label: &'static str) -> gpui::AnyElement {
+        let (status, label, description, accent) = match self.control {
+            ControlPresentation::TakingControl => (
+                crate::fixtures::AppSeatStatus::Unknown,
+                "Taking control",
+                "Control request is in progress.",
+                false,
+            ),
+            ControlPresentation::YouHaveControl => (
+                crate::fixtures::AppSeatStatus::Human,
+                "You have control",
+                "You have control of this seat.",
+                true,
+            ),
+            ControlPresentation::HandingBack => (
+                crate::fixtures::AppSeatStatus::Human,
+                "Handing back",
+                "Control is being handed back to the seat.",
+                false,
+            ),
+            ControlPresentation::Blocked => (
+                crate::fixtures::AppSeatStatus::Waiting,
+                "Control protected",
+                "Control could not be acquired. Protected input is unavailable.",
+                false,
+            ),
+            ControlPresentation::Observing | ControlPresentation::ControlReady => (
+                crate::fixtures::AppSeatStatus::Unknown,
+                label,
+                "Seat status is unavailable.",
+                false,
+            ),
+        };
+        crate::components::status_chip_with_label(
+            status,
+            label,
+            description,
+            format!("seat-view-status-{}", self.target.seat),
+            &self.theme,
+            accent,
         )
+        .into_any_element()
     }
 
     pub(crate) fn request_undo_file_changes(
@@ -176,39 +335,67 @@ impl SeatView {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
         let undo_menu_focus = cx.focus_handle().tab_stop(true);
+        let undo_button_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
             crate::transcript::TranscriptView::new(
                 transcript_data,
                 target,
                 transcript_seat,
-                undo_menu_focus.clone(),
+                undo_button_focus,
                 window,
                 cx,
             )
         });
         let todo_view =
             cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx));
+        let editor = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(format!("Message {}…", seat.display_name))
+        });
+        let window_handle = window.window_handle();
+        let editor_for_events = editor.clone();
+        let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
+            InputEvent::Change => {
+                view.composer_error = None;
+                let has_text = !editor_for_events.read(cx).value().trim().is_empty();
+                if has_text
+                    && view.control == ControlPresentation::Observing
+                    && matches!(
+                        &view.seat.current_task,
+                        ViewAvailability::Available(Some(_))
+                    )
+                {
+                    view.take_control(cx);
+                }
+                cx.notify();
+            }
+            InputEvent::PressEnter {
+                secondary: false, ..
+            } => {
+                view.send_message(cx);
+            }
+            _ => {}
+        });
+        let composer_focus = editor.read(cx).focus_handle(cx);
+        composer_focus.focus(window, cx);
         Self {
             data,
             target,
             seat,
-            tab: SeatViewTab::Transcript,
-            transcript_tab_focus: cx.focus_handle().tab_stop(true),
-            terminal_tab_focus: cx.focus_handle().tab_stop(true),
             undo_menu_focus,
             control: ControlPresentation::Observing,
             control_request: None,
             control_lease: None,
             handback_command: None,
             control_task: None,
+            message_task: None,
             transcript,
             todo_view,
-            terminal: crate::terminal::TerminalPanel::default(),
-            terminal_task: None,
-            terminal_start_task: None,
-            terminal_request_target: None,
-            terminal_cursor: None,
-            terminal_starting: false,
+            editor,
+            _editor_subscription: editor_subscription,
+            schedule_focus: composer_focus,
+            window_handle,
+            composer_sending: false,
+            composer_error: None,
             theme: *theme,
         }
     }
@@ -236,19 +423,15 @@ impl SeatView {
             self.control_lease = None;
             self.handback_command = None;
             self.control_task = None;
-            self.terminal = crate::terminal::TerminalPanel::default();
-            self.terminal_task = None;
-            self.terminal_start_task = None;
-            self.terminal_request_target = None;
-            self.terminal_cursor = None;
-            self.terminal_starting = false;
+            self.message_task = None;
+            self.editor.update(cx, |editor, editor_cx| {
+                editor.set_value(String::new(), window, editor_cx);
+            });
+            self.composer_error = None;
         }
         self.data = data;
         self.seat = seat;
         self.refresh_control_presentation();
-        if self.tab == SeatViewTab::Terminal && self.terminal_request_target != Some(self.target) {
-            self.load_terminal(cx);
-        }
         cx.notify();
     }
 
@@ -281,7 +464,6 @@ impl SeatView {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
-        self.tab = SeatViewTab::Transcript;
         self.transcript.update(cx, |transcript, cx| {
             transcript.attach_started_run(started, cx);
         });
@@ -423,155 +605,6 @@ impl SeatView {
         }));
     }
 
-    pub(crate) fn set_tab(&mut self, tab: SeatViewTab, cx: &mut Context<Self>) {
-        let changed = self.tab != tab;
-        self.tab = tab;
-        if changed && tab == SeatViewTab::Terminal {
-            self.load_terminal(cx);
-        } else if changed {
-            self.terminal_task = None;
-        }
-        cx.notify();
-    }
-
-    fn load_terminal(&mut self, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let target = self.target;
-        self.terminal = crate::terminal::TerminalPanel::default();
-        self.terminal_cursor = None;
-        self.terminal_request_target = Some(target);
-        self.terminal_task = Some(cx.spawn(async move |this, cx| {
-            let mut cursor = None;
-            loop {
-                let outcome = data.load_terminal_view(target, cursor).await;
-                let keep_polling = this
-                    .update(cx, |this, cx| {
-                        if this.target != target
-                            || this.tab != SeatViewTab::Terminal
-                            || outcome.target != target
-                        {
-                            return false;
-                        }
-                        let (next_cursor, keep_polling) = this.apply_terminal_outcome(outcome);
-                        cursor = next_cursor;
-                        cx.notify();
-                        keep_polling
-                    })
-                    .unwrap_or(false);
-                if !keep_polling {
-                    break;
-                }
-
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                if !this
-                    .update(cx, |this, _| {
-                        this.target == target && this.tab == SeatViewTab::Terminal
-                    })
-                    .unwrap_or(false)
-                {
-                    break;
-                }
-            }
-        }));
-    }
-
-    fn apply_terminal_outcome(
-        &mut self,
-        outcome: crate::shell::runtime_data::TerminalViewLoadOutcome,
-    ) -> (Option<hull_runtime::TerminalCursor>, bool) {
-        use crate::terminal::TerminalAvailability as Availability;
-
-        let Ok(session) = outcome.session else {
-            self.terminal.availability = Availability::Failed;
-            return (self.terminal_cursor, true);
-        };
-        let Some(session) = session else {
-            self.terminal = crate::terminal::TerminalPanel {
-                availability: Availability::NoSession,
-                ..crate::terminal::TerminalPanel::default()
-            };
-            self.terminal_cursor = None;
-            return (None, false);
-        };
-        let keep_polling = session.live && !session.ended;
-
-        let session_changed = self
-            .terminal_cursor
-            .is_some_and(|cursor| cursor.session != session.session);
-        let had_retention_gap =
-            !session_changed && self.terminal.availability == Availability::RetentionGap;
-        if session_changed {
-            self.terminal.output.clear();
-        }
-        self.terminal.cleanup_uncertain = session.cleanup_uncertain;
-        self.terminal.availability = if had_retention_gap {
-            Availability::RetentionGap
-        } else if session.ended {
-            Availability::Ended
-        } else if session.live {
-            Availability::Live
-        } else {
-            Availability::Failed
-        };
-
-        match outcome.output {
-            Ok(Some(page)) if page.session == session.session => {
-                if page.gap {
-                    self.terminal.output.clear();
-                }
-                let next = crate::terminal::visible_output(
-                    page.chunks.into_iter().map(|chunk| chunk.bytes),
-                );
-                crate::terminal::append_output(&mut self.terminal.output, &next);
-                self.terminal_cursor = Some(page.next);
-                if page.gap {
-                    self.terminal.availability = Availability::RetentionGap;
-                } else if page.ended {
-                    self.terminal.availability = Availability::Ended;
-                }
-            }
-            Ok(None) => {}
-            Ok(Some(_)) | Err(_) => self.terminal.availability = Availability::Failed,
-        }
-        (self.terminal_cursor, keep_polling)
-    }
-
-    fn start_terminal(&mut self, cx: &mut Context<Self>) {
-        if self.control_lease.is_none() || self.terminal_starting {
-            return;
-        }
-        let ViewAvailability::Available(generation) = self.seat.generation else {
-            return;
-        };
-        let ViewAvailability::Available(control_revision) = self.seat.delivery.control_revision
-        else {
-            return;
-        };
-        let data = self.data.clone();
-        let target = self.target;
-        self.terminal_starting = true;
-        self.terminal_start_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .start_terminal(target, generation, control_revision)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
-                this.terminal_starting = false;
-                this.terminal_start_task = None;
-                if result.is_ok() {
-                    if this.tab == SeatViewTab::Terminal {
-                        this.load_terminal(cx);
-                    }
-                } else {
-                    this.terminal.availability = crate::terminal::TerminalAvailability::Failed;
-                }
-                cx.notify();
-            });
-        }));
-    }
-
     fn control_request_input(&self) -> Option<crate::shell::runtime_data::SeatControlRequest> {
         let generation = match (&self.seat.current_run, &self.seat.generation) {
             (ViewAvailability::Available(Some(_)), ViewAvailability::Available(generation)) => {
@@ -638,10 +671,6 @@ impl SeatView {
         }
     }
 
-    fn status_label(&self) -> Option<&'static str> {
-        status_label(&self.seat)
-    }
-
     fn model_label(&self) -> Option<&str> {
         model_label(&self.seat)
     }
@@ -650,60 +679,56 @@ impl SeatView {
         cost_label(&self.seat.usage)
     }
 
-    fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .h(px(36.))
-            .px(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(spacing::XXS))
-            .border_b_1()
-            .border_color(self.theme.border)
-            .child(tab_button(
-                "Transcript",
-                SeatViewTab::Transcript,
-                self.tab,
-                &self.theme,
-                &self.transcript_tab_focus,
-                window,
-                cx.listener(|this, _, _, cx| {
-                    this.set_tab(SeatViewTab::Transcript, cx);
-                }),
-            ))
-            .child(tab_button(
-                "Terminal",
-                SeatViewTab::Terminal,
-                self.tab,
-                &self.theme,
-                &self.terminal_tab_focus,
-                window,
-                cx.listener(|this, _, _, cx| {
-                    this.set_tab(SeatViewTab::Terminal, cx);
-                }),
-            ))
-    }
-}
-
-fn status_label(seat: &RuntimeSeatView) -> Option<&'static str> {
-    match seat.attention {
-        SeatAttention::NeedsAttention { reason } => match reason {
-            hull_core::AttentionReason::Waiting => Some("Waiting"),
-            hull_core::AttentionReason::Failed => Some("Failed"),
-            hull_core::AttentionReason::Stale => Some("Stale"),
-            hull_core::AttentionReason::Blocked => Some("Blocked"),
-        },
-        SeatAttention::Unknown => None,
-        SeatAttention::None => match seat.current_run {
-            ViewAvailability::Available(Some(_)) => Some("Running"),
-            _ => match &seat.lifecycle {
-                ViewAvailability::Available(SeatLifecycleState::Awake) => Some("Running"),
-                ViewAvailability::Available(SeatLifecycleState::IdlePending) => {
-                    Some("Idle pending")
+    fn send_message(&mut self, cx: &mut Context<Self>) {
+        let message = self.editor.read(cx).value().trim().to_owned();
+        if message.is_empty() || self.composer_sending {
+            return;
+        }
+        if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
+            && self.control != ControlPresentation::YouHaveControl
+        {
+            return;
+        }
+        self.composer_sending = true;
+        self.composer_error = None;
+        let data = self.data.clone();
+        let seat = self.seat.clone();
+        let target = self.target;
+        self.message_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.send_seat_message(seat, message).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target {
+                    return;
                 }
-                ViewAvailability::Available(SeatLifecycleState::Dormant) => Some("Dormant"),
-                _ => None,
-            },
-        },
+                this.composer_sending = false;
+                match result {
+                    Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
+                        let editor = this.editor.clone();
+                        let window_handle = this.window_handle;
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            editor.update(cx, |editor, editor_cx| {
+                                editor.set_value(String::new(), window, editor_cx);
+                            });
+                        });
+                        this.attach_started_run(started, cx);
+                    }
+                    Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
+                        let editor = this.editor.clone();
+                        let window_handle = this.window_handle;
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            editor.update(cx, |editor, editor_cx| {
+                                editor.set_value(String::new(), window, editor_cx);
+                            });
+                        });
+                        this.composer_error =
+                            Some("Message saved and waiting for delivery to resume.".to_owned());
+                    }
+                    Err(error) => this.composer_error = Some(error),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 }
 
@@ -743,119 +768,78 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut properties = vec![
-            self.seat.display_name.clone(),
-            self.data.project_name().to_owned(),
-        ];
-        if let Some(status) = self.status_label() {
-            properties.push(status.to_owned());
-        }
-        let mut header = div()
-            .w_full()
-            .px(px(18.))
-            .py(px(14.))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XXS))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_size(px(16.))
-                            .child(self.task_title().to_owned()),
-                    )
-                    .child(self.render_header_actions(window, cx)),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(self.theme.text_muted)
-                    .child(properties.join(" · ")),
-            );
-        if let Some(model) = self.model_label() {
-            header = header.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(self.theme.text_muted)
-                    .child(model.to_owned()),
-            );
-        }
-        if let Some(cost) = self.cost_label() {
-            header = header.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(self.theme.text_muted)
-                    .child(cost),
-            );
-        }
+        let is_active_task = matches!(
+            &self.seat.current_task,
+            ViewAvailability::Available(Some(_))
+        );
+        let disabled_reason = (is_active_task
+            && self.control != ControlPresentation::YouHaveControl)
+            .then(|| match self.control {
+                ControlPresentation::TakingControl => "Wait for control to be granted".to_owned(),
+                ControlPresentation::Blocked => "Control is protected".to_owned(),
+                _ => "Type a message to request control".to_owned(),
+            });
+        let composer = ComposerPill::new(ComposerPillProps {
+            id_prefix: "seat-chat".to_owned(),
+            editor: self.editor.clone(),
+            input_label: format!("Message {}", self.seat.display_name),
+            send_label: "Send message".to_owned(),
+            empty_send_label: "Send message unavailable: Write a message".to_owned(),
+            max_width: 720.,
+            show_schedule: false,
+            project: self.data.project_name().to_owned(),
+            seat: self.seat.display_name.clone(),
+            model: self.model_label().unwrap_or("Model unavailable").to_owned(),
+            error: self.composer_error.clone(),
+            send_disabled_reason: disabled_reason,
+            progress: None,
+            sending: self.composer_sending,
+            model_picker_enabled: false,
+            theme: self.theme,
+            schedule_focus: self.schedule_focus.clone(),
+        })
+        .handlers(ComposerPillHandlers {
+            send: Some(std::rc::Rc::new(cx.listener(|this, _, window, cx| {
+                let _ = window;
+                this.send_message(cx);
+            }))),
+            ..Default::default()
+        });
+        let held_count = match self.seat.delivery.held_delivery_count {
+            ViewAvailability::Available(count) if count > 0 => Some(count),
+            _ => None,
+        };
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(self.theme.bg)
-            .child(header)
+            .child(self.render_header(window, cx))
             .child(self.todo_view.clone())
-            .child(self.render_tabs(window, cx))
-            .child(if self.tab == SeatViewTab::Terminal {
-                crate::terminal::render(
-                    &self.terminal,
-                    &self.theme,
-                    self.control_lease.is_some(),
-                    self.terminal_starting,
-                    cx.listener(|this, _, _, cx| this.start_terminal(cx)),
+            .child(self.transcript.clone())
+            .when_some(held_count, |this, count| {
+                this.child(
+                    div()
+                        .px(px(spacing::MD))
+                        .py(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(self.theme.text_muted)
+                        .child(format!(
+                            "Automatic messages wait while you have control · {count} {} waiting",
+                            if count == 1 { "message" } else { "messages" }
+                        )),
                 )
-                .into_any_element()
-            } else {
-                self.transcript.clone().into_any_element()
             })
-            .child(crate::control_bar::render(
-                self.control,
-                &self.theme,
-                cx.listener(|this, _, _, cx| match this.control {
-                    ControlPresentation::YouHaveControl => this.hand_back(cx),
-                    _ => this.take_control(cx),
-                }),
-            ))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
+                    .child(composer),
+            )
     }
-}
-
-fn tab_button(
-    label: &'static str,
-    tab: SeatViewTab,
-    active: SeatViewTab,
-    theme: &Theme,
-    focus: &FocusHandle,
-    window: &Window,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    focus_ring(
-        div()
-            .id(label)
-            .h(px(28.))
-            .px(px(11.))
-            .flex()
-            .items_center()
-            .rounded(px(CONTROL_RADIUS))
-            .text_size(px(12.))
-            .text_color(if tab == active {
-                theme.text
-            } else {
-                theme.text_muted
-            })
-            .when(tab == active, |element| element.bg(theme.selected))
-            .on_click(on_click)
-            .child(label),
-        focus,
-        window,
-        theme,
-    )
 }
 
 #[cfg(test)]
@@ -1075,10 +1059,7 @@ mod tests {
             SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)
         });
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = test_cx
-            .debug_bounds("seat-control-action")
-            .expect("Take control action is rendered");
-        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        view.update_in(test_cx, |view, _, cx| view.take_control(cx));
         test_cx
             .condition(&view, |view, _| {
                 view.control_request
@@ -1264,22 +1245,6 @@ mod tests {
         drop(view);
         drop(runtime);
         drop(store);
-    }
-
-    #[test]
-    fn selected_tab_is_explicit_and_defaults_to_transcript() {
-        assert_eq!(SeatViewTab::default(), SeatViewTab::Transcript);
-        assert_ne!(SeatViewTab::Transcript, SeatViewTab::Terminal);
-    }
-
-    #[test]
-    fn header_status_matches_active_run_and_omits_unknown_state() {
-        let mut seat = seat_view_with_route(ViewAvailability::Unknown);
-        seat.lifecycle = ViewAvailability::Unknown;
-        assert_eq!(status_label(&seat), None);
-
-        seat.current_run = ViewAvailability::Available(Some(hull_core::RunId::new()));
-        assert_eq!(status_label(&seat), Some("Running"));
     }
 
     #[test]
