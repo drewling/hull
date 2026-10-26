@@ -50,7 +50,7 @@ Background jobs belong to the active run. Hull cleans up owned processes when th
 
 The Away switch and return briefing are still in progress and have not received end-to-end app acceptance. Do not treat Away mode as a finished user workflow in this pre-alpha build.
 
-Unattended Runtime work defaults to **20 tool rounds per seat**, followed by one final model response with tools disabled. The limit is a saved per-seat Runtime setting, not an immutable constant. Interactive work does not use this unattended turn ceiling. There is no app screen or CLI command to change the setting yet, so it is not a limit you set in an Away screen. Other autonomy guardrails and the complete Away flow are still being validated.
+Unattended Runtime work is **unlimited by default**. To opt a seat into a cap, run `hull seat SEAT_ID turn-limit N`; after that many tool rounds, Runtime makes one final model response with tools disabled. Use `hull seat SEAT_ID turn-limit unlimited` to explicitly disable a saved cap, or `hull seat SEAT_ID turn-limit default` to clear the setting and return to the unlimited default. Interactive user-to-seat messages are unlimited regardless of this setting. Other autonomy guardrails and the complete Away flow are still being validated.
 
 ## Related
 

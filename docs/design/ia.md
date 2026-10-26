@@ -1,6 +1,10 @@
 # Hull app map
 
-Owner: design.designer. Source: GOAL.md and Tayo's direction of 2026-10-23. Reference screenshots sit in `docs/design/ia/`, one per screen. They are the mockups. Every UI PR names the job below that it serves. Any new screen needs a 1-page shape (job, entry point, content, states, reference) approved by the designer before code.
+Owner: design.designer. Source: GOAL.md and Tayo's direction of 2026-10-23. Reference screenshots sit in `docs/design/ia/`, one per screen. They are the mockups. Every UI PR names the job below that it serves.
+
+**Whole screen first.** Before an implementer starts a new screen or a major change to one, the designer posts a one-page spec in `docs/design/screens/` as part of that slice. It covers the job, the one primary action, what is secondary or hidden, the type scale, the states, and a side-by-side crop against the closest reference. Specs build from the [shared patterns](patterns.md). At each slice acceptance, the designer runs one full-screen pass against the reference for every screen the slice touched and adds what it finds to the fix list in `missions/hull-v1/PROGRESS.md`. This is part of acceptance, not an extra gate.
+
+Specs: [Seat view](screens/seat-view.md).
 
 ## Structure
 
@@ -16,7 +20,7 @@ Use `CONTROL_RADIUS` (6 px) for controls and `SURFACE_RADIUS` (8 px) for grouped
 | Launch | "Pick up where I left off" | The last project open in the main area, with the sidebar. The Inbox count is visible. With no projects, Onboarding. | Cmd-K, Cmd-N | Linear opens the last view. Zed restores the workspace. |
 | Projects sidebar | "Go to any project and see what needs me" | Inbox with an unanswered count. Projects, each with a needs-you count. Expanded: Needs you (the questions), Active work (missions and ad-hoc threads, each with a status mark and a one-line state), Seats (task title, role, status). Collapsed: the name plus its count. Footer: away switch and settings. | + New project. Enter opens. Rename inline by double-clicking the name or from the menu. Hover "..." menu: Rename, Archive (no confirm, Undo toast, "Archived" at the list end), Settings, Open in Finder. Drag to reorder, or Cmd-Opt-Up/Down. Empty sections are hidden. Each section shows at most 5 rows, then "Show all N" opens the project home. Arrow keys, Left and Right to collapse and expand. States: empty, loading (skeleton rows, not zero), error (inline retry). | Linear's sidebar (teams expand with a hover menu). Zed's threads sidebar (threads grouped by project, + on the header). Conductor (workspaces per repo). |
 | Project home | "What is this project doing and what's stuck?" | Header with the name, the cost to date, and New work. Sections: Needs you, Active work, Recently done, Routines. Seats in a compact strip; only seats with saved plans add a plan summary below. | New work, open an item, take over a seat | The Linear project overview. The Cursor Agents Window. |
-| Seat view | "Watch a seat, take over, hand back" | Header: task title, role, project, model, status, cost. A compact, expandable saved work plan sits above the tabs and shows completion, blocked work, and ordered steps. Tabs: Transcript, Terminal. Control bar: Observing, then "Taking control..." (pending, the seat has not stopped yet), then "You have control" (acquired), plus the typing guard state. Inbox answers to this seat queue while you have control. | Take control (Cmd-Shift-T), Hand back, Pause delivery, Open task. Slice 05 adds a keyboard-accessible Pod control: choose an existing project pod, New pod, or Ungrouped; show confirmed membership or a retryable error. | Zed's agent panel thread. Conductor's workspace chat with a terminal. |
+| Seat view | "Watch a seat, take over, hand back" | See [the spec](screens/seat-view.md). One chat view, no tabs. Header with the task title, a status chip and Hand back when you have control. A collapsed plan strip, the chat, and a composer at the bottom. Typing in the composer takes control. Inbox answers to this seat queue while you have control. | Type to take control, Hand back (Cmd-Shift-T). Overflow: Open task, Pause delivery, Undo file changes. | Zed's agent panel thread ([crop](ia/seat-view-zed.webp)). OpenCode desktop chat. Claude Code. |
 | Inbox | "Answer what's blocking the team, fast" | A list grouped by project. Each row: who asks, what's blocked, the proposed answer. Detail: the question, context and source, the proposed answer, then Accept or edit. It keeps the draft and status for each question, and on an unknown commit it offers a Retry instead of claiming failure. Answered-for-you items show as Review. | Accept (Enter), Edit, Snooze, J and K to move, G then I to open | Linear Inbox (Priority tab, J/K, snooze) |
 | New work | "Give work to a project without ceremony" | A composer sheet: the project (defaults to the current one), a plain-text ask, ad-hoc or mission (ad-hoc is the default), seat or auto, model, and a "Run now" or "Schedule" toggle | Cmd-N, Cmd-Enter to start | Codex New chat composer. Cursor new-agent prompt. Zed's + on the project header. |
 | Away briefing | "What happened while I was gone?" | When you're back: a short summary, decisions made for you and why (each one reviewable), what's still waiting, and what failed | Review a decision, undo where possible, open an item | The Linear Pulse digest. Codex's daily work brief. |
@@ -61,20 +65,16 @@ All are in-app screenshots, not docs pages. Mobbin shots are public curated capt
 - [sidebar.png](ia/sidebar.png): Linear. Teams expand like a dropdown into their contents. Hull projects copy this, with Needs you, Active work and Seats as the children.
 - [inbox.png](ia/inbox.png): Linear Inbox. Count in the sidebar, list and detail side by side, title plus a one-line reason plus age on each row.
 - [project-home.png](ia/project-home.png): Linear project overview. Header properties, latest update, progress and activity.
+- [seat-view-zed.webp](ia/seat-view-zed.webp): Zed agent panel, from zed.dev/agentic. A full-width thread, your message in a card, the reply as plain text, a compact edits bar and the composer at the bottom.
 - [new-work.png](ia/new-work.png): Cursor agents. The composer sits on top, then recent agents with status, model and repo. The sidebar has New Agent and Automations.
 
 ## Data gaps (from design.architect)
 
 These rows need adapter plumbing before ui-impl can show them.
 
-- Task title: `core::SeatView.current_task` has it, but `AppSeat::from_runtime` drops it.
 - Mission ancestry: `scope::TaskContext` holds it, but nothing projects it yet.
 - Counts by project: these need a project id on each item, plus loading and unknown states. An unresolved count shows as loading, never as 0.
 
 ## Build order
 
-1. Projects sidebar with real task-title rows (ui-impl, starts 21:40Z)
-2. Inbox count and grouping
-3. Project home
-4. New work
-5. Briefing and routines, once their slices land
+The first pass (sidebar, Inbox, project home, New work, Routines) has shipped. Fixes to existing screens are the "Screen fixes" list in `missions/hull-v1/PROGRESS.md`, worst screen first, run alongside feature slices.

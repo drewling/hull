@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+WORKSPACE = Path(__file__).resolve().parents[2]
+CARGO_GATE = WORKSPACE / "scripts" / "cargo-gate"
+
+
+class CargoGateTests(unittest.TestCase):
+    def test_cargo_builds_receive_shared_profile_and_incremental_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_cargo = root / "cargo"
+            output = root / "environment.txt"
+            fake_cargo.write_text(
+                "#!/bin/sh\n"
+                "printf '%s\\n' \\\n"
+                '  "incremental=${CARGO_INCREMENTAL-unset}" \\\n'
+                '  "dev_debug=${CARGO_PROFILE_DEV_DEBUG-unset}" \\\n'
+                '  "test_debug=${CARGO_PROFILE_TEST_DEBUG-unset}" \\\n'
+                '  "dev_incremental=${CARGO_PROFILE_DEV_INCREMENTAL-unset}" \\\n'
+                '  "test_incremental=${CARGO_PROFILE_TEST_INCREMENTAL-unset}" \\\n'
+                '  "split=${CARGO_PROFILE_TEST_SPLIT_DEBUGINFO-unset}" \\\n'
+                '  "wrapper=${CARGO_BUILD_RUSTC_WRAPPER-unset}" > "$HULL_GATE_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "CARGO_INCREMENTAL": "1",
+                    "CARGO_PROFILE_DEV_DEBUG": "full",
+                    "CARGO_PROFILE_TEST_DEBUG": "full",
+                    "CARGO_PROFILE_TEST_SPLIT_DEBUGINFO": "packed",
+                    "CARGO_PROFILE_DEV_INCREMENTAL": "true",
+                    "CARGO_PROFILE_TEST_INCREMENTAL": "true",
+                    "CARGO_BUILD_RUSTC_WRAPPER": "",
+                    "CARGO_TARGET_DIR": str(root / "target"),
+                    "HULL_CARGO_LOCK_PATH": str(root / "cargo.lock"),
+                    "HULL_GATE_TEST_OUTPUT": str(output),
+                }
+            )
+
+            completed = subprocess.run(
+                [sys.executable, str(CARGO_GATE), str(fake_cargo), "check"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(
+                output.read_text(encoding="utf-8").splitlines(),
+                [
+                    "incremental=0",
+                    "dev_debug=line-tables-only",
+                    "test_debug=line-tables-only",
+                    "dev_incremental=false",
+                    "test_incremental=false",
+                    "split=unpacked",
+                    "wrapper=",
+                ],
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
