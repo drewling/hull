@@ -10,4 +10,3 @@ The Inbox decision list, detail breakpoint, skeleton, answer field, and proposal
 
 1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
 2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
-3. Later keymap follow-up from #621 designer review: detect hand-edited duplicate bindings (including duplicate Cmd-K), owned by ui-impl-2. The single Open keymap file action in the malformed-file state landed in #657.
