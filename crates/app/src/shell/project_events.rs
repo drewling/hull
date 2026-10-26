@@ -3,6 +3,13 @@ use crate::seat_view::SeatViewTarget;
 use hull_core::{EventCursor, ViewAvailability};
 use std::time::Duration;
 
+struct ProjectEventProjection<'a> {
+    project: ProjectId,
+    generation: u64,
+    snapshot: &'a hull_core::SeatViewSnapshot,
+    page: &'a hull_runtime::EventPage,
+}
+
 impl AppShell {
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
@@ -77,19 +84,13 @@ impl AppShell {
         self.project_event_task = Some(cx.spawn(async move |this, cx| {
             let mut cursor = cursor;
             'consumer: loop {
-                let mut subscription = match data.subscribe_project_events(cursor) {
-                    Ok(subscription) => subscription,
-                    Err(_) => {
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                        continue 'consumer;
-                    }
+                let Ok(mut subscription) = data.subscribe_project_events(cursor) else {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    continue 'consumer;
                 };
-                let page = match subscription.next_page().await {
-                    Ok(page) => page,
-                    Err(_) => {
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                        continue 'consumer;
-                    }
+                let Ok(page) = subscription.next_page().await else {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    continue 'consumer;
                 };
                 if !valid_project_event_page(&page, project, subscription.cursor()) {
                     break 'consumer;
@@ -109,17 +110,15 @@ impl AppShell {
                         _ => tokio::time::sleep(Duration::from_millis(250)).await,
                     }
                 };
+                let projection = ProjectEventProjection {
+                    project,
+                    generation,
+                    snapshot: &snapshot,
+                    page: &page,
+                };
                 let applied = cx.update_window(window_handle, |_, window, app| {
                     this.update(app, |shell, cx| {
-                        shell.apply_project_event_snapshot(
-                            project,
-                            generation,
-                            snapshot,
-                            page.next_cursor,
-                            &page,
-                            window,
-                            cx,
-                        )
+                        shell.apply_project_event_snapshot(&projection, window, cx)
                     })
                 });
                 if !matches!(applied, Ok(Ok(true))) {
@@ -156,22 +155,24 @@ impl AppShell {
 
     fn apply_project_event_snapshot(
         &mut self,
-        project: ProjectId,
-        generation: u64,
-        snapshot: hull_core::SeatViewSnapshot,
-        cursor: EventCursor,
-        page: &hull_runtime::EventPage,
+        projection: &ProjectEventProjection<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.project_event_generation != generation
+        let ProjectEventProjection {
+            project,
+            generation,
+            snapshot,
+            page,
+        } = projection;
+        if self.project_event_generation != *generation
             || self
                 .runtime_data
                 .as_ref()
-                .is_none_or(|data| data.project() != project)
-            || snapshot.project != project
-            || snapshot.cursor < cursor
-            || snapshot.seats.iter().any(|seat| seat.project != project)
+                .is_none_or(|data| data.project() != *project)
+            || snapshot.project != *project
+            || snapshot.cursor < page.next_cursor
+            || snapshot.seats.iter().any(|seat| seat.project != *project)
         {
             return false;
         }
@@ -185,7 +186,7 @@ impl AppShell {
             .as_ref()
             .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned());
         self.runtime_seats.clone_from(&snapshot.seats);
-        self.snapshot = AppSnapshot::from_runtime(project_name, snapshot.clone());
+        self.snapshot = AppSnapshot::from_runtime(project_name, (*snapshot).clone());
         self.selected_index = selected_seat_position(
             &self.snapshot.seats,
             &mut self.started_seat_to_select,
@@ -197,7 +198,7 @@ impl AppShell {
             .min(self.snapshot.seats.len().saturating_sub(1));
 
         if let Some(home) = self.project_home.as_mut() {
-            home.apply_seat_snapshot(&snapshot);
+            home.apply_seat_snapshot(snapshot);
         }
 
         let selected_seat = self.selected_index.and_then(|index| {
@@ -254,7 +255,7 @@ impl AppShell {
         });
         if selected_transcript_changed
             && let (Some(target), Some(view)) = (self.seat_view_target, self.seat_view.as_ref())
-            && target.project == project
+            && target.project == *project
         {
             view.update(cx, |view, cx| view.refresh_transcript_for(target, cx));
         }
