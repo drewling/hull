@@ -7,8 +7,8 @@
 use futures_util::{StreamExt, stream};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp,
+    ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
+    TaskId, Timestamp,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -16,24 +16,29 @@ use hull_providers::{
     RouteCapabilities, RouteId,
 };
 use hull_runtime::lifecycle::{IdleDecision, IdlePolicy};
-use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{
+    McpServerRegistration, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
+};
 use hull_store::Store;
 use std::{
+    collections::{HashMap, HashSet},
     error::Error,
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 const WINDOW: Duration = Duration::from_secs(20);
 const PROVIDER_HOLD: Duration = Duration::from_secs(27);
-const SAMPLES: usize = 3;
+const DEFAULT_SAMPLES: usize = 3;
 const LIMIT: usize = 10_000;
 const ROUTE_NAME: &str = "f6-fixture-route";
 
@@ -67,9 +72,99 @@ impl Provider for FixtureProvider {
     }
 }
 
+struct McpFixtureProvider {
+    calls: AtomicUsize,
+    gate: Arc<McpProviderGate>,
+}
+
+struct McpProviderGate {
+    active: AtomicUsize,
+    held: watch::Sender<bool>,
+}
+
+impl McpProviderGate {
+    fn set_held(&self, held: bool) {
+        self.held.send_replace(held);
+    }
+}
+
+impl Provider for McpFixtureProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let has_tool_result = request.messages().iter().any(|message| {
+            message
+                .content()
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+        });
+        let call_number = self.calls.fetch_add(1, Ordering::SeqCst);
+        let gate = self.gate.clone();
+        let mut held = gate.held.subscribe();
+        Box::pin(async move {
+            if has_tool_result {
+                gate.active.fetch_add(1, Ordering::SeqCst);
+                while *held.borrow() {
+                    held.changed().await.map_err(|_| ProviderError::Transient)?;
+                }
+                gate.active.fetch_sub(1, Ordering::SeqCst);
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let events = if has_tool_result {
+                vec![
+                    Ok(ProviderEvent::TextDelta("local MCP result observed".into())),
+                    Ok(ProviderEvent::Completed),
+                ]
+            } else {
+                let native_id = ProviderCallId::new(format!("f6-mcp-call-{call_number}"))
+                    .map_err(|_| ProviderError::Transient)?;
+                let arguments = serde_json::json!({"text": "fixture MCP call"});
+                vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: native_id.clone(),
+                        name: "echo".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 0,
+                        fragment: serde_json::to_string(&arguments)
+                            .map_err(|_| ProviderError::Transient)?,
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id: native_id,
+                        name: "echo".into(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ]
+            };
+            Ok(Box::pin(stream::iter(events)) as ProviderStream)
+        })
+    }
+}
+
 struct ProcessSample {
     rss_start_kib: u64,
     rss_end_kib: u64,
+    process_tree_rss_start_kib: u64,
+    process_tree_rss_end_kib: u64,
+    child_rss_start_kib: u64,
+    child_rss_end_kib: u64,
+    process_count_start: usize,
+    process_count_end: usize,
+    pids_start: String,
+    pids_end: String,
+    fd_count_start: DescriptorSnapshot,
+    fd_count_end: DescriptorSnapshot,
     cpu_percent: f64,
     elapsed_seconds: f64,
 }
@@ -77,54 +172,82 @@ struct ProcessSample {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error>> {
     hull_runtime::diagnostics::init();
-    if std::env::args().any(|arg| arg == "--plan") {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let samples = sample_count(&args)?;
+    if args.iter().any(|arg| arg == "--plan") {
         println!("seat_count,state,sample,window_seconds");
         for seats in [0, 1, 5, 20] {
             for state in ["idle", "active"] {
-                for sample in 1..=SAMPLES {
+                for sample in 1..=samples {
                     println!("{seats},{state},{sample},{}", WINDOW.as_secs());
                 }
             }
         }
         return Ok(());
     }
-    if std::env::args().any(|arg| arg == "--smoke") {
+    if args.iter().any(|arg| arg == "--smoke") {
         for state in ["idle", "active"] {
-            for sample in 1..=SAMPLES {
+            for sample in 1..=samples {
                 let observation = Box::pin(measure_cell(1, state, sample)).await?;
                 println!(
-                    "smoke,1,{state},{sample},startup_ms={:.3},rss_start_kib={},rss_end_kib={},cpu_percent={:.3}",
+                    "smoke,1,{state},{sample},startup_ms={:.3},rss_start_kib={},rss_end_kib={},cpu_percent={:.3},tree_rss_start_kib={},tree_rss_end_kib={},child_rss_start_kib={},child_rss_end_kib={},process_count_start={},process_count_end={},pids_start={},pids_end={},fd_count_start={},fd_count_end={}",
                     observation.startup_ms,
                     observation.process.rss_start_kib,
                     observation.process.rss_end_kib,
                     observation.process.cpu_percent,
+                    observation.process.process_tree_rss_start_kib,
+                    observation.process.process_tree_rss_end_kib,
+                    observation.process.child_rss_start_kib,
+                    observation.process.child_rss_end_kib,
+                    observation.process.process_count_start,
+                    observation.process.process_count_end,
+                    observation.process.pids_start,
+                    observation.process.pids_end,
+                    observation.process.fd_count_start.display(),
+                    observation.process.fd_count_end.display(),
                 );
             }
         }
         return Ok(());
     }
-    if !std::env::args().any(|arg| arg == "--measure") {
+    if args.iter().any(|arg| arg == "--mcp-cycle") {
+        run_mcp_cycle().await?;
+        return Ok(());
+    }
+    if !args.iter().any(|arg| arg == "--measure") {
         eprintln!(
-            "Runtime-only, no UI, fixture-provider measurement. Use --plan, --smoke, or --measure."
+            "Runtime-only fixture measurement. Use --plan, --smoke, --measure, or --mcp-cycle."
         );
         std::process::exit(2);
     }
 
-    println!("# Runtime-only; no UI/launcher/MCP; fixture provider; current-process RSS and CPU");
     println!(
-        "seat_count,state,sample,startup_ms,rss_start_kib,rss_end_kib,cpu_percent,window_seconds"
+        "# Runtime-only; no UI/launcher/MCP; fixture provider; current-process and process-tree RSS, process count, PIDs, FD count, and CPU"
+    );
+    println!(
+        "seat_count,state,sample,startup_ms,rss_start_kib,rss_end_kib,cpu_percent,window_seconds,tree_rss_start_kib,tree_rss_end_kib,child_rss_start_kib,child_rss_end_kib,process_count_start,process_count_end,pids_start,pids_end,fd_count_start,fd_count_end"
     );
     for seats in [0, 1, 5, 20] {
         for state in ["idle", "active"] {
-            for sample in 1..=SAMPLES {
+            for sample in 1..=samples {
                 let observation = Box::pin(measure_cell(seats, state, sample)).await?;
                 println!(
-                    "{seats},{state},{sample},{:.3},{},{},{:.3},{:.3}",
+                    "{seats},{state},{sample},{:.3},{},{},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{}",
                     observation.startup_ms,
                     observation.process.rss_start_kib,
                     observation.process.rss_end_kib,
                     observation.process.cpu_percent,
                     observation.process.elapsed_seconds,
+                    observation.process.process_tree_rss_start_kib,
+                    observation.process.process_tree_rss_end_kib,
+                    observation.process.child_rss_start_kib,
+                    observation.process.child_rss_end_kib,
+                    observation.process.process_count_start,
+                    observation.process.process_count_end,
+                    observation.process.pids_start,
+                    observation.process.pids_end,
+                    observation.process.fd_count_start.display(),
+                    observation.process.fd_count_end.display(),
                 );
             }
         }
@@ -292,6 +415,403 @@ async fn measure_cell(
     })
 }
 
+async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
+    const MCP_ROUTE: &str = "f6-mcp-fixture-route";
+    let root = temporary_root(20, "mcp-cycle", 1)?;
+    let project_a = ProjectId::new();
+    let project_b = ProjectId::new();
+    let project_root_a = root.join("project-a");
+    let project_root_b = root.join("project-b");
+    fs::create_dir_all(&project_root_a)?;
+    fs::create_dir_all(&project_root_b)?;
+
+    let call_log_a = root.join("mcp-a-calls.jsonl");
+    let call_log_b = root.join("mcp-b-calls.jsonl");
+    let start_marker_a = root.join("mcp-a-started");
+    let start_marker_b = root.join("mcp-b-started");
+    let exit_marker_a = root.join("mcp-a-exited");
+    let exit_marker_b = root.join("mcp-b-exited");
+    let registrations = vec![
+        stdio_registration(
+            project_a,
+            &project_root_a,
+            &call_log_a,
+            &start_marker_a,
+            &exit_marker_a,
+            "project-a",
+        )?,
+        stdio_registration(
+            project_b,
+            &project_root_b,
+            &call_log_b,
+            &start_marker_b,
+            &exit_marker_b,
+            "project-b",
+        )?,
+    ];
+    let route_id = RouteId::from(MCP_ROUTE);
+    let (held, _) = watch::channel(false);
+    let provider_gate = Arc::new(McpProviderGate {
+        active: AtomicUsize::new(0),
+        held,
+    });
+    let runtime = make_mcp_runtime(
+        &root,
+        route_id.clone(),
+        provider_gate.clone(),
+        registrations,
+    )
+    .await?;
+
+    create_fixture_project(&runtime, project_a, &project_root_a).await?;
+    create_fixture_project(&runtime, project_b, &project_root_b).await?;
+    run_project_a_cycle(
+        runtime.clone(),
+        project_a,
+        route_id.clone(),
+        provider_gate,
+        call_log_a.clone(),
+        start_marker_a.clone(),
+    )
+    .await?;
+
+    run_project_b_isolation(
+        &runtime,
+        project_b,
+        route_id,
+        &call_log_a,
+        &call_log_b,
+        &start_marker_a,
+        &start_marker_b,
+    )
+    .await?;
+
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    drop(runtime);
+    wait_for_marker(&exit_marker_a).await?;
+    wait_for_marker(&exit_marker_b).await?;
+    println!(
+        "mcp_shutdown,project_a_exited={},project_b_exited={}",
+        exit_marker_a.exists(),
+        exit_marker_b.exists(),
+    );
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+async fn make_mcp_runtime(
+    root: &Path,
+    route_id: RouteId,
+    gate: Arc<McpProviderGate>,
+    registrations: Vec<McpServerRegistration>,
+) -> Result<Runtime, Box<dyn Error>> {
+    let provider_id = ProviderId::from("f6-mcp-fixture-provider");
+    let route = Route::new(
+        route_id,
+        provider_id.clone(),
+        "https://fixture.invalid",
+        "fixture-mcp-model",
+        None,
+        RouteCapabilities {
+            required: CapabilityRequirements::from_iter([Capability::Streaming]),
+            available: CapabilityAvailability::from_iter([
+                Capability::Streaming,
+                Capability::ToolCalls,
+            ]),
+        },
+    );
+    Ok(Runtime::new_with_mcp_servers(
+        Store::open(root.join("mcp-cycle.sqlite"))?,
+        root.join("mcp-cycle-artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "F6 local MCP fixture provider".into(),
+            adapter: Arc::new(McpFixtureProvider {
+                calls: AtomicUsize::new(0),
+                gate,
+            }),
+        }],
+        Vec::new(),
+        registrations,
+    )
+    .await?)
+}
+
+async fn run_project_b_isolation(
+    runtime: &Runtime,
+    project: ProjectId,
+    route: RouteId,
+    call_log_a: &Path,
+    call_log_b: &Path,
+    start_marker_a: &Path,
+    start_marker_b: &Path,
+) -> Result<(), Box<dyn Error>> {
+    run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route).await?;
+    if call_log_lines(call_log_a) != 22 || call_log_lines(call_log_b) != 1 {
+        return Err("project-scoped MCP calls were not isolated".into());
+    }
+    verify_mcp_stage(call_log_b, start_marker_b, 1)?;
+    println!(
+        "mcp_isolation,project_a_calls={},project_b_calls={},project_a_server_starts={},project_b_server_starts={}",
+        call_log_lines(call_log_a),
+        call_log_lines(call_log_b),
+        marker_lines(start_marker_a),
+        marker_lines(start_marker_b),
+    );
+    Ok(())
+}
+
+async fn run_project_a_cycle(
+    runtime: Runtime,
+    project: ProjectId,
+    route: RouteId,
+    provider_gate: Arc<McpProviderGate>,
+    call_log: PathBuf,
+    start_marker: PathBuf,
+) -> Result<(), Box<dyn Error>> {
+    provider_gate.set_held(true);
+    let first_work = run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route.clone());
+    tokio::pin!(first_work);
+    tokio::select! {
+        result = &mut first_work => {
+            result?;
+            return Err("single MCP work item finished before the held-response barrier".into());
+        }
+        result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
+    }
+    print_mcp_stage(
+        "grow-1",
+        &provider_gate,
+        &process_tree_usage(std::process::id())?,
+    );
+    provider_gate.set_held(false);
+    first_work.await?;
+
+    let seats: Vec<_> = (0..20).map(|_| SeatId::new()).collect();
+    provider_gate.set_held(true);
+    let growth = seats
+        .iter()
+        .copied()
+        .map(|seat| run_fixture_mcp_work(runtime.clone(), project, seat, route.clone()));
+    let growth = futures_util::future::join_all(growth);
+    tokio::pin!(growth);
+    tokio::select! {
+        results = &mut growth => {
+            for result in results { result?; }
+            return Err("20-work-item MCP stage finished before the held-response barrier".into());
+        }
+        result = wait_for_active_provider_responses(&provider_gate, 20) => result?,
+    }
+    print_mcp_stage(
+        "grow-20",
+        &provider_gate,
+        &process_tree_usage(std::process::id())?,
+    );
+    provider_gate.set_held(false);
+    for result in growth.await {
+        result?;
+    }
+    verify_mcp_stage(&call_log, &start_marker, 21)?;
+
+    let shrink_work = run_fixture_mcp_work(runtime, project, seats[0], route);
+    provider_gate.set_held(true);
+    tokio::pin!(shrink_work);
+    tokio::select! {
+        result = &mut shrink_work => {
+            result?;
+            return Err("shrink MCP work item finished before the held-response barrier".into());
+        }
+        result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
+    }
+    print_mcp_stage(
+        "shrink-1",
+        &provider_gate,
+        &process_tree_usage(std::process::id())?,
+    );
+    provider_gate.set_held(false);
+    shrink_work.await?;
+    verify_mcp_stage(&call_log, &start_marker, 22)?;
+    Ok(())
+}
+
+fn stdio_registration(
+    project: ProjectId,
+    project_root: &Path,
+    call_log: &Path,
+    start_marker: &Path,
+    exit_marker: &Path,
+    identity: &str,
+) -> Result<McpServerRegistration, Box<dyn Error>> {
+    let server = hull_mcp::StdioServer {
+        program: PathBuf::from("python3"),
+        arguments: vec![
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../mcp/tests/fixtures/server.py")
+                .into_os_string(),
+            OsString::from("stdio"),
+        ],
+        working_directory: project_root.to_path_buf(),
+        environment: vec![
+            (
+                OsString::from("MCP_CALL_LOG"),
+                call_log.as_os_str().to_owned(),
+            ),
+            (
+                OsString::from("MCP_START_MARKER"),
+                start_marker.as_os_str().to_owned(),
+            ),
+            (
+                OsString::from("MCP_EXIT_MARKER"),
+                exit_marker.as_os_str().to_owned(),
+            ),
+        ],
+    };
+    let hash = |suffix: &str| ContentHash::sha256(format!("f6-{identity}-{suffix}").as_bytes());
+    Ok(McpServerRegistration::stdio(
+        project,
+        project_root,
+        server,
+        hash("credential"),
+        hash("revision"),
+        hash("authorization"),
+    )?)
+}
+
+async fn create_fixture_project(
+    runtime: &Runtime,
+    project: ProjectId,
+    project_root: &Path,
+) -> Result<(), Box<dyn Error>> {
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "F6 local MCP fixture".into(),
+            root: Some(project_root.to_path_buf()),
+        })
+        .await?;
+    Ok(())
+}
+
+async fn run_fixture_mcp_work(
+    runtime: Runtime,
+    project: ProjectId,
+    owner: SeatId,
+    route: RouteId,
+) -> Result<(), Box<dyn Error>> {
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "F6 local MCP lifecycle".into(),
+            queue_item: QueueItemId::new(),
+            owner,
+        })
+        .await?;
+    let command = RuntimeCommand::Generate {
+        command_id: CommandId::new(),
+        run: RunId::new(),
+        attempt: AttemptId::new(),
+        task,
+        scope: Scope::new(project, None, None)?,
+        owner,
+        route,
+        route_source: SourceRevision::new(
+            ProjectRelativePath::new("benchmark/mcp-route.toml")?,
+            ContentHash::sha256(b"f6 local MCP route"),
+        ),
+        messages: vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "exercise the local fixture tool".into(),
+            }],
+        )],
+        effort: None,
+        max_output_tokens: Some(8),
+    };
+    runtime.submit(command).await?;
+    Ok(())
+}
+
+fn verify_mcp_stage(
+    call_log: &Path,
+    start_marker: &Path,
+    expected_calls: usize,
+) -> Result<(), Box<dyn Error>> {
+    if call_log_lines(call_log) != expected_calls || marker_lines(start_marker) != 1 {
+        return Err(format!(
+            "MCP reuse check failed: calls={}, server_starts={}, expected_calls={expected_calls}",
+            call_log_lines(call_log),
+            marker_lines(start_marker),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn marker_lines(path: &Path) -> usize {
+    fs::read_to_string(path).map_or(0, |contents| {
+        contents.lines().filter(|line| !line.is_empty()).count()
+    })
+}
+
+fn call_log_lines(path: &Path) -> usize {
+    fs::read_to_string(path).map_or(0, |contents| {
+        contents.lines().filter(|line| !line.is_empty()).count()
+    })
+}
+
+fn print_mcp_stage(stage: &str, gate: &McpProviderGate, usage: &ProcessTreeUsage) {
+    let active_work_items = gate.active.load(Ordering::SeqCst);
+    println!(
+        "mcp_cycle,stage={stage},barrier=held_provider_responses,active_work_items={active_work_items},runner_rss_kib={},tree_rss_kib={},child_rss_kib={},process_count={},pids={},fd_count={}",
+        usage.runner_rss_kib,
+        usage.tree_rss_kib,
+        usage.child_rss_kib,
+        usage.pids.len(),
+        usage
+            .pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join("+"),
+        usage.fd_count.display(),
+    );
+}
+
+async fn wait_for_marker(path: &Path) -> Result<(), Box<dyn Error>> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+async fn wait_for_active_provider_responses(
+    gate: &McpProviderGate,
+    target: usize,
+) -> Result<(), Box<dyn Error>> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while gate.active.load(Ordering::SeqCst) != target {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "fixture provider did not reach the exact held-response work count",
+        )
+    })?;
+    Ok(())
+}
+
 struct StartedProvider {
     started: Arc<AtomicUsize>,
 }
@@ -349,34 +869,187 @@ fn temporary_root(seats: usize, state: &str, sample: usize) -> Result<PathBuf, B
 async fn sample_process(window: Duration) -> Result<ProcessSample, Box<dyn Error>> {
     let pid = std::process::id();
     let sample_started = Instant::now();
-    let (rss_start_kib, cpu_start) = process_usage(pid)?;
+    let start = process_tree_usage(pid)?;
     tokio::time::sleep(window).await;
-    let (rss_end_kib, cpu_end) = process_usage(pid)?;
+    let end = process_tree_usage(pid)?;
     let elapsed_seconds = sample_started.elapsed().as_secs_f64();
-    let cpu_percent = ((cpu_end - cpu_start).max(0.0) / elapsed_seconds) * 100.0;
+    let cpu_percent =
+        ((end.runner_cpu_seconds - start.runner_cpu_seconds).max(0.0) / elapsed_seconds) * 100.0;
     Ok(ProcessSample {
-        rss_start_kib,
-        rss_end_kib,
+        rss_start_kib: start.runner_rss_kib,
+        rss_end_kib: end.runner_rss_kib,
+        process_tree_rss_start_kib: start.tree_rss_kib,
+        process_tree_rss_end_kib: end.tree_rss_kib,
+        child_rss_start_kib: start.child_rss_kib,
+        child_rss_end_kib: end.child_rss_kib,
+        process_count_start: start.pids.len(),
+        process_count_end: end.pids.len(),
+        pids_start: start
+            .pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join("+"),
+        pids_end: end
+            .pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join("+"),
+        fd_count_start: start.fd_count,
+        fd_count_end: end.fd_count,
         cpu_percent,
         elapsed_seconds,
     })
 }
 
-fn process_usage(pid: u32) -> Result<(u64, f64), Box<dyn Error>> {
-    let output = Command::new("ps")
-        .args(["-o", "rss=", "-o", "cputime=", "-p", &pid.to_string()])
-        .output()?;
+struct ProcessTreeUsage {
+    runner_rss_kib: u64,
+    tree_rss_kib: u64,
+    child_rss_kib: u64,
+    runner_cpu_seconds: f64,
+    pids: Vec<u32>,
+    fd_count: DescriptorSnapshot,
+}
+
+struct DescriptorSnapshot {
+    per_process: Vec<(u32, Option<usize>)>,
+}
+
+impl DescriptorSnapshot {
+    fn display(&self) -> String {
+        let total = self
+            .per_process
+            .iter()
+            .try_fold(0usize, |total, (_, count)| Some(total + *count.as_ref()?));
+        let total = total.map_or_else(|| "unavailable".to_owned(), |value| value.to_string());
+        let by_pid = self
+            .per_process
+            .iter()
+            .map(|(pid, count)| {
+                count.map_or_else(
+                    || format!("{pid}:unavailable"),
+                    |value| format!("{pid}:{value}"),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("+");
+        format!("sum={total};by_pid={by_pid}")
+    }
+}
+
+fn process_tree_usage(root_pid: u32) -> Result<ProcessTreeUsage, Box<dyn Error>> {
+    let sampler = Command::new("ps")
+        .args([
+            "-ax", "-o", "pid=", "-o", "ppid=", "-o", "rss=", "-o", "cputime=",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let sampler_pid = sampler.id();
+    let output = sampler.wait_with_output()?;
     if !output.status.success() {
-        return Err("ps could not read the benchmark process metrics".into());
+        return Err("ps could not read process-tree metrics".into());
     }
     let text = String::from_utf8(output.stdout)?;
-    let mut columns = text.split_whitespace();
-    let rss_kib = columns
-        .next()
-        .ok_or("ps output did not include RSS")?
-        .parse::<u64>()?;
-    let cpu = columns.next().ok_or("ps output did not include CPU time")?;
-    Ok((rss_kib, parse_cpu_time(cpu)?))
+    let mut parents = HashMap::new();
+    let mut rss_by_pid = HashMap::new();
+    let mut cpu_by_pid = HashMap::new();
+    for line in text.lines() {
+        let mut columns = line.split_whitespace();
+        let (Some(pid), Some(parent), Some(rss), Some(cpu)) = (
+            columns.next(),
+            columns.next(),
+            columns.next(),
+            columns.next(),
+        ) else {
+            continue;
+        };
+        let (Ok(pid), Ok(parent), Ok(rss), Ok(cpu)) = (
+            pid.parse::<u32>(),
+            parent.parse::<u32>(),
+            rss.parse::<u64>(),
+            parse_cpu_time(cpu),
+        ) else {
+            continue;
+        };
+        parents.insert(pid, parent);
+        rss_by_pid.insert(pid, rss);
+        cpu_by_pid.insert(pid, cpu);
+    }
+    // The process listing includes the `ps` subprocess launched to collect it. Exclude it so
+    // instrumentation is not reported as workload RSS/process count or passed to `lsof`.
+    parents.remove(&sampler_pid);
+    rss_by_pid.remove(&sampler_pid);
+    cpu_by_pid.remove(&sampler_pid);
+    let runner_rss_kib = *rss_by_pid
+        .get(&root_pid)
+        .ok_or_else(|| format!("ps omitted benchmark process {root_pid}"))?;
+    let runner_cpu_seconds = *cpu_by_pid
+        .get(&root_pid)
+        .ok_or("ps omitted benchmark CPU time")?;
+    let mut pids = vec![root_pid];
+    let mut seen = HashSet::from([root_pid]);
+    let mut index = 0;
+    while index < pids.len() {
+        let parent = pids[index];
+        for (&pid, &ppid) in &parents {
+            if ppid == parent && seen.insert(pid) {
+                pids.push(pid);
+            }
+        }
+        index += 1;
+    }
+    pids.sort_unstable();
+    let tree_rss_kib: u64 = pids.iter().filter_map(|pid| rss_by_pid.get(pid)).sum();
+    let child_rss_kib = tree_rss_kib.saturating_sub(runner_rss_kib);
+    let fd_count = file_descriptor_count(&pids);
+    Ok(ProcessTreeUsage {
+        runner_rss_kib,
+        tree_rss_kib,
+        child_rss_kib,
+        runner_cpu_seconds,
+        pids,
+        fd_count,
+    })
+}
+
+fn file_descriptor_count(pids: &[u32]) -> DescriptorSnapshot {
+    let per_process = pids
+        .iter()
+        .map(|pid| {
+            let count = Command::new("lsof")
+                .args(["-n", "-P", "-p", &pid.to_string(), "-Ff"])
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| {
+                    String::from_utf8_lossy(&output.stdout)
+                        .lines()
+                        .filter(|line| {
+                            line.strip_prefix('f')
+                                .is_some_and(|value| value.parse::<u32>().is_ok())
+                        })
+                        .count()
+                });
+            (*pid, count)
+        })
+        .collect();
+    DescriptorSnapshot { per_process }
+}
+
+fn sample_count(args: &[String]) -> Result<usize, Box<dyn Error>> {
+    let Some(index) = args.iter().position(|arg| arg == "--samples") else {
+        return Ok(DEFAULT_SAMPLES);
+    };
+    let value = args
+        .get(index + 1)
+        .ok_or("--samples requires a positive integer")?;
+    let samples = value.parse::<usize>()?;
+    if samples == 0 {
+        return Err("--samples must be greater than zero".into());
+    }
+    Ok(samples)
 }
 
 fn parse_cpu_time(value: &str) -> Result<f64, Box<dyn Error>> {
