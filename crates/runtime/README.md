@@ -16,6 +16,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Generation route validation and candidate preparation | [generation_setup.rs](src/generation_setup.rs) |
 | Generation replay and durable admission | [generation_admission.rs](src/generation_admission.rs) |
 | Tool authorization, admission, execution and settlement | [tool_dispatch.rs](src/tool_dispatch.rs) |
+| Bounded process launch, output drainage and process-group cleanup | [bounded_process.rs](src/bounded_process.rs) |
 | Transcript history and durable artifact persistence | [transcript_artifacts.rs](src/transcript_artifacts.rs) |
 
 ## Run ordering
