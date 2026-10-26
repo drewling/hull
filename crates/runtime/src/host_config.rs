@@ -13,7 +13,7 @@ use serde::Deserialize;
 use std::{
     collections::HashSet,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -28,7 +28,7 @@ use crate::project_mcp_config::load_project_mcp_servers;
 use crate::{ProviderRegistration, Runtime, RuntimeError, ToolRegistration};
 
 const CONFIG_FILE: &str = "provider-routes.json";
-const MAX_ROUTES: usize = 32;
+const MAX_CONFIG_BYTES: usize = 1_048_576;
 const CONFIG_SOURCE: &str = "hull-cli/provider-routes.json";
 struct UnavailableCredentials;
 
@@ -327,7 +327,7 @@ fn load_host_provider_routes_with_siwc_manager(
     >,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let path = data_dir.join(CONFIG_FILE);
-    let contents = match fs::read(&path) {
+    let contents = match read_route_config(&path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(HostProviderRoutes {
@@ -343,7 +343,7 @@ fn load_host_provider_routes_with_siwc_manager(
     };
     let file: RouteFile =
         serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
-    if file.routes.is_empty() || file.routes.len() > MAX_ROUTES {
+    if file.routes.is_empty() {
         return Err(HostProviderConfigError::Invalid);
     }
 
@@ -500,14 +500,14 @@ fn load_host_provider_routes_with_siwc_manager(
 pub fn configured_oauth_profiles(
     data_dir: &Path,
 ) -> Result<Vec<OAuthRouteProfile>, HostProviderConfigError> {
-    let contents = match fs::read(data_dir.join(CONFIG_FILE)) {
+    let contents = match read_route_config(&data_dir.join(CONFIG_FILE)) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(HostProviderConfigError::Read(error)),
     };
     let file: RouteFile =
         serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
-    if file.routes.is_empty() || file.routes.len() > MAX_ROUTES {
+    if file.routes.is_empty() {
         return Err(HostProviderConfigError::Invalid);
     }
     let mut profiles = Vec::new();
@@ -553,6 +553,20 @@ pub fn configured_oauth_profiles(
         return Err(HostProviderConfigError::Invalid);
     }
     Ok(profiles)
+}
+
+fn read_route_config(path: &Path) -> Result<Vec<u8>, std::io::Error> {
+    let file = fs::File::open(path)?;
+    let mut contents = Vec::new();
+    file.take(MAX_CONFIG_BYTES as u64 + 1)
+        .read_to_end(&mut contents)?;
+    if contents.len() > MAX_CONFIG_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "provider route configuration exceeds the size limit",
+        ));
+    }
+    Ok(contents)
 }
 
 fn valid_token(value: &str) -> bool {
@@ -737,6 +751,55 @@ mod tests {
             Some(ProviderEffort::Low)
         );
         assert_eq!(routes.request_defaults[0].1.max_output_tokens, Some(128));
+    }
+
+    #[test]
+    fn loads_more_than_thirty_two_valid_routes_in_both_route_readers() {
+        let directory = tempfile::tempdir().unwrap();
+        let routes = (0..40)
+            .map(|index| {
+                serde_json::json!({
+                    "id": format!("route-{index}"),
+                    "provider_id": format!("provider-{index}"),
+                    "provider": "openai",
+                    "endpoint": "https://api.openai.com/v1",
+                    "model": "gpt-6"
+                })
+            })
+            .collect::<Vec<_>>();
+        let config = serde_json::json!({
+            "default_route": "route-0",
+            "routes": routes
+        });
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+
+        let loaded = load_host_provider_routes(directory.path()).unwrap();
+        assert_eq!(loaded.routes.len(), 40);
+        assert_eq!(
+            configured_oauth_profiles(directory.path()).unwrap().len(),
+            0
+        );
+    }
+
+    #[test]
+    fn rejects_oversized_route_config_without_echoing_its_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut contents = vec![b'x'; super::MAX_CONFIG_BYTES + 1];
+        contents.extend_from_slice(b"private-config-marker");
+        fs::write(host_provider_routes_path(directory.path()), contents).unwrap();
+
+        let Err(error) = load_host_provider_routes(directory.path()) else {
+            panic!("oversized route config should be rejected");
+        };
+        assert_eq!(
+            error.to_string(),
+            "could not read provider route configuration"
+        );
+        assert!(!error.to_string().contains("private-config-marker"));
     }
 
     #[test]
