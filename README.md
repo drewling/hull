@@ -38,13 +38,13 @@ Every agent in a project is a seat. Open one to read its transcript or its termi
 
 When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
 
-<img src="assets/readme/inbox.webp" width="100%" alt="The light-mode Inbox with seven questions, the selected question and asker, Hull's suggestion, an answer field and two answer choices">
+<img src="assets/readme/inbox.webp" width="100%" alt="The light-mode Inbox with eleven pending questions, the selected question and asker, an answer field and two answer choices">
 
 ### Start work in a sentence
 
 Press ⌘N, say what you want, and choose the project and seat, or leave the seat on Auto. No mission or setup needed for small jobs.
 
-<img src="assets/readme/composer.webp" width="100%" alt="The New work composer open over the project home with a typed request to build a small feature and verify it with a focused test">
+<img src="assets/readme/composer.webp" width="100%" alt="The New work composer open over the project home with a typed request and the gpt-6-luna model selected">
 
 ### A model of how you decide
 
