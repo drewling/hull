@@ -157,6 +157,7 @@ async fn verify_http_contract(
     call_log: &Path,
     schema_change: &Path,
     auth_log: &Path,
+    stalled_response_marker: &Path,
 ) -> Vec<hull_core::ToolSchema> {
     let schemas = session.discover_tools().await.unwrap();
     assert_eq!(schemas.len(), 2, "HTTP tools/list must collect both pages");
@@ -223,7 +224,7 @@ async fn verify_http_contract(
         2,
         "timed-out HTTP effects must not be replayed"
     );
-    tokio::time::sleep(Duration::from_millis(550)).await;
+    wait_for_stalled_response(stalled_response_marker).await;
     updated
 }
 
@@ -237,11 +238,22 @@ async fn wait_for_file(path: &Path) {
     .expect("server process did not exit after session close");
 }
 
+async fn wait_for_stalled_response(path: &Path) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("fixture did not send the delayed response after the client deadline");
+}
+
 async fn verify_stdio_contract(
     session: &McpSession,
     project: ProjectId,
     call_log: &Path,
     schema_change: &Path,
+    stalled_response_marker: &Path,
 ) {
     let schemas = session.discover_tools().await.unwrap();
     assert_eq!(
@@ -323,7 +335,7 @@ async fn verify_stdio_contract(
         2,
         "timed-out effects must not be replayed"
     );
-    tokio::time::sleep(Duration::from_millis(550)).await;
+    wait_for_stalled_response(stalled_response_marker).await;
 }
 
 #[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
@@ -335,6 +347,7 @@ async fn real_stdio_negotiates_paginates_brokers_and_closes_child() {
     let call_log = root.join("calls.jsonl");
     let schema_change = root.join("schema-change");
     let exit_marker = root.join("server-exited");
+    let stalled_response_marker = root.join("stalled-response-completed");
     let server = StdioServer {
         program: python,
         arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
@@ -352,6 +365,10 @@ async fn real_stdio_negotiates_paginates_brokers_and_closes_child() {
                 OsString::from("MCP_EXIT_MARKER"),
                 exit_marker.clone().into_os_string(),
             ),
+            (
+                OsString::from("MCP_STALL_COMPLETED"),
+                stalled_response_marker.clone().into_os_string(),
+            ),
         ],
     };
     let endpoint = TransportIdentity::stdio(&server);
@@ -364,7 +381,14 @@ async fn real_stdio_negotiates_paginates_brokers_and_closes_child() {
     .unwrap();
     assert_eq!(session.negotiated_protocol_version(), "2026-07-28");
 
-    verify_stdio_contract(&session, project, &call_log, &schema_change).await;
+    verify_stdio_contract(
+        &session,
+        project,
+        &call_log,
+        &schema_change,
+        &stalled_response_marker,
+    )
+    .await;
 
     session.close().await.unwrap();
     wait_for_file(&exit_marker).await;
@@ -380,12 +404,14 @@ async fn real_streamable_http_initializes_discovers_and_invokes() {
     let call_log = root.join("http-calls.jsonl");
     let schema_change = root.join("http-schema-change");
     let auth_log = root.join("http-auth.jsonl");
+    let stalled_response_marker = root.join("http-stalled-response-completed");
     let bearer_token = "hull-fixture-token";
     let mut server = Command::new(python)
         .arg(fixture())
         .arg("http")
         .env("MCP_CALL_LOG", &call_log)
         .env("MCP_SCHEMA_CHANGE", &schema_change)
+        .env("MCP_STALL_COMPLETED", &stalled_response_marker)
         .env("MCP_EXPECT_BEARER", bearer_token)
         .env("MCP_AUTH_LOG", &auth_log)
         .stdin(Stdio::null())
@@ -417,8 +443,15 @@ async fn real_streamable_http_initializes_discovers_and_invokes() {
     .await
     .unwrap();
     assert_eq!(session.negotiated_protocol_version(), "2026-07-28");
-    let updated =
-        verify_http_contract(&session, project, &call_log, &schema_change, &auth_log).await;
+    let updated = verify_http_contract(
+        &session,
+        project,
+        &call_log,
+        &schema_change,
+        &auth_log,
+        &stalled_response_marker,
+    )
+    .await;
 
     server.kill().await.unwrap();
     let _ = server.wait().await;

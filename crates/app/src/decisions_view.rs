@@ -987,7 +987,7 @@ impl DecisionsView {
                                 this.reload(false, cx);
                             })),
                     )
-                    .child(div().h(px(2.)).w_full().bg(if selected {
+                    .child(div().h(px(spacing::XXXS)).w_full().bg(if selected {
                         theme.accent
                     } else {
                         theme.bg
