@@ -4378,7 +4378,6 @@ impl Runtime {
             run_id = %context.run,
             attempt_id = %attempt,
             tool_call_id = %call.id(),
-            tool_name = %call.name(),
             tool_round,
         )
     )]
