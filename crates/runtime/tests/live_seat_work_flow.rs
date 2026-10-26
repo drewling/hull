@@ -51,6 +51,7 @@ fn write_mcp_config(project_root: &Path, data_dir: &Path) {
     .expect("write project MCP config");
 }
 
+#[allow(clippy::too_many_lines)]
 async fn prepare_fixture() -> Fixture {
     let home = PathBuf::from(env::var_os("HOME").expect("real HOME is required"));
     let scratch_root = PathBuf::from(
