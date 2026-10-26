@@ -15,6 +15,7 @@ pub mod lifecycle;
 mod presence;
 mod project_apply_patch;
 mod project_edit;
+mod project_events;
 mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
@@ -51,6 +52,7 @@ pub use hull_providers::{
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
     Route, RouteCapabilities, RouteId,
 };
+pub use project_events::ProjectEventSubscription;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
@@ -80,7 +82,7 @@ pub use hull_store::{
     DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
     DecisionModelProposalReceipt, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
-    EditRoutineInput, EnsureNativeSeatReceipt, EvidenceEpisodePage, EvidencePageCursor,
+    EditRoutineInput, EnsureNativeSeatReceipt, EventPage, EvidenceEpisodePage, EvidencePageCursor,
     HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, ImportedEvidenceSource,
     ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
     ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
@@ -106,9 +108,9 @@ use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
 use hull_store::{
-    CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
-    OwnerLease, SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeFailure,
-    WakeState, WakeStopReason,
+    CommitReceipt, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions, OwnerLease,
+    SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeFailure, WakeState,
+    WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use project_mutation::ProjectMutationContext;
@@ -2558,6 +2560,25 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.events_after(project, cursor, 1_000))
             .await
+    }
+
+    /// Subscribes to durable project events strictly after a snapshot's cursor.
+    ///
+    /// The subscription polls the durable journal and returns ordered, project-scoped pages. It
+    /// therefore catches up after missed notifications, reconnects, and Runtime restarts. Pages
+    /// remain pending until the consumer acknowledges them after applying their events. Drop the
+    /// subscription to stop waiting, and persist the last applied cursor with consumer state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RuntimeError::ShuttingDown`] if Runtime no longer accepts public operations.
+    pub fn subscribe_project_events(
+        &self,
+        project: ProjectId,
+        after: EventCursor,
+    ) -> Result<ProjectEventSubscription, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        Ok(ProjectEventSubscription::new(self.clone(), project, after))
     }
 
     /// Stops new work, cancels or drains active generations, waits for all admitted Store calls
