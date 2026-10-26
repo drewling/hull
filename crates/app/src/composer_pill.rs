@@ -73,8 +73,8 @@ fn move_composer_focus(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if traps_focus {
-        if let Some(current) = order.iter().position(|focus| focus.is_focused(window)) {
+    if let Some(current) = order.iter().position(|focus| focus.is_focused(window)) {
+        if traps_focus {
             let next = if backwards {
                 if current == 0 {
                     order.len() - 1
@@ -85,6 +85,14 @@ fn move_composer_focus(
                 (current + 1) % order.len()
             };
             order[next].focus(window, cx);
+        } else if backwards && current > 0 {
+            order[current - 1].focus(window, cx);
+        } else if !backwards && current + 1 < order.len() {
+            order[current + 1].focus(window, cx);
+        } else if backwards {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
         }
     } else if backwards {
         window.focus_prev(cx);
@@ -214,7 +222,7 @@ impl ComposerPill {
         label: String,
         icon: IconName,
         handler: Option<Listener>,
-        focus: &FocusHandle,
+        focus: Option<&FocusHandle>,
         window: &Window,
         theme: &Theme,
     ) -> impl IntoElement {
@@ -241,18 +249,24 @@ impl ComposerPill {
                 .tab_stop(false)
                 .on_click(move |event, window, cx| handler(event, window, cx))
                 .into_any_element();
-            div()
-                .on_key_down(move |event, window, cx| {
-                    if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        key_handler(&ClickEvent::default(), window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                })
-                .child(crate::theme::focus_ring(button, focus, window, theme))
-                .into_any_element()
+            if let Some(focus) = focus {
+                div()
+                    .on_key_down(move |event, window, cx| {
+                        if !event.is_held
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            key_handler(&ClickEvent::default(), window, cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(crate::theme::focus_ring(button, focus, window, theme))
+                    .into_any_element()
+            } else {
+                button
+            }
         } else {
-            div()
+            let chip = div()
                 .id(id)
                 .h(px(CONTROL_HEIGHT_SM))
                 .px(px(spacing::ICON_GAP))
@@ -271,8 +285,12 @@ impl ComposerPill {
                         .overflow_hidden()
                         .text_ellipsis()
                         .child(label),
-                )
-                .into_any_element()
+                );
+            if let Some(focus) = focus {
+                crate::theme::focus_ring(chip, focus, window, theme).into_any_element()
+            } else {
+                chip.into_any_element()
+            }
         }
     }
 
@@ -363,7 +381,7 @@ impl ComposerPill {
                 self.props.project.clone(),
                 IconName::Folder,
                 self.handlers.project.clone(),
-                &focus_handles.project,
+                Some(&focus_handles.project),
                 window,
                 theme,
             ))
@@ -372,7 +390,7 @@ impl ComposerPill {
                 self.props.seat.clone(),
                 IconName::User,
                 self.handlers.seat.clone(),
-                &focus_handles.seat,
+                Some(&focus_handles.seat),
                 window,
                 theme,
             ))
@@ -381,7 +399,7 @@ impl ComposerPill {
                 self.props.model.clone(),
                 IconName::Cpu,
                 model_handler,
-                &focus_handles.seat,
+                None,
                 window,
                 theme,
             ))
@@ -539,12 +557,8 @@ impl ComposerPill {
         if self.props.show_schedule && self.handlers.schedule.is_some() {
             order.push(self.props.schedule_focus.clone());
         }
-        if self.handlers.project.is_some() {
-            order.push(self.props.focus_handles.project.clone());
-        }
-        if self.handlers.seat.is_some() {
-            order.push(self.props.focus_handles.seat.clone());
-        }
+        order.push(self.props.focus_handles.project.clone());
+        order.push(self.props.focus_handles.seat.clone());
         if self.voice_enabled && self.handlers.voice_action.is_some() {
             order.push(self.props.focus_handles.voice.clone());
         }

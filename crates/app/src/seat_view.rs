@@ -924,17 +924,6 @@ mod tests {
                 .size_full()
                 .flex()
                 .flex_col()
-                .capture_key_down(|event, window, cx| {
-                    if event.keystroke.key.eq_ignore_ascii_case("tab") {
-                        window.prevent_default();
-                        if event.keystroke.modifiers.shift {
-                            window.focus_prev(cx);
-                        } else {
-                            window.focus_next(cx);
-                        }
-                        cx.stop_propagation();
-                    }
-                })
                 .child(self.view.clone())
                 .child(
                     div()
@@ -1146,14 +1135,15 @@ mod tests {
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
         let seat_view_slot = Rc::new(RefCell::new(None));
         let slot = seat_view_slot.clone();
+        let after_focus_slot = Rc::new(RefCell::new(None));
+        let after_slot = after_focus_slot.clone();
         let (_root, test_cx) = test_cx.add_window_view(|window, cx| {
             let view =
                 cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx));
             *slot.borrow_mut() = Some(view.clone());
-            SeatViewFocusHarness {
-                view,
-                after: cx.focus_handle().tab_stop(true),
-            }
+            let after = cx.focus_handle().tab_stop(true);
+            *after_slot.borrow_mut() = Some(after.clone());
+            SeatViewFocusHarness { view, after }
         });
         let view = seat_view_slot
             .borrow()
@@ -1191,20 +1181,39 @@ mod tests {
             );
         });
         let editor_focus = test_cx.update(|_, cx| view.read(cx).editor.read(cx).focus_handle(cx));
+        test_cx.update(|window, _| {
+            assert!(
+                editor_focus.is_focused(window),
+                "SeatView chat editor starts focused"
+            );
+        });
+        let after_focus = after_focus_slot
+            .borrow()
+            .clone()
+            .expect("the following page focus target was created");
         test_cx.simulate_keystrokes("tab");
-        let first_tab_focus = test_cx.update(|window, cx| {
+        let project_focus =
+            test_cx.update(|_, cx| view.read(cx).composer_focus_handles.project.clone());
+        let seat_focus = test_cx.update(|_, cx| view.read(cx).composer_focus_handles.seat.clone());
+        let project_tab_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(project_tab_focus, project_focus);
+        test_cx.simulate_keystrokes("tab");
+        let seat_tab_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(seat_tab_focus, seat_focus);
+        test_cx.simulate_keystrokes("tab");
+        let next_page_focus = test_cx.update(|window, cx| {
             window
                 .focused(cx)
-                .expect("inline Tab advances from the seat message field")
+                .expect("disabled Send is skipped before continuing to the page")
         });
-        assert_ne!(first_tab_focus, editor_focus);
-        test_cx.simulate_keystrokes("tab");
-        let second_tab_focus = test_cx.update(|window, cx| {
-            window
-                .focused(cx)
-                .expect("the next page control has a visible focus target")
-        });
-        assert_ne!(second_tab_focus, first_tab_focus);
+        assert_eq!(next_page_focus, after_focus);
+        test_cx.update(|window, cx| seat_focus.focus(window, cx));
+        test_cx.simulate_keystrokes("shift-tab");
+        let reverse_project_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(reverse_project_focus, project_focus);
+        test_cx.simulate_keystrokes("shift-tab");
+        let reverse_editor_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(reverse_editor_focus, editor_focus);
         test_cx.update(|_, cx| {
             assert_eq!(
                 view.read(cx).editor.read(cx).value().trim(),
@@ -1258,6 +1267,34 @@ mod tests {
                 view.control == ControlPresentation::YouHaveControl
             })
             .await;
+
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        test_cx.simulate_keystrokes("tab");
+        let enabled_project_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(enabled_project_focus, project_focus);
+        test_cx.simulate_keystrokes("tab");
+        let enabled_seat_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(enabled_seat_focus, seat_focus);
+        test_cx.simulate_keystrokes("tab");
+        let enabled_send_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        let send_focus = test_cx.update(|_, cx| view.read(cx).composer_focus_handles.send.clone());
+        assert_eq!(enabled_send_focus, send_focus);
+        test_cx.simulate_keystrokes("tab");
+        let after_enabled_send = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(after_enabled_send, after_focus);
+        test_cx.update(|window, cx| send_focus.focus(window, cx));
+        test_cx.simulate_keystrokes("shift-tab");
+        let reverse_enabled_seat = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(reverse_enabled_seat, seat_focus);
+        test_cx.simulate_keystrokes("shift-tab");
+        let reverse_enabled_project = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(reverse_enabled_project, project_focus);
+        test_cx.simulate_keystrokes("shift-tab");
+        let reverse_enabled_editor = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(reverse_enabled_editor, editor_focus);
 
         let controlled = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))
