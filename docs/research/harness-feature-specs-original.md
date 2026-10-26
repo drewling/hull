@@ -58,12 +58,12 @@ Ship a `list_dir` tool that returns a depth-limited tree, so a seat can get its 
 
 ## 5. Loop Protection
 
-Use two guards: a repetition detector that catches the same failing call early, and a hard turn cap for unattended seats. Interactive sessions have no cap, because you're there to stop them.
+Use a repetition detector to catch the same failing call early. The original design proposed a hard turn cap for unattended seats; current Runtime work is unlimited unless a per-seat limit is explicitly configured. Interactive sessions remain unlimited.
 
 - **Turn:** one model response with tool calls, plus running those tools. A text-only reply doesn't count. The count resets on each new message.
-- **Turn cap:** `max_turns = 20` for unattended work (routines, scheduled tasks, away mode, headless runs). Unlimited for interactive sessions. Configurable per seat.
+- **Original proposal, superseded by current Runtime behavior:** `max_turns = 20` for unattended work (routines, scheduled tasks, away mode, headless runs). Current unattended work is unlimited unless a per-seat limit is explicitly configured.
 - **Repetition detector:** the same tool call failing with the same error 3 times triggers a warning to try a different approach; 5 times blocks that call for the rest of the turn.
-- **Soft landing:** 2 turns before the cap, tell the seat to wrap up. On the last turn, turn tools off so it has to reply in text.
+- **Original soft-landing proposal:** 2 turns before a configured cap, tell the seat to wrap up. On the last capped turn, turn tools off so it has to reply in text.
 - **Spend cap:** optional `max_budget_usd` per seat or mission.
 - **On stop:** record why (`max_turns`, `loop_detected`, `budget`), keep the seat resumable, and post a "seat is stuck" item to the decision inbox instead of failing silently.
 
@@ -145,7 +145,7 @@ Add a headless mode, `app -p "<prompt>"`, that runs one task and exits. It's las
 - **Stdin:** with a prompt arg, piped stdin becomes context (`git diff | app -p "review this"`); with no prompt, stdin is the prompt.
 - **Streams:** stdout gets only the final answer; progress and tool calls go to stderr.
 - **`--output-format stream-json`:** one JSON event per line (`turn.started`, `tool_call`, `message`, `turn.completed`, `error`), with usage and cost on the last one.
-- **Headless permissions:** nothing prompts; anything that needs approval is denied. The 20-turn cap applies.
+- **Headless permissions:** nothing prompts; anything that needs approval is denied. The original proposed 20-turn cap is superseded; current work is unlimited unless a per-seat limit is explicitly configured.
 - **Exit codes:** `0` success, `1` failure, `3` turn limit hit.
 
 **How others do it:** `codex exec` streams progress to stderr, prints the final message to stdout and emits JSONL events with `--json` ([Codex non-interactive](https://learn.chatgpt.com/docs/non-interactive-mode.md)). Claude Code uses `-p` with `--output-format stream-json`. `opencode run` accepts piped input ([OpenCode CLI](https://learnopencode.com/en/5-advanced/24-cli-automation)).
