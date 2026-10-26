@@ -469,11 +469,12 @@ impl DecisionsView {
             .into_iter()
             .enumerate()
             .map(|(index, (option, payload, label))| {
-                let selected = active && selected_index == index;
+                let selected = selected_index == index && (active || choice_count == 1);
+                let keyboard_focused = active && selected_index == index;
                 let click_payload = payload.clone();
                 let mut row = HullRow::new(("answer-choice", index), theme)
                     .selected(selected)
-                    .keyboard_focused(selected)
+                    .keyboard_focused(keyboard_focused)
                     .accessibility_label(label.clone())
                     .min_h(px(CONTROL_HEIGHT))
                     .px_3()
