@@ -463,6 +463,7 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
             open_tool_blocks: 0,
             stop_reason: None,
             stop_seen: false,
+            ..
         }
             if event_types.as_ref() == ["message_start", "content_block_delta"]
     ));
@@ -803,6 +804,7 @@ async fn malformed_open_tool_input_at_message_stop_reports_bounded_context() {
             "ping",
         ]
     ));
+    assert!(std::error::Error::source(&error).is_some());
     assert!(!error.to_string().contains(untrusted_stop_reason));
 }
 

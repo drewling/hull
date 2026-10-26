@@ -217,6 +217,8 @@ pub enum ProviderError {
         open_tool_blocks: usize,
         stop_reason: Option<&'static str>,
         stop_seen: bool,
+        #[source]
+        source: Option<ProviderErrorSource>,
     },
     #[error("provider returned HTTP {status} ({error_type})")]
     HttpResponse {
@@ -304,6 +306,37 @@ impl ProviderError {
             source: ProviderErrorSource::new(source),
         }
     }
+
+    /// Adds an original cause to a safe protocol diagnostic without changing its public details.
+    #[must_use]
+    pub(crate) fn with_protocol_diagnostic_source(self, source: ProviderErrorSource) -> Self {
+        match self {
+            Self::ProtocolDiagnostic {
+                http_status,
+                error_type,
+                event_type,
+                block_type,
+                delta_type,
+                event_types,
+                open_tool_blocks,
+                stop_reason,
+                stop_seen,
+                ..
+            } => Self::ProtocolDiagnostic {
+                http_status,
+                error_type,
+                event_type,
+                block_type,
+                delta_type,
+                event_types,
+                open_tool_blocks,
+                stop_reason,
+                stop_seen,
+                source: Some(source),
+            },
+            other => other,
+        }
+    }
 }
 
 impl ProviderErrorClass {
@@ -349,6 +382,7 @@ impl PartialEq for ProviderError {
                     open_tool_blocks,
                     stop_reason,
                     stop_seen,
+                    ..
                 },
                 Self::ProtocolDiagnostic {
                     http_status: other_status,
@@ -360,6 +394,7 @@ impl PartialEq for ProviderError {
                     open_tool_blocks: other_open,
                     stop_reason: other_reason,
                     stop_seen: other_seen,
+                    ..
                 },
             ) => {
                 http_status == other_status

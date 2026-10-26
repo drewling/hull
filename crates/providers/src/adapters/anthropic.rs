@@ -603,6 +603,22 @@ impl AnthropicStreamState {
         }
         let result = self.consume_typed_event(event_type, &event);
         result.map_err(|error| match error {
+            ProviderError::Caused {
+                class: ProviderErrorClass::Protocol,
+                source,
+            } => self
+                .protocol_diagnostic(
+                    safe_type,
+                    event
+                        .pointer("/content_block/type")
+                        .and_then(Value::as_str)
+                        .map(safe_block_type),
+                    event
+                        .pointer("/delta/type")
+                        .and_then(Value::as_str)
+                        .map(safe_delta_type),
+                )
+                .with_protocol_diagnostic_source(source),
             ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => self
                 .protocol_diagnostic(
                     safe_type,
@@ -641,6 +657,7 @@ impl AnthropicStreamState {
             open_tool_blocks: self.tools.len(),
             stop_reason: self.stop_reason,
             stop_seen: self.stop_seen,
+            source: None,
         }
     }
 
