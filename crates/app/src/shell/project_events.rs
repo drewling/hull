@@ -390,7 +390,6 @@ mod tests {
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
         sync::mpsc,
-        thread,
         time::{Duration, Instant},
     };
 
@@ -517,14 +516,19 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             pump();
-            if let Ok(value) = receiver.try_recv() {
-                return value;
+            match receiver.recv_timeout(
+                Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
+            ) {
+                Ok(value) => return value,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("AppShell event consumer channel closed before reporting")
+                }
             }
             assert!(
                 Instant::now() < deadline,
                 "AppShell event consumer did not report in time"
             );
-            thread::sleep(Duration::from_millis(10));
         }
     }
 
