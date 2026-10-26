@@ -9,7 +9,7 @@ pub(crate) fn focus_ring(
     theme: &Theme,
 ) -> impl IntoElement {
     div()
-        .track_focus(focus)
+        .track_focus(&focus.clone().tab_stop(true))
         .tab_stop(true)
         .rounded(px(CONTROL_RADIUS))
         .border_1()

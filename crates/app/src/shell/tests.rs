@@ -20,7 +20,9 @@ use crate::theme::{
     TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
     TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
 };
-use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
+use gpui::{
+    AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+};
 
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
@@ -30,6 +32,61 @@ impl Render for PaletteActivationHarness {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         gpui::div().size_full().child(self.shell.clone())
     }
+}
+
+struct NewWorkFocusHarness {
+    shell: gpui::Entity<super::AppShell>,
+    opener: FocusHandle,
+}
+
+impl Render for NewWorkFocusHarness {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .size_full()
+            .child(
+                gpui::div()
+                    .track_focus(&self.opener)
+                    .tab_stop(true)
+                    .child("Open New Work"),
+            )
+            .child(self.shell.clone())
+    }
+}
+
+#[gpui::test]
+fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let opener = cx.focus_handle();
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        opener.focus(window, cx);
+        NewWorkFocusHarness { shell, opener }
+    });
+
+    window.update(|window, cx| {
+        let (shell, opener) = {
+            let harness = harness.read(cx);
+            (harness.shell.clone(), harness.opener.clone())
+        };
+        shell.update(cx, |shell, cx| {
+            shell.remember_new_work_focus(window, cx);
+            shell.restore_focus_after_new_work(window, cx);
+        });
+        assert!(opener.contains_focused(window, cx));
+    });
 }
 
 #[gpui::test]
