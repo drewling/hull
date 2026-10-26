@@ -60,7 +60,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 Start from the user's job in ia.md, then the proven pattern it names (Linear, Zed, Codex, Conductor, Cursor, Mobbin). gpui-component and gpui-kit are our UI library. Screenshots come from `scripts/ui-capture` and stay out of git. The designer grades the running release build against Zed and Zeron.
 
-Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated.
+Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
 Screenshots are window-only (scripts/ui-capture or screencapture -l <window id>), never full screen, so nothing outside Hull is captured.
 
