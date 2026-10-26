@@ -495,7 +495,7 @@ async fn seed_proposals(
     if questions.len() < 11 {
         return Err("proposal fixture needs eleven seeded questions".into());
     }
-    let setup = prepare_proposal_fixture(runtime, project, questions).await?;
+    let setup = Box::pin(prepare_proposal_fixture(runtime, project, questions)).await?;
     let proposals = Box::pin(create_fixture_proposals(
         runtime,
         project,
