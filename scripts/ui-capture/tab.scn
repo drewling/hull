@@ -1,10 +1,11 @@
-# Wide-mode Tab traversal (PR #102): switcher, roster ring, detail, then Shift-Tab back.
+# Main-pane Tab traversal across ordered project decision rows.
+sleep:5000
 shot launch
 tab
-shot tab1
+shot first-row
 tab
-shot tab2
+shot second-row
 tab
-shot tab3
+shot third-row
 shift+tab
-shot stab1
+shot back-to-second
