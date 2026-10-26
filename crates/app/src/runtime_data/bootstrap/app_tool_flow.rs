@@ -5,7 +5,7 @@ use hull_core::{
     ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
     TaskId, TodoItem, TodoItemId, TodoStatus,
 };
-use hull_providers::{
+use hull_runtime::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
     Route, RouteCapabilities, RouteId,
@@ -14,7 +14,7 @@ use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
     RuntimeCommand, ShutdownMode, host_config::host_tool_registrations,
 };
-use hull_store::{CreateWorkInput, Store};
+use hull_runtime::{CreateWorkInput, Store};
 use serde_json::{Value, json};
 use std::{
     fs,

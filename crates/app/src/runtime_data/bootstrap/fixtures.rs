@@ -3,7 +3,7 @@ use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
-use hull_providers::{
+use hull_runtime::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
     Route, RouteCapabilities, RouteId,
@@ -12,7 +12,7 @@ use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
     RuntimeCommand,
 };
-use hull_store::{CreateWorkInput, Store};
+use hull_runtime::{CreateWorkInput, Store};
 use std::{
     fs,
     future::Future,
