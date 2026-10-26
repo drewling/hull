@@ -4,7 +4,7 @@ State 2026-10-23: in progress. Design: [docs/architecture/user-model.md](../../.
 
 ## Current state
 
-Next: grow and score the holdout from Hull's journal only. Proposal Inbox regrade and remaining slice acceptance evidence are still pending.
+Next: grow and score the holdout from Hull's journal only. Proposal Inbox regrade and remaining slice acceptance evidence are still pending. PR #596's designer regrade failed at 33063d66: expanded five-choice evidence and a Polish check/What changed body note are missing. Per main-lead, move to the A1 app migration after PR #603 merged; resume #596 proof afterwards.
 
 ## Built
 
