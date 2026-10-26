@@ -185,7 +185,9 @@ impl ProjectHomeModel {
             }
             Ok(_) => {
                 self.cost = ProjectCostSummary::unknown();
-                ProjectHomeSection::Failed(ProjectLoadError::Runtime)
+                ProjectHomeSection::Failed(ProjectLoadError::from(
+                    hull_runtime::RuntimeError::InvalidProjectCommand,
+                ))
             }
             Err(error) => {
                 self.cost = ProjectCostSummary::unknown();

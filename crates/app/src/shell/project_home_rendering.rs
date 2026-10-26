@@ -803,7 +803,9 @@ fn project_home_error_section(
 fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Project data is busy",
-        ProjectLoadError::Runtime => "Couldn't load project data",
+        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
+            "Couldn't load project data"
+        }
         ProjectLoadError::ExecutorStopped => "Project data service stopped",
     }
 }

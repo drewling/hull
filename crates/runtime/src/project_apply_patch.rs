@@ -128,7 +128,7 @@ pub(crate) async fn restore_project_mutation_snapshots(
         if snapshot.root_identity != root_identity {
             conflicts.push(super::project_undo::ProjectUndoConflict {
                 path: snapshot.path,
-                reason: "project root differs from the saved mutation".to_owned(),
+                reason: "project folder changed since this undo was saved".to_owned(),
             });
             continue;
         }
@@ -147,7 +147,7 @@ pub(crate) async fn restore_project_mutation_snapshots(
         if current_hash != snapshot.after_hash {
             conflicts.push(super::project_undo::ProjectUndoConflict {
                 path: snapshot.path,
-                reason: "file changed since the saved mutation".to_owned(),
+                reason: "file changed since this undo was saved".to_owned(),
             });
             continue;
         }
@@ -1093,11 +1093,14 @@ mod tests {
                 after_hash: after.map(ContentHash::sha256),
                 state: ProjectMutationSnapshotState::Installed,
             };
+        let mut other_root = snapshot("other-root.txt", Some(b"before"), Some(b"after"));
+        other_root.root_identity = "another-project-folder".to_owned();
         let snapshots = vec![
             snapshot("clean.txt", Some(b"before"), Some(b"after")),
             snapshot("conflict.txt", Some(b"old"), Some(b"written")),
             snapshot("created.txt", None, Some(b"created")),
             snapshot("deleted.txt", Some(b"deleted before"), None),
+            other_root,
         ];
 
         let report = restore_project_mutation_snapshots(root.clone(), snapshots)
@@ -1105,8 +1108,17 @@ mod tests {
             .unwrap();
 
         assert_eq!(report.restored_paths.len(), 3);
-        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts.len(), 2);
         assert_eq!(report.conflicts[0].path, path("conflict.txt"));
+        assert_eq!(
+            report.conflicts[0].reason,
+            "file changed since this undo was saved"
+        );
+        assert_eq!(report.conflicts[1].path, path("other-root.txt"));
+        assert_eq!(
+            report.conflicts[1].reason,
+            "project folder changed since this undo was saved"
+        );
         assert_eq!(std::fs::read(root.join("clean.txt")).unwrap(), b"before");
         assert_eq!(
             std::fs::read(root.join("conflict.txt")).unwrap(),
