@@ -1,29 +1,12 @@
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{env, fs, path::PathBuf, process::Command};
+
+#[path = "support/live_auth.rs"]
+mod live_auth;
 
 use hull_core::{CommandId, DeliveryPolicy, ProjectId, SeatId, ViewAvailability};
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
 use hull_store::Store;
 const PROVIDER_ROUTE: &str = "luna";
-
-fn copy_saved_oauth_configuration(source: &Path, destination: &Path) {
-    for file in ["provider-routes.json", "provider-auth.json"] {
-        fs::copy(source.join(file), destination.join(file))
-            .unwrap_or_else(|error| panic!("copy saved OAuth {file} metadata: {error}"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            destination.join("provider-auth.json"),
-            fs::Permissions::from_mode(0o600),
-        )
-        .expect("restrict copied OAuth profile metadata permissions");
-    }
-}
 
 fn write_proof_skill(project_root: &Path) {
     let skill_dir = project_root.join(".agents/skills/proof-skill");
@@ -90,7 +73,8 @@ async fn optional_saved_oauth_route_skill_and_command_use_hull_cli_and_disposabl
         .tempdir_in(scratch_root)
         .expect("create isolated proof data under scratch");
     let data_dir = directory.path();
-    copy_saved_oauth_configuration(&auth_dir, data_dir);
+    live_auth::copy_saved_oauth_metadata(&auth_dir, data_dir)
+        .unwrap_or_else(|error| panic!("copy approved saved OAuth metadata: {error}"));
 
     let project = ProjectId::new();
     let seat = SeatId::new();
