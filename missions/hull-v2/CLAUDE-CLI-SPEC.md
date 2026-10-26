@@ -1,6 +1,6 @@
 # Claude CLI provider adapter
 
-Planned 2026-10-26: first implementation item immediately after the [quality pass](QUALITY-PASS.md). Docs only now, no feature start or fork change. Retain the Anthropic API-key adapter and existing direct subscription-OAuth path until the replacement works.
+Planned 2026-10-26; main-lead's 15:55 dispatch authorizes nonoverlapping parallel work during the [quality pass](QUALITY-PASS.md), superseding the first-after-pass wait. This specification is not implementation proof and authorizes no fork change. Retain the Anthropic API-key adapter and existing direct subscription-OAuth path until the replacement works.
 
 ## Observable requirements
 
