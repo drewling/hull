@@ -68,31 +68,8 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
-    fn render_header(&self, cx: &Context<Self>) -> impl IntoElement {
-        let title = self.task_title().to_owned();
-        let metadata = [
-            Some(self.data.project_name().to_owned()),
-            self.model_label().map(str::to_owned),
-            self.cost_label(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-        let status = match self.control {
-            ControlPresentation::Observing => crate::components::status_chip(
-                crate::fixtures::app_seat_status_for_view(&self.seat),
-                format!("seat-view-status-{}", self.target.seat),
-                &self.theme,
-            )
-            .into_any_element(),
-            ControlPresentation::TakingControl => self.control_status("Taking control"),
-            ControlPresentation::ControlReady => self.control_status("Ready to take control"),
-            ControlPresentation::YouHaveControl => self.control_status("You have control"),
-            ControlPresentation::HandingBack => self.control_status("Handing back"),
-            ControlPresentation::Blocked => self.control_status("Control protected"),
-        };
-        let action = match self.control {
+    fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
+        match self.control {
             ControlPresentation::YouHaveControl => Some(
                 Button::new("seat-control-action")
                     .accessibility_id("seat-control-action")
@@ -129,8 +106,44 @@ impl SeatView {
                     .primary()
                     .disabled(true),
             ),
+            ControlPresentation::Observing if self.control_request_input().is_some() => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Take control")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
+            ),
             ControlPresentation::Observing | ControlPresentation::TakingControl => None,
+        }
+    }
+
+    fn render_header(&self, cx: &Context<Self>) -> impl IntoElement {
+        let title = self.task_title().to_owned();
+        let metadata = [
+            Some(self.data.project_name().to_owned()),
+            self.model_label().map(str::to_owned),
+            self.cost_label(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let status = match self.control {
+            ControlPresentation::Observing => crate::components::status_chip(
+                crate::fixtures::app_seat_status_for_view(&self.seat),
+                format!("seat-view-status-{}", self.target.seat),
+                &self.theme,
+            )
+            .into_any_element(),
+            ControlPresentation::TakingControl => self.control_status("Taking control"),
+            ControlPresentation::ControlReady => self.control_status("Ready to take control"),
+            ControlPresentation::YouHaveControl => self.control_status("You have control"),
+            ControlPresentation::HandingBack => self.control_status("Handing back"),
+            ControlPresentation::Blocked => self.control_status("Control protected"),
         };
+        let action = self.control_action(cx);
 
         div()
             .w_full()
