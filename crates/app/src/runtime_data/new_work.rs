@@ -17,6 +17,7 @@ use hull_runtime::{CreateWorkInput, ProjectListItem};
 
 use crate::{
     composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
+    keymap::{self, ActionId, KeymapState},
     shell::{
         AppShell,
         runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
@@ -174,6 +175,22 @@ fn work_start_plan(draft: &WorkDraft, owner: SeatId) -> Option<WorkStartPlan> {
     })
 }
 
+fn matches_start_work_press_enter(secondary: bool, shift: bool, state: &KeymapState) -> bool {
+    let Some(chord) = state.chord(ActionId::StartWork) else {
+        return false;
+    };
+    let Ok(keystroke) = gpui::Keystroke::parse(chord) else {
+        return false;
+    };
+    let modifiers = keystroke.modifiers;
+    keystroke.key.eq_ignore_ascii_case("enter")
+        && modifiers.secondary() == secondary
+        && modifiers.shift == shift
+        && !modifiers.control
+        && !modifiers.alt
+        && !modifiers.function
+}
+
 fn task_title(ask: &str) -> String {
     let first_line = ask.lines().next().unwrap_or(ask).trim();
     let mut title = first_line.chars().take(MAX_TITLE_CHARS).collect::<String>();
@@ -183,16 +200,7 @@ fn task_title(ask: &str) -> String {
     title
 }
 
-fn is_submit_press_enter(event: &InputEvent) -> bool {
-    matches!(
-        event,
-        InputEvent::PressEnter {
-            secondary: true,
-            ..
-        }
-    )
-}
-
+#[cfg(test)]
 fn is_sample_voice_shortcut(platform_modifier: bool, shift: bool, key: &str) -> bool {
     sample_voice_preview_enabled() && platform_modifier && shift && key.eq_ignore_ascii_case("v")
 }
@@ -467,26 +475,35 @@ impl NewWorkComposer {
         load_projects: bool,
     ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work…"));
-        let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
-            if is_submit_press_enter(event) {
-                this.begin_submit(cx);
-            } else if matches!(event, InputEvent::Change) {
-                if let Some(project) = this.status.selected_project {
-                    let draft = this.drafts.entry(project).or_insert_with(|| WorkDraft {
-                        project: Some(project),
-                        ..WorkDraft::default()
-                    });
-                    draft.ask = editor.read(cx).value().to_string();
-                    draft.command_instruction = None;
+        let subscription = cx.subscribe(
+            &editor,
+            |this, editor, event: &InputEvent, cx| match event {
+                InputEvent::PressEnter { secondary, shift } => {
+                    if cx.try_global::<KeymapState>().is_some_and(|state| {
+                        matches_start_work_press_enter(*secondary, *shift, state)
+                    }) {
+                        this.begin_submit(cx);
+                    }
                 }
-                this.status.pending = None;
-                this.status.error = None;
-                this.status.seat_ready_for_pending = false;
-                this.status.progress = None;
-                this.submit_attempted = false;
-                cx.notify();
-            }
-        });
+                InputEvent::Change => {
+                    if let Some(project) = this.status.selected_project {
+                        let draft = this.drafts.entry(project).or_insert_with(|| WorkDraft {
+                            project: Some(project),
+                            ..WorkDraft::default()
+                        });
+                        draft.ask = editor.read(cx).value().to_string();
+                        draft.command_instruction = None;
+                    }
+                    this.status.pending = None;
+                    this.status.error = None;
+                    this.status.seat_ready_for_pending = false;
+                    this.status.progress = None;
+                    this.submit_attempted = false;
+                    cx.notify();
+                }
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        );
         let mut composer = Self {
             data,
             shell,
@@ -988,6 +1005,24 @@ impl NewWorkComposer {
         cx.notify();
     }
 
+    fn handle_start_work_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let matched = cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::StartWork, state));
+        if matched {
+            if !event.is_held {
+                self.begin_submit(cx);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
     fn handle_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -1005,11 +1040,12 @@ impl NewWorkComposer {
                 window.focus_next(cx);
             }
             window.prevent_default();
-        } else if is_sample_voice_shortcut(
-            event.keystroke.modifiers.platform,
-            event.keystroke.modifiers.shift,
-            key,
-        ) {
+        } else if !event.is_held
+            && cx.try_global::<KeymapState>().is_some_and(|state| {
+                sample_voice_preview_enabled()
+                    && keymap::matches_state(event, ActionId::PreviewSampleVoiceDraft, state)
+            })
+        {
             self.toggle_sample_voice_draft(window.window_handle(), window, cx);
             window.prevent_default();
         }
@@ -1139,6 +1175,9 @@ impl Render for NewWorkComposer {
                         this.toggle_sample_voice_draft(window.window_handle(), window, cx);
                     })) as crate::composer_pill::Listener
                 }),
+            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
+                this.handle_start_work_key_down(event, window, cx);
+            }))),
             key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))),
@@ -1266,24 +1305,12 @@ mod tests {
                 )
             });
             let shell_ref = shell.downgrade();
-            let editor = cx.new(|cx| TextareaState::new(window, cx));
-            editor.read(cx).focus_handle(cx).focus(window, cx);
-            let editor_subscription = cx.subscribe(&editor, |_, _, _, _| {});
-            let schedule_focus = cx.focus_handle();
-            let composer = cx.new(|_| NewWorkComposer {
-                data: data.clone(),
-                shell: shell_ref,
-                editor,
-                window_handle: window.window_handle(),
-                schedule_focus,
-                _editor_subscription: editor_subscription,
-                status: ComposerStatus::default(),
-                open: true,
-                submit_attempted: false,
-                drafts: BTreeMap::new(),
-                requested_seat: None,
-                sample_voice: SampleVoiceState::Idle,
-                sample_voice_previous_text: None,
+            let composer = cx.new(|cx| {
+                let mut composer =
+                    NewWorkComposer::new_closed_for_test(data.clone(), shell_ref, window, cx);
+                composer.open = true;
+                composer.focus_editor(window, cx);
+                composer
             });
             ComposerCloseHarness { shell, composer }
         })
@@ -1292,6 +1319,7 @@ mod tests {
     #[gpui::test]
     fn escape_closes_composer_and_restores_shell_focus(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
 
@@ -1307,6 +1335,79 @@ mod tests {
                     .focus_handle
                     .contains_focused(window, cx)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn start_work_uses_the_custom_binding_instead_of_the_old_default(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+        let mut keymap = KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+        keymap
+            .set(ActionId::StartWork, Some("ctrl-enter".to_owned()))
+            .expect("bind Start work to Control-Enter");
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            cx.set_global(keymap);
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+            assert!(
+                composer
+                    .read(cx)
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            );
+        });
+
+        window.simulate_keystrokes("cmd-enter");
+        window.update(|_, cx| {
+            assert!(!harness.read(cx).composer.read(cx).submit_attempted);
+        });
+
+        window.simulate_keystrokes("ctrl-enter");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert!(composer.submit_attempted);
+            assert_eq!(
+                composer.status.error.as_deref(),
+                Some("Choose a project before starting work.")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn unbinding_start_work_disables_the_old_default_chord(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+        let mut keymap = KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+        keymap
+            .set(ActionId::StartWork, None)
+            .expect("unbind Start work");
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            cx.set_global(keymap);
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+            assert!(
+                composer
+                    .read(cx)
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            );
+        });
+
+        window.simulate_keystrokes("cmd-enter");
+
+        window.update(|_, cx| {
+            assert!(!harness.read(cx).composer.read(cx).submit_attempted);
         });
     }
 
@@ -1507,49 +1608,42 @@ mod tests {
     }
 
     #[gpui::test]
-    fn cmd_enter_submits_while_plain_enter_inserts_a_newline(test_cx: &mut gpui::TestAppContext) {
-        use gpui::{AppContext as _, IntoElement, div};
-        use gpui_component::input::Textarea;
-
-        struct EnterHarness {
-            editor: Entity<TextareaState>,
-            submits: usize,
-            _subscription: Subscription,
-        }
-
-        impl Render for EnterHarness {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().size_full().child(Textarea::new(&self.editor))
-            }
-        }
-
+    fn default_start_work_binding_submits_while_plain_enter_inserts_a_newline(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         test_cx.update(gpui_kit::init);
-        let mut editor_state = None;
-        let (harness, window) = test_cx.add_window_view(|window, cx| {
-            let editor = cx.new(|cx| TextareaState::new(window, cx).default_value("draft"));
-            editor.update(cx, |state, cx| {
-                state.set_selected_range(5..5, cx);
-                state.focus(window, cx);
-            });
-            let subscription = cx.subscribe(&editor, |this: &mut EnterHarness, _, event, _| {
-                if is_submit_press_enter(event) {
-                    this.submits += 1;
-                }
-            });
-            let view = EnterHarness {
-                editor: editor.clone(),
-                submits: 0,
-                _subscription: subscription,
-            };
-            editor_state = Some(editor);
-            view
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            cx.set_global(KeymapState::default());
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+            assert!(
+                composer
+                    .read(cx)
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            );
         });
-        let editor = editor_state.expect("test view creates the textarea");
 
         window.simulate_keystrokes("enter");
-        window.read(|cx| assert_eq!(editor.read(cx).value(), "draft\n"));
-        window.simulate_keystrokes("secondary-enter");
-        window.read(|cx| assert_eq!(harness.read(cx).submits, 1));
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert_eq!(composer.editor.read(cx).value(), "\n");
+            assert!(!composer.submit_attempted);
+        });
+
+        window.simulate_keystrokes("cmd-enter");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert!(composer.submit_attempted);
+            assert_eq!(
+                composer.status.error.as_deref(),
+                Some("Choose a project before starting work.")
+            );
+        });
     }
 
     #[test]

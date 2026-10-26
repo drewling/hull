@@ -253,6 +253,207 @@ fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
 }
 
 #[gpui::test]
+fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+    let mut keymap = crate::keymap::KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+    keymap
+        .set(
+            crate::keymap::ActionId::OpenCommandPalette,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("persist test shortcut");
+    test_cx.update(|cx| cx.set_global(keymap));
+
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| {
+        assert!(!harness.read(cx).shell.read(cx).palette.is_open());
+    });
+    window.simulate_keystrokes("cmd-p");
+    window.update(|_, cx| {
+        assert!(harness.read(cx).shell.read(cx).palette.is_open());
+    });
+}
+
+#[gpui::test]
+fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+    let mut keymap = crate::keymap::KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+    keymap
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("ctrl-b".to_owned()),
+        )
+        .expect("bind Control-B");
+    test_cx.update(|cx| cx.set_global(keymap.clone()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    provider_usage_fixture: None,
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                },
+            )
+        }),
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.focus_handle.focus(window, cx));
+    });
+    let initial = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        (
+            shell.ui.roster.sidebar_overlay,
+            shell.ui.roster.wide_sidebar_visibility,
+        )
+    });
+
+    window.simulate_keystrokes("ctrl-b");
+    let after_control = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        (
+            shell.ui.roster.sidebar_overlay,
+            shell.ui.roster.wide_sidebar_visibility,
+        )
+    });
+    assert_ne!(after_control, initial);
+
+    keymap
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("alt-b".to_owned()),
+        )
+        .expect("bind Alt-B");
+    window.update(|_, cx| cx.set_global(keymap));
+    window.simulate_keystrokes("alt-b");
+    let after_alt = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        (
+            shell.ui.roster.sidebar_overlay,
+            shell.ui.roster.wide_sidebar_visibility,
+        )
+    });
+    assert_eq!(after_alt, initial);
+}
+
+#[gpui::test]
+fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        assert!(shell.destination == super::AppDestination::Settings);
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings creates the Shortcuts view")
+            .clone();
+        assert!(shortcuts.update(cx, |view, cx| view.filter_has_focus(window, cx)));
+    });
+}
+
+#[gpui::test]
+fn recording_refuses_global_shortcut_before_shell_dispatch(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-, down down enter");
+    window.update(|_, cx| {
+        let shortcuts = harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings creates the Shortcuts view")
+            .clone();
+        assert!(shortcuts.read(cx).is_recording());
+    });
+
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        assert!(!shell.palette.is_open());
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings keeps the Shortcuts view")
+            .read(cx);
+        assert!(!shortcuts.is_recording());
+        assert_eq!(
+            shortcuts.notice_text(),
+            Some("⌘K is already used by Command palette.")
+        );
+        assert_eq!(
+            cx.global::<crate::keymap::KeymapState>()
+                .chord(crate::keymap::ActionId::ToggleSidebar),
+            Some("secondary-\\")
+        );
+    });
+}
+
+#[gpui::test]
 fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {

@@ -36,18 +36,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let key = event.keystroke.key.as_str();
-        if !is_seat_control_shortcut(
-            event.keystroke.modifiers.platform,
-            event.keystroke.modifiers.shift,
-            key,
-            event.is_held,
-        ) || !(self.palette.is_open()
-            || (self.destination == AppDestination::Seats
-                && !self
-                    .new_work
-                    .as_ref()
-                    .is_some_and(|composer| composer.read(cx).is_open())))
+        if event.is_held
+            || !cx
+                .try_global::<KeymapState>()
+                .is_some_and(|state| keymap::matches_state(event, ActionId::SeatControl, state))
+            || !(self.palette.is_open()
+                || (self.destination == AppDestination::Seats
+                    && !self
+                        .new_work
+                        .as_ref()
+                        .is_some_and(|composer| composer.read(cx).is_open())))
         {
             return false;
         }
@@ -219,19 +217,19 @@ impl AppShell {
                 self.palette.set_query("");
                 self.palette_notice = None;
             }
-            PaletteResultId::Command(PaletteCommandId::OpenInbox) => {
-                self.close_palette(window, cx);
-                self.destination = AppDestination::Inbox;
-                self.initialize_inbox(window, cx);
-                if let Some(inbox) = &self.inbox {
-                    inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
-                }
-            }
             PaletteResultId::Command(
-                command @ (PaletteCommandId::OpenRoutines
-                | PaletteCommandId::OpenUserModel
-                | PaletteCommandId::NewWork),
-            ) => self.open_palette_destination(&command, window, cx),
+                command @ (PaletteCommandId::OpenInbox
+                | PaletteCommandId::OpenRoutines
+                | PaletteCommandId::OpenUserModel),
+            ) => self.open_navigation_destination(command, window, cx),
+            PaletteResultId::Command(
+                PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts,
+            ) => {
+                self.open_settings_from_palette(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::NewWork) => {
+                self.open_palette_destination(PaletteCommandId::NewWork, window, cx);
+            }
             PaletteResultId::Command(PaletteCommandId::UndoFileChanges) => {
                 self.request_selected_seat_undo(window, cx);
             }
@@ -275,6 +273,32 @@ impl AppShell {
         }
     }
 
+    fn open_settings_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_palette(window, cx);
+        self.open_settings(window, cx);
+    }
+
+    fn open_navigation_destination(
+        &mut self,
+        command: PaletteCommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_palette(window, cx);
+        match command {
+            PaletteCommandId::OpenInbox => {
+                self.destination = AppDestination::Inbox;
+                self.initialize_inbox(window, cx);
+                if let Some(inbox) = &self.inbox {
+                    inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+                }
+            }
+            PaletteCommandId::OpenRoutines => self.open_routines(window, cx),
+            PaletteCommandId::OpenUserModel => self.open_user_model(window, cx),
+            _ => {}
+        }
+    }
+
     fn execute_prompt_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let arguments = prompt_command_arguments(self.palette.query(), name);
         self.close_palette(window, cx);
@@ -301,7 +325,7 @@ impl AppShell {
 
     fn open_palette_destination(
         &mut self,
-        command: &PaletteCommandId,
+        command: PaletteCommandId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

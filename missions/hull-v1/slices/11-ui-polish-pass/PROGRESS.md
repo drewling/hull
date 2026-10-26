@@ -8,3 +8,4 @@ Shared UI tokens are defined: `SURFACE_RADIUS` replaces `POPOVER_RADIUS` and the
 
 1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
 2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
+3. Later keymap follow-up from #621 designer review: detect hand-edited duplicate bindings (including duplicate Cmd-K) and show only one Open keymap file action in the malformed-file state.

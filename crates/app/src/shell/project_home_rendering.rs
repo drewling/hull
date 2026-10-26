@@ -11,12 +11,25 @@ pub(super) fn project_home_view(
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
     let project_name = model.map_or("Project", ProjectHomeModel::project_name);
+    let new_work_shortcut = cx
+        .try_global::<crate::keymap::KeymapState>()
+        .and_then(|keymap| {
+            keymap
+                .chord(crate::keymap::ActionId::NewWork)
+                .map(str::to_owned)
+        });
     let mut content = div()
         .flex()
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP))
-        .child(project_home_header(project_name, model, theme, shell));
+        .child(project_home_header(
+            project_name,
+            model,
+            theme,
+            shell,
+            new_work_shortcut,
+        ));
     if let Some(model) = model {
         content = content.child(project_home_sections(model, theme, shell, window, cx));
     }
@@ -105,6 +118,7 @@ fn project_home_header(
     model: Option<&ProjectHomeModel>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    new_work_shortcut: Option<String>,
 ) -> impl IntoElement {
     let metadata = project_home_metadata(model, theme);
     let weak = shell.clone();
@@ -157,7 +171,11 @@ fn project_home_header(
                                 .primary()
                                 .h(px(CONTROL_HEIGHT))
                                 .rounded(px(CONTROL_RADIUS))
-                                .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
+                                .when_some(
+                                    new_work_shortcut
+                                        .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
+                                    |button, shortcut| button.child(Kbd::new(shortcut)),
+                                )
                                 .on_click(move |_, window, cx| {
                                     let _ = weak
                                         .update(cx, |shell, cx| shell.open_new_work(window, cx));
