@@ -56,16 +56,31 @@ def dispatch(message):
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "method not found"}}
 
 
+def is_stalled_call(message):
+    params = message.get("params") or {}
+    text = (params.get("arguments") or {}).get("text")
+    return message.get("method") == "tools/call" and text == "stall"
+
+
+def mark_stalled_response_completed(message):
+    marker = os.environ.get("MCP_STALL_COMPLETED")
+    if marker and is_stalled_call(message):
+        with open(marker, "w", encoding="utf-8"):
+            pass
+
+
 def run_stdio():
     try:
         for line in sys.stdin:
             try:
-                response = dispatch(json.loads(line))
+                message = json.loads(line)
+                response = dispatch(message)
             except Exception as error:  # fixture failures must not corrupt the protocol stream
                 print(str(error), file=sys.stderr, flush=True)
                 continue
             if response is not None:
                 print(json.dumps(response, separators=(",", ":")), flush=True)
+                mark_stalled_response_completed(message)
     finally:
         with open(os.environ["MCP_EXIT_MARKER"], "w", encoding="utf-8"):
             pass
@@ -97,6 +112,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if body:
             self.wfile.write(body)
+        mark_stalled_response_completed(message)
 
     def log_message(self, _format, *_args):
         pass
