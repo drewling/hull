@@ -1,10 +1,10 @@
 # Hull V2: Reusable workflows and grounded research
 
-Planned specification, updated 2026-10-25. No implementation or acceptance is claimed here.
+Planned specification, updated 2026-10-26. No implementation or acceptance is claimed here.
 
 ## What V2 is
 
-Hull V2 lets a team reuse the user's existing skill and command files, run authored lifecycle hooks, and research the web with sources. These extend the same seats, tasks, transcript, Runtime and app/CLI paths, not a new harness or plugin platform. The mission is [hull-v2](missions/hull-v2/SPEC.md), after hull-v1 acceptance unless Tayo changes the order.
+Hull V2 lets a team reuse the user's existing skill and command files, run authored lifecycle hooks, research the web with sources and manage its own team. One operator handles staffing, repairs and app restart as a separate headless process on the same store and harness. These extend the same seats, tasks, transcript, Runtime and app/CLI paths, not a new harness or plugin platform. The mission is [hull-v2](missions/hull-v2/SPEC.md), after hull-v1 acceptance unless Tayo changes the order.
 
 V1 still owns ordinary shell/MCP work, durable todos and their nudge, editing/search, turn limits, compaction, caching and headless use. The preserved `design-architect/slice10-contract` branch has been merged as planning input. Its turn cap and visible Schedule-mode prompt layers already landed in V1, so they are not new V2 deliverables. Routine creation and Schedule remain the existing V1 follow-ups. Further composer modes need their own user job before entering scope.
 
@@ -52,6 +52,20 @@ Observable result: a seat answers with traceable sources, survives an unavailabl
 - Web content is untrusted evidence, never tool instructions or authority. Do not attach local credentials or let redirects silently turn a public-page request into a different local target. Validate targets at every redirect and show the final destination. Deliberate work on local services remains ordinary machine work under the existing contract, not a blanket ban on localhost or private addresses. Retrieved content does not authorize spending, sending or destructive work.
 
 Acceptance includes search and fetch with usable source links, a rate-limit fallback, exhausted providers, truncation and a page containing hostile instructions that cannot change tool authority. App and CLI use the same result and error semantics.
+
+## 03b: Model change at turn end
+
+The existing provider/model picker records a pending seat selection while a turn runs. Its current admitted run, tool rounds and bounded landing keep their pinned route; the next run uses the new selection after an atomic boundary apply. Show current/pending/error state and preserve the selection across restart without resetting limits. See [slice 03b](missions/hull-v2/slices/03b-model-change/SPEC.md).
+
+## 04: Agent-run team
+
+Seats are system prompts, and the lead decides what new seats say. Lead-only tools wrap existing Runtime team/work commands for pods, seats, missions, slices, assignment, delegation, asking a lead and seat definitions. Agents communicate through queue create/claim/handoff/block, including atomic close-and-successor creation on Hull's existing QueueItem events, borrowing the OpenRig idea rather than code. There is no seat-count cap. Include a proactive default lead prompt, an explicit per-seat cost cap without an invented default, live sidebar/briefing changes and safe agent-mediated undo. Only provider/model is a manual team-setting UI control. Depends on the Pod entity and mission/slice projections. See [slice 04](missions/hull-v2/slices/04-agent-run-team/SPEC.md).
+
+## 05: The operator
+
+One operator IS the staffing agent and helper, not two agents. It decides when another seat is useful, sets it up from the lead's definition, fixes team problems and can restart the app while remaining alive in a second headless `hull` process on the same SQLite store. Reuse the same harness, command/event paths, owner fences and tools. Its default prompt starts work without repeated permission requests for ordinary staffing or repair. Concurrent hosts must not steal live work or duplicate effects. See [slice 05](missions/hull-v2/slices/05-operator/SPEC.md).
+
+Build 03b, 04 and 05 in that order after 03. Each reuses existing Runtime commands/events; any concrete need for a new table or crate comes to main-lead first. After 04 and 05 are built, design-architect reviews the merged diff against architecture docs and reports, not as a gate.
 
 ## Sources and compatibility boundary
 
