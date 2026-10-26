@@ -8,6 +8,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | CLI and binary | [cli.rs](src/cli.rs), [bin/hull.rs](src/bin/hull.rs) |
 | Tool registration and schemas | [tools.rs](src/tools.rs), [tool_schema.rs](src/tool_schema.rs) |
 | Seat control and terminal | [seat_view.rs](src/seat_view.rs), [terminal.rs](src/terminal.rs) |
+| Bounded project file reads | [project_file_read.rs](src/project_file_read.rs), [project_edit.rs](src/project_edit.rs) |
 | Routines and todos | [routines.rs](src/routines.rs), [routine_scheduler.rs](src/routine_scheduler.rs), [todo.rs](src/todo.rs) |
 | Authored context and extensions | [skills.rs](src/skills.rs), [skill_tool.rs](src/skill_tool.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
 | Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
