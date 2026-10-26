@@ -238,6 +238,7 @@ struct Endpoints {
 
 impl Endpoints {
     fn production() -> Self {
+        // These checked-in endpoint literals are the only values used here; user config is not parsed.
         Self {
             authorization: Url::parse(AUTHORIZATION_ENDPOINT).expect("valid static URL"),
             token: Url::parse(TOKEN_ENDPOINT).expect("valid static URL"),

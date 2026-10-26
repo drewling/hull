@@ -86,6 +86,14 @@ fn anthropic_request_maps_effort_and_output_cap() {
     assert_eq!(body["max_tokens"], 128);
 }
 
+#[test]
+fn anthropic_message_role_rejects_system_as_protocol_instead_of_panicking() {
+    assert!(matches!(
+        super::anthropic::anthropic_message_role(Role::System),
+        Err(ProviderError::Protocol)
+    ));
+}
+
 fn text_message(role: Role, text: &str) -> Message {
     Message::new(
         MessageId::new(),

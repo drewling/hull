@@ -82,6 +82,8 @@ impl AnthropicAdapter {
         idle_timeout: Duration,
     ) -> Self {
         Self {
+            // The policy, user agent, and timeout values are fixed by adapter constructors.
+            // This failure cannot be caused by request or project-owned state.
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .user_agent(HULL_USER_AGENT)
@@ -365,11 +367,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
             }
         }
 
-        let role = match message.role() {
-            Role::Assistant => "assistant",
-            Role::User | Role::Tool => "user",
-            Role::System => unreachable!("system messages are handled above"),
-        };
+        let role = anthropic_message_role(message.role())?;
         messages.push(json!({"role":role, "content":content}));
     }
 
@@ -400,6 +398,14 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         );
     }
     Ok(body)
+}
+
+pub(super) fn anthropic_message_role(role: Role) -> Result<&'static str, ProviderError> {
+    match role {
+        Role::Assistant => Ok("assistant"),
+        Role::User | Role::Tool => Ok("user"),
+        Role::System => Err(ProviderError::Protocol),
+    }
 }
 
 fn anthropic_tool_name(name: &str) -> String {

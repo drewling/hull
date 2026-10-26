@@ -74,6 +74,8 @@ impl OpenAiAdapter {
         idle_timeout: Duration,
     ) -> Self {
         Self {
+            // The policy and timeout values are fixed by adapter constructors. This failure
+            // cannot be caused by request or project-owned state.
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(connect_timeout)
