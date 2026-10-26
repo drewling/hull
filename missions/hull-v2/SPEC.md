@@ -3,7 +3,7 @@ id: OPR.99.0.18
 mission: hull-v2
 stage: planned
 created: 2026-10-24
-intent: "Extend the same Hull seats with reusable skills and commands, authored lifecycle hooks and source-backed web research."
+intent: "Extend Hull with reusable workflows, web research, agent-run teams and one same-store operator."
 depends_on: ["OPR.99.0.17"]
 ---
 
@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.17"]
 
 ## What this is
 
-A team can reuse the user's workflow files, run automation at known lifecycle points, and research with traceable sources, without leaving Hull or switching to another harness. The authoritative requirements and primary references are in [GOAL-V2.md](../../GOAL-V2.md). This is specification work only. Implementation starts after hull-v1 acceptance unless Tayo changes that order.
+A team can reuse the user's workflow files, run automation at known lifecycle points, research with traceable sources and manage itself through existing Runtime commands. The one operator runs headlessly beside the app for staffing, repair and app restart on the same store and harness. The authoritative requirements and primary references are in [GOAL-V2.md](../../GOAL-V2.md). New slices are planned work, not implementation or acceptance evidence.
 
 V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish. This mission does not inherit permission to mark them complete. The preserved slice10-contract branch was merged as input, keeping current V1 files unchanged and avoiding duplicate turn-cap or mode-layer work.
 
@@ -22,6 +22,9 @@ V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish
 | 01 | [Skills and commands](slices/01-skills-and-commands/SPEC.md) | A seat loads a skill on demand and the user runs a named command with visible source and expansion. |
 | 02 | [Hooks](slices/02-hooks/SPEC.md) | Authored lifecycle automation runs once at the right event, with honest pre-action veto and post-action feedback. |
 | 03 | [Web search](slices/03-web-search/SPEC.md) | A seat searches, reads and cites pages, with explicit fallback and failures. |
+| 03b | [Model change at turn end](slices/03b-model-change/SPEC.md) | The existing picker queues a provider/model change without interrupting the admitted turn. |
+| 04 | [Agent-run team](slices/04-agent-run-team/SPEC.md) | The lead manages prompts, team structure and owned work, with seat cost caps and live reversible changes. |
+| 05 | [The operator](slices/05-operator/SPEC.md) | One headless operator staffs and repairs the team and restarts the app from the same store and harness. |
 
 Build and accept in this order, after V1 slice 12, slice 04 acceptance and Open nits in the [approved queue](../hull-v1/PROGRESS.md#after-slice-11). This is queued implementation, not a spec-only end state. Independent research does not activate later slices or stop current V1 work. Each slice's PROGRESS lists its next steps; mission YAML leaves all slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
 
@@ -38,4 +41,4 @@ A second agent engine, general plugins, browser automation, mandatory service in
 
 ## Done means
 
-All three slice proof contracts are evidenced and accepted in order, with no acceptance gaps concealed as completed work. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.
+All six slice proof contracts, including 03b, are evidenced and accepted in order, with no acceptance gaps concealed as completed work. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.

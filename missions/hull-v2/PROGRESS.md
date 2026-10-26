@@ -9,7 +9,10 @@ Build specifications reconciled on 2026-10-25 against current main and the one-s
 1. **01 Skills and commands.** Discover and load existing skills, expand named commands visibly, then wire the same discovery and invocation into app/CLI.
 2. **02 Hooks.** Normalize the supported configuration, run the six event types through existing process ownership, then show their honest results and failures.
 3. **03 Web search.** Add source-attributed search/fetch with provider fallback, then show citations, truncation and clear unavailable results in app/CLI.
-4. **Documentation pass.** Complete the checklist below against shipped behavior and current captures after polish. No implementation or screenshot claim is made by this specification.
+4. **03b Model change at turn end.** [SPEC](slices/03b-model-change/SPEC.md), [steps](slices/03b-model-change/PROGRESS.md): the model picker records a pending provider/model and applies it after the current admitted turn, without interrupting work.
+5. **04 Agent-run team.** [SPEC](slices/04-agent-run-team/SPEC.md), [steps](slices/04-agent-run-team/PROGRESS.md): lead-only tools reuse existing team/work commands, default lead prompt, explicit seat cost caps and live reversible sidebar changes. Depends on the Pod entity and mission/slice projection PRs. No seat-count cap or separate HR agent.
+6. **05 The operator.** [SPEC](slices/05-operator/SPEC.md), [steps](slices/05-operator/PROGRESS.md): one operator handles staffing, repairs and app restart from a second headless `hull` process on the same store and harness. After 04 and 05 are built, design-architect reports the diff against architecture docs as a review, not a gate.
+7. **Documentation pass.** Complete the checklist below against shipped behavior and current captures after polish. Include pending model changes, agent-managed teams and the one same-store operator. No implementation or screenshot claim is made by this specification.
 
 ## Documentation pass
 
