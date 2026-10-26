@@ -1378,12 +1378,16 @@ async fn execute_routine(
 ) -> Result<Value, CliError> {
     match command {
         CliCommand::RoutineCreate { definition } => {
-            let bytes = fs::read(definition).map_err(|error| {
-                CliError(format!(
-                    "read routine definition {}: {error}",
-                    definition.display()
-                ))
-            })?;
+            let definition_display = definition.display().to_string();
+            let definition_path = definition.clone();
+            let bytes = runtime
+                .blocking_call(move || Ok(fs::read(definition_path)))
+                .await?
+                .map_err(|error| {
+                    CliError(format!(
+                        "read routine definition {definition_display}: {error}"
+                    ))
+                })?;
             let definition: RoutineDefinition = serde_json::from_slice(&bytes)
                 .map_err(|error| CliError(format!("parse routine definition: {error}")))?;
             if definition.scope.project() != project {
@@ -2618,6 +2622,31 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(paused["paused"], true);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn routine_create_preserves_definition_read_error_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let artifact_root = directory.path().join("artifacts");
+        let missing_definition = directory.path().join("missing-routine.json");
+
+        let error = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutineCreate {
+                definition: missing_definition.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.0.starts_with(&format!(
+            "read routine definition {}:",
+            missing_definition.display()
+        )));
+
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
