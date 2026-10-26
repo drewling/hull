@@ -64,6 +64,7 @@ pub(super) async fn activate(
     activate_prepared(runtime, prepared).await
 }
 
+#[allow(clippy::too_many_lines)] // Keep durable admission, event publication, and active-run handoff ordered.
 async fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
