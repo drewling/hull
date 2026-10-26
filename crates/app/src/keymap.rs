@@ -17,6 +17,8 @@ pub(crate) enum ActionId {
     NextInbox,
     PreviousInbox,
     SnoozeInbox,
+    RejectInbox,
+    RetryInbox,
     OpenInbox,
 }
 
@@ -36,6 +38,8 @@ impl ActionId {
             Self::NextInbox => "next_inbox",
             Self::PreviousInbox => "previous_inbox",
             Self::SnoozeInbox => "snooze_inbox",
+            Self::RejectInbox => "reject_inbox",
+            Self::RetryInbox => "retry_inbox",
             Self::OpenInbox => "open_inbox",
         }
     }
@@ -136,6 +140,20 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Inbox",
         chord: "h",
         context: "In the Inbox",
+    },
+    ActionBinding {
+        id: ActionId::RejectInbox,
+        label: "Reject proposal",
+        section: "Inbox",
+        chord: "x",
+        context: "In the Inbox when a proposal can be rejected",
+    },
+    ActionBinding {
+        id: ActionId::RetryInbox,
+        label: "Retry",
+        section: "Inbox",
+        chord: "r",
+        context: "In the Inbox when retry is available",
     },
     ActionBinding {
         id: ActionId::OpenInbox,
@@ -387,6 +405,20 @@ mod tests {
             assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
         }
         assert_eq!(KeymapState::default().conflicts(), Vec::new());
+    }
+
+    #[test]
+    fn inbox_reject_and_retry_actions_keep_their_existing_defaults() {
+        assert_eq!(chord(ActionId::RejectInbox), Some("x"));
+        assert_eq!(chord(ActionId::RetryInbox), Some("r"));
+        assert_eq!(
+            binding(ActionId::RejectInbox).map(|action| action.context),
+            Some("In the Inbox when a proposal can be rejected")
+        );
+        assert_eq!(
+            binding(ActionId::RetryInbox).map(|action| action.context),
+            Some("In the Inbox when retry is available")
+        );
     }
 
     #[test]
