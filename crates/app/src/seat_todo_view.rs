@@ -87,7 +87,12 @@ impl SeatTodoView {
         }
         self.load_generation = self.load_generation.wrapping_add(1);
         self.load_task.take();
+        let preserve_expansion = !matches!(self.state, TodoPlanLoadState::Loading);
+        let expanded = self.expanded;
         self.apply_result(result);
+        if preserve_expansion {
+            self.expanded = expanded;
+        }
         cx.notify();
     }
 
@@ -510,6 +515,33 @@ mod tests {
                     cx,
                 );
                 assert!(matches!(view.state, TodoPlanLoadState::Loading));
+
+                let mut plan = TodoPlan {
+                    project,
+                    seat: current_target.seat,
+                    revision: 1,
+                    items: vec![TodoItem {
+                        id: hull_core::TodoItemId::new(),
+                        title: "Step".into(),
+                        status: TodoStatus::Pending,
+                        blocked_reason: None,
+                    }],
+                };
+                view.state = TodoPlanLoadState::Ready(plan.clone());
+                view.expanded = false;
+                view.apply_projection(current_target, Ok(plan.clone()), cx);
+                assert!(
+                    !view.expanded,
+                    "an unrelated event keeps the plan collapsed"
+                );
+
+                plan.revision += 1;
+                plan.items[0].title = "Updated step".into();
+                view.apply_projection(current_target, Ok(plan), cx);
+                assert!(
+                    !view.expanded,
+                    "a changed plan keeps the user's expansion state"
+                );
             });
         });
 

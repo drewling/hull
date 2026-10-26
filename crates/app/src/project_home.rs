@@ -246,6 +246,9 @@ impl ProjectHomeModel {
             match &self.seats {
                 ProjectHomeSection::Ready(seats) => {
                     for seat in seats {
+                        if let Some(role) = &seat.role {
+                            seat_roles.insert(seat.view.seat, role.clone());
+                        }
                         requester_names
                             .entry(seat.view.seat)
                             .or_insert_with(|| seat.view.display_name.clone());
@@ -623,6 +626,53 @@ mod tests {
             ProjectHomeSection::Ready(plans)
                 if plans.len() == 1 && plans[0].plan.as_ref().is_ok_and(|plan| plan.revision == 2)
         ));
+    }
+
+    #[test]
+    fn newer_seat_projection_preserves_roles_when_its_roster_cursor_is_stale() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let seat = SeatId::new();
+
+        let mut home = ProjectHomeModel::new(selection, "Fallback");
+        let mut previous_seat_view = snapshot(
+            project,
+            hull_core::EventCursor::new(20),
+            vec![usage(UsageCoverage::Unknown, Vec::new())],
+        );
+        previous_seat_view.seats[0].seat = seat;
+        home.metadata = ProjectHomeSection::Ready(ProjectRecord {
+            id: project,
+            name: "Project".into(),
+            root: None,
+            created_at: None,
+        });
+        home.metadata_cursor = Some(hull_core::EventCursor::new(25));
+        home.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
+            view: previous_seat_view.seats.remove(0),
+            role: Some("Builder".into()),
+        }]);
+
+        let mut mixed = home_outcome(
+            selection,
+            snapshot(
+                project,
+                hull_core::EventCursor::new(22),
+                vec![usage(UsageCoverage::Unknown, Vec::new())],
+            ),
+            Ok(Vec::new()),
+        );
+        if let Ok(view) = &mut mixed.seat_view {
+            view.seats[0].seat = seat;
+        }
+
+        assert!(home.apply_event_sections(&mixed));
+        assert_eq!(home.project_name(), "Project");
+        let ProjectHomeSection::Ready(seats) = &home.seats else {
+            panic!("the newer seat projection remains available");
+        };
+        assert_eq!(seats.len(), 1);
+        assert_eq!(seats[0].role.as_deref(), Some("Builder"));
     }
 
     fn project_roster(project: ProjectId, name: &str, cursor: u64) -> hull_runtime::ProjectRoster {
