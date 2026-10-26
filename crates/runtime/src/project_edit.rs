@@ -178,7 +178,7 @@ pub(super) async fn edit(
     let root_for_read = root.clone();
     let path_for_read = path.clone();
     let Ok(Ok(current)) = tokio::task::spawn_blocking(move || {
-        super::read_project_text(&root_for_read, &path_for_read)
+        crate::project_file_read::read_project_text(&root_for_read, &path_for_read)
     })
     .await
     else {
