@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 const STDIN_TASK_PROMPT: &str = "Respond to the request provided through standard input.";
 const EMPTY_MCP_CONFIG: &str = r#"{"mcpServers":{}}"#;
+// `--permission-prompts none` requires Claude Code 2.1.259 or newer.
 const MINIMUM_CLI_VERSION: [u64; 3] = [2, 1, 259];
 const PROVIDER_OVERRIDE_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
@@ -256,7 +257,9 @@ pub enum ClaudeCliError {
     UnsupportedTools,
     #[error("Claude CLI provider override is set in environment variable {name}")]
     ProviderOverridePresent { name: &'static str },
-    #[error("Claude CLI version is too old or could not be determined")]
+    #[error(
+        "Claude CLI version is too old or could not be determined; version 2.1.259 or newer is required"
+    )]
     UnsupportedVersion,
     #[error("Claude CLI attempted to emit a tool call while tools were disabled")]
     UnexpectedToolCall,
