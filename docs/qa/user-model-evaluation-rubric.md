@@ -87,7 +87,7 @@ Any later tuning prompted by holdout results invalidates that holdout as an unto
 - [ ] Every metric has numerator, denominator, counts and uncertainty; missing measurements are `NOT_MEASURED`.
 - [ ] Error taxonomy, overrides, abstentions, scope/policy violations and redacted examples are reported.
 - [ ] No private decision text, credentials, raw exports or unredacted predictions are committed.
-- [ ] Confidence and coverage claims follow the recorded evaluation rule. This measures answer quality, not permission to enable autonomy: automatic answers use the one switch in [the autonomy contract](../architecture/autonomy.md), with only its three ask-first exceptions.
+- [ ] Confidence and coverage claims follow the recorded evaluation rule. This measures answer quality, not permission to enable autonomy: automatic answers use the one switch in [the autonomy contract](../architecture/autonomy.md), with only its two ask-first exceptions.
 
 ## Legacy hash-holdout counts (superseded, descriptive only)
 

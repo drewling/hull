@@ -1,6 +1,6 @@
 # Autonomy
 
-Product direction, 2026-10-25. This replaces the earlier A2 permission design. It is a build contract, not a claim that the runtime already implements it.
+Product direction, updated 2026-10-26. This replaces the earlier A2 permission design. It is a build contract, not a claim that the runtime already implements it.
 
 ## One switch
 
@@ -12,13 +12,12 @@ Seats can do ordinary work inside their project and on the machine without askin
 
 Ask the user before:
 
-- Spending money.
 - Sending anything client-facing.
 - Causing irreversible harm outside the project.
 
-These are the owner's limits, not six classes of tools. Ordinary project edits, builds, tests, shell execution and MCP calls do not require per-action approval. A tool name or transport is not a reason to block it. Shell and MCP are ordinary tools, not an "unclassified" category that defaults to denial. Routine use of an already configured model route is not a new purchase approval on every turn.
+These are the owner's limits, not six classes of tools. Ordinary project edits, builds, tests, shell execution and MCP calls do not require per-action approval. A tool name or transport is not a reason to block it. Shell and MCP are ordinary tools, not an "unclassified" category that defaults to denial. Spending money is not an ask-first category. Show actual cost per mission and seat without imposing seat spending caps. Unattended seats run unlimited by default; limits are opt-in through the headless CLI only.
 
-An action that actually crosses one of the three limits waits in the existing decisions inbox for the user's answer. Explain the intended consequence plainly and record the answer. Do not require an action hash, a separate approval grant, policy-revision pins, or repeated per-class checks. If the proposed consequence materially changes after the answer, ask about the changed consequence rather than treating old consent as permission for something else. Do not disguise a forbidden action as an ordinary shell command or MCP call.
+An action that actually crosses either of these two limits waits in the existing decisions inbox for the user's answer. Explain the intended consequence plainly and record the answer. Do not require an action hash, a separate approval grant, policy-revision pins, or repeated per-class checks. If the proposed consequence materially changes after the answer, ask about the changed consequence rather than treating old consent as permission for something else. Do not disguise a forbidden action as an ordinary shell command or MCP call.
 
 ## Runtime and Store seam
 
@@ -34,4 +33,4 @@ The return briefing comes from that same history: what happened, decisions made 
 
 ## Implementation and acceptance status
 
-Presence storage, interval history and an event-derived briefing projection exist. The one-switch automatic-answer path, the three-limit behavior and the finished app flow are not established by those storage features. Slice 07 remains in the same numeric position after slice 06. Its unchecked proof contract remains unchecked until the real implementation and recorded away-period flow demonstrate it. This design change adds no tests, gates or interruption to work already in flight.
+Presence storage, interval history and an event-derived briefing projection exist. The one-switch automatic-answer path, the two-limit behavior and the finished app flow are not established by those storage features. Slice 07 remains in the same numeric position after slice 06. Its unchecked proof contract remains unchecked until the real implementation and recorded away-period flow demonstrate it. This design change adds no tests, gates or interruption to work already in flight.
