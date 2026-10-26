@@ -22,10 +22,6 @@ These run alongside the numbered queue below as normal slices. They do not displ
 6. **Inbox (ui-impl-2).** Screen header pattern. Focus lands on the first Needs-you row when the main pane takes focus. The light focus outline reaches 3:1 contrast.
 7. **Routines and New work (ui-impl-2).** Button tiers (one primary per screen), "Show all" aligned to the row inset, and the routine editor's hover and radius from `theme.rs`.
 
-### Quality pass A5: sizes and colours on tokens
-
-The [Token scale](../../docs/design/patterns.md#token-scale) sets the tokens and the snap table. Converted: `composer_pill.rs`, `control_bar.rs`, `components/status_chip.rs`, `shell/palette_rows.rs`, the rename dialog and the seat view gaps. Next (ui-impl, one PR per file or two, in this order): `routines_view.rs` (after #596 lands), `shell.rs`, `decisions_view.rs`, `shell/sidebar_rendering.rs`, `shell/project_home_rendering.rs`, `terminal.rs`, `shell/sidebar_rows.rs`, `proposal.rs`, `seat_view.rs`, `transcript.rs`, then the rest by `rg -c 'px\([0-9]'`. Done when no UI file outside `theme.rs` writes a raw size or `rgba(0x...)` colour.
-
 ### Numbered queue
 
 1. **12: Harness completeness.** Persistent per-seat todos first, then the essential gaps in [its SPEC](slices/12-harness-completeness/SPEC.md).
