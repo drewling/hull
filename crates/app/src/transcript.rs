@@ -1,4 +1,6 @@
 //! Bounded, virtualized transcript for one selected seat run.
+mod undo;
+
 use gpui::{
     Context, FollowMode, ListAlignment, ListState, Render, Task, Window, div, list, prelude::*, px,
 };
@@ -38,6 +40,22 @@ pub(crate) struct TranscriptView {
     provisional_text: String,
     provisional_sequence: u64,
     stream_task: Option<Task<()>>,
+    undo_phase: UndoPhase,
+    undo_file_count: Option<usize>,
+    undo_check_error: Option<String>,
+    undo_result: Option<Result<hull_runtime::ProjectUndoResult, String>>,
+    undo_generation: u64,
+    undo_task: Option<Task<()>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum UndoPhase {
+    #[default]
+    Disabled,
+    Checking,
+    Ready,
+    Confirming,
+    Restoring,
 }
 
 impl TranscriptView {
@@ -70,9 +88,20 @@ impl TranscriptView {
             provisional_text: String::new(),
             provisional_sequence: 0,
             stream_task: None,
+            undo_phase: if history_lookup_allowed {
+                UndoPhase::Ready
+            } else {
+                UndoPhase::Disabled
+            },
+            undo_file_count: None,
+            undo_check_error: None,
+            undo_result: None,
+            undo_generation: 0,
+            undo_task: None,
         };
         view.list.set_follow_mode(FollowMode::Tail);
         view.load_next_page(cx);
+        view.refresh_undo_availability(cx);
         view
     }
 
@@ -88,6 +117,7 @@ impl TranscriptView {
         let selection_matches = selection_matches(data.project(), target, &seat);
         let run = selection_matches.then(|| current_run(&seat)).flatten();
         let history_lookup_allowed = selection_matches && known_no_current_run(&seat);
+        let undo_state_changed = self.target != target || self.run != run;
         if selection_matches
             && self.target == target
             && self.run == run
@@ -105,6 +135,11 @@ impl TranscriptView {
         self.seat_name = seat.display_name;
         self.run = run;
         self.history_lookup_allowed = history_lookup_allowed;
+        self.undo_phase = if history_lookup_allowed {
+            UndoPhase::Ready
+        } else {
+            UndoPhase::Disabled
+        };
         self.blocks.clear();
         self.next_cursor = None;
         self.list.reset(0);
@@ -116,7 +151,17 @@ impl TranscriptView {
         self.provisional_text.clear();
         self.provisional_sequence = 0;
         self.stream_task = None;
+        self.undo_task = None;
+        self.undo_generation = self.undo_generation.wrapping_add(1);
+        self.undo_result = None;
+        if undo_state_changed {
+            self.undo_file_count = None;
+            self.undo_check_error = None;
+        }
         self.load_next_page(cx);
+        if undo_state_changed {
+            self.refresh_undo_availability(cx);
+        }
         cx.notify();
     }
 
@@ -128,6 +173,12 @@ impl TranscriptView {
         self.load_task = None;
         self.run = Some(started.run);
         self.history_lookup_allowed = false;
+        self.undo_phase = UndoPhase::Disabled;
+        self.undo_file_count = None;
+        self.undo_check_error = None;
+        self.undo_result = None;
+        self.undo_task = None;
+        self.undo_generation = self.undo_generation.wrapping_add(1);
         self.blocks.clear();
         self.next_cursor = None;
         self.list.reset(0);
@@ -368,7 +419,7 @@ impl TranscriptView {
                 );
             }
         }
-        toolbar
+        toolbar.child(self.render_undo_button(theme, cx))
     }
 
     fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -488,6 +539,7 @@ impl Render for TranscriptView {
             .flex_col()
             .bg(theme.bg)
             .child(self.render_toolbar(&theme, cx))
+            .children(self.render_undo_feedback(&theme, cx))
             .child(self.render_content(&theme, cx))
     }
 }

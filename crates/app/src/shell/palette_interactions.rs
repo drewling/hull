@@ -227,17 +227,13 @@ impl AppShell {
                     inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
                 }
             }
-            PaletteResultId::Command(PaletteCommandId::OpenRoutines) => {
-                self.close_palette(window, cx);
-                self.open_routines(window, cx);
-            }
-            PaletteResultId::Command(PaletteCommandId::OpenUserModel) => {
-                self.close_palette(window, cx);
-                self.open_user_model(window, cx);
-            }
-            PaletteResultId::Command(PaletteCommandId::NewWork) => {
-                self.close_palette(window, cx);
-                self.open_new_work(window, cx);
+            PaletteResultId::Command(
+                command @ (PaletteCommandId::OpenRoutines
+                | PaletteCommandId::OpenUserModel
+                | PaletteCommandId::NewWork),
+            ) => self.open_palette_destination(&command, window, cx),
+            PaletteResultId::Command(PaletteCommandId::UndoFileChanges) => {
+                self.request_selected_seat_undo(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
                 self.close_palette(window, cx);
@@ -301,6 +297,56 @@ impl AppShell {
                 Some("Connect to Runtime before using project commands".to_owned());
             cx.notify();
         }
+    }
+
+    fn open_palette_destination(
+        &mut self,
+        command: &PaletteCommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_palette(window, cx);
+        match command {
+            PaletteCommandId::OpenRoutines => self.open_routines(window, cx),
+            PaletteCommandId::OpenUserModel => self.open_user_model(window, cx),
+            PaletteCommandId::NewWork => self.open_new_work(window, cx),
+            _ => {}
+        }
+    }
+
+    fn request_selected_seat_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected_index.and_then(|index| {
+            self.snapshot
+                .seats
+                .get(index)
+                .and_then(|selected| {
+                    self.runtime_seats
+                        .iter()
+                        .find(|seat| seat.seat.to_string() == selected.id)
+                })
+                .map(|seat| (seat.project, seat.seat))
+        });
+        self.close_palette(window, cx);
+        self.destination = AppDestination::Seats;
+        let Some((project, seat)) = selected else {
+            self.palette_notice = Some("Select a seat first".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(view) = self.seat_view.clone() else {
+            self.palette_notice =
+                Some("Open the selected seat before undoing file changes".to_owned());
+            cx.notify();
+            return;
+        };
+        let requested = view.update(cx, |view, cx| {
+            view.request_undo_file_changes_for(project, seat, cx)
+        });
+        if !requested {
+            self.palette_notice =
+                Some("Open the selected seat before undoing file changes".to_owned());
+        }
+        cx.notify();
     }
 
     fn open_selected_seat_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
