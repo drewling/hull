@@ -4,8 +4,8 @@ use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SourceRevision};
 use hull_providers::{
     Capability, CredentialRef, ProviderEffort, ProviderId, Route, RouteCapabilities, RouteId,
     adapters::{
-        AnthropicAdapter, AnthropicOAuthSessionManager, AuthError, CredentialSource, OpenAiAdapter,
-        OpenAiSiwcSessionManager, Secret,
+        AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError,
+        CredentialSource, OpenAiAdapter, OpenAiSiwcError, OpenAiSiwcSessionManager, Secret,
     },
 };
 use hull_store::Store;
@@ -224,6 +224,14 @@ pub enum HostProviderConfigError {
     Read(#[source] std::io::Error),
     #[error("provider route configuration is invalid")]
     Invalid,
+    #[error("provider route configuration is invalid")]
+    InvalidJson(#[source] serde_json::Error),
+    #[error("provider route configuration is invalid")]
+    AuthMetadata(#[source] auth::AuthError),
+    #[error("provider route configuration is invalid")]
+    OpenAiSession(#[source] OpenAiSiwcError),
+    #[error("provider route configuration is invalid")]
+    AnthropicSession(#[source] AnthropicOAuthError),
     #[error("provider route configuration could not be fingerprinted")]
     Fingerprint,
 }
@@ -334,7 +342,7 @@ fn load_host_provider_routes_with_siwc_manager(
         Err(error) => return Err(HostProviderConfigError::Read(error)),
     };
     let file: RouteFile =
-        serde_json::from_slice(&contents).map_err(|_| HostProviderConfigError::Invalid)?;
+        serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
     if file.routes.is_empty() || file.routes.len() > MAX_ROUTES {
         return Err(HostProviderConfigError::Invalid);
     }
@@ -384,12 +392,12 @@ fn load_host_provider_routes_with_siwc_manager(
                 {
                     let credential =
                         auth::route_credential_reference(data_dir, AuthProvider::OpenAi, &entry.id)
-                            .map_err(|_| HostProviderConfigError::Invalid)?;
+                            .map_err(HostProviderConfigError::AuthMetadata)?;
                     let adapter: Arc<dyn hull_providers::Provider> = match credential {
                         Some(_) => {
                             let sessions = Arc::new(
                                 new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
-                                    .map_err(|_| HostProviderConfigError::Invalid)?,
+                                    .map_err(HostProviderConfigError::OpenAiSession)?,
                             );
                             Arc::new(OpenAiAdapter::with_siwc(provider_id.clone(), sessions))
                         }
@@ -409,14 +417,14 @@ fn load_host_provider_routes_with_siwc_manager(
                         AuthProvider::Anthropic,
                         &entry.id,
                     )
-                    .map_err(|_| HostProviderConfigError::Invalid)?;
+                    .map_err(HostProviderConfigError::AuthMetadata)?;
                     let adapter: Arc<dyn hull_providers::Provider> = match credential {
                         Some(_) => {
                             let sessions = Arc::new(
                                 AnthropicOAuthSessionManager::new_with_lock_root(
                                     data_dir.join("oauth-refresh-locks"),
                                 )
-                                .map_err(|_| HostProviderConfigError::Invalid)?,
+                                .map_err(HostProviderConfigError::AnthropicSession)?,
                             );
                             Arc::new(AnthropicAdapter::with_subscription_oauth(
                                 provider_id.clone(),
@@ -498,7 +506,7 @@ pub fn configured_oauth_profiles(
         Err(error) => return Err(HostProviderConfigError::Read(error)),
     };
     let file: RouteFile =
-        serde_json::from_slice(&contents).map_err(|_| HostProviderConfigError::Invalid)?;
+        serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
     if file.routes.is_empty() || file.routes.len() > MAX_ROUTES {
         return Err(HostProviderConfigError::Invalid);
     }
@@ -777,6 +785,24 @@ mod tests {
     }
 
     #[test]
+    fn malformed_route_json_retains_parse_cause_without_echoing_config() {
+        use std::error::Error as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(host_provider_routes_path(directory.path()), b"not json").unwrap();
+
+        let Err(error) = load_host_provider_routes(directory.path()) else {
+            panic!("malformed route config should be rejected");
+        };
+        assert_eq!(error.to_string(), "provider route configuration is invalid");
+        assert!(
+            error
+                .source()
+                .is_some_and(|source| source.downcast_ref::<serde_json::Error>().is_some())
+        );
+    }
+
+    #[test]
     fn missing_oauth_profile_fails_closed_without_initializing_keychain() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
@@ -812,8 +838,32 @@ mod tests {
         .unwrap();
         assert!(matches!(
             load_host_provider_routes(directory.path()),
-            Err(HostProviderConfigError::Invalid)
+            Err(HostProviderConfigError::AuthMetadata(_))
         ));
+    }
+
+    #[test]
+    fn oauth_route_retains_auth_metadata_cause_without_changing_message() {
+        use std::error::Error as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+        )
+        .unwrap();
+        fs::write(directory.path().join("provider-auth.json"), b"not json").unwrap();
+
+        let Err(error) = load_host_provider_routes(directory.path()) else {
+            panic!("malformed auth metadata should be rejected");
+        };
+        assert_eq!(error.to_string(), "provider route configuration is invalid");
+        let auth_error = error.source().expect("auth metadata error is retained");
+        assert!(
+            auth_error
+                .source()
+                .is_some_and(|source| source.downcast_ref::<serde_json::Error>().is_some())
+        );
     }
 
     #[test]
