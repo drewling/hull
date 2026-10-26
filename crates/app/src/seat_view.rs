@@ -3,17 +3,15 @@
 use std::time::Duration;
 
 use gpui::{Context, Entity, FocusHandle, Render, Task, Window, div, prelude::*, px};
-use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName};
 use hull_core::{
     CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
     SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
 };
-use hull_runtime::{ControlLease, SeatTurnLimit};
+use hull_runtime::ControlLease;
 
 use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
-    theme::{BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing},
+    theme::{CONTROL_RADIUS, Theme, focus_ring},
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -70,17 +68,6 @@ pub(crate) struct SeatView {
     control_lease: Option<ControlLease>,
     handback_command: Option<CommandId>,
     control_task: Option<Task<()>>,
-    turn_limit: Option<SeatTurnLimit>,
-    turn_limit_loaded: bool,
-    turn_limit_busy: bool,
-    turn_limit_error: Option<String>,
-    turn_limit_load_request: Option<CommandId>,
-    turn_limit_request: Option<CommandId>,
-    turn_limit_task: Option<Task<()>>,
-    turn_limit_decrease_focus: FocusHandle,
-    turn_limit_increase_focus: FocusHandle,
-    turn_limit_unlimited_focus: FocusHandle,
-    turn_limit_default_focus: FocusHandle,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
     terminal: crate::terminal::TerminalPanel,
@@ -140,7 +127,7 @@ impl SeatView {
         });
         let todo_view =
             cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx));
-        let mut view = Self {
+        Self {
             data,
             target,
             seat,
@@ -152,17 +139,6 @@ impl SeatView {
             control_lease: None,
             handback_command: None,
             control_task: None,
-            turn_limit: None,
-            turn_limit_loaded: false,
-            turn_limit_busy: false,
-            turn_limit_error: None,
-            turn_limit_load_request: None,
-            turn_limit_request: None,
-            turn_limit_task: None,
-            turn_limit_decrease_focus: cx.focus_handle().tab_stop(true),
-            turn_limit_increase_focus: cx.focus_handle().tab_stop(true),
-            turn_limit_unlimited_focus: cx.focus_handle().tab_stop(true),
-            turn_limit_default_focus: cx.focus_handle().tab_stop(true),
             transcript,
             todo_view,
             terminal: crate::terminal::TerminalPanel::default(),
@@ -172,92 +148,6 @@ impl SeatView {
             terminal_cursor: None,
             terminal_starting: false,
             theme: *theme,
-        };
-        view.load_turn_limit(cx);
-        view
-    }
-
-    fn load_turn_limit(&mut self, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let target = self.target;
-        let request = CommandId::new();
-        self.turn_limit_busy = true;
-        self.turn_limit_load_request = Some(request);
-        self.turn_limit_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.seat_turn_limit(target.seat).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target || this.turn_limit_load_request != Some(request) {
-                    return;
-                }
-                this.turn_limit_load_request = None;
-                match result {
-                    Ok(limit) => {
-                        this.turn_limit = limit;
-                        this.turn_limit_loaded = true;
-                        this.turn_limit_error = None;
-                    }
-                    Err(error) => {
-                        this.turn_limit = None;
-                        this.turn_limit_loaded = true;
-                        this.turn_limit_error = Some(error);
-                    }
-                }
-                this.turn_limit_busy = false;
-                this.turn_limit_task.take();
-                cx.notify();
-            });
-        }));
-    }
-
-    fn update_turn_limit(&mut self, limit: Option<SeatTurnLimit>, cx: &mut Context<Self>) {
-        if self.turn_limit_busy {
-            return;
-        }
-        let data = self.data.clone();
-        let target = self.target;
-        let request = CommandId::new();
-        self.turn_limit_busy = true;
-        self.turn_limit_error = None;
-        self.turn_limit_load_request = None;
-        self.turn_limit_request = Some(request);
-        self.turn_limit_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.set_seat_turn_limit(target.seat, limit).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target || this.turn_limit_request != Some(request) {
-                    return;
-                }
-                match result {
-                    Ok(limit) => {
-                        this.turn_limit = limit;
-                        this.turn_limit_error = None;
-                    }
-                    Err(error) => this.turn_limit_error = Some(error),
-                }
-                this.turn_limit_busy = false;
-                this.turn_limit_request = None;
-                this.turn_limit_task.take();
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    fn adjust_turn_limit(&mut self, increase: bool, cx: &mut Context<Self>) {
-        if self.turn_limit_busy {
-            return;
-        }
-        let rounds = match self.turn_limit {
-            Some(SeatTurnLimit::Limited(rounds)) => rounds,
-            Some(SeatTurnLimit::Unlimited) => return,
-            None => 20,
-        };
-        let next = if increase {
-            rounds.checked_add(1)
-        } else {
-            rounds.checked_sub(1).filter(|rounds| *rounds > 0)
-        };
-        if let Some(rounds) = next {
-            self.update_turn_limit(Some(SeatTurnLimit::Limited(rounds)), cx);
         }
     }
 
@@ -284,13 +174,6 @@ impl SeatView {
             self.control_lease = None;
             self.handback_command = None;
             self.control_task = None;
-            self.turn_limit = None;
-            self.turn_limit_loaded = false;
-            self.turn_limit_busy = false;
-            self.turn_limit_error = None;
-            self.turn_limit_load_request = None;
-            self.turn_limit_request = None;
-            self.turn_limit_task = None;
             self.terminal = crate::terminal::TerminalPanel::default();
             self.terminal_task = None;
             self.terminal_start_task = None;
@@ -300,9 +183,6 @@ impl SeatView {
         }
         self.data = data;
         self.seat = seat;
-        if !self.turn_limit_loaded && !self.turn_limit_busy {
-            self.load_turn_limit(cx);
-        }
         self.refresh_control_presentation();
         if self.tab == SeatViewTab::Terminal && self.terminal_request_target != Some(self.target) {
             self.load_terminal(cx);
@@ -718,43 +598,25 @@ impl SeatView {
             .border_b_1()
             .border_color(self.theme.border)
             .child(tab_button(
-                SeatTabButton {
-                    label: "Transcript",
-                    tab: SeatViewTab::Transcript,
-                    active: self.tab,
-                },
+                "Transcript",
+                SeatViewTab::Transcript,
+                self.tab,
                 &self.theme,
                 &self.transcript_tab_focus,
                 window,
                 cx.listener(|this, _, _, cx| {
                     this.set_tab(SeatViewTab::Transcript, cx);
                 }),
-                cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if keyboard_button_activation(event) {
-                        this.set_tab(SeatViewTab::Transcript, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                }),
             ))
             .child(tab_button(
-                SeatTabButton {
-                    label: "Terminal",
-                    tab: SeatViewTab::Terminal,
-                    active: self.tab,
-                },
+                "Terminal",
+                SeatViewTab::Terminal,
+                self.tab,
                 &self.theme,
                 &self.terminal_tab_focus,
                 window,
                 cx.listener(|this, _, _, cx| {
                     this.set_tab(SeatViewTab::Terminal, cx);
-                }),
-                cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if keyboard_button_activation(event) {
-                        this.set_tab(SeatViewTab::Terminal, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
                 }),
             ))
     }
@@ -856,7 +718,6 @@ impl Render for SeatView {
                     .child(cost),
             );
         }
-        header = header.child(self.render_turn_limit(window, cx));
         div()
             .size_full()
             .flex()
@@ -888,273 +749,36 @@ impl Render for SeatView {
     }
 }
 
-impl SeatView {
-    fn render_turn_limit(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.turn_limit_busy;
-        let theme = self.theme;
-        let current = match self.turn_limit {
-            Some(SeatTurnLimit::Limited(rounds)) => format!("{rounds} rounds"),
-            Some(SeatTurnLimit::Unlimited) => "Unlimited".to_owned(),
-            None if busy => "Loading…".to_owned(),
-            None if self.turn_limit_error.is_some() => "Unavailable".to_owned(),
-            None => "20 rounds by default".to_owned(),
-        };
-        let row = div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(spacing::XS))
-            .text_size(px(LABEL_SIZE))
-            .text_color(theme.text_muted)
-            .child("Unattended tool rounds")
-            .child(
-                div()
-                    .min_w(px(112.))
-                    .px(px(spacing::XXXS))
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text)
-                    .child(current),
-            )
-            .child(self.render_turn_limit_controls(window, cx));
-        let note = if let Some(error) = &self.turn_limit_error {
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.status_error)
-                .child(format!("Turn limit unavailable: {error}"))
-        } else {
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Unattended work only. Interactive messages remain uncapped.")
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XXXS))
-            .child(row)
-            .child(note)
-    }
-
-    fn render_turn_limit_controls(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = self.theme;
-        let busy = self.turn_limit_busy;
-        let default_rounds = match self.turn_limit {
-            Some(SeatTurnLimit::Limited(rounds)) => rounds,
-            Some(SeatTurnLimit::Unlimited) | None => 20,
-        };
-        let unlimited = matches!(self.turn_limit, Some(SeatTurnLimit::Unlimited));
-        let known_default = self.turn_limit_loaded && self.turn_limit.is_none();
-        let mut controls = div().flex().items_center().gap(px(spacing::XS));
-        controls = controls.child(seat_setting_button(
-            SeatSettingButton {
-                id: "turn-limit-decrease",
-                label: "Decrease unattended tool rounds",
-                icon: Some(IconName::Minus),
-                disabled: busy || unlimited || default_rounds <= 1,
-                focus: self.turn_limit_decrease_focus.clone(),
-            },
-            window,
-            &theme,
-            cx.listener(|this, _, _, cx| this.adjust_turn_limit(false, cx)),
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if keyboard_button_activation(event) {
-                    this.adjust_turn_limit(false, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        ));
-        controls = controls.child(seat_setting_button(
-            SeatSettingButton {
-                id: "turn-limit-increase",
-                label: "Increase unattended tool rounds",
-                icon: Some(IconName::Plus),
-                disabled: busy || unlimited || default_rounds == usize::MAX,
-                focus: self.turn_limit_increase_focus.clone(),
-            },
-            window,
-            &theme,
-            cx.listener(|this, _, _, cx| this.adjust_turn_limit(true, cx)),
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if keyboard_button_activation(event) {
-                    this.adjust_turn_limit(true, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        ));
-        controls = controls.child(seat_setting_button(
-            SeatSettingButton {
-                id: "turn-limit-unlimited",
-                label: "Set unattended tool rounds to unlimited",
-                icon: None,
-                disabled: busy || unlimited,
-                focus: self.turn_limit_unlimited_focus.clone(),
-            },
-            window,
-            &theme,
-            cx.listener(|this, _, _, cx| {
-                this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
-            }),
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if keyboard_button_activation(event) {
-                    this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        ));
-        controls = controls.child(seat_setting_button(
-            SeatSettingButton {
-                id: "turn-limit-default",
-                label: "Use the default unattended tool round limit",
-                icon: None,
-                disabled: busy || known_default,
-                focus: self.turn_limit_default_focus.clone(),
-            },
-            window,
-            &theme,
-            cx.listener(|this, _, _, cx| this.update_turn_limit(None, cx)),
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if keyboard_button_activation(event) {
-                    this.update_turn_limit(None, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        ));
-        controls
-    }
-}
-
-struct SeatSettingButton {
-    id: &'static str,
-    label: &'static str,
-    icon: Option<IconName>,
-    disabled: bool,
-    focus: FocusHandle,
-}
-
-fn seat_setting_button(
-    spec: SeatSettingButton,
-    window: &Window,
-    theme: &Theme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-    on_key_activate: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static,
-) -> gpui::AnyElement {
-    let SeatSettingButton {
-        id,
-        label,
-        icon,
-        disabled,
-        focus,
-    } = spec;
-    let button = div()
-        .id(id)
-        .track_focus(&focus)
-        .tab_stop(!disabled)
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .h(px(28.))
-        .when(icon.is_none(), |element| element.px(px(spacing::XS)))
-        .when(icon.is_some(), |element| element.w(px(30.)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .border_color(if disabled {
-            theme.disabled_border
-        } else if focus.is_focused(window) {
-            theme.focus
-        } else {
-            theme.border
-        })
-        .bg(if disabled {
-            theme.disabled_surface
-        } else {
-            theme.bg
-        })
-        .text_color(if disabled {
-            theme.disabled_text
-        } else {
-            theme.text
-        })
-        .hover(|style| {
-            style.bg(if disabled {
-                theme.disabled_surface
-            } else {
-                theme.hover
-            })
-        })
-        .child(if let Some(icon) = icon {
-            Icon::new(icon).size(px(META_SIZE)).into_any_element()
-        } else {
-            div()
-                .text_size(px(LABEL_SIZE))
-                .child(label)
-                .into_any_element()
-        });
-    let button = button.tooltip(move |window, cx| Tooltip::new(label).build(window, cx));
-    if disabled {
-        button.into_any_element()
-    } else {
-        button
-            .on_click(on_click)
-            .on_key_down(on_key_activate)
-            .into_any_element()
-    }
-}
-
-fn keyboard_button_activation(event: &gpui::KeyDownEvent) -> bool {
-    !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space")
-}
-
 fn tab_button(
-    spec: SeatTabButton,
+    label: &'static str,
+    tab: SeatViewTab,
+    active: SeatViewTab,
     theme: &Theme,
     focus: &FocusHandle,
     window: &Window,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-    on_key_activate: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let SeatTabButton { label, tab, active } = spec;
-    div()
-        .id(label)
-        .track_focus(focus)
-        .tab_stop(true)
-        .h(px(28.))
-        .px(px(11.))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .text_size(px(META_SIZE))
-        .text_color(if tab == active {
-            theme.text
-        } else {
-            theme.text_muted
-        })
-        .when(tab == active, |element| element.bg(theme.selected))
-        .border_1()
-        .border_color(if focus.is_focused(window) {
-            theme.focus
-        } else {
-            gpui::rgba(0x0000_0000)
-        })
-        .on_click(on_click)
-        .on_key_down(on_key_activate)
-        .child(label)
-}
-
-#[derive(Clone, Copy)]
-struct SeatTabButton {
-    label: &'static str,
-    tab: SeatViewTab,
-    active: SeatViewTab,
+    focus_ring(
+        div()
+            .id(label)
+            .h(px(28.))
+            .px(px(11.))
+            .flex()
+            .items_center()
+            .rounded(px(CONTROL_RADIUS))
+            .text_size(px(12.))
+            .text_color(if tab == active {
+                theme.text
+            } else {
+                theme.text_muted
+            })
+            .when(tab == active, |element| element.bg(theme.selected))
+            .on_click(on_click)
+            .child(label),
+        focus,
+        window,
+        theme,
+    )
 }
 
 #[cfg(test)]
@@ -1184,100 +808,6 @@ mod tests {
     use tempfile::TempDir;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
-
-    struct KeyboardButtonHarness {
-        stepper_focus: FocusHandle,
-        tab_focus: FocusHandle,
-        activations: Arc<AtomicUsize>,
-        theme: Theme,
-    }
-
-    impl Render for KeyboardButtonHarness {
-        fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            let stepper_activations = self.activations.clone();
-            let tab_activations = self.activations.clone();
-            div()
-                .child(seat_setting_button(
-                    SeatSettingButton {
-                        id: "keyboard-stepper-test",
-                        label: "Increase unattended tool rounds",
-                        icon: Some(IconName::Plus),
-                        disabled: false,
-                        focus: self.stepper_focus.clone(),
-                    },
-                    window,
-                    &self.theme,
-                    move |_, _, _| {
-                        stepper_activations.fetch_add(1, Ordering::SeqCst);
-                    },
-                    {
-                        let activations = self.activations.clone();
-                        move |event, window, cx| {
-                            if keyboard_button_activation(event) {
-                                activations.fetch_add(1, Ordering::SeqCst);
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        }
-                    },
-                ))
-                .child(tab_button(
-                    SeatTabButton {
-                        label: "Keyboard tab",
-                        tab: SeatViewTab::Transcript,
-                        active: SeatViewTab::Transcript,
-                    },
-                    &self.theme,
-                    &self.tab_focus,
-                    window,
-                    move |_, _, _| {
-                        tab_activations.fetch_add(1, Ordering::SeqCst);
-                    },
-                    {
-                        let activations = self.activations.clone();
-                        move |event, window, cx| {
-                            if keyboard_button_activation(event) {
-                                activations.fetch_add(1, Ordering::SeqCst);
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        }
-                    },
-                ))
-        }
-    }
-
-    #[gpui::test]
-    fn turn_limit_and_tab_buttons_activate_on_enter_when_focused(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        test_cx.update(gpui_kit::init);
-        let activations = Arc::new(AtomicUsize::new(0));
-        let (harness, window) = test_cx.add_window_view(|_, cx| KeyboardButtonHarness {
-            stepper_focus: cx.focus_handle(),
-            tab_focus: cx.focus_handle(),
-            activations: activations.clone(),
-            theme: Theme::for_appearance(gpui::WindowAppearance::Light, false),
-        });
-
-        window.update(|window, cx| {
-            let focus = harness.read(cx).stepper_focus.clone();
-            focus.focus(window, cx);
-        });
-        window.simulate_keystrokes("enter");
-        window.simulate_keystrokes("space");
-        window.run_until_parked();
-        assert_eq!(activations.load(Ordering::SeqCst), 2);
-
-        window.update(|window, cx| {
-            let focus = harness.read(cx).tab_focus.clone();
-            focus.focus(window, cx);
-        });
-        window.simulate_keystrokes("enter");
-        window.simulate_keystrokes("space");
-        window.run_until_parked();
-        assert_eq!(activations.load(Ordering::SeqCst), 4);
-    }
 
     struct GatedSeatProvider {
         started: Arc<Notify>,
