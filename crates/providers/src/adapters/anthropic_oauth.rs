@@ -133,7 +133,7 @@ impl KeychainAnthropicOAuthStore {
         #[cfg(target_os = "macos")]
         {
             let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
-                .map_err(|error| AnthropicOAuthError::from_keyring_error(error))?;
+                .map_err(AnthropicOAuthError::from_keyring_error)?;
             Ok(Self { store })
         }
         #[cfg(not(target_os = "macos"))]
@@ -153,7 +153,7 @@ impl KeychainAnthropicOAuthStore {
         }
         self.store
             .build(KEYCHAIN_SERVICE, reference.as_str(), None)
-            .map_err(|error| AnthropicOAuthError::from_keyring_error(error))
+            .map_err(AnthropicOAuthError::from_keyring_error)
     }
 }
 
@@ -177,7 +177,7 @@ impl OAuthStore for KeychainAnthropicOAuthStore {
         let serialized = serde_json::to_string(tokens).map_err(AnthropicOAuthError::with_source)?;
         self.entry(reference)?
             .set_password(&serialized)
-            .map_err(|error| AnthropicOAuthError::from_keyring_error(error))
+            .map_err(AnthropicOAuthError::from_keyring_error)
     }
 
     fn remove(&self, reference: &CredentialRef) -> Result<(), AnthropicOAuthError> {

@@ -124,7 +124,7 @@ impl KeychainOpenAiSiwcStore {
         {
             let store: Arc<keyring_core::api::CredentialStore> =
                 apple_native_keyring_store::keychain::Store::new()
-                    .map_err(|error| OpenAiSiwcError::from_keyring_error(error))?;
+                    .map_err(OpenAiSiwcError::from_keyring_error)?;
             Ok(Self { store })
         }
         #[cfg(not(target_os = "macos"))]
@@ -144,7 +144,7 @@ impl KeychainOpenAiSiwcStore {
         }
         self.store
             .build(KEYCHAIN_SERVICE, account, None)
-            .map_err(|error| OpenAiSiwcError::from_keyring_error(error))
+            .map_err(OpenAiSiwcError::from_keyring_error)
     }
 
     fn load_host_id(&self) -> Result<Option<String>, OpenAiSiwcError> {
@@ -158,7 +158,7 @@ impl KeychainOpenAiSiwcStore {
     fn save_host_id(&self, host_id: &str) -> Result<(), OpenAiSiwcError> {
         self.entry(HOST_ID_ACCOUNT)?
             .set_password(host_id)
-            .map_err(|error| OpenAiSiwcError::from_keyring_error(error))
+            .map_err(OpenAiSiwcError::from_keyring_error)
     }
 
     fn load_profile(
@@ -183,7 +183,7 @@ impl KeychainOpenAiSiwcStore {
         let serialized = serde_json::to_string(profile).map_err(OpenAiSiwcError::with_source)?;
         self.entry(&profile_account(reference))?
             .set_password(&serialized)
-            .map_err(|error| OpenAiSiwcError::from_keyring_error(error))
+            .map_err(OpenAiSiwcError::from_keyring_error)
     }
 }
 
