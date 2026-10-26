@@ -252,6 +252,7 @@ impl DecisionsView {
             .min_w_0()
             .flex()
             .flex_col()
+            .overflow_hidden()
             .child(body);
         if self.state.can_answer() {
             detail.child(self.render_answer_footer(theme, cx))
@@ -382,9 +383,6 @@ impl DecisionsView {
         }
         if let Some(input) = self.confirmation.clone() {
             content = Self::render_confirmation(content, input, cx);
-        }
-        if self.state.can_answer() {
-            content = self.render_snooze(content, theme, cx);
         }
         content
     }
@@ -531,6 +529,7 @@ impl DecisionsView {
         });
         div()
             .w_full()
+            .flex_shrink_0()
             .px_6()
             .py_2()
             .flex()
@@ -602,44 +601,6 @@ impl DecisionsView {
                         this.begin_submission(input.clone(), cx);
                     })),
             )
-    }
-
-    fn render_snooze(
-        &self,
-        content: gpui::Stateful<gpui::Div>,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let snooze_key = gpui::Keystroke::parse("h").map_or_else(
-            |_| div().child("H").into_any_element(),
-            |stroke| Kbd::new(stroke).into_any_element(),
-        );
-        content.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    Button::new("snooze-decision")
-                        .label("Snooze")
-                        .small()
-                        .ghost()
-                        .h(px(CONTROL_HEIGHT))
-                        .disabled(self.state.answer_in_flight)
-                        .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_color(theme.text_faint)
-                        .text_size(px(LABEL_SIZE))
-                        .child("(")
-                        .child(snooze_key)
-                        .child(")"),
-                ),
-        )
     }
 
     fn render_detail_status(
