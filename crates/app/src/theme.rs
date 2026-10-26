@@ -52,15 +52,17 @@ impl Theme {
     /// Apply the common interaction surface to a list row without changing its
     /// content layout or padding. Callers keep their row's existing geometry,
     /// while the square background and pressed state always cover the full
-    /// available width.
+    /// available width. Pressing a row shows the selected tint before the click
+    /// lands, so mouse and keyboard selection read the same.
     pub fn list_row<T>(self, row: T, selected: bool) -> T
     where
-        T: gpui::InteractiveElement + gpui::Styled,
+        T: gpui::StatefulInteractiveElement + gpui::Styled,
     {
         let row = row.w_full().rounded_none();
         let row = if selected { row.bg(self.selected) } else { row };
 
         row.hover(move |style| style.bg(if selected { self.selected } else { self.hover }))
+            .active(move |style| style.bg(self.selected))
     }
 
     pub fn for_appearance(appearance: WindowAppearance, increase_contrast: bool) -> Self {
@@ -256,6 +258,12 @@ pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const PROJECT_HOME_DECISION_ROW_HEIGHT: f32 = 52.0;
 pub const INBOX_DECISION_ROW_HEIGHT: f32 = 68.0;
+pub const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
+pub const INBOX_LIST_WIDTH: f32 = 350.0;
+pub const INBOX_LIST_MIN_WIDTH: f32 = 280.0;
+pub const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
+pub const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
+pub const INBOX_ANSWER_INPUT_HEIGHT: f32 = 76.0;
 pub const SHORTCUT_ROW_HEIGHT: f32 = 56.0;
 pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 pub const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;

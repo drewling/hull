@@ -6,11 +6,13 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | --- | --- |
 | Run admission, effects and settlement | [execution.rs](src/execution.rs), [seat_turn.rs](src/seat_turn.rs) |
 | Project work and queue transitions | [project_work.rs](src/project_work.rs) |
+| Coherent startup recovery snapshots | [startup_snapshot.rs](src/startup_snapshot.rs) |
 | Coherent work snapshots and atomic wake claims | [work_snapshot.rs](src/work_snapshot.rs), [wake_claim.rs](src/wake_claim.rs) |
 | Lifecycle, control and roster | [lifecycle.rs](src/lifecycle.rs), [seat_view.rs](src/seat_view.rs) |
 | Filesystem intents and undo | [staged_write.rs](src/staged_write.rs), [project_mutation.rs](src/project_mutation.rs) |
 | Project schema migrations | [migration.rs](src/migration.rs), with subsystem migrations in their owning modules |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
+| Immutable routine occurrence inputs and replay hashes | [routine/occurrence_input.rs](src/routine/occurrence_input.rs) |
 
 ## Mutation and recovery
 

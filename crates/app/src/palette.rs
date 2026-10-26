@@ -1144,39 +1144,24 @@ impl PaletteState {
     }
 
     fn move_selection(&mut self, forward: bool) {
-        if self.results.is_empty() {
-            self.selected_id = None;
-            return;
-        }
-
-        let selected_index = self.selected_id.as_ref().and_then(|selected_id| {
-            self.results
-                .iter()
-                .position(|result| &result.id == selected_id)
-        });
-        let next_index = match (selected_index, forward) {
-            (None, true) => 0,
-            (None | Some(0), false) => self.results.len() - 1,
-            (Some(index), true) => (index + 1) % self.results.len(),
-            (Some(index), false) => index - 1,
-        };
-        self.selected_id = Some(self.results[next_index].id.clone());
+        let selected_index = self.selected_index();
+        self.selected_id =
+            crate::list_nav::step_wrapping(selected_index, self.results.len(), forward)
+                .map(|index| self.results[index].id.clone());
     }
 
     fn move_selection_by(&mut self, delta: isize) {
-        if self.results.is_empty() {
-            self.selected_id = None;
-            return;
-        }
-        let current = self
-            .selected_id
-            .as_ref()
-            .and_then(|id| self.results.iter().position(|result| &result.id == id))
-            .unwrap_or(0);
-        let next = current
-            .saturating_add_signed(delta)
-            .min(self.results.len() - 1);
-        self.selected_id = Some(self.results[next].id.clone());
+        // Page keys step from the first row when nothing is selected yet.
+        let current = Some(self.selected_index().unwrap_or(0));
+        self.selected_id = crate::list_nav::step_clamped(current, self.results.len(), delta)
+            .map(|index| self.results[index].id.clone());
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        let selected_id = self.selected_id.as_ref()?;
+        self.results
+            .iter()
+            .position(|result| &result.id == selected_id)
     }
 
     fn activate_selected(&self) -> Option<PaletteEffect> {

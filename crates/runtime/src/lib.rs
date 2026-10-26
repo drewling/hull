@@ -19,6 +19,7 @@ mod presence;
 mod project_apply_patch;
 mod project_edit;
 mod project_events;
+mod project_file_read;
 mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
@@ -124,9 +125,8 @@ use skills::SkillRegistry;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
-    fs::{self, File},
+    fs,
     future::Future,
-    io::Read,
     path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
@@ -6783,81 +6783,6 @@ fn process_group_exists(process_group: u32) -> bool {
         return true;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-impl Runtime {
-    async fn project_file_read(
-        &self,
-        project: ProjectId,
-        root: PathBuf,
-        context: &RunContext,
-        tool_round: u64,
-        call: &ToolCall,
-        cancellation: CancellationToken,
-    ) -> Result<ToolOutcome, RuntimeError> {
-        if context.scope.project() != project || cancellation.is_cancelled() {
-            return Ok(ToolOutcome::Denied {
-                reason: "project file read is outside the authorized project".into(),
-            });
-        }
-        let relative = ProjectRelativePath::new(
-            call.arguments()["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-        .map_err(|_| RuntimeError::InvalidToolArguments)?;
-        let read_path = relative.clone();
-        let text = tokio::task::spawn_blocking(move || read_project_text(&root, &read_path))
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        project_edit::record_read(
-            self,
-            project,
-            context.owner.seat,
-            context.run,
-            tool_round,
-            &relative,
-            ContentHash::sha256(text.as_bytes()),
-        );
-        Ok(ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        })
-    }
-}
-
-fn read_project_text(root: &Path, relative: &ProjectRelativePath) -> Result<String, RuntimeError> {
-    let root = fs::canonicalize(root).map_err(|_| RuntimeError::ArtifactWrite)?;
-    let mut candidate = root.clone();
-    for component in relative.as_str().split('/') {
-        candidate.push(component);
-        let metadata = fs::symlink_metadata(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
-        if metadata.file_type().is_symlink() {
-            return Err(RuntimeError::ArtifactWrite);
-        }
-    }
-    let resolved = fs::canonicalize(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !resolved.starts_with(&root) {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let metadata = fs::metadata(&resolved).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !metadata.is_file() || metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let Ok(capacity) = usize::try_from(metadata.len()) else {
-        return Err(RuntimeError::ArtifactWrite);
-    };
-    let mut bytes = Vec::with_capacity(capacity);
-    File::open(resolved)
-        .and_then(|file| {
-            file.take((MAX_PROJECT_FILE_BYTES + 1) as u64)
-                .read_to_end(&mut bytes)
-        })
-        .map_err(|_| RuntimeError::ArtifactWrite)?;
-    if bytes.len() > MAX_PROJECT_FILE_BYTES {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    String::from_utf8(bytes).map_err(|_| RuntimeError::ArtifactWrite)
 }
 
 fn merge_usage(current: Option<TokenUsage>, next: Option<TokenUsage>) -> Option<TokenUsage> {
