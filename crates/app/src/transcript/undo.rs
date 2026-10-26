@@ -82,6 +82,9 @@ impl TranscriptView {
         let target = self.target;
         let generation = self.undo_generation;
         let data = self.data.clone();
+        #[cfg(test)]
+        self.undo_dispatch_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.undo_task = Some(cx.spawn(async move |this, cx| {
             let result = data.undo_latest_project_turn(target.seat).await;
             let _ = this.update(cx, |this, cx| {
@@ -214,6 +217,19 @@ impl TranscriptView {
                             ConfirmationFocus::Cancel => this.undo_cancel_focus.clone(),
                         };
                         focus.focus(window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    ConfirmationAction::Confirm => {
+                        this.confirm_undo_file_changes(cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    ConfirmationAction::Cancel => {
+                        this.undo_phase = UndoPhase::Ready;
+                        let focus = this.undo_button_focus.clone();
+                        cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+                        cx.notify();
                         window.prevent_default();
                         cx.stop_propagation();
                     }
@@ -393,6 +409,8 @@ enum ConfirmationFocus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ConfirmationAction {
     Close,
+    Confirm,
+    Cancel,
     Focus(ConfirmationFocus),
     Ignore,
 }
@@ -404,6 +422,8 @@ fn confirmation_key_action(
 ) -> ConfirmationAction {
     match key {
         "escape" => ConfirmationAction::Close,
+        "enter" | "space" if undo_focused => ConfirmationAction::Confirm,
+        "enter" | "space" if cancel_focused => ConfirmationAction::Cancel,
         "tab" => ConfirmationAction::Focus(next_confirmation_focus(undo_focused, cancel_focused)),
         _ => ConfirmationAction::Ignore,
     }
@@ -475,6 +495,129 @@ mod tests {
             confirmation_key_action("a", true, false),
             ConfirmationAction::Ignore
         );
+    }
+
+    #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Exercises the rendered Undo confirmation through GPUI key dispatch."
+    )]
+    fn rendered_transcript_undo_confirmation_activates_focused_actions_once(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use super::super::{TranscriptView, UndoPhase};
+        use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
+        use hull_core::{CommandId, ProjectId, SeatId};
+        use hull_runtime::{Runtime, RuntimeCommand, Store};
+        use std::sync::atomic::Ordering;
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+
+        let directory = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat_id = SeatId::new();
+        let store = Store::open(directory.path().join("undo-keyboard.sqlite")).unwrap();
+        let runtime =
+            Runtime::new(store, directory.path().join("artifacts"), vec![], vec![]).unwrap();
+        let runtime_executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime_executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Undo keyboard test".into(),
+                root: Some(directory.path().to_owned()),
+            }))
+            .unwrap();
+        runtime_executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: seat_id,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            }))
+            .unwrap();
+        let seat = runtime_executor
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap()
+            .seats
+            .into_iter()
+            .next()
+            .unwrap();
+        let target = SeatViewTarget {
+            project,
+            seat: seat_id,
+            epoch: 1,
+        };
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            runtime_executor.handle().clone(),
+            project,
+            "Undo keyboard test",
+        );
+        for (key, confirm) in [
+            ("enter", true),
+            ("space", true),
+            ("enter", false),
+            ("space", false),
+        ] {
+            let data = data.clone();
+            let seat = seat.clone();
+            let (view, window) = test_cx.add_window_view(move |window, cx| {
+                let undo_button_focus = cx.focus_handle().tab_stop(true);
+                TranscriptView::new(data, target, seat, undo_button_focus, window, cx)
+            });
+            window.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    // Isolate this keyboard dispatch from the asynchronous availability check.
+                    view.undo_generation = view.undo_generation.wrapping_add(1);
+                    view.undo_task = None;
+                    view.undo_phase = UndoPhase::Confirming;
+                    view.undo_file_count = Some(1);
+                    let focus = if confirm {
+                        view.undo_confirm_focus.clone()
+                    } else {
+                        view.undo_cancel_focus.clone()
+                    };
+                    focus.focus(window, cx);
+                });
+            });
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window.simulate_keystrokes(key);
+
+            let (phase, dispatches) = window.update(|_, cx| {
+                let view = view.read(cx);
+                (
+                    view.undo_phase,
+                    view.undo_dispatch_count.load(Ordering::SeqCst),
+                )
+            });
+            if confirm {
+                assert_eq!(phase, UndoPhase::Restoring);
+                assert_eq!(dispatches, 1, "the focused Undo action dispatches once");
+            } else {
+                assert_eq!(phase, UndoPhase::Ready);
+                assert_eq!(dispatches, 0, "Cancel does not dispatch an undo");
+            }
+            window.run_until_parked();
+            let final_state = window.update(|_, cx| {
+                let view = view.read(cx);
+                (
+                    view.undo_phase,
+                    view.undo_dispatch_count.load(Ordering::SeqCst),
+                )
+            });
+            if confirm {
+                assert_eq!(final_state.0, UndoPhase::Restoring);
+                assert_eq!(final_state.1, 1, "completion does not dispatch twice");
+            } else {
+                assert_eq!(final_state, (UndoPhase::Ready, 0));
+            }
+        }
     }
 
     #[test]
