@@ -29,7 +29,7 @@ Every refactor updates the one document that describes changed behavior in the s
 
 ## State
 
-Checked through main `88115190` on 2026-10-26, including merged #632-#643, #645 and #646. #641 makes bounded provider error-body reads cancellation-aware; it does not close the whole B8 audit. #643 establishes shared loading/empty/error components with Routines as their first consumer, not whole-app adoption.
+Checked through main `33e4fb8a` on 2026-10-26, including merged #632-#643, #645, #646 and #655. #641 makes bounded provider error-body reads cancellation-aware; it does not close the whole B8 audit. #643 establishes shared loading/empty/error components with Routines as their first consumer, not whole-app adoption.
 
 | Scope | Landed evidence | Still to finish |
 | --- | --- | --- |
