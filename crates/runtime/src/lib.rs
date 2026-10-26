@@ -4317,14 +4317,23 @@ impl Runtime {
                 None | Some("run" | "start")
             ) {
             let roster = self.project_roster(project, 1).await?;
-            let root = match roster.project.root {
-                Some(root) => root,
-                None => std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?,
-            };
-            let root = fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-            if !root.is_dir() {
-                return Err(RuntimeError::InvalidProjectRoot);
-            }
+            let root = roster.project.root;
+            let root = self
+                .blocking_call(move || {
+                    let root = match root {
+                        Some(root) => root,
+                        None => {
+                            std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?
+                        }
+                    };
+                    let root =
+                        fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                    if !root.is_dir() {
+                        return Err(RuntimeError::InvalidProjectRoot);
+                    }
+                    Ok(root)
+                })
+                .await?;
             Some(root)
         } else {
             None
