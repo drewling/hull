@@ -370,16 +370,30 @@ async fn optional_saved_oauth_luna_resumes_away_auto_answered_work() {
     drop(store);
     fs::rename(data_dir.join("store.sqlite"), data_dir.join("hull.sqlite")).unwrap();
     fs::write(data_dir.join("project-id"), project.as_uuid().to_string()).unwrap();
+    let route_id = env::var("HULL_REAL_PROVIDER_ROUTE").unwrap_or_else(|_| "luna".into());
     let mut routes: serde_json::Value =
         serde_json::from_slice(&fs::read(data_dir.join("provider-routes.json")).unwrap()).unwrap();
     let route = routes["routes"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|route| route["id"] == "luna")
-        .expect("saved OAuth metadata includes Luna route");
-    route["effort"] = serde_json::json!("low");
-    route["max_output_tokens"] = serde_json::json!(32);
+        .find(|route| route["id"] == route_id)
+        .expect("saved OAuth metadata includes the selected proof route");
+    let max_output_tokens = env::var("HULL_REAL_PROVIDER_MAX_OUTPUT_TOKENS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(32);
+    route["max_output_tokens"] = serde_json::json!(max_output_tokens);
+    match env::var("HULL_REAL_PROVIDER_EFFORT").as_deref() {
+        Ok("unset") => {
+            if let Some(fields) = route.as_object_mut() {
+                fields.remove("effort");
+            }
+        }
+        Ok(effort) => route["effort"] = serde_json::json!(effort),
+        Err(_) => route["effort"] = serde_json::json!("low"),
+    }
+    routes["default_route"] = serde_json::json!(route_id);
     fs::write(
         data_dir.join("provider-routes.json"),
         serde_json::to_vec(&routes).unwrap(),
@@ -512,7 +526,7 @@ async fn optional_saved_oauth_luna_resumes_away_auto_answered_work() {
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
         .unwrap();
-    println!("Slice 07 saved-OAuth Luna response: {response}");
+    println!("Slice 07 saved-OAuth {route_id} response: {response}");
 }
 
 struct DecisionFixture {
