@@ -2,6 +2,6 @@
 shot base
 enter
 sleep:1200
-click:1290,140
+click:1288,145
 sleep:400
 shot undo-running-disabled
