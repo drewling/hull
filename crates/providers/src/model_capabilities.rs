@@ -1,8 +1,8 @@
 //! Published context-window and output-token limits for Hull's canonical models.
 //!
 //! Checked 2026-10-26 against:
-//! - Anthropic: https://platform.claude.com/docs/en/models/overview
-//! - OpenAI: https://developers.openai.com/api/docs/models
+//! - `Anthropic`: <https://platform.claude.com/docs/en/models/overview>
+//! - `OpenAI`: <https://developers.openai.com/api/docs/models>
 //!
 //! Unknown IDs deliberately return `None`. Callers that require a provider-mandated limit
 //! must choose and document their own fallback rather than treating an unknown model as known.
