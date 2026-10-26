@@ -32,12 +32,12 @@ use crate::{
     DecisionInboxFilter, DecisionReadContext, Runtime, RuntimeCommand, ShutdownMode,
     eligible_seat_ids,
 };
+use tokio_util::sync::CancellationToken;
 
 const ROSTER_LIMIT: usize = 500;
 const PROJECT_LIST_LIMIT: usize = 500;
 const TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
-const TRANSCRIPT_MAX_PAGES: usize = 100;
 const STARTUP_LIMIT: usize = 10_000;
 const MISSION_HISTORY_EVENT_LIMIT: usize = 100_000;
 
@@ -143,6 +143,7 @@ pub enum CliCommand {
 
 mod args;
 pub use args::{parse_args, usage};
+mod transcript;
 
 /// Resolves the same per-user data directory used by the app host.
 ///
@@ -249,6 +250,27 @@ pub async fn execute(
     artifact_root: &Path,
     command: &CliCommand,
 ) -> Result<Value, CliError> {
+    execute_with_cancellation(
+        runtime,
+        project,
+        artifact_root,
+        command,
+        CancellationToken::new(),
+    )
+    .await
+}
+
+/// Executes a CLI request while allowing transcript traversal to stop at a page boundary.
+///
+/// # Errors
+/// Returns an error when Runtime cannot load or submit the requested operation.
+pub async fn execute_with_cancellation(
+    runtime: &Runtime,
+    project: ProjectId,
+    artifact_root: &Path,
+    command: &CliCommand,
+    cancellation: CancellationToken,
+) -> Result<Value, CliError> {
     match command {
         CliCommand::Pipe { .. } => Err(CliError(
             "pipe mode requires the foreground command runner".into(),
@@ -261,7 +283,9 @@ pub async fn execute(
             let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
             serde_json::to_value(snapshot).map_err(json_error)
         }
-        CliCommand::SeatTranscript { seat } => transcript(runtime, project, seat).await,
+        CliCommand::SeatTranscript { seat } => {
+            transcript::transcript(runtime, project, seat, cancellation).await
+        }
         CliCommand::SeatSend {
             seat,
             text,
@@ -785,63 +809,6 @@ fn task_status<'a>(states: impl Iterator<Item = &'a str>) -> &'static str {
     } else {
         "completed"
     }
-}
-
-async fn transcript(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat_id: &str,
-) -> Result<Value, CliError> {
-    let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
-    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let seat = snapshot
-        .seats
-        .iter()
-        .find(|seat| seat.seat == seat_id)
-        .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let active_run = match seat.current_run {
-        ViewAvailability::Available(run) => run,
-        _ => None,
-    };
-    let run = match active_run {
-        Some(run) => Some(run),
-        None => runtime
-            .startup_snapshot(project, STARTUP_LIMIT)
-            .await?
-            .runs
-            .into_iter()
-            .rev()
-            .find(|record| record.context.owner.seat == seat_id)
-            .map(|record| record.context.run),
-    };
-    let Some(run) = run else {
-        return Ok(
-            json!({ "project": project, "seat": seat_id, "messages": [], "next_cursor": null }),
-        );
-    };
-    let mut cursor = None;
-    let mut pages = Vec::new();
-    for _ in 0..TRANSCRIPT_MAX_PAGES {
-        let page = runtime
-            .transcript_content_page(
-                project,
-                run,
-                cursor,
-                TRANSCRIPT_PAGE_LIMIT,
-                TRANSCRIPT_PAGE_BYTES,
-            )
-            .await?;
-        cursor = page.next_cursor;
-        let is_done = cursor.is_none();
-        pages.extend(page.blocks);
-        if is_done {
-            break;
-        }
-    }
-    let next_cursor = cursor;
-    Ok(
-        json!({ "project": project, "seat": seat_id, "run": run, "messages": pages, "next_cursor": next_cursor }),
-    )
 }
 
 async fn undo(
@@ -1414,7 +1381,8 @@ pub async fn run_pipe_prompt(
             .ok_or_else(|| CliError("pipe run did not return a run ID".into()))?,
         "run",
     )?;
-    let (answer, assistant_messages) = pipe_assistant_transcript(runtime, project, run).await?;
+    let (answer, assistant_messages) =
+        transcript::pipe_assistant_transcript(runtime, project, run).await?;
     let after_usage = pipe_seat_usage(runtime, project, seat).await?;
     let usage = usage_delta(&before_usage, &after_usage);
     let provider_usage = provider_usage_events(runtime.provider_usage_snapshot()?);
@@ -1428,58 +1396,6 @@ pub async fn run_pipe_prompt(
         "provider_usage": provider_usage,
     }));
     Ok(json!({"run": run, "answer": answer, "usage": usage, "events": events}))
-}
-
-async fn pipe_assistant_transcript(
-    runtime: &Runtime,
-    project: ProjectId,
-    run: RunId,
-) -> Result<(String, Vec<Value>), CliError> {
-    let mut cursor = None;
-    let mut assistant_messages = Vec::new();
-    for _ in 0..TRANSCRIPT_MAX_PAGES {
-        let page = runtime
-            .transcript_content_page(
-                project,
-                run,
-                cursor,
-                TRANSCRIPT_PAGE_LIMIT,
-                TRANSCRIPT_PAGE_BYTES,
-            )
-            .await?;
-        cursor = page.next_cursor;
-        for block in page.blocks {
-            if block.message.role() != Role::Assistant {
-                continue;
-            }
-            let mut message_text = String::new();
-            for content in block.message.content() {
-                match content {
-                    ContentBlock::Text { text } => message_text.push_str(text),
-                    ContentBlock::ToolCall(call) => assistant_messages.push(json!({
-                        "type": "tool_call",
-                        "name": call.name(),
-                        "arguments": call.arguments(),
-                    })),
-                    ContentBlock::Image { .. } | ContentBlock::ToolResult(_) => {}
-                }
-            }
-            if !message_text.is_empty() {
-                assistant_messages.push(json!({"type": "message", "text": message_text}));
-            }
-        }
-        if cursor.is_none() {
-            break;
-        }
-    }
-    let answer = assistant_messages
-        .iter()
-        .rev()
-        .find(|event| event["type"] == "message")
-        .and_then(|event| event["text"].as_str())
-        .ok_or_else(|| CliError("the run completed without an assistant text response".into()))?
-        .to_owned();
-    Ok((answer, assistant_messages))
 }
 
 /// Process-wide guard for the one-shot `hull -p` command.
