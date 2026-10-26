@@ -1,0 +1,1021 @@
+use super::sidebar_rendering::project_list_rows;
+use super::*;
+
+pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
+    matches!(snapshot.screen, AppScreen::Disconnected)
+}
+
+pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
+    if fullscreen {
+        if pane_start > 0.0 {
+            TITLEBAR_CONTENT_LEADING_INSET
+        } else {
+            TITLEBAR_FULLSCREEN_LEADING_INSET
+        }
+    } else {
+        (TITLEBAR_WINDOWED_LEADING_INSET - pane_start).max(TITLEBAR_CONTENT_LEADING_INSET)
+    }
+}
+
+pub(super) fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .absolute()
+        .bottom(px(20.0))
+        .right(px(20.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .rounded(px(SURFACE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.raised)
+        .text_color(theme.text)
+        .text_size(px(LABEL_SIZE))
+        .shadow_md()
+        .child(notice.to_owned())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sidebar_overlay(
+    snapshot: &AppSnapshot,
+    projects: &[hull_runtime::ProjectListItem],
+    selected_project: Option<hull_core::ProjectId>,
+    project_list_loading: bool,
+    project_list_error: bool,
+    project_list_next_offset: Option<usize>,
+    project_command_busy: bool,
+    project_menu: Option<ProjectId>,
+    project_notice: Option<&str>,
+    inbox_count: crate::decisions::InboxCountState,
+    theme: &Theme,
+    selection: &SidebarSelection,
+    shell: gpui::WeakEntity<AppShell>,
+    switcher: AnyElement,
+    provider_usage: &[crate::provider_usage::ProviderUsage],
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(0.))
+        .left(px(0.))
+        .h_full()
+        .border_r_1()
+        .border_color(theme.border_strong)
+        .child(sidebar(
+            SIDEBAR_WIDTH,
+            false,
+            snapshot,
+            projects,
+            selected_project,
+            project_list_loading,
+            project_list_error,
+            project_list_next_offset,
+            project_command_busy,
+            project_menu,
+            project_notice,
+            inbox_count,
+            theme,
+            selection,
+            shell,
+            provider_usage,
+            switcher,
+        ))
+}
+
+pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
+    crate::theme::effective_appearance(system_appearance)
+}
+
+pub(super) fn palette_footer(
+    palette: &PaletteState,
+    notice: Option<&str>,
+    theme: &Theme,
+) -> impl IntoElement {
+    let footer_status = notice.map_or_else(
+        || match palette.selected_result() {
+            Some(result) => match &result.availability {
+                Availability::Unavailable(_) => "Unavailable".to_owned(),
+                Availability::Available => match &result.id {
+                    PaletteResultId::Seat(_) => "Open".to_owned(),
+                    PaletteResultId::PromptCommand(_) => "Use".to_owned(),
+                    PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
+                    PaletteResultId::Command(_) => "Run".to_owned(),
+                },
+            },
+            None => "Run".to_owned(),
+        },
+        str::to_owned,
+    );
+    let result_count = palette.result_count();
+    let count_label = if result_count == 1 {
+        "1 result".to_owned()
+    } else {
+        format!("{result_count} results")
+    };
+    div()
+        .h(px(32.0))
+        .w_full()
+        .px(px(11.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .border_t_1()
+        .border_color(theme.border)
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_faint)
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(Kbd::new(Keystroke::parse("up").expect("valid up key")))
+                .child(Kbd::new(Keystroke::parse("down").expect("valid down key")))
+                .child("Navigate")
+                .child(Kbd::new(
+                    Keystroke::parse("enter").expect("valid enter key"),
+                ))
+                .child(footer_status)
+                .child(Kbd::new(Keystroke::parse("esc").expect("valid escape key")))
+                .child("Close"),
+        )
+        .child(count_label)
+}
+
+pub(super) fn truncate_palette_query(query: &str, max_chars: usize) -> String {
+    let chars = query.chars().collect::<Vec<_>>();
+    if chars.len() <= max_chars {
+        return query.to_owned();
+    }
+    let prefix = chars[..max_chars.saturating_sub(1)]
+        .iter()
+        .collect::<String>();
+    format!("{prefix}…")
+}
+
+pub(super) fn swallow_held_palette_enter(
+    is_held: bool,
+    palette_open: bool,
+    latched: &mut bool,
+) -> bool {
+    if is_held {
+        *latched
+    } else {
+        *latched = palette_open;
+        false
+    }
+}
+
+pub(super) fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -> bool {
+    if is_enter && *latched {
+        *latched = false;
+        true
+    } else {
+        false
+    }
+}
+
+#[allow(
+    clippy::fn_params_excessive_bools,
+    clippy::too_many_arguments,
+    clippy::too_many_lines
+)]
+pub(super) fn sidebar(
+    width: f32,
+    narrow: bool,
+    snapshot: &AppSnapshot,
+    projects: &[hull_runtime::ProjectListItem],
+    selected_project: Option<hull_core::ProjectId>,
+    project_list_loading: bool,
+    project_list_error: bool,
+    project_list_next_offset: Option<usize>,
+    project_command_busy: bool,
+    project_menu: Option<ProjectId>,
+    project_notice: Option<&str>,
+    inbox_count: crate::decisions::InboxCountState,
+    theme: &Theme,
+    selection: &SidebarSelection,
+    shell: gpui::WeakEntity<AppShell>,
+    provider_usage: &[crate::provider_usage::ProviderUsage],
+    switcher: AnyElement,
+) -> impl IntoElement {
+    let mut sidebar = div()
+        .w(px(width))
+        .h_full()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .bg(theme.surface)
+        .border_r_1()
+        .border_color(theme.border);
+
+    if narrow {
+        return narrow_sidebar(snapshot, theme, selection, shell, switcher);
+    }
+
+    sidebar = sidebar.child(switcher);
+
+    if snapshot.screen == AppScreen::Loading {
+        sidebar = sidebar
+            .child(inbox_row(
+                theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
+            .child(project_list_rows(
+                projects,
+                selected_project,
+                project_list_loading,
+                project_list_error,
+                project_list_next_offset,
+                project_command_busy,
+                project_menu,
+                project_notice,
+                theme,
+                &shell,
+                &[],
+                width,
+                selection,
+            ))
+            .child(loading_sidebar(theme));
+    } else if snapshot.screen == AppScreen::NoSeats {
+        sidebar = sidebar
+            .child(inbox_row(
+                theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
+            .child(project_list_rows(
+                projects,
+                selected_project,
+                project_list_loading,
+                project_list_error,
+                project_list_next_offset,
+                project_command_busy,
+                project_menu,
+                project_notice,
+                theme,
+                &shell,
+                &[],
+                width,
+                selection,
+            ))
+            .child(
+                div()
+                    .px(px(16.))
+                    .py(px(12.))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("No seats yet"),
+            );
+    } else {
+        let theme = *theme;
+        sidebar = sidebar
+            .child(inbox_row(
+                &theme,
+                selection.destination == AppDestination::Inbox,
+                inbox_count,
+            ))
+            .child(project_list_rows(
+                projects,
+                selected_project,
+                project_list_loading,
+                project_list_error,
+                project_list_next_offset,
+                project_command_busy,
+                project_menu,
+                project_notice,
+                &theme,
+                &shell,
+                &snapshot.seats,
+                width,
+                selection,
+            ));
+    }
+    sidebar = sidebar.child(settings_sidebar_row(
+        theme,
+        selection.destination == AppDestination::Settings,
+        shell.clone(),
+    ));
+    sidebar.child(provider_usage_footer(provider_usage, theme))
+}
+
+pub(super) fn provider_usage_footer(
+    providers: &[crate::provider_usage::ProviderUsage],
+    theme: &Theme,
+) -> impl IntoElement {
+    div().when(!providers.is_empty(), |this| {
+        this.w_full()
+            .h(px(36.0))
+            .mt_auto()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .px(px(8.0))
+            .border_t_1()
+            .border_color(theme.border)
+            .children(providers.iter().map(|provider| {
+                crate::provider_usage::provider_chip(provider, theme).into_any_element()
+            }))
+    })
+}
+
+pub(super) fn settings_sidebar_row(
+    theme: &Theme,
+    active: bool,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    HullRow::new("sidebar-settings", theme)
+        .selected(active)
+        .h(px(36.))
+        .w_full()
+        .items_center()
+        .px(px(crate::sidebar::ROW_PAD_X))
+        .text_size(px(BODY_SIZE))
+        .accessibility_label("Settings and shortcuts")
+        .on_click(move |_, window, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        })
+        .child(
+            h_flex()
+                .h(px(28.))
+                .gap(px(crate::sidebar::STATUS_GAP))
+                .child(
+                    div()
+                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .flex()
+                        .justify_center()
+                        .child("⚙"),
+                )
+                .child("Settings"),
+        )
+}
+
+pub(super) fn sidebar_seat_roster(
+    seats: &[AppSeat],
+    sidebar_width: f32,
+    theme: &Theme,
+    selection: &SidebarSelection,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let entries = seats
+        .iter()
+        .enumerate()
+        .map(|(fixture_index, seat)| SidebarEntry::Seat {
+            fixture_index,
+            seat: seat.clone(),
+        })
+        .collect::<Vec<_>>();
+    let theme = *theme;
+    let selection = SidebarSelection {
+        rail_index: selection.rail_index,
+        keyboard_navigation_active: selection.keyboard_navigation_active,
+        selected_index: selection.selected_index,
+        overlay_focus: selection.overlay_focus.clone(),
+        destination: selection.destination,
+    };
+    let weak_shell = shell.clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .children(entries.iter().map(move |entry| match entry {
+            SidebarEntry::Seat {
+                fixture_index,
+                seat,
+            } => {
+                let seat_index = *fixture_index;
+                let weak_shell = weak_shell.clone();
+                let focus_handle = selection
+                    .overlay_focus
+                    .as_ref()
+                    .filter(|(focused_index, _)| *focused_index == seat_index)
+                    .map(|(_, handle)| handle);
+                seat_row(
+                    seat_index,
+                    seat.clone(),
+                    sidebar_width,
+                    &theme,
+                    RowState {
+                        selected: selection.destination != AppDestination::Inbox
+                            && selection.selected_index == Some(seat_index),
+                        keyboard_focused: keyboard_row_is_focused(
+                            selection.keyboard_navigation_active,
+                            selection.rail_index,
+                            seat_index,
+                        ),
+                    },
+                    focus_handle,
+                    move |_, _, cx| {
+                        let _ = weak_shell.update(cx, |shell, cx| {
+                            shell.selected_index = Some(seat_index);
+                            shell.started_seat_to_select = None;
+                            shell.rail_index = seat_index;
+                            shell.destination = AppDestination::Seats;
+                            cx.notify();
+                        });
+                    },
+                )
+                .into_any_element()
+            }
+        }))
+}
+
+pub(super) fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .px(px(16.))
+        .py(px(8.))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(text.to_owned())
+}
+
+pub(super) fn project_rename_overlay(
+    input: &Entity<InputState>,
+    theme: &Theme,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let weak = shell.clone();
+    let cancel_shell = shell;
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.overlay_scrim)
+        .child(
+            div()
+                .w(px(DIALOG_WIDTH))
+                .p(px(spacing::LG))
+                .flex()
+                .flex_col()
+                .gap(px(spacing::SM))
+                .rounded(px(SURFACE_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.raised)
+                .text_color(theme.text)
+                .child(div().text_size(px(TITLE_SIZE)).child("Rename project"))
+                .child(Input::new(input).w_full())
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("cancel-project-rename")
+                                .label("Cancel")
+                                .ghost()
+                                .on_click(move |_, _, cx| {
+                                    let _ = cancel_shell.update(cx, |shell, cx| {
+                                        shell.rename_project = None;
+                                        shell.project_notice = None;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("save-project-rename")
+                                .label("Save")
+                                .primary()
+                                .on_click(move |_, _, cx| {
+                                    let _ = weak.update(cx, AppShell::commit_project_rename);
+                                }),
+                        ),
+                ),
+        )
+}
+
+/// Fixed Inbox entry above the seat list. Dispatches the same action as the
+/// palette so every path into the Inbox shares one handler.
+pub(super) fn inbox_row(
+    theme: &Theme,
+    active: bool,
+    count: crate::decisions::InboxCountState,
+) -> impl IntoElement {
+    let muted = theme.text_muted;
+    let trailing = match visible_inbox_count(count) {
+        Some(count) => div()
+            .text_size(px(META_SIZE))
+            .text_color(muted)
+            .child(count.to_string())
+            .into_any_element(),
+        None => div().into_any_element(),
+    };
+    HullRow::new("sidebar-inbox", theme)
+        .selected(active)
+        .h(px(28.))
+        .w_full()
+        .items_center()
+        .px(px(crate::sidebar::ROW_PAD_X))
+        .py_0()
+        .text_size(px(BODY_SIZE))
+        .accessibility_label("Inbox")
+        .on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+        })
+        .child(
+            h_flex()
+                .h(px(28.))
+                .gap(px(crate::sidebar::STATUS_GAP))
+                .child(
+                    div()
+                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .flex()
+                        .justify_center()
+                        .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted)),
+                )
+                .child("Inbox")
+                .child(div().flex_1())
+                .child(trailing),
+        )
+}
+
+pub(super) fn visible_inbox_count(count: crate::decisions::InboxCountState) -> Option<usize> {
+    match count {
+        crate::decisions::InboxCountState::Ready(count) if count > 0 => Some(count),
+        crate::decisions::InboxCountState::Loading
+        | crate::decisions::InboxCountState::Ready(_)
+        | crate::decisions::InboxCountState::Failed => None,
+    }
+}
+
+pub(super) fn narrow_sidebar(
+    snapshot: &AppSnapshot,
+    theme: &Theme,
+    selection: &SidebarSelection,
+    shell: gpui::WeakEntity<AppShell>,
+    switcher: AnyElement,
+) -> gpui::Div {
+    let SidebarSelection {
+        rail_index,
+        keyboard_navigation_active,
+        selected_index,
+        destination,
+        ..
+    } = *selection;
+    let theme = *theme;
+    let statuses = snapshot
+        .seats
+        .iter()
+        .map(|seat| (seat.status, seat.name.clone()))
+        .collect::<Vec<_>>();
+    let settings_shell = shell.clone();
+    div()
+        .w(px(SIDEBAR_RAIL_WIDTH))
+        .h_full()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .bg(theme.surface)
+        .border_r_1()
+        .border_color(theme.border)
+        .child(switcher)
+        .child(rail_inbox_button(
+            &theme,
+            destination == AppDestination::Inbox,
+        ))
+        .child(rail_destination_button(
+            &theme,
+            destination == AppDestination::Routines,
+            IconName::Calendar,
+            "Routines",
+            shell.clone(),
+            AppDestination::Routines,
+        ))
+        .child(rail_destination_button(
+            &theme,
+            destination == AppDestination::UserModel,
+            IconName::CircleUser,
+            "What Hull has learned",
+            shell.clone(),
+            AppDestination::UserModel,
+        ))
+        .child(
+            uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
+                range
+                    .map(|index| {
+                        let (status, name) = statuses[index].clone();
+                        let selected =
+                            destination != AppDestination::Inbox && selected_index == Some(index);
+                        let rail_focus = keyboard_row_is_focused(
+                            keyboard_navigation_active && destination == AppDestination::Seats,
+                            rail_index,
+                            index,
+                        );
+                        rail_seat_row(
+                            index,
+                            status,
+                            name,
+                            selected,
+                            rail_focus,
+                            shell.clone(),
+                            &theme,
+                        )
+                        .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .flex_1()
+            .w_full(),
+        )
+        .child(
+            HullRow::new("rail-settings", &theme)
+                .focusable()
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .accessibility_label("Settings and shortcuts")
+                .tooltip("Settings and shortcuts")
+                .child("⚙")
+                .on_click(move |_, window, cx| {
+                    let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                }),
+        )
+}
+
+pub(super) fn rail_seat_row(
+    index: usize,
+    status: AppSeatStatus,
+    name: String,
+    selected: bool,
+    keyboard_focused: bool,
+    shell: gpui::WeakEntity<AppShell>,
+    theme: &Theme,
+) -> impl IntoElement + 'static {
+    let theme = *theme;
+    HullRow::new(("seat-rail", index), &theme)
+        .selected(selected || keyboard_focused)
+        .focusable()
+        .size(px(crate::sidebar::RAIL_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .accessibility_label(format!("{name} status"))
+        .tooltip(name)
+        .child(
+            div()
+                .size_full()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(status_dot(status, &theme))
+                .when(selected || keyboard_focused, |tile| {
+                    tile.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(12.))
+                            .w(px(2.))
+                            .h(px(16.))
+                            .bg(theme.accent),
+                    )
+                }),
+        )
+        .on_click(move |_, _, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.selected_index = Some(index);
+                shell.rail_index = index;
+                shell.destination = AppDestination::Seats;
+                cx.notify();
+            });
+        })
+}
+
+pub(super) fn rail_destination_button(
+    theme: &Theme,
+    active: bool,
+    icon: IconName,
+    label: &'static str,
+    shell: gpui::WeakEntity<AppShell>,
+    destination: AppDestination,
+) -> impl IntoElement {
+    let theme = *theme;
+    div()
+        .h(px(SEAT_ROW_HEIGHT))
+        .w(px(SIDEBAR_RAIL_WIDTH))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .child(
+            HullRow::new(
+                match destination {
+                    AppDestination::Routines => "rail-routines",
+                    AppDestination::UserModel => "rail-user-model",
+                    _ => "rail-destination",
+                },
+                &theme,
+            )
+            .selected(active)
+            .focusable()
+            .size(px(crate::sidebar::RAIL_BUTTON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .accessibility_label(label)
+            .tooltip(label)
+            .child(Icon::new(icon).size(px(16.)).text_color(theme.text_muted))
+            .on_click(move |_, window, cx| {
+                let _ = shell.update(cx, |shell, cx| match destination {
+                    AppDestination::Routines => shell.open_routines(window, cx),
+                    AppDestination::UserModel => shell.open_user_model(window, cx),
+                    _ => {}
+                });
+            }),
+        )
+}
+
+pub(super) fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
+    let theme = *theme;
+    div()
+        .h(px(SEAT_ROW_HEIGHT))
+        .w(px(SIDEBAR_RAIL_WIDTH))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .child(
+            HullRow::new("rail-inbox", &theme)
+                .selected(active)
+                .focusable()
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .accessibility_label("Inbox")
+                .tooltip("Inbox")
+                .child(
+                    Icon::new(IconName::Inbox)
+                        .size(px(16.))
+                        .text_color(theme.text_muted),
+                )
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+                }),
+        )
+}
+
+pub(super) fn loading_sidebar(theme: &Theme) -> impl IntoElement {
+    div()
+        .px(px(12.))
+        .pt(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(skeleton(theme, 120.))
+        .child(skeleton(theme, 176.))
+        .child(skeleton(theme, 148.))
+}
+
+pub(super) fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
+    div()
+        .h(px(SEAT_ROW_HEIGHT))
+        .w(px(width))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(theme.hover)
+}
+
+pub(super) fn main_region(
+    snapshot: &AppSnapshot,
+    theme: &Theme,
+    cx: &mut Context<AppShell>,
+) -> gpui::Div {
+    let content = match snapshot.screen {
+        AppScreen::NoProject => {
+            empty_state("No project open", "Open a folder to see its seats.", theme)
+        }
+        AppScreen::Loading => div().size_full(),
+        AppScreen::LoadError => div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_size(px(TITLE_SIZE))
+                    .text_color(theme.status_error)
+                    .child(
+                        Icon::new(IconName::CircleX)
+                            .size(px(TITLE_SIZE))
+                            .text_color(theme.status_error),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(TITLE_SIZE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Couldn't load Hull"),
+            )
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Hull couldn't read the local workspace."),
+            )
+            .child(div().flex().flex_row().gap(px(8.)).child(action_button(
+                "Retry",
+                theme,
+                cx.listener(|this, _, _, cx| this.request_project_load(cx)),
+            ))),
+        AppScreen::NoSeats => empty_state(
+            "No seats yet",
+            "Seats appear here after they join this project.",
+            theme,
+        ),
+        AppScreen::Disconnected => div().size_full().flex().flex_col().child(empty_state(
+            "Select a seat",
+            "Choose a seat from the sidebar.",
+            theme,
+        )),
+        AppScreen::Populated => empty_state(
+            "Select a seat",
+            "Choose a seat from the sidebar to view its activity.",
+            theme,
+        ),
+    };
+    div()
+        .flex_1()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme.bg)
+        .child(content)
+}
+
+pub(super) fn detail_header(
+    seat: &AppSeat,
+    layout: DetailLayout,
+    theme: &Theme,
+    fullscreen: bool,
+) -> impl IntoElement {
+    let pod = seat.pod.as_deref().unwrap_or("Ungrouped");
+    let name = truncate_seat_name(&seat.name, layout.name_limit);
+    let pane_start = if layout.rail_mode {
+        SIDEBAR_RAIL_WIDTH
+    } else if layout.sidebar_visible {
+        SIDEBAR_WIDTH
+    } else {
+        0.0
+    };
+    div()
+        .flex_1()
+        .h(px(TITLEBAR_HEIGHT))
+        .pl(px(titlebar_leading_inset(pane_start, fullscreen)))
+        .pr(px(16.))
+        .pt(px(TITLEBAR_TOP_PAD))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .bg(theme.bg)
+        .child(
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(TITLE_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!("· {pod} · model unavailable")),
+                ),
+        )
+        .child(detail_status_pill(seat, theme))
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .flex_shrink_0()
+                .child("cost unavailable"),
+        )
+        .child(disabled_detail_action("Control", theme))
+}
+
+pub(super) fn detail_status_pill(seat: &AppSeat, theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(24.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(theme.surface)
+        .text_size(px(META_SIZE))
+        .text_color(theme.status_mark_color(seat.status, true))
+        .flex_shrink_0()
+        .child(status_mark(
+            seat.status,
+            theme.status_mark_color(seat.status, true),
+        ))
+        .child(seat.status.label())
+}
+
+pub(super) fn status_mark(status: AppSeatStatus, color: gpui::Rgba) -> impl IntoElement {
+    svg()
+        .path(status_mark_path(status))
+        .size(px(16.))
+        .text_color(color)
+}
+
+pub(super) fn status_dot(status: AppSeatStatus, theme: &Theme) -> impl IntoElement {
+    div()
+        .size(px(crate::sidebar::STATUS_DOT_SIZE))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(theme.status_mark_color(status, theme.increase_contrast))
+}
+
+pub(super) fn status_mark_path(status: AppSeatStatus) -> &'static str {
+    match status {
+        AppSeatStatus::Running => "status/running.svg",
+        AppSeatStatus::Waiting => "status/waiting.svg",
+        AppSeatStatus::Idle | AppSeatStatus::Unknown => "status/idle.svg",
+        AppSeatStatus::Failed => "status/failed.svg",
+        AppSeatStatus::Stale => "status/stale.svg",
+        AppSeatStatus::Human => "status/you.svg",
+    }
+}
+
+pub(super) fn disabled_detail_action(label: &'static str, theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(CONTROL_HEIGHT))
+        .px(px(spacing::XS))
+        .flex()
+        .items_center()
+        .rounded(px(CONTROL_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_faint)
+        .flex_shrink_0()
+        .child(label)
+}
+
+pub(super) fn empty_state(title: &'static str, body: &'static str, theme: &Theme) -> gpui::Div {
+    div()
+        .flex_1()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(spacing::XS))
+        .child(
+            div()
+                .text_size(px(TITLE_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .text_color(theme.text_muted)
+                .child(body),
+        )
+}
+
+pub(super) fn action_button(
+    label: &'static str,
+    theme: &Theme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(label)
+        .focusable()
+        .on_click(on_click)
+        .h(px(CONTROL_HEIGHT))
+        .px(px(spacing::SM))
+        .flex()
+        .items_center()
+        .rounded(px(CONTROL_RADIUS))
+        .bg(theme.accent)
+        .text_color(theme.on_accent)
+        .child(label)
+}
+
+pub(super) fn disconnected_banner(theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(CONTROL_HEIGHT))
+        .w_full()
+        .pl(px(10.))
+        .pr(px(spacing::SM))
+        .border_l_2()
+        .border_color(theme.status_waiting)
+        .flex()
+        .items_center()
+        .bg(theme.surface)
+        .text_size(px(META_SIZE))
+        .text_color(theme.status_waiting)
+        .child("Lost connection to the Hull runtime · showing last known state · Reconnecting…")
+}

@@ -1,0 +1,532 @@
+use super::palette_rendering::app_shell_palette_overlay;
+use super::project_home_rendering::project_home_view;
+use super::widgets::{
+    detail_header, disconnected_banner, disconnected_banner_visible, empty_state,
+    fixture_appearance, main_region, new_work_started_notice, project_rename_overlay, sidebar,
+    sidebar_overlay,
+};
+use super::*;
+
+fn render_titlebar(
+    layout: ShellLayout,
+    selected_seat: Option<&AppSeat>,
+    detail_layout: DetailLayout,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    let mut titlebar = div()
+        .h(px(TITLEBAR_HEIGHT))
+        .w_full()
+        .flex()
+        .flex_row()
+        .flex_shrink_0()
+        .border_b_1()
+        .border_color(theme.border)
+        .text_color(theme.text)
+        .text_size(px(BODY_SIZE))
+        .font_family(".AppleSystemUIFont");
+    if layout.narrow {
+        titlebar = titlebar.child(
+            div()
+                .w(px(SIDEBAR_RAIL_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .bg(theme.surface)
+                .border_r_1()
+                .border_color(theme.border),
+        );
+    } else if layout.sidebar_visible {
+        titlebar = titlebar.child(
+            div()
+                .w(px(layout.sidebar_width))
+                .h_full()
+                .flex_shrink_0()
+                .bg(theme.surface)
+                .border_r_1()
+                .border_color(theme.border),
+        );
+    }
+
+    if let Some(seat) = selected_seat {
+        titlebar = titlebar.child(detail_header(seat, detail_layout, theme, layout.fullscreen));
+    } else {
+        titlebar = titlebar.child(div().flex_1().h_full().bg(theme.bg));
+    }
+    titlebar.into_any_element()
+}
+
+impl Render for AppShell {
+    #[allow(clippy::too_many_lines)]
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let appearance = self
+            .ui
+            .appearance_override
+            .unwrap_or_else(|| fixture_appearance(window.appearance()));
+        let theme = Theme::for_appearance(appearance, self.ui.increase_contrast);
+        theme.apply_to_kit(cx);
+        let narrow = window.bounds().size.width < px(960.);
+        let (project_switcher, roster, _detail) = focus_ring_visibility(&self.ui.roster, narrow);
+        let sidebar_width = if narrow {
+            SIDEBAR_RAIL_WIDTH
+        } else {
+            SIDEBAR_WIDTH
+        };
+
+        let sidebar_visible = sidebar_is_visible(
+            narrow,
+            self.ui.roster.sidebar_overlay,
+            self.ui.roster.wide_sidebar_visibility,
+        );
+
+        let detail_layout = DetailLayout {
+            name_limit: if window.bounds().size.width < px(1_100.) {
+                18
+            } else {
+                32
+            },
+            rail_mode: narrow,
+            sidebar_visible,
+        };
+        let fullscreen = window.is_fullscreen();
+        let layout = ShellLayout {
+            narrow,
+            sidebar_visible,
+            sidebar_width,
+            fullscreen,
+        };
+        let focus = FocusVisibility {
+            project_switcher,
+            roster,
+        };
+
+        let titlebar = render_titlebar(
+            layout,
+            self.selected_index
+                .filter(|_| self.destination == AppDestination::Seats)
+                .and_then(|index| self.snapshot.seats.get(index))
+                .filter(|seat| {
+                    self.destination != AppDestination::Seats
+                        || !self
+                            .runtime_seats
+                            .iter()
+                            .any(|runtime_seat| runtime_seat.seat.to_string() == seat.id)
+                }),
+            detail_layout,
+            &theme,
+        );
+
+        self.initialize_inbox(window, cx);
+        self.initialize_new_work(window, cx);
+        let body = self.render_body(layout, focus, &theme, window, cx);
+
+        let mut root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.bg)
+            .child(titlebar)
+            .child(body);
+        if let Some(composer) = &self.new_work {
+            root = root.child(composer.clone());
+        }
+        if self.palette.is_open() {
+            root = root.child(app_shell_palette_overlay(
+                &self.palette,
+                self.palette_notice.as_deref(),
+                window,
+                &theme,
+                cx.entity().downgrade(),
+                &self.palette_scroll_handle,
+            ));
+        }
+        if let Some(notice) = &self.new_work_notice {
+            root = root.child(new_work_started_notice(notice, &theme));
+        }
+        if self.rename_project.is_some() {
+            root = root.child(project_rename_overlay(
+                &self.rename_input,
+                &theme,
+                cx.entity().downgrade(),
+            ));
+        }
+        root.on_action(
+            cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
+                this.destination = AppDestination::Inbox;
+                this.initialize_inbox(window, cx);
+                if let Some(inbox) = &this.inbox {
+                    inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+                }
+                cx.notify();
+            }),
+        )
+        .track_focus(&self.focus_handle)
+        .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            this.clear_keyboard_navigation(cx);
+        }))
+        .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            if this.destination == AppDestination::Settings
+                && let Some(shortcuts) = this.shortcuts_view.as_ref()
+                && shortcuts.read(cx).is_recording()
+            {
+                shortcuts.update(cx, |view, cx| {
+                    view.intercept_recording_key(event, window, cx);
+                });
+                cx.stop_propagation();
+                return;
+            }
+            let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
+                keymap::matches_state(event, ActionId::OpenCommandPalette, state)
+            });
+            let seat_control_shortcut = !event.is_held
+                && cx.try_global::<KeymapState>().is_some_and(|state| {
+                    keymap::matches_state(event, ActionId::SeatControl, state)
+                });
+            if this.palette.is_open() || palette_shortcut || seat_control_shortcut {
+                this.handle_key_down(event, window, cx);
+                cx.stop_propagation();
+            }
+        }))
+        .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
+            this.handle_key_up(event, window);
+        }))
+        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            this.handle_key_down(event, window, cx);
+        }))
+    }
+}
+impl AppShell {
+    #[allow(clippy::too_many_lines)]
+    fn render_body(
+        &mut self,
+        layout: ShellLayout,
+        focus: FocusVisibility,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut body = div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_row()
+            .bg(theme.bg)
+            .text_color(theme.text)
+            .text_size(px(BODY_SIZE))
+            .font_family(".AppleSystemUIFont");
+
+        if self.snapshot.screen == AppScreen::NoProject {
+            if layout.sidebar_visible {
+                body = body.child(project_switcher_only(
+                    layout.sidebar_width,
+                    &self.snapshot,
+                    theme,
+                    project_switcher_header(
+                        self.snapshot.project_name.as_deref().unwrap_or("Hull"),
+                        &self.project_items,
+                        self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                        layout.sidebar_width,
+                        self.project_command_task.is_some(),
+                        self.ui.switcher_open,
+                        focus.project_switcher,
+                        self.ui.appearance_override,
+                        self.ui.increase_contrast,
+                        theme,
+                        &cx.entity().downgrade(),
+                        self.switcher_menu.clone(),
+                    ),
+                    &self.provider_usage,
+                ));
+            }
+        } else if layout.sidebar_visible {
+            body = body.child(sidebar(
+                layout.sidebar_width,
+                layout.narrow,
+                &self.snapshot,
+                &self.project_items,
+                self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                self.project_list_loading,
+                self.project_list_error,
+                self.project_list_next_offset,
+                self.project_command_task.is_some(),
+                self.project_menu,
+                self.project_notice.as_deref(),
+                self.inbox_count,
+                theme,
+                &SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: focus.roster,
+                    selected_index: self.selected_index,
+                    overlay_focus: focus
+                        .roster
+                        .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
+                    destination: self.destination,
+                },
+                cx.entity().downgrade(),
+                &self.provider_usage,
+                project_switcher_header(
+                    self.snapshot.project_name.as_deref().unwrap_or("Hull"),
+                    &self.project_items,
+                    self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                    layout.sidebar_width,
+                    self.project_command_task.is_some(),
+                    self.ui.switcher_open,
+                    focus.project_switcher,
+                    self.ui.appearance_override,
+                    self.ui.increase_contrast,
+                    theme,
+                    &cx.entity().downgrade(),
+                    self.switcher_menu.clone(),
+                ),
+            ));
+        }
+
+        let content = self.render_main_content(theme, window, cx);
+        body = body.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .track_focus(&self.main_content_focus)
+                .tab_group()
+                .tab_stop(false)
+                .child(content),
+        );
+        if layout.narrow && self.ui.roster.sidebar_overlay {
+            body = body.child(sidebar_overlay(
+                &self.snapshot,
+                &self.project_items,
+                self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                self.project_list_loading,
+                self.project_list_error,
+                self.project_list_next_offset,
+                self.project_command_task.is_some(),
+                self.project_menu,
+                self.project_notice.as_deref(),
+                self.inbox_count,
+                theme,
+                &SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
+                    selected_index: self.selected_index,
+                    overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
+                    destination: self.destination,
+                },
+                cx.entity().downgrade(),
+                project_switcher_header(
+                    self.snapshot.project_name.as_deref().unwrap_or("Hull"),
+                    &self.project_items,
+                    self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                    SIDEBAR_WIDTH,
+                    self.project_command_task.is_some(),
+                    self.ui.switcher_open,
+                    focus.project_switcher,
+                    self.ui.appearance_override,
+                    self.ui.increase_contrast,
+                    theme,
+                    &cx.entity().downgrade(),
+                    self.switcher_menu.clone(),
+                ),
+                &self.provider_usage,
+            ));
+        }
+        body
+    }
+
+    fn render_routines_content(&self, theme: &Theme) -> gpui::AnyElement {
+        if let Some(routines) = &self.routines_view {
+            return div()
+                .flex_1()
+                .h_full()
+                .child(routines.clone())
+                .into_any_element();
+        }
+        empty_state(
+            "Routines unavailable",
+            "Connect to Runtime to view project routines.",
+            theme,
+        )
+        .into_any_element()
+    }
+
+    fn render_project_home_content(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        project_home_view(
+            self.project_home.as_ref(),
+            theme,
+            &cx.entity().downgrade(),
+            window,
+            cx,
+        )
+    }
+
+    fn render_main_content(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if self.destination == AppDestination::Inbox {
+            if let Some(inbox) = &self.inbox {
+                return div()
+                    .flex_1()
+                    .h_full()
+                    .child(inbox.clone())
+                    .into_any_element();
+            }
+            return div()
+                .flex_1()
+                .p_6()
+                .child("Connecting to Runtime…")
+                .into_any_element();
+        }
+        if self.destination == AppDestination::ProjectHome {
+            return self.render_project_home_content(theme, window, cx);
+        }
+        if self.destination == AppDestination::Routines {
+            return self.render_routines_content(theme);
+        }
+        if self.destination == AppDestination::UserModel {
+            return render_user_model_content(self.user_model_view.as_ref(), theme);
+        }
+        if self.destination == AppDestination::Settings {
+            return self.shortcuts_view.as_ref().map_or_else(
+                || {
+                    empty_state(
+                        "Shortcuts unavailable",
+                        "Settings could not be opened.",
+                        theme,
+                    )
+                    .into_any_element()
+                },
+                |view| {
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .child(view.clone())
+                        .into_any_element()
+                },
+            );
+        }
+        let content = if self.selected_index.is_some() {
+            self.render_selected_seat_content(theme, window, cx)
+        } else {
+            main_region(&self.snapshot, theme, cx).into_any_element()
+        };
+
+        if disconnected_banner_visible(&self.snapshot) {
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .bg(theme.bg)
+                .child(disconnected_banner(theme))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        }
+    }
+
+    fn render_selected_seat_content(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if let Some(index) = self.selected_index {
+            let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
+            let runtime_seat = seat_id.and_then(|seat_id| {
+                self.runtime_seats
+                    .iter()
+                    .find(|seat| seat.seat.to_string() == seat_id)
+                    .cloned()
+            });
+            if let (Some(data), Some(runtime_seat)) = (self.runtime_data.clone(), runtime_seat) {
+                let target_changed = self.seat_view_target.is_none_or(|target| {
+                    target.project != runtime_seat.project
+                        || target.seat != runtime_seat.seat
+                        || self
+                            .seat_view_dto
+                            .as_ref()
+                            .is_none_or(|previous| previous.generation != runtime_seat.generation)
+                });
+                if target_changed {
+                    self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);
+                }
+                let target = SeatViewTarget {
+                    project: runtime_seat.project,
+                    seat: runtime_seat.seat,
+                    epoch: self.seat_view_epoch,
+                };
+                self.seat_view_target = Some(target);
+                let dto_changed = self.seat_view_dto.as_ref() != Some(&runtime_seat);
+                let theme_key = (theme.dark, theme.increase_contrast);
+                let theme_changed = self.seat_view_theme_key != Some(theme_key);
+                if let Some(view) = &self.seat_view {
+                    if target_changed || dto_changed {
+                        view.update(cx, |view, cx| {
+                            view.set_target(data, target, runtime_seat.clone(), window, cx);
+                        });
+                    }
+                    if theme_changed {
+                        view.update(cx, |view, cx| view.set_theme(theme, cx));
+                    }
+                } else {
+                    self.seat_view = Some(cx.new(|cx| {
+                        SeatViewEntity::new(data, target, runtime_seat.clone(), theme, window, cx)
+                    }));
+                }
+                if self
+                    .pending_run_stream
+                    .as_ref()
+                    .is_some_and(|run| run.project == target.project && run.owner == target.seat)
+                {
+                    let started = self.pending_run_stream.take().expect("matching run exists");
+                    if let Some(view) = &self.seat_view {
+                        view.update(cx, |view, cx| view.attach_started_run(started, cx));
+                    }
+                }
+                self.seat_view_theme_key = Some(theme_key);
+                self.seat_view_dto = Some(runtime_seat);
+                div()
+                    .flex_1()
+                    .h_full()
+                    .child(self.seat_view.clone().expect("seat view initialized"))
+                    .into_any_element()
+            } else {
+                empty_state("Seat unavailable", "Select a seat from the sidebar.", theme)
+                    .into_any_element()
+            }
+        } else {
+            main_region(&self.snapshot, theme, cx).into_any_element()
+        }
+    }
+}
+
+fn render_user_model_content(
+    view: Option<&gpui::Entity<UserModelView>>,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    view.map_or_else(
+        || {
+            empty_state(
+                "What Hull has learned unavailable",
+                "Connect to Runtime to inspect the user model.",
+                theme,
+            )
+            .into_any_element()
+        },
+        |view| {
+            div()
+                .flex_1()
+                .h_full()
+                .child(view.clone())
+                .into_any_element()
+        },
+    )
+}
