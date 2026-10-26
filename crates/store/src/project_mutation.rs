@@ -203,7 +203,8 @@ impl Store {
                 ],
                 |row| row.get(0),
             )?;
-            usize::try_from(count).map_err(|_| StoreError::MalformedRecord)
+            usize::try_from(count)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
         })
     }
 
