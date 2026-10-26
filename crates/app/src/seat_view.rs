@@ -19,7 +19,10 @@ use hull_core::{
 use hull_runtime::ControlLease;
 
 use crate::{
-    composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
+    composer_pill::{
+        ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
+        ComposerPillProps,
+    },
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
     theme::{META_SIZE, TITLE_SIZE, Theme, spacing},
 };
@@ -43,6 +46,35 @@ pub(crate) enum ControlPresentation {
     YouHaveControl,
     HandingBack,
     Blocked,
+}
+
+fn pending_control_send_message(seat_name: &str) -> String {
+    format!("{seat_name} is finishing its turn. Send again once you have control.")
+}
+
+struct ControlSendFeedback {
+    disabled_reason: Option<String>,
+    inline_notice: Option<String>,
+}
+
+fn control_send_feedback(
+    control: ControlPresentation,
+    is_active_task: bool,
+    seat_name: &str,
+) -> ControlSendFeedback {
+    let inline_notice = (control == ControlPresentation::TakingControl && is_active_task)
+        .then(|| pending_control_send_message(seat_name));
+    let disabled_reason =
+        (is_active_task && control != ControlPresentation::YouHaveControl).then(|| {
+            inline_notice.clone().unwrap_or_else(|| match control {
+                ControlPresentation::Blocked => "Control is protected".to_owned(),
+                _ => "Type a message to request control".to_owned(),
+            })
+        });
+    ControlSendFeedback {
+        disabled_reason,
+        inline_notice,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,6 +108,7 @@ pub(crate) struct SeatView {
     editor: Entity<TextareaState>,
     _editor_subscription: Subscription,
     schedule_focus: FocusHandle,
+    composer_focus_handles: ComposerPillFocusHandles,
     window_handle: gpui::AnyWindowHandle,
     composer_sending: bool,
     composer_error: Option<String>,
@@ -83,6 +116,21 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    pub(crate) fn composer_contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        let editor_focus = self.editor.read(cx).focus_handle(cx);
+        let handles = &self.composer_focus_handles;
+        [
+            &editor_focus,
+            &self.schedule_focus,
+            &handles.project,
+            &handles.seat,
+            &handles.voice,
+            &handles.send,
+        ]
+        .into_iter()
+        .any(|focus| focus.is_focused(window))
+    }
+
     fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
         match self.control {
             ControlPresentation::YouHaveControl => Some(
@@ -397,6 +445,12 @@ impl SeatView {
             editor,
             _editor_subscription: editor_subscription,
             schedule_focus: composer_focus,
+            composer_focus_handles: ComposerPillFocusHandles {
+                project: cx.focus_handle(),
+                seat: cx.focus_handle(),
+                voice: cx.focus_handle(),
+                send: cx.focus_handle(),
+            },
             window_handle,
             composer_sending: false,
             composer_error: None,
@@ -665,6 +719,7 @@ impl SeatView {
                     Ok(acquisition) => {
                         this.control_lease = acquisition.lease;
                         this.control = if this.control_lease.is_some() {
+                            this.composer_error = None;
                             ControlPresentation::YouHaveControl
                         } else {
                             if let Some(mut pending) = this.control_request {
@@ -789,13 +844,7 @@ impl Render for SeatView {
             &self.seat.current_task,
             ViewAvailability::Available(Some(_))
         );
-        let disabled_reason = (is_active_task
-            && self.control != ControlPresentation::YouHaveControl)
-            .then(|| match self.control {
-                ControlPresentation::TakingControl => "Wait for control to be granted".to_owned(),
-                ControlPresentation::Blocked => "Control is protected".to_owned(),
-                _ => "Type a message to request control".to_owned(),
-            });
+        let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
         let composer = ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -807,13 +856,17 @@ impl Render for SeatView {
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
             model: self.model_label().unwrap_or("Model unavailable").to_owned(),
-            error: self.composer_error.clone(),
-            send_disabled_reason: disabled_reason,
+            error: feedback
+                .inline_notice
+                .or_else(|| self.composer_error.clone()),
+            send_disabled_reason: feedback.disabled_reason,
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: false,
             theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
+            focus_handles: self.composer_focus_handles.clone(),
+            focus_mode: ComposerFocusMode::Inline,
         })
         .handlers(ComposerPillHandlers {
             send: Some(std::rc::Rc::new(cx.listener(|this, _, window, cx| {
@@ -883,9 +936,45 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    use std::{cell::RefCell, rc::Rc};
     use tempfile::TempDir;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
+
+    struct SeatViewFocusHarness {
+        view: Entity<SeatView>,
+        after: FocusHandle,
+    }
+
+    impl Render for SeatViewFocusHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(self.view.clone())
+                .child(
+                    div()
+                        .id("after-seat-chat")
+                        .track_focus(&self.after)
+                        .tab_stop(true)
+                        .child("Next page control"),
+                )
+        }
+    }
+
+    #[test]
+    fn pending_control_feedback_shows_the_same_message_inline_and_on_send() {
+        let feedback = control_send_feedback(ControlPresentation::TakingControl, true, "Builder");
+        let expected = "Builder is finishing its turn. Send again once you have control.";
+        assert_eq!(feedback.inline_notice.as_deref(), Some(expected));
+        assert_eq!(feedback.disabled_reason.as_deref(), Some(expected));
+
+        let in_control =
+            control_send_feedback(ControlPresentation::YouHaveControl, true, "Builder");
+        assert!(in_control.inline_notice.is_none());
+        assert!(in_control.disabled_reason.is_none());
+    }
 
     struct GatedSeatProvider {
         started: Arc<Notify>,
@@ -1072,9 +1161,22 @@ mod tests {
             "Control proof",
         );
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let (view, test_cx) = test_cx.add_window_view(|window, cx| {
-            SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)
+        let seat_view_slot = Rc::new(RefCell::new(None));
+        let slot = seat_view_slot.clone();
+        let after_focus_slot = Rc::new(RefCell::new(None));
+        let after_slot = after_focus_slot.clone();
+        let (_root, test_cx) = test_cx.add_window_view(|window, cx| {
+            let view =
+                cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx));
+            *slot.borrow_mut() = Some(view.clone());
+            let after = cx.focus_handle().tab_stop(true);
+            *after_slot.borrow_mut() = Some(after.clone());
+            SeatViewFocusHarness { view, after }
         });
+        let view = seat_view_slot
+            .borrow()
+            .clone()
+            .expect("seat view was created with the focus harness");
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update_in(test_cx, |view, _, cx| view.take_control(cx));
         test_cx
@@ -1083,6 +1185,57 @@ mod tests {
                     .is_some_and(|request| request.request_id.is_some())
             })
             .await;
+
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.update(cx, |editor, editor_cx| {
+                editor.set_value("Keep this draft", window, editor_cx);
+            });
+        });
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        test_cx.simulate_keystrokes("enter");
+        test_cx.update(|_, cx| {
+            let draft = view.read(cx).editor.read(cx).value();
+            assert_eq!(
+                draft.trim(),
+                "Keep this draft",
+                "pending-control Enter keeps the draft content and newline semantics"
+            );
+            assert_eq!(
+                provider_calls.load(Ordering::SeqCst),
+                1,
+                "pending-control Enter does not submit another message"
+            );
+        });
+        let editor_focus = test_cx.update(|_, cx| view.read(cx).editor.read(cx).focus_handle(cx));
+        test_cx.update(|window, _| {
+            assert!(
+                editor_focus.is_focused(window),
+                "SeatView chat editor starts focused"
+            );
+        });
+        let after_focus = after_focus_slot
+            .borrow()
+            .clone()
+            .expect("the following page focus target was created");
+        test_cx.simulate_keystrokes("tab");
+        let next_page_focus = test_cx.update(|window, cx| {
+            window
+                .focused(cx)
+                .expect("Tab advances past controls without actions")
+        });
+        assert_eq!(next_page_focus, after_focus);
+        test_cx.update(gpui::Window::focus_prev);
+        let reverse_editor_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(reverse_editor_focus, editor_focus);
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).editor.read(cx).value().trim(),
+                "Keep this draft",
+                "Tab navigation never inserts indentation into the inline draft"
+            );
+        });
 
         let protected = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))
@@ -1129,6 +1282,30 @@ mod tests {
                 view.control == ControlPresentation::YouHaveControl
             })
             .await;
+
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        test_cx.simulate_keystrokes("tab");
+        let enabled_send_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        let send_focus = test_cx.update(|_, cx| view.read(cx).composer_focus_handles.send.clone());
+        assert_eq!(enabled_send_focus, send_focus);
+        test_cx.simulate_keystrokes("tab");
+        let after_enabled_send = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(after_enabled_send, after_focus);
+        // The Seats detail path in AppShell delegates page-boundary reverse traversal to
+        // Window::focus_prev. Start from the following rendered page stop, not a composer
+        // control, so this checks that GPUI's real tab map includes the enabled Send action.
+        test_cx.update(gpui::Window::focus_prev);
+        let reverse_page_entry_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(
+            reverse_page_entry_focus, send_focus,
+            "Shift+Tab from the following page stop enters at the last enabled composer action"
+        );
+        test_cx.simulate_keystrokes("shift-tab");
+        let reverse_enabled_editor = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(reverse_enabled_editor, editor_focus);
 
         let controlled = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))

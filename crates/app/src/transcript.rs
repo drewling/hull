@@ -54,6 +54,8 @@ pub(crate) struct TranscriptView {
     undo_file_count: Option<usize>,
     undo_check_error: Option<String>,
     undo_result: Option<Result<hull_runtime::ProjectUndoResult, String>>,
+    #[cfg(test)]
+    undo_dispatch_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     undo_generation: u64,
     undo_task: Option<Task<()>>,
     undo_button_focus: FocusHandle,
@@ -110,6 +112,8 @@ impl TranscriptView {
             undo_file_count: None,
             undo_check_error: None,
             undo_result: None,
+            #[cfg(test)]
+            undo_dispatch_count: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             undo_generation: 0,
             undo_task: None,
             undo_button_focus,
