@@ -37,7 +37,6 @@ async fn wait_for_stop_hook(ready: &std::path::Path) {
     .await
     .expect("Stop hook should be active before takeover");
 }
-
 #[tokio::test]
 async fn stop_continuation_does_not_override_a_human_takeover() {
     let root = tempfile::tempdir().unwrap();
