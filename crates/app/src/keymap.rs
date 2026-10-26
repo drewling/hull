@@ -1,4 +1,4 @@
-use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke, Modifiers};
+use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke};
 use gpui_component::kbd::Kbd;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -356,32 +356,6 @@ pub(crate) fn format_chord(chord: &str) -> Option<String> {
 
 pub(crate) fn format_keystroke(stroke: &Keystroke) -> String {
     Kbd::format(stroke)
-}
-
-pub(crate) fn matches_parts_state(
-    key: &str,
-    platform: bool,
-    shift: bool,
-    id: ActionId,
-    state: &KeymapState,
-) -> bool {
-    let Some(target) = state
-        .chord(id)
-        .and_then(|chord| Keystroke::parse(chord).ok())
-    else {
-        return false;
-    };
-    matches_target(key, platform, shift, &target)
-}
-
-fn matches_target(key: &str, platform: bool, shift: bool, target: &Keystroke) -> bool {
-    target.key.eq_ignore_ascii_case(key)
-        && target.modifiers
-            == (Modifiers {
-                platform,
-                shift,
-                ..Default::default()
-            })
 }
 
 #[cfg(test)]

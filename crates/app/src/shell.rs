@@ -1223,6 +1223,16 @@ impl AppShell {
             cx.notify();
             return true;
         }
+        if !self.palette.is_open()
+            && cx
+                .try_global::<KeymapState>()
+                .is_some_and(|state| keymap::matches_state(event, ActionId::ToggleSidebar, state))
+            && !event.is_held
+        {
+            self.toggle_roster_sidebar(window, cx);
+            window.prevent_default();
+            return true;
+        }
         if cx
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::NewWork, state))
@@ -1559,20 +1569,6 @@ impl AppShell {
     ) {
         let key = event.keystroke.key.as_str();
         let wide_mode = window.bounds().size.width >= px(960.);
-        if event.keystroke.modifiers.platform
-            && keymap::matches_parts_state(
-                key,
-                event.keystroke.modifiers.platform,
-                event.keystroke.modifiers.shift,
-                ActionId::ToggleSidebar,
-                cx.try_global::<KeymapState>()
-                    .unwrap_or(&KeymapState::default()),
-            )
-            && !event.is_held
-        {
-            self.toggle_roster_sidebar(window, cx);
-            return;
-        }
         match key {
             "up" | "down"
                 if !self.snapshot.seats.is_empty()

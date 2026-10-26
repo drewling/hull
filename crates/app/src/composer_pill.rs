@@ -82,6 +82,7 @@ pub(crate) struct ComposerPillHandlers {
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
     pub voice_action: Option<Listener>,
+    pub capture_key_down: Option<KeyListener>,
     pub key_down: Option<KeyListener>,
 }
 
@@ -466,6 +467,9 @@ impl RenderOnce for ComposerPill {
             );
         }
 
+        if let Some(handler) = self.handlers.capture_key_down {
+            pill = pill.capture_key_down(move |event, window, cx| handler(event, window, cx));
+        }
         if let Some(handler) = self.handlers.key_down {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
         }

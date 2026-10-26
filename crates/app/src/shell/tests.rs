@@ -293,6 +293,75 @@ fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpu
 }
 
 #[gpui::test]
+fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+    let mut keymap = crate::keymap::KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+    keymap
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("ctrl-b".to_owned()),
+        )
+        .expect("bind Control-B");
+    test_cx.update(|cx| cx.set_global(keymap.clone()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    provider_usage_fixture: None,
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                },
+            )
+        }),
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.focus_handle.focus(window, cx));
+    });
+    let initial = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        (
+            shell.ui.roster.sidebar_overlay,
+            shell.ui.roster.wide_sidebar_visibility,
+        )
+    });
+
+    window.simulate_keystrokes("ctrl-b");
+    let after_control = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        (
+            shell.ui.roster.sidebar_overlay,
+            shell.ui.roster.wide_sidebar_visibility,
+        )
+    });
+    assert_ne!(after_control, initial);
+
+    keymap
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("alt-b".to_owned()),
+        )
+        .expect("bind Alt-B");
+    window.update(|_, cx| cx.set_global(keymap));
+    window.simulate_keystrokes("alt-b");
+    let after_alt = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        (
+            shell.ui.roster.sidebar_overlay,
+            shell.ui.roster.wide_sidebar_visibility,
+        )
+    });
+    assert_eq!(after_alt, initial);
+}
+
+#[gpui::test]
 fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
