@@ -82,6 +82,8 @@ impl AnthropicAdapter {
         idle_timeout: Duration,
     ) -> Self {
         Self {
+            // Client construction can fail while initializing the TLS backend. Its policy and
+            // timeouts are fixed here, so this is not request- or project-data dependent.
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .user_agent(HULL_USER_AGENT)
@@ -368,7 +370,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         let role = match message.role() {
             Role::Assistant => "assistant",
             Role::User | Role::Tool => "user",
-            Role::System => unreachable!("system messages are handled above"),
+            // System messages are extracted above and continue before this mapping.
+            // Keep the defensive error if this loop is changed later.
+            Role::System => return Err(ProviderError::Protocol),
         };
         messages.push(json!({"role":role, "content":content}));
     }
