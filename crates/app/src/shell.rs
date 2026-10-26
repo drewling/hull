@@ -1860,6 +1860,16 @@ impl Render for AppShell {
             this.clear_keyboard_navigation(cx);
         }))
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            if this.destination == AppDestination::Settings
+                && let Some(shortcuts) = this.shortcuts_view.as_ref()
+                && shortcuts.read(cx).is_recording()
+            {
+                shortcuts.update(cx, |view, cx| {
+                    view.intercept_recording_key(event, window, cx);
+                });
+                cx.stop_propagation();
+                return;
+            }
             let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
                 keymap::matches_state(event, ActionId::OpenCommandPalette, state)
             });

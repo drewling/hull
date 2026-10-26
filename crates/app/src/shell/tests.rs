@@ -328,6 +328,63 @@ fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui:
 }
 
 #[gpui::test]
+fn recording_refuses_global_shortcut_before_shell_dispatch(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-, down down enter");
+    window.update(|_, cx| {
+        let shortcuts = harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings creates the Shortcuts view")
+            .clone();
+        assert!(shortcuts.read(cx).is_recording());
+    });
+
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        assert!(!shell.palette.is_open());
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings keeps the Shortcuts view")
+            .read(cx);
+        assert!(!shortcuts.is_recording());
+        assert_eq!(
+            shortcuts.notice_text(),
+            Some("⌘K is already used by Command palette.")
+        );
+        assert_eq!(
+            cx.global::<crate::keymap::KeymapState>()
+                .chord(crate::keymap::ActionId::ToggleSidebar),
+            Some("secondary-\\")
+        );
+    });
+}
+
+#[gpui::test]
 fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {

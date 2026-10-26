@@ -228,7 +228,7 @@ impl AppShell {
                 self.open_settings_from_palette(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
-                self.open_palette_destination(&PaletteCommandId::NewWork, window, cx);
+                self.open_palette_destination(PaletteCommandId::NewWork, window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::UndoFileChanges) => {
                 self.request_selected_seat_undo(window, cx);
@@ -325,7 +325,7 @@ impl AppShell {
 
     fn open_palette_destination(
         &mut self,
-        command: &PaletteCommandId,
+        command: PaletteCommandId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
