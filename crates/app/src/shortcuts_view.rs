@@ -131,10 +131,16 @@ impl ShortcutsView {
                 return;
             }
             Some(ShortcutEdit::Conflict { .. }) => {
-                if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                let key = event.keystroke.key.to_ascii_lowercase();
+                if key == "escape" {
                     self.cancel_edit(cx);
+                    cx.stop_propagation();
+                } else if key == "enter" {
+                    self.swap_conflict(cx);
+                    cx.stop_propagation();
+                } else if !matches!(key.as_str(), "tab" | "space") {
+                    cx.stop_propagation();
                 }
-                cx.stop_propagation();
                 return;
             }
             None => {}
