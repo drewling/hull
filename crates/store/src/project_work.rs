@@ -478,7 +478,6 @@ impl Store {
                 )?;
                 if usize::try_from(order).ok() != Some(index) {
                     unchanged = false;
-                    break;
                 }
             }
             if unchanged {
