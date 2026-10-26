@@ -11,6 +11,7 @@ mod bounded_process;
 pub mod cli;
 pub mod commands;
 pub mod diagnostics;
+mod generation_activation;
 mod generation_admission;
 mod generation_payload;
 mod generation_setup;
@@ -2848,25 +2849,13 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let prepared = match generation_admission::prepare(self, input).await? {
-            generation_admission::AdmissionResult::Replayed(outcome) => return Ok(outcome),
-            generation_admission::AdmissionResult::Prepared(prepared) => prepared,
+        let activation = match generation_activation::activate(self, input).await? {
+            generation_activation::ActivationResult::Handled(outcome) => return Ok(outcome),
+            generation_activation::ActivationResult::Started(activation) => activation,
         };
-        let generation_admission::PreparedGenerationAdmission {
-            input,
-            payload_hash: external_payload_hash,
-            routes: prepared_routes,
-            route_plan,
-            admission,
-            lease,
-            mut transcript_history,
-            mut prior_transcript_sequence,
-        } = *prepared;
-        let generation_payload::GenerateInnerInput {
-            command_id,
+        let generation_activation::GenerationActivation {
             run,
             attempt,
-            task,
             scope,
             owner,
             route_source,
@@ -2874,142 +2863,29 @@ impl Runtime {
             max_output_tokens,
             effort,
             retry_interrupted,
+            route_plan,
             tool_dispatch,
             rewrite_pin,
             seat_message,
-            ..
-        } = input;
-        let generation_setup::PreparedGenerationRoutes {
             route,
             provider,
             has_tools,
             candidate_routes,
-            admission_holder,
-            ..
-        } = prepared_routes;
-        let hull_store::GenerateAdmission {
-            receipt: admission_receipt,
+            admission_receipt,
             context,
-            attempt: _,
-            newly_admitted,
-        } = admission;
-        if !newly_admitted {
-            return Ok(GenerateOutcome::Submitted(admission_receipt));
-        }
-        let default_system_message = transcript_history
-            .iter()
-            .find(|message| {
-                message.role() == Role::System
-                    && message.content().iter().any(|block| {
-                        matches!(block, ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT)
-                    })
-            })
-            .cloned()
-            .unwrap_or_else(|| {
-                Message::new(
-                    MessageId::new(),
-                    Role::System,
-                    vec![ContentBlock::Text {
-                        text: DEFAULT_SEAT_SYSTEM_PROMPT.to_owned(),
-                    }],
-                )
-            });
-        let default_system_is_persisted = transcript_history
-            .iter()
-            .any(|message| message.id() == default_system_message.id());
-        {
-            let mut reservations = self
-                .inner
-                .reservations
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if !reservations.insert(run) {
-                return Err(RuntimeError::RunNotActive);
-            }
-        }
-        self.inner.changed.notify_waiters();
-        let reservation = RunReservation {
-            inner: self.inner.clone(),
-            run,
-        };
-        let holder_for_lease = admission_holder;
-        let provider_name = provider.name.clone();
-        let route_snapshot = AttemptRouteSnapshot {
-            provider: provider_name.clone(),
-            route: route.id.as_str().to_owned(),
-            model: route.model.clone(),
-            source_revision: route_source.clone(),
-            credential_ref: None,
-        };
-        let external_payload_hash_for_retry = external_payload_hash.clone();
-        let start_attempt = self
-            .store_call(move |store| {
-                store.validate_owner(lease.fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                if retry_interrupted {
-                    store.admit_interrupted_generate(
-                        command_id,
-                        &external_payload_hash_for_retry,
-                        run,
-                        attempt,
-                        &route_snapshot,
-                        lease.fence,
-                    )
-                } else {
-                    store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)
-                }
-            })
-            .await;
-        let start_receipt = match start_attempt {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                let _ = self
-                    .cleanup_failed_attempt_admission(
-                        scope.project(),
-                        run,
-                        attempt,
-                        lease.fence,
-                        holder_for_lease.clone(),
-                    )
-                    .await;
-                return Err(error);
-            }
-        };
-        let _ = self.inner.admitted.send(RunAdmitted {
-            project: scope.project(),
-            task,
-            run,
-            attempt,
-            owner,
-        });
-
-        let cancellation = CancellationToken::new();
-        let finalization = Arc::new(AsyncMutex::new(()));
-        let active_run = ActiveRun {
-            cancellation: cancellation.clone(),
-            fence: lease.fence,
-            attempt: Some(attempt),
-            cancellation_committed: Arc::new(AtomicBool::new(false)),
-            terminal_persisted: Arc::new(AtomicBool::new(false)),
-            finalization: finalization.clone(),
-        };
-        {
-            let mut active = self
-                .inner
-                .active
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if active.insert(run, active_run.clone()).is_some() {
-                return Err(RuntimeError::RunNotActive);
-            }
-        }
-        self.inner.changed.notify_waiters();
-        drop(reservation);
-        let _active_guard = ActiveRunGuard {
-            inner: self.inner.clone(),
-            run,
-        };
-        let heartbeat =
-            self.start_lease_heartbeat(lease.fence, holder_for_lease.clone(), cancellation.clone());
+            lease,
+            mut transcript_history,
+            mut prior_transcript_sequence,
+            default_system_message,
+            default_system_is_persisted,
+            holder_for_lease,
+            start_receipt,
+            cancellation,
+            finalization,
+            active_run,
+            _active_guard,
+            heartbeat,
+        } = activation;
 
         let prior_hook_calls = hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
