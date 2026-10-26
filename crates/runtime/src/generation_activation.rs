@@ -35,8 +35,6 @@ pub(super) struct GenerationActivation {
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) seat_message: Option<hull_store::SeatMessageAdmissionInput>,
-    pub(super) route: Route,
-    pub(super) provider: ProviderRegistration,
     pub(super) has_tools: bool,
     pub(super) candidate_routes: Vec<(AttemptId, Route, ProviderRegistration)>,
     pub(super) admission_receipt: CommitReceipt,
@@ -71,7 +69,7 @@ pub(super) async fn activate(
         admission,
         lease,
         transcript_history,
-        prior_transcript_sequence: mut prior_transcript_sequence,
+        prior_transcript_sequence,
     } = prepared;
     let GenerateInnerInput {
         command_id,
@@ -240,8 +238,6 @@ pub(super) async fn activate(
         tool_dispatch,
         rewrite_pin,
         seat_message,
-        route,
-        provider,
         has_tools,
         candidate_routes,
         admission_receipt,
