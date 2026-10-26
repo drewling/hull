@@ -32,7 +32,9 @@ use crate::{
         RuntimeProjectData,
     },
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, INBOX_DECISION_ROW_HEIGHT, LABEL_SIZE, LIST_ROW_HEIGHT,
+        BODY_SIZE, CONTROL_RADIUS, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT,
+        INBOX_DETAIL_BREAKPOINT, INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH,
+        INBOX_SKELETON_LINE_HEIGHT, INBOX_SKELETON_ROW_HEIGHT, LABEL_SIZE, LIST_ROW_HEIGHT,
         META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, TITLE_SIZE, Theme, spacing,
     },
 };
@@ -207,7 +209,7 @@ impl DecisionsView {
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_first_row_pending = true;
-        if window.bounds().size.width < px(1100.) {
+        if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
             self.detail_open = false;
         }
         if let Some(id) = first_visible_decision_id(&self.state) {
@@ -1182,8 +1184,8 @@ impl DecisionsView {
     fn render_list(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let theme = *theme;
         let mut list = div()
-            .w(px(350.))
-            .min_w(px(280.))
+            .w(px(INBOX_LIST_WIDTH))
+            .min_w(px(INBOX_LIST_MIN_WIDTH))
             .h_full()
             .flex()
             .flex_col()
@@ -1192,10 +1194,12 @@ impl DecisionsView {
         if self.state.skeleton_visible(Instant::now()) {
             for _ in 0..3 {
                 list = list.child(
-                    div()
-                        .h(px(45.))
-                        .p_3()
-                        .child(div().h(px(10.)).w_full().bg(theme.hover)),
+                    div().h(px(INBOX_SKELETON_ROW_HEIGHT)).p_3().child(
+                        div()
+                            .h(px(INBOX_SKELETON_LINE_HEIGHT))
+                            .w_full()
+                            .bg(theme.hover),
+                    ),
                 );
             }
         } else if self.state.visible_rows().next().is_none()
@@ -1404,7 +1408,7 @@ impl DecisionsView {
             }
             detail = detail
                 .child(div().text_size(px(META_SIZE)).child("Your answer"))
-                .child(Textarea::new(&self.editor).h(px(76.)));
+                .child(Textarea::new(&self.editor).h(px(INBOX_ANSWER_INPUT_HEIGHT)));
             for (index, option) in request.response_options.iter().enumerate() {
                 if let Some(action) = &option.action {
                     detail = detail.child(
@@ -1536,7 +1540,7 @@ impl Render for DecisionsView {
         let tabs = self.render_tabs(&theme, cx);
         let list = self.render_list(window, &theme, cx);
         let detail = self.render_detail(&theme, cx);
-        let narrow = window.bounds().size.width < px(1100.);
+        let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let content = if narrow && self.detail_open {
             div()
                 .flex_1()
@@ -1642,7 +1646,7 @@ fn focus_inbox_after_selection(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    if width < px(1100.) {
+    if width < px(INBOX_DETAIL_BREAKPOINT) {
         focus_handle.focus(window, cx);
     }
 }
