@@ -2,8 +2,6 @@
 mod away;
 #[path = "briefing_authorization.rs"]
 mod briefing_authorization;
-#[path = "coordinator.rs"]
-mod coordinator;
 #[path = "decisions.rs"]
 mod decisions;
 #[path = "project_roster.rs"]

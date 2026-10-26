@@ -43,6 +43,18 @@ name = "runtime_acceptance"
 path = "tests/runtime_acceptance.rs"
 
 [[test]]
+name = "interrupted_run_recovery"
+path = "tests/interrupted_run_recovery.rs"
+
+[[test]]
+name = "process_tool_acceptance"
+path = "tests/process_tool_acceptance.rs"
+
+[[test]]
+name = "runtime_restart_acceptance"
+path = "tests/runtime_restart_acceptance.rs"
+
+[[test]]
 name = "live_provider_cli"
 path = "tests/live_provider_cli.rs"
 

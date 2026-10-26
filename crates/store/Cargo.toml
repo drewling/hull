@@ -21,5 +21,9 @@ tempfile = { workspace = true }
 name = "store_acceptance"
 path = "tests/store_acceptance.rs"
 
+[[test]]
+name = "coordinator"
+path = "tests/coordinator.rs"
+
 [lints]
 workspace = true

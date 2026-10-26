@@ -8,22 +8,16 @@ mod cli_acceptance;
 mod decision_continuation;
 #[path = "file_tool_acceptance.rs"]
 mod file_tool_acceptance;
-#[path = "interrupted_run_recovery.rs"]
-mod interrupted_run_recovery;
 #[path = "mcp_stdio_acceptance.rs"]
 mod mcp_stdio_acceptance;
 #[path = "pipe_process.rs"]
 mod pipe_process;
 #[path = "pipe_start.rs"]
 mod pipe_start;
-#[path = "process_tool_acceptance.rs"]
-mod process_tool_acceptance;
 #[path = "project_roster_acceptance.rs"]
 mod project_roster_acceptance;
 #[path = "route_fallback.rs"]
 mod route_fallback;
-#[path = "runtime_restart_acceptance.rs"]
-mod runtime_restart_acceptance;
 #[path = "seat_view_facade.rs"]
 mod seat_view_facade;
 #[path = "user_model_facade.rs"]
