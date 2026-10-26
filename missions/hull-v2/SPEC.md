@@ -25,8 +25,9 @@ V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish
 | 03b | [Model change at turn end](slices/03b-model-change/SPEC.md) | The existing picker queues a provider/model change without interrupting the admitted turn. |
 | 04 | [Agent-run team](slices/04-agent-run-team/SPEC.md) | The lead manages prompts, team structure and owned work, with live reversible changes and no seat-count or seat spend cap. |
 | 05 | [The operator](slices/05-operator/SPEC.md) | One headless operator staffs and repairs the team and restarts the app from the same store and harness. |
+| 06 | [Remove work-blocking limits](slices/06-remove-work-blocking-limits/SPEC.md) | Large and long-running work continues without arbitrary ceilings or silent omissions, retaining disclosed resource/protocol bounds. |
 
-Build and accept in this order, after V1 slice 12, slice 04 acceptance and Open nits in the [approved queue](../hull-v1/PROGRESS.md#after-slice-11). This is queued implementation, not a spec-only end state. Independent research does not activate later slices or stop current V1 work. Each slice's PROGRESS lists its next steps; mission YAML leaves all slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
+Build and accept in numeric order, except explicit nonoverlapping dispatches recorded in the [current queue](PROGRESS.md#current-state), after V1 slice 12, slice 04 acceptance and Open nits in the [approved queue](../hull-v1/PROGRESS.md#after-slice-11). This is queued implementation, not a spec-only end state. Independent research does not activate later slices or stop current V1 work. Each slice's PROGRESS lists its next steps; mission YAML leaves all slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
 
 ## Requirements shared by every slice
 
@@ -41,4 +42,4 @@ A second agent engine, general plugins, browser automation, mandatory service in
 
 ## Done means
 
-All six slice proof contracts, including 03b, are evidenced and accepted in order, with no acceptance gaps concealed as completed work. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.
+All seven slice proof contracts, including 03b, are evidenced and accepted in order, with no acceptance gaps concealed as completed work. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.
