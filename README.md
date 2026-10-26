@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.webp" width="100%" alt="The Hull app window over a soft teal, blue and violet gradient. The sidebar lists the inbox, the Hull project and its four seats. The project home shows two questions waiting for you and the seat roster.">
+  <img src="assets/readme/hero.webp" width="100%" alt="The Hull project home in light mode, with eleven questions waiting in the inbox and four seats in the sidebar.">
 </p>
 
 <p align="center">
@@ -32,31 +32,31 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 Every agent in a project is a seat. Open one to read its transcript or its terminal, live, while it works. Seats are read-only until you take control.
 
-<img src="assets/readme/seat.webp" width="100%" alt="A seat view in dark mode: the Builder seat's transcript, with Transcript and Terminal tabs and an Observing, read-only bar with a Take control button">
+<img src="assets/readme/seat.webp" width="100%" alt="The Builder seat in dark mode, showing its work plan and transcript with Transcript and Terminal tabs and an Observing, read-only bar with a Take control button">
 
 ### One inbox for every question
 
 When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
 
-<img src="assets/readme/inbox.webp" width="100%" alt="The decision inbox: two questions on the left, and on the right the selected question, who asked it, an answer field and two answer choices">
+<img src="assets/readme/inbox.webp" width="100%" alt="The light-mode Inbox with eleven pending questions, the selected question and asker, an answer field and two answer choices">
 
 ### Start work in a sentence
 
 Press ⌘N, say what you want, and choose the project and seat, or leave the seat on Auto. No mission or setup needed for small jobs.
 
-<img src="assets/readme/composer.webp" width="100%" alt="The New work composer open over the project home, with a typed request">
+<img src="assets/readme/composer.webp" width="100%" alt="The New work composer open over the project home with a typed request and the gpt-6-luna model selected">
 
 ### A model of how you decide
 
 Hull learns from the choices you make and the times you correct it, and keeps a short picture of your preferences instead of a growing pile of rules. You can read it, correct any line, or make it forget where a belief came from.
 
-<img src="assets/readme/learned.webp" width="100%" alt="The What Hull has learned page, listing beliefs with their confidence and sources">
+<img src="assets/readme/learned.webp" width="100%" alt="The What Hull has learned page in light mode, showing learning controls, priorities and trade-offs">
 
 ### Keyboard first
 
 Press ⌘K to search seats, app actions, project commands and skills. Choose an action to run it, or select a prompt command or skill to start work. App actions show their shortcuts. See [Using Hull](docs/usage.md) for command and skill locations, saved work plans, background shell behavior and current Away-mode limits.
 
-<img src="assets/readme/palette.webp" width="100%" alt="The command palette open over the project home, with a search field and actions listed with their shortcuts">
+<img src="assets/readme/palette.webp" width="100%" alt="The command palette open over the project home with a search for builder and the Builder seat result">
 
 There is also a `hull` command line that shares the app's data, so you can check status or run a one-off task from scripts.
 

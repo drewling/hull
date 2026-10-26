@@ -40,4 +40,4 @@ These are observable acceptance outcomes under the existing build, review and de
 - [ ] An unfinished plan causes the open-todos nudge from saved state; finishing the plan removes it. A blocker is reported honestly, and cancellation, held control and harness stops are not bypassed.
 - [ ] An ordinary command completes with visible output and exit status. A long command can be observed and cancelled without duplicate execution, and restart shows an honest interrupted result where applicable.
 - [ ] App and CLI demonstrate the essential built-ins and one configured MCP tool through the real Runtime, including an explicit failure result. Existing slice 10 evidence is reused where it already covers the path. Model paths use one tiny real cheap-model run per AGENTS.md.
-- [ ] The designer views the todo surface and its empty/error states in the running app. One review approved, fmt green and merged; normal local checks apply to future code changes.
+- [x] The designer views the todo surface and its empty/error states in the running app. One review approved, fmt green and merged; normal local checks apply to future code changes.
