@@ -151,8 +151,9 @@ impl Store {
                     project,
                     seat,
                     run: crate::parse_id(&run)?,
-                    tool_round: u64::try_from(tool_round)
-                        .map_err(|_| StoreError::MalformedRecord)?,
+                    tool_round: u64::try_from(tool_round).map_err(|source| {
+                        StoreError::caused(StoreError::MalformedRecord, source)
+                    })?,
                     root_identity,
                 });
             }
@@ -682,15 +683,16 @@ fn read_project_mutation_snapshots(
     for row in rows {
         let (root_identity, raw_path, before_exists, before_bytes, before_hash, after_hash, state) =
             row?;
-        let path = ProjectRelativePath::new(raw_path).map_err(|_| StoreError::MalformedRecord)?;
+        let path = ProjectRelativePath::new(raw_path)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
         let before_hash = before_hash
             .map(ContentHash::new)
             .transpose()
-            .map_err(|_| StoreError::MalformedRecord)?;
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
         let after_hash = after_hash
             .map(ContentHash::new)
             .transpose()
-            .map_err(|_| StoreError::MalformedRecord)?;
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
         let state = match state.as_str() {
             "pending" => ProjectMutationSnapshotState::Pending,
             "installed" => ProjectMutationSnapshotState::Installed,
@@ -732,7 +734,8 @@ fn checked_round(tool_round: u64) -> Result<i64, StoreError> {
     if tool_round == 0 {
         return Err(StoreError::InvalidProjectMutation);
     }
-    i64::try_from(tool_round).map_err(|_| StoreError::InvalidProjectMutation)
+    i64::try_from(tool_round)
+        .map_err(|source| StoreError::caused(StoreError::InvalidProjectMutation, source))
 }
 
 fn validate_seat(seat: SeatId, fence: OwnerFence) -> Result<(), StoreError> {

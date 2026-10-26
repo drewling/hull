@@ -150,8 +150,10 @@ pub(super) fn load_presence(
     )?;
     let rows = statement.query_map(
         [
-            i64::try_from(MAX_PRESENCE_SCAN_EVENTS + 1).map_err(|_| StoreError::LimitExceeded)?,
-            i64::try_from(MAX_PRESENCE_SCAN_BYTES).map_err(|_| StoreError::LimitExceeded)?,
+            i64::try_from(MAX_PRESENCE_SCAN_EVENTS + 1)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+            i64::try_from(MAX_PRESENCE_SCAN_BYTES)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
         ],
         |row| {
             Ok((
@@ -167,8 +169,8 @@ pub(super) fn load_presence(
     let mut scanned_bytes = 0usize;
     for row in rows {
         let (stored_cursor, payload, payload_bytes) = row?;
-        let payload_bytes =
-            usize::try_from(payload_bytes).map_err(|_| StoreError::LimitExceeded)?;
+        let payload_bytes = usize::try_from(payload_bytes)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         scanned_events = scanned_events
             .checked_add(1)
             .ok_or(StoreError::LimitExceeded)?;
@@ -179,10 +181,10 @@ pub(super) fn load_presence(
             return Err(StoreError::LimitExceeded);
         }
         let payload = payload.ok_or(StoreError::LimitExceeded)?;
-        let envelope: EventEnvelope =
-            serde_json::from_str(&payload).map_err(|_| StoreError::MalformedRecord)?;
-        let stored_cursor =
-            u64::try_from(stored_cursor).map_err(|_| StoreError::MalformedRecord)?;
+        let envelope: EventEnvelope = serde_json::from_str(&payload)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        let stored_cursor = u64::try_from(stored_cursor)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
         if envelope.cursor.get() != stored_cursor {
             return Err(StoreError::MalformedRecord);
         }
