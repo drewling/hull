@@ -58,7 +58,7 @@ mod project_home_rendering;
 mod sidebar_rendering;
 mod sidebar_rows;
 use crate::routines_view::RoutinesView;
-use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTab, SeatViewTarget};
+use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
@@ -411,22 +411,6 @@ fn roster_handles_vertical_navigation(
     !wide_mode
         || (sidebar_visibility == WideSidebarVisibility::Visible
             && focus_target != Some(WideFocusTarget::Detail))
-}
-
-fn detail_tab_shortcut(
-    key: &str,
-    platform_modifier: bool,
-    has_selected_seat: bool,
-    detail_has_focus: bool,
-) -> Option<SeatViewTab> {
-    if !platform_modifier || !has_selected_seat || !detail_has_focus {
-        return None;
-    }
-    match key {
-        "1" => Some(SeatViewTab::Transcript),
-        "2" => Some(SeatViewTab::Terminal),
-        _ => None,
-    }
 }
 
 fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
@@ -1179,24 +1163,6 @@ impl AppShell {
             return;
         }
         if self.destination == AppDestination::Inbox {
-            return;
-        }
-        let narrow = window.bounds().size.width < px(960.);
-        let detail_has_focus = detail_focus_is_visible(
-            narrow,
-            self.ui.roster.narrow_detail_focus_active,
-            self.ui.roster.wide_focus_target,
-        );
-        if let Some(tab) = detail_tab_shortcut(
-            key,
-            event.keystroke.modifiers.platform,
-            self.selected_index.is_some(),
-            detail_has_focus,
-        ) {
-            if let Some(view) = &self.seat_view {
-                view.update(cx, |view, cx| view.set_tab(tab, cx));
-            }
-            cx.notify();
             return;
         }
         self.handle_roster_key_down(event, window, cx);

@@ -44,7 +44,7 @@ The plan is a record of steps within a seat's work, not a separate task queue. T
 
 The Runtime provides a project-scoped shell tool for seat work. Commands run from the active project's checked root. A command can run in the foreground, or start in the background and return a task handle. The seat can use that handle to read bounded output and status, or cancel the job. Completed commands report their output and exit status.
 
-Background jobs belong to the active run. Hull cleans up owned processes when that run ends, and does not blindly restart a job after app restart. If a handle is no longer available, the result is reported as unavailable or uncertain rather than as a successful completion. This shell tool is separate from the human-operated Terminal tab.
+Background jobs belong to the active run. Hull cleans up owned processes when that run ends, and does not blindly restart a job after app restart. If a handle is no longer available, the result is reported as unavailable or uncertain rather than as a successful completion. The Runtime shell tool remains available to seat work. In the seat's single chat, typing requests control; after control is granted, send the message in that same conversation.
 
 ## Away mode and unattended work
 

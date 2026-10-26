@@ -8,7 +8,7 @@ use gpui_component::{
 };
 use hull_runtime::ProviderUsageSnapshot;
 
-use crate::theme::{CONTROL_RADIUS, Theme};
+use crate::theme::{CONTROL_RADIUS, Theme, spacing};
 
 const WARNING_THRESHOLD: f32 = 0.8;
 const ERROR_THRESHOLD: f32 = 0.95;
@@ -171,7 +171,7 @@ pub fn provider_chip(provider: &ProviderUsage, theme: &Theme) -> impl IntoElemen
     .child(
         h_flex()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(spacing::XXS))
             .child(usage_ring(fraction.unwrap_or(0.0), color, theme))
             .child(format!("{} {label}", provider.name)),
     )
