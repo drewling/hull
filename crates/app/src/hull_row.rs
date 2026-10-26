@@ -156,7 +156,7 @@ fn keyboard_focus_ring(theme: &Theme) -> BoxShadow {
 mod tests {
     use super::{HullRow, keyboard_focus_ring};
     use crate::theme::Theme;
-    use gpui::{FocusHandle, IntoElement, Render, WindowAppearance, div, prelude::*, px};
+    use gpui::{FocusHandle, IntoElement, Render, Rgba, WindowAppearance, div, prelude::*, px};
     use std::{cell::RefCell, rc::Rc};
 
     struct HullRowFocusHarness {
@@ -219,5 +219,25 @@ mod tests {
         assert!(ring.inset);
         assert_eq!(ring.spread_radius, px(1.));
         assert_eq!(ring.color, theme.focus.into());
+    }
+
+    #[test]
+    fn light_keyboard_focus_ring_exceeds_three_to_one_on_selected_rows() {
+        let theme = Theme::for_appearance(WindowAppearance::Light, false);
+        let luminance = |color: Rgba| {
+            let linear = |channel: f32| {
+                if channel <= 0.04045 {
+                    channel / 12.92
+                } else {
+                    ((channel + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let ring = luminance(theme.focus);
+        let selected = luminance(theme.selected);
+        let contrast = (ring.max(selected) + 0.05) / (ring.min(selected) + 0.05);
+
+        assert!(contrast >= 3.0, "focus ring contrast was {contrast:.2}:1");
     }
 }
