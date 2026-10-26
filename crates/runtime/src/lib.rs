@@ -27,6 +27,7 @@ mod project_mcp_config;
 mod project_mutation;
 mod project_search;
 mod project_undo;
+mod provider_error_class;
 mod provider_tool_call;
 mod routine_scheduler;
 mod routine_scheduler_task;
@@ -126,6 +127,7 @@ use hull_store::{
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use project_mutation::ProjectMutationContext;
+use provider_error_class::provider_error_class;
 use skills::SkillRegistry;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -5839,22 +5841,6 @@ fn shell_task_outcome(
         Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Unknown {
             reason: "background task state could not be read".into(),
         },
-    }
-}
-
-fn provider_error_class(error: &ProviderError) -> &'static str {
-    match error {
-        ProviderError::Authentication => "authentication",
-        ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
-        ProviderError::RateLimited { .. } => "rate_limited",
-        ProviderError::Transient => "transient",
-        ProviderError::InvalidRequest => "invalid_request",
-        ProviderError::UnsupportedCapability => "unsupported_capability",
-        ProviderError::Cancelled => "cancelled",
-        ProviderError::MaxTokens => "max_tokens",
-        ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => "protocol",
-        ProviderError::HttpResponse { .. } => "http_response",
-        _ => "other",
     }
 }
 
