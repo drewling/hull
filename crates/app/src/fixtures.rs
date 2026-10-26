@@ -1,3 +1,4 @@
+use crate::format::relative_age;
 use hull_core::{
     AttentionReason, LastActivity, PodId, SeatAttention, SeatLifecycleState, SeatTaskSummary,
     SeatView, SeatViewSnapshot, Timestamp, ViewAvailability,
@@ -173,7 +174,7 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
     match activity {
         LastActivity::NeverActive => ("Not started".to_owned(), "Never active".to_owned()),
         LastActivity::At(at) => {
-            let age = format_relative_age(
+            let age = relative_age(
                 observed_at
                     .as_utc()
                     .signed_duration_since(at.as_utc())
@@ -184,29 +185,6 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
         }
         LastActivity::Unknown => (String::new(), "Activity time unavailable".to_owned()),
     }
-}
-
-pub(crate) fn format_relative_age(elapsed_seconds: i64) -> String {
-    if elapsed_seconds < 60 {
-        return "now".to_owned();
-    }
-    let minutes = elapsed_seconds / 60;
-    if minutes < 60 {
-        return format!("{minutes}m");
-    }
-    let hours = minutes / 60;
-    if hours < 24 {
-        return format!("{hours}h");
-    }
-    let days = hours / 24;
-    if days < 30 {
-        return format!("{days}d");
-    }
-    let months = days / 30;
-    if months < 12 {
-        return format!("{months}mo");
-    }
-    format!("{}y", months / 12)
 }
 
 fn runtime_pod_label(pod: PodId, labels: &mut HashMap<PodId, String>) -> String {
@@ -364,7 +342,7 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
 mod tests {
     use super::{
         AppScreen, AppSeatStatus, app_seat_status_for_view, current_task_title, fixture_seats,
-        fixture_snapshot, format_last_activity, format_relative_age, runtime_pod_label,
+        fixture_snapshot, format_last_activity, runtime_pod_label,
     };
     use hull_core::{
         DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, PodId, ProjectId,
@@ -459,30 +437,6 @@ mod tests {
             AppScreen::Populated,
         ] {
             assert_eq!(fixture_snapshot(screen).screen, screen);
-        }
-    }
-
-    #[test]
-    fn relative_activity_age_is_compact_at_boundaries() {
-        let cases = [
-            (-1, "now"),
-            (0, "now"),
-            (59, "now"),
-            (60, "1m"),
-            (3_599, "59m"),
-            (3_600, "1h"),
-            (86_400, "1d"),
-            (2_592_000, "1mo"),
-            (31_536_000, "1y"),
-        ];
-
-        for (seconds, expected) in cases {
-            let age = format_relative_age(seconds);
-            assert_eq!(age, expected, "elapsed seconds: {seconds}");
-            assert!(
-                age.chars().count() <= 4,
-                "age should fit the roster column: {age}"
-            );
         }
     }
 

@@ -193,21 +193,10 @@ impl InboxState {
     }
     pub fn move_selection(&mut self, delta: isize) -> Option<DecisionId> {
         let visible = self.ordered_visible_ids();
-        if visible.is_empty() {
-            return None;
-        }
         let current = self
             .selected
             .and_then(|id| visible.iter().position(|candidate| *candidate == id));
-        let next = match current {
-            Some(index) if delta < 0 => index.saturating_sub(delta.unsigned_abs()),
-            Some(index) => index
-                .saturating_add(delta.unsigned_abs())
-                .min(visible.len() - 1),
-            None if delta < 0 => visible.len() - 1,
-            None => 0,
-        };
-        let id = visible[next];
+        let id = visible[crate::list_nav::step_clamped(current, visible.len(), delta)?];
         self.select(Some(id));
         Some(id)
     }
