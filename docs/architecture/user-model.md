@@ -32,18 +32,6 @@ Manual and automatic answers share the existing decision-answer transaction. Aut
 
 Runtime preserves current run ownership, human takeover, cancellation and uncertain-effect recovery. A held continuation does not silently flush on restart or handback. A committed answer is not proof that its continuation ran. No second queue, harness or permission service is needed. See [domain](domain.md) and [autonomy](autonomy.md).
 
-## Existing engineering bounds
-
-These are model/storage/resource bounds, not approval rules for ordinary work. This doc change does not change their code or claim their acceptance.
-
-| Area | Existing direction |
-|---|---|
-| Active model | At most 16 KiB canonical JSON and 64 beliefs. Validate complete replacements, do not silently trim governing instructions. |
-| Provider request | Count or conservatively estimate the complete request, including instructions, schemas, excerpts and framing. Show actual route usage and do not invent tokenizer precision. |
-| Refinement | One in-flight replacement per scope; bounded batches of at most 128 episodes and 64 KiB excerpts. Expose pending coverage rather than silently claiming it was processed. |
-| Imports | Selected UTF-8 text, Markdown and versioned JSONL; 2 MiB per file, 10 MiB per batch, at most 1000 candidates. Show parse/size failures. Selection must not silently adopt rejected candidates. |
-| Retention | Active plus one previous derived revision; at most 5000 source episodes per scope and 180 days, with restart-safe removal. No secure-erasure or backup-deletion promise. |
-
 ## Evaluation is evidence, not authority
 
 Keep the existing real-owner holdout and baseline work: earlier 70 percent for calibration, latest 30 percent for final holdout, with the existing 50-item proof target unchanged. Separate calibration from final holdout, exclude duplicate lineages and do not tune on answers still called held out. Report sample counts, errors, abstention/coverage, limits and usage honestly. A fictional fixture, a small selected sample or an LLM self-rating cannot establish owner accuracy.
@@ -52,4 +40,4 @@ An accepted evaluation report can justify a displayed measured score. It is not 
 
 ## Implementation status
 
-Read slice 06 [PROGRESS](../../missions/hull-v1/slices/06-user-model/PROGRESS.md) for built behavior and remaining proof. Current code still contains older disclosure/source-permission checks and manual-only answer paths. Those are follow-up code changes, not removed by editing this contract. Do not stop current PRs or tick acceptance boxes on the strength of this documentation.
+Read slice 06 [PROGRESS](../../missions/hull-v1/slices/06-user-model/PROGRESS.md) for built behavior and remaining proof. Learning and model-use preferences control source content, not per-action consent. Resource bounds remain implementation facts, not duplicated numeric policy in this contract; removing this table changes no code or acceptance evidence.
