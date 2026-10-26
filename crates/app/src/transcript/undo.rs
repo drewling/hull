@@ -82,6 +82,9 @@ impl TranscriptView {
         let target = self.target;
         let generation = self.undo_generation;
         let data = self.data.clone();
+        #[cfg(test)]
+        self.undo_dispatch_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.undo_task = Some(cx.spawn(async move |this, cx| {
             let result = data.undo_latest_project_turn(target.seat).await;
             let _ = this.update(cx, |this, cx| {
@@ -494,122 +497,126 @@ mod tests {
         );
     }
 
-    #[test]
-    fn undo_confirmation_enter_and_space_activate_only_the_focused_action() {
-        for key in ["enter", "space"] {
-            assert_eq!(
-                confirmation_key_action(key, true, false),
-                ConfirmationAction::Confirm
-            );
-            assert_eq!(
-                confirmation_key_action(key, false, true),
-                ConfirmationAction::Cancel
-            );
-            assert_eq!(
-                confirmation_key_action(key, false, false),
-                ConfirmationAction::Ignore
-            );
-        }
-    }
-
     #[gpui::test]
-    fn focused_undo_and_cancel_buttons_activate_on_enter_and_space(
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Exercises the rendered Undo confirmation through GPUI key dispatch."
+    )]
+    fn rendered_transcript_undo_confirmation_activates_focused_actions_once(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::{Context, Render, Window, div, prelude::*};
-        use gpui_component::{button::Button, button::ButtonVariants};
+        use super::super::{TranscriptView, UndoPhase};
+        use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
+        use hull_core::{CommandId, ProjectId, SeatId};
+        use hull_runtime::{Runtime, RuntimeCommand, Store};
+        use std::sync::atomic::Ordering;
 
-        struct ActivationHarness {
-            undo_focus: gpui::FocusHandle,
-            cancel_focus: gpui::FocusHandle,
-            undo_activations: usize,
-            cancel_activations: usize,
-        }
-
-        impl Render for ActivationHarness {
-            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .key_context("TranscriptUndoConfirmation")
-                    .capture_key_down(cx.listener(
-                        |this, event: &gpui::KeyDownEvent, window, cx| {
-                            let action = confirmation_key_action(
-                                event.keystroke.key.as_str(),
-                                this.undo_focus.is_focused(window),
-                                this.cancel_focus.is_focused(window),
-                            );
-                            match action {
-                                ConfirmationAction::Confirm => this.undo_activations += 1,
-                                ConfirmationAction::Cancel => this.cancel_activations += 1,
-                                ConfirmationAction::Close
-                                | ConfirmationAction::Focus(_)
-                                | ConfirmationAction::Ignore => return,
-                            }
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            cx.notify();
-                        },
-                    ))
-                    .child(crate::theme::focus_ring(
-                        div().child(Button::new("undo-keyboard-test").label("Undo").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.undo_activations += 1;
-                                cx.notify();
-                            }),
-                        )),
-                        &self.undo_focus,
-                        window,
-                        &crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false),
-                    ))
-                    .child(crate::theme::focus_ring(
-                        div().child(
-                            Button::new("cancel-keyboard-test")
-                                .label("Cancel")
-                                .ghost()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.cancel_activations += 1;
-                                    cx.notify();
-                                })),
-                        ),
-                        &self.cancel_focus,
-                        window,
-                        &crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false),
-                    ))
-            }
-        }
-
+        test_cx.executor().allow_parking();
         test_cx.update(gpui_kit::init);
-        for (key, focus_undo) in [
+
+        let directory = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat_id = SeatId::new();
+        let store = Store::open(directory.path().join("undo-keyboard.sqlite")).unwrap();
+        let runtime =
+            Runtime::new(store, directory.path().join("artifacts"), vec![], vec![]).unwrap();
+        let runtime_executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime_executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Undo keyboard test".into(),
+                root: Some(directory.path().to_owned()),
+            }))
+            .unwrap();
+        runtime_executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: seat_id,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            }))
+            .unwrap();
+        let seat = runtime_executor
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap()
+            .seats
+            .into_iter()
+            .next()
+            .unwrap();
+        let target = SeatViewTarget {
+            project,
+            seat: seat_id,
+            epoch: 1,
+        };
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            runtime_executor.handle().clone(),
+            project,
+            "Undo keyboard test",
+        );
+        for (key, confirm) in [
             ("enter", true),
             ("space", true),
             ("enter", false),
             ("space", false),
         ] {
-            let (view, window) = test_cx.add_window_view(|_, cx| {
-                let undo_focus = cx.focus_handle().tab_stop(true);
-                let cancel_focus = cx.focus_handle().tab_stop(true);
-                ActivationHarness {
-                    undo_focus,
-                    cancel_focus,
-                    undo_activations: 0,
-                    cancel_activations: 0,
-                }
+            let data = data.clone();
+            let seat = seat.clone();
+            let (view, window) = test_cx.add_window_view(move |window, cx| {
+                let undo_button_focus = cx.focus_handle().tab_stop(true);
+                TranscriptView::new(data, target, seat, undo_button_focus, window, cx)
             });
             window.update(|window, cx| {
-                let view = view.read(cx);
-                let focus = if focus_undo {
-                    view.undo_focus.clone()
-                } else {
-                    view.cancel_focus.clone()
-                };
-                focus.focus(window, cx);
+                view.update(cx, |view, cx| {
+                    // Isolate this keyboard dispatch from the asynchronous availability check.
+                    view.undo_generation = view.undo_generation.wrapping_add(1);
+                    view.undo_task = None;
+                    view.undo_phase = UndoPhase::Confirming;
+                    view.undo_file_count = Some(1);
+                    let focus = if confirm {
+                        view.undo_confirm_focus.clone()
+                    } else {
+                        view.undo_cancel_focus.clone()
+                    };
+                    focus.focus(window, cx);
+                });
             });
+            window.update(|window, cx| window.draw(cx).clear(cx));
             window.simulate_keystrokes(key);
-            window.run_until_parked();
-            let counts = window.update(|_, cx| {
+
+            let (phase, dispatches) = window.update(|_, cx| {
                 let view = view.read(cx);
-                (view.undo_activations, view.cancel_activations)
+                (
+                    view.undo_phase,
+                    view.undo_dispatch_count.load(Ordering::SeqCst),
+                )
             });
-            assert_eq!(counts, if focus_undo { (1, 0) } else { (0, 1) });
+            if confirm {
+                assert_eq!(phase, UndoPhase::Restoring);
+                assert_eq!(dispatches, 1, "the focused Undo action dispatches once");
+            } else {
+                assert_eq!(phase, UndoPhase::Ready);
+                assert_eq!(dispatches, 0, "Cancel does not dispatch an undo");
+            }
+            window.run_until_parked();
+            let final_state = window.update(|_, cx| {
+                let view = view.read(cx);
+                (
+                    view.undo_phase,
+                    view.undo_dispatch_count.load(Ordering::SeqCst),
+                )
+            });
+            if confirm {
+                assert_eq!(final_state.0, UndoPhase::Restoring);
+                assert_eq!(final_state.1, 1, "completion does not dispatch twice");
+            } else {
+                assert_eq!(final_state, (UndoPhase::Ready, 0));
+            }
         }
     }
 
