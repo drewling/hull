@@ -187,7 +187,6 @@ fn palette_result_row(
                 .top(px(spacing::XS))
                 .w(px(spacing::XXXS))
                 .h(px(ICON_SIZE))
-                .rounded(px(1.0))
                 .bg(theme.accent),
         );
     }
