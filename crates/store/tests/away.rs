@@ -256,7 +256,10 @@ fn briefing(
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One public Store scenario checks presence revisioning, exact replay, and durability across reopen."
+)]
 fn public_store_presence_is_replay_safe_revisioned_and_durable() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("away.sqlite3");
@@ -369,7 +372,10 @@ fn public_store_presence_is_replay_safe_revisioned_and_durable() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One public briefing scenario compares completed, failed, uncertain, and waiting persisted work facts."
+)]
 fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("briefing.sqlite3");
