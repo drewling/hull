@@ -3,7 +3,7 @@
 The macOS GPUI viewport. Start at [src/main.rs](src/main.rs) and [shell.rs](src/shell.rs). Views render Runtime projections and submit commands, not their own operational queue.
 
 - [runtime_data](src/runtime_data): host bootstrap and view adapters.
-- [seat_view.rs](src/seat_view.rs), [transcript.rs](src/transcript.rs), [terminal.rs](src/terminal.rs) and [control_bar.rs](src/control_bar.rs): seat presentation and input controls.
+- [seat_view.rs](src/seat_view.rs) and [transcript.rs](src/transcript.rs): seat presentation and input controls.
 - [project_home.rs](src/project_home.rs), [decisions_view.rs](src/decisions_view.rs) and [routines_view.rs](src/routines_view.rs): work surfaces.
 - [theme.rs](src/theme.rs): shared visual tokens and interaction styling.
 
