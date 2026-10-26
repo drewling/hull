@@ -40,6 +40,12 @@ Seats can keep a structured work plan with steps and statuses. The plan is scope
 
 The plan is a record of steps within a seat's work, not a separate task queue. The seat updates its plan through the Runtime todo tool; the app currently presents and refreshes the saved projection.
 
+## Provider stream liveness
+
+Each route in `provider-routes.json` has a `stream_idle_timeout_seconds` setting. If omitted, Hull uses 600 seconds. This is Hull's configurable transport policy, not a provider guarantee about how long model thinking takes. It is an idle read timeout, not a total response deadline: the clock resets after each successful network read. If a route needs to support longer quiet periods without provider keepalives, set the value to `null` to disable only that route's idle read timeout. The 10-second connection timeout and explicit run cancellation remain active.
+
+Provider streaming behavior is not a promise of periodic activity. Anthropic documents that streams may include any number of `ping` events, while OpenAI documents the Responses SSE event flow. See the [Anthropic streaming docs](https://platform.claude.com/docs/en/build-with-claude/streaming) and [OpenAI streaming docs](https://developers.openai.com/api/docs/guides/streaming-responses), checked 2026-10-26.
+
 ## Project shell and background commands
 
 The Runtime provides a project-scoped shell tool for seat work. Commands run from the active project's checked root. A command can run in the foreground, or start in the background and return a task handle. The seat can use that handle to read bounded output and status, or cancel the job. Completed commands report their output and exit status.

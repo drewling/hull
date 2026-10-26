@@ -31,7 +31,7 @@ pub(super) enum OpenAiCredentials {
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 
 impl OpenAiAdapter {
     /// Creates an adapter for the configured provider id with injected credentials and base URL.
@@ -53,6 +53,26 @@ impl OpenAiAdapter {
         )
     }
 
+    /// Creates an adapter with an optional per-read idle timeout.
+    ///
+    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
+    /// remain active.
+    #[must_use]
+    pub fn new_with_idle_timeout(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_timeouts(
+            provider_id,
+            base_url,
+            OpenAiCredentials::ApiKey(credentials),
+            DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout,
+        )
+    }
+
     /// Creates an adapter that uses Hull's validated `ChatGPT` plan session.
     /// The adapter is pinned to `OpenAI`'s public Responses API and disables response storage.
     #[must_use]
@@ -66,6 +86,25 @@ impl OpenAiAdapter {
         )
     }
 
+    /// Creates a SIWC adapter with an optional per-read idle timeout.
+    ///
+    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
+    /// remain active.
+    #[must_use]
+    pub fn with_siwc_and_idle_timeout(
+        provider_id: ProviderId,
+        sessions: Arc<OpenAiSiwcSessionManager>,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_timeouts(
+            provider_id,
+            "https://api.openai.com/v1",
+            OpenAiCredentials::Siwc(sessions),
+            DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout,
+        )
+    }
+
     pub(super) fn with_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
@@ -73,13 +112,32 @@ impl OpenAiAdapter {
         connect_timeout: Duration,
         idle_timeout: Duration,
     ) -> Self {
+        Self::with_optional_timeouts(
+            provider_id,
+            base_url,
+            credentials,
+            connect_timeout,
+            Some(idle_timeout),
+        )
+    }
+
+    fn with_optional_timeouts(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: OpenAiCredentials,
+        connect_timeout: Duration,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        let mut builder = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(connect_timeout);
+        if let Some(idle_timeout) = idle_timeout {
+            builder = builder.read_timeout(idle_timeout);
+        }
         Self {
             // Client construction can fail while initializing the TLS backend. Its policy and
             // timeouts are fixed here, so this is not request- or project-data dependent.
-            client: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(connect_timeout)
-                .read_timeout(idle_timeout)
+            client: builder
                 .build()
                 .expect("static reqwest client configuration is valid"),
             provider_id,
