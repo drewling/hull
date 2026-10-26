@@ -1413,6 +1413,8 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[path = "tests/hooks_acceptance.rs"]
+mod hooks_acceptance;
 #[path = "tests/stop_human_takeover.rs"]
 mod stop_human_takeover;
 
