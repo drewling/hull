@@ -3192,7 +3192,6 @@ async fn session_start_hook_runs_once_and_adds_context_without_exposing_audit_re
     }));
 }
 
-#[cfg(unix)]
 #[test]
 fn host_tool_schema_keywords_are_rejected_at_registration() {
     let root = tempfile::tempdir().unwrap();
