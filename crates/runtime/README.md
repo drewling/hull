@@ -14,6 +14,8 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Authored context and extensions | [skills.rs](src/skills.rs), [skill_tool.rs](src/skill_tool.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
 | Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
 | Generation route validation and candidate preparation | [generation_setup.rs](src/generation_setup.rs) |
+| Generation replay and durable admission | [generation_admission.rs](src/generation_admission.rs) |
+| Tool authorization, admission, execution and settlement | [tool_dispatch.rs](src/tool_dispatch.rs) |
 | Transcript history and durable artifact persistence | [transcript_artifacts.rs](src/transcript_artifacts.rs) |
 
 ## Run ordering
