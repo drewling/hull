@@ -704,7 +704,9 @@ impl DecisionsView {
                     && result.is_ok()
                 {
                     this.capture_retry_injection = CaptureRetryInjection::Injected;
-                    Err(ProposalTransitionError::Retry(ProjectLoadError::Runtime))
+                    Err(ProposalTransitionError::Retry(ProjectLoadError::from(
+                        hull_runtime::RuntimeError::ShuttingDown,
+                    )))
                 } else {
                     result
                 };
@@ -835,7 +837,7 @@ fn read_error(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Runtime is busy. Try again when it is ready.",
         ProjectLoadError::ExecutorStopped => "Runtime disconnected. Reconnect before answering.",
-        ProjectLoadError::Runtime => {
+        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
             "Couldn't confirm the result. Retry is safe and won't answer twice."
         }
     }

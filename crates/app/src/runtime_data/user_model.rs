@@ -134,14 +134,14 @@ impl RuntimeProjectData {
                         })
                     });
                     task.await
-                        .map_err(|_| ProjectLoadError::ExecutorStopped)
-                        .and_then(|result| result.map_err(|_| ProjectLoadError::Runtime))
+                        .map_err(super::map_join_error)
+                        .and_then(|result| result.map_err(ProjectLoadError::from))
                 }
                 ReadAdmission::Busy => Err(ProjectLoadError::Busy),
                 ReadAdmission::Closed => Err(ProjectLoadError::ExecutorStopped),
             }
         } else {
-            Err(ProjectLoadError::Runtime)
+            Err(ProjectLoadError::from(RuntimeError::InvalidUserModelInput))
         };
         UserModelLoadOutcome { selection, result }
     }

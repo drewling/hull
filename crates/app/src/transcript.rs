@@ -595,9 +595,9 @@ fn selection_matches(
 fn transcript_error_copy(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Transcript is busy. Try again in a moment.",
-        ProjectLoadError::Runtime | ProjectLoadError::ExecutorStopped => {
-            "Transcript could not be loaded. Try again."
-        }
+        ProjectLoadError::Runtime(_)
+        | ProjectLoadError::TaskFailed(_)
+        | ProjectLoadError::ExecutorStopped => "Transcript could not be loaded. Try again.",
     }
 }
 
