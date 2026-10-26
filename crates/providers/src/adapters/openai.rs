@@ -74,6 +74,8 @@ impl OpenAiAdapter {
         idle_timeout: Duration,
     ) -> Self {
         Self {
+            // Client construction can fail while initializing the TLS backend. Its policy and
+            // timeouts are fixed here, so this is not request- or project-data dependent.
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(connect_timeout)
