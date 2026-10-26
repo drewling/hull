@@ -33,6 +33,7 @@ use hull_runtime::{
 use hull_runtime::{CreateWorkInput, StoreError};
 use std::{
     fs,
+    future::Future,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak, mpsc},
     thread,
@@ -40,7 +41,7 @@ use std::{
 use tokio::{
     runtime::Handle,
     sync::{Notify, broadcast, oneshot},
-    task::JoinError,
+    task::{JoinError, JoinSet},
 };
 use uuid::Uuid;
 
@@ -376,6 +377,53 @@ impl RuntimeProjectData {
         self.runtime
             .subscribe_project_events(self.project, cursor)
             .map_err(ProjectLoadError::from)
+    }
+
+    pub(crate) async fn next_project_event_page(
+        &self,
+        mut subscription: ProjectEventSubscription,
+    ) -> Result<(ProjectEventSubscription, hull_runtime::EventPage), ProjectLoadError> {
+        self.run_on_executor(async move {
+            let page = subscription
+                .next_page()
+                .await
+                .map_err(ProjectLoadError::from)?;
+            Ok((subscription, page))
+        })
+        .await
+    }
+
+    pub(crate) async fn wait_for_project_event_retry(&self) -> Result<(), ProjectLoadError> {
+        self.run_on_executor(async {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn run_on_executor<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, ProjectLoadError>> + Send + 'static,
+    {
+        let mut tasks = JoinSet::new();
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        tasks.spawn_on(
+            async move {
+                let _guard = guard;
+                future.await
+            },
+            &self.executor,
+        );
+        tasks
+            .join_next()
+            .await
+            .transpose()
+            .map_err(map_join_error)?
+            .ok_or(ProjectLoadError::ExecutorStopped)?
     }
 
     pub(crate) async fn send_seat_message(

@@ -1,7 +1,6 @@
 use super::*;
 use crate::seat_view::SeatViewTarget;
 use hull_core::{EventCursor, ViewAvailability};
-use std::time::Duration;
 
 struct ProjectEventProjection<'a> {
     project: ProjectId,
@@ -84,12 +83,17 @@ impl AppShell {
         self.project_event_task = Some(cx.spawn(async move |this, cx| {
             let mut cursor = cursor;
             'consumer: loop {
-                let Ok(mut subscription) = data.subscribe_project_events(cursor) else {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                let Ok(subscription) = data.subscribe_project_events(cursor) else {
+                    if data.wait_for_project_event_retry().await.is_err() {
+                        break 'consumer;
+                    }
                     continue 'consumer;
                 };
-                let Ok(page) = subscription.next_page().await else {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                let Ok((mut subscription, page)) = data.next_project_event_page(subscription).await
+                else {
+                    if data.wait_for_project_event_retry().await.is_err() {
+                        break 'consumer;
+                    }
                     continue 'consumer;
                 };
                 if !valid_project_event_page(&page, project, subscription.cursor()) {
@@ -107,7 +111,11 @@ impl AppShell {
                         {
                             break snapshot;
                         }
-                        _ => tokio::time::sleep(Duration::from_millis(250)).await,
+                        _ => {
+                            if data.wait_for_project_event_retry().await.is_err() {
+                                break 'consumer;
+                            }
+                        }
                     }
                 };
                 let projection = ProjectEventProjection {

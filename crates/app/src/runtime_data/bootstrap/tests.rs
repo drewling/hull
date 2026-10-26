@@ -4,7 +4,7 @@ use super::{
     ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
 };
 use hull_core::{
-    Actor, CommandId, ContentBlock, ContentHash, EvidenceEpisode, EvidenceEpisodeId,
+    Actor, CommandId, ContentBlock, ContentHash, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
     EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
     ModelStateRevision, ProjectId, ProjectRelativePath, SourcePermissions, SourceRevision,
     SourceStatus, TaskId, Timestamp, UserModelId, ViewAvailability,
@@ -18,6 +18,50 @@ use uuid::Uuid;
 mod fixtures;
 
 pub(crate) use self::fixtures::block_on_without_tokio;
+
+#[test]
+fn project_event_executor_bridge_waits_and_retries_without_tokio_context() {
+    let fixture = ComposerStartFixture::new();
+    let cursor = fixture
+        .executor
+        .block_on(
+            fixture
+                .runtime
+                .events_after(fixture.project, EventCursor::ZERO),
+        )
+        .unwrap()
+        .next_cursor;
+    let subscription = fixture.data.subscribe_project_events(cursor).unwrap();
+    let data = fixture.data.clone();
+    let runtime = fixture.runtime.clone();
+    let handle = fixture.executor.handle().clone();
+    let project = fixture.project;
+    let writer = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        handle.block_on(runtime.submit(RuntimeCommand::RenameProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Updated from Runtime".into(),
+        }))
+    });
+
+    let (mut subscription, page) =
+        block_on_without_tokio(data.next_project_event_page(subscription))
+            .expect("idle event page wait completes on the Runtime executor");
+    writer
+        .join()
+        .expect("Runtime event writer thread joins")
+        .expect("Runtime project rename succeeds");
+    assert_eq!(page.events.len(), 1);
+    assert!(subscription.acknowledge(page.next_cursor));
+    block_on_without_tokio(data.wait_for_project_event_retry())
+        .expect("retry delay completes without a Tokio context on the caller");
+
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
 
 #[test]
 fn default_route_presentation_uses_configured_model_and_reports_missing_auth_metadata() {
