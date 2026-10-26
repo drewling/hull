@@ -2,7 +2,7 @@
 
 ## Current state
 
-2026-10-26 quality pass: finish and land existing open PRs, but start no new features until the pass is complete. The queued V2 builds below, including 03b, team/Pods work and the operator, are paused rather than cancelled. The remove-work-blocking-limits slice draft remains preserved in design-architect's local scratch, not published or accepted. The next docs change is one short quality-pass plan with owners, strict A1-to-A5 order and done checks, followed by a final code-aligned docs sweep. Existing branches and sessions stay intact.
+2026-10-26 quality pass: finish and land existing open PRs, but start no new features until the pass is complete. The queued V2 builds below, including 03b, team/Pods work and the operator, are paused rather than cancelled. The remove-work-blocking-limits slice draft remains preserved in design-architect's local scratch, not published or accepted. The [quality-pass plan](QUALITY-PASS.md) records owners, strict A1-to-A5 order and done checks, followed by a final code-aligned docs sweep. Existing branches and sessions stay intact.
 
 Build specifications reconciled on 2026-10-25 against current main and the one-switch autonomy. Implementation is queued after V1 slice 12, slice 04 acceptance and Open nits, in that order, not parked at specification. All slice proof boxes remain unchecked. The preserved slice10-contract branch is merged as input. The only V1 document change is the approved build queue.
 
