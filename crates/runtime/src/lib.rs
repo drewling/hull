@@ -37,6 +37,7 @@ mod routine_scheduler_task;
 mod routines;
 mod runtime_builder;
 mod runtime_control;
+mod runtime_lifecycle;
 mod runtime_read;
 mod seat_view;
 mod shell;
@@ -75,6 +76,7 @@ pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use routines::RoutineNextRunPreview;
+pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
     SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -742,19 +744,6 @@ impl Drop for StoreCallGuard {
             .in_flight_store_calls
             .fetch_sub(1, Ordering::AcqRel);
         self.inner.store_calls_changed.notify_waiters();
-    }
-}
-
-struct RuntimeOperationGuard {
-    inner: Arc<RuntimeInner>,
-}
-
-impl Drop for RuntimeOperationGuard {
-    fn drop(&mut self) {
-        self.inner
-            .active_public_operations
-            .fetch_sub(1, Ordering::AcqRel);
-        self.inner.changed.notify_waiters();
     }
 }
 
@@ -1517,175 +1506,6 @@ impl Runtime {
                 .then_with(|| left.route_id.as_str().cmp(right.route_id.as_str()))
         });
         Ok(snapshots)
-    }
-
-    /// Stops new work, cancels or drains active generations, waits for all admitted Store calls
-    /// and their blocking workers to finish, then closes Runtime-owned MCP sessions.
-    ///
-    /// After success, Runtime has joined every admitted Store worker and released its Store handle.
-    /// The coordinator may be reopened while Runtime clones still exist, provided the caller has
-    /// dropped any separately held Store clone.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if cancellation persistence or active-run
-    /// bookkeeping fails, or an MCP shutdown error if a session cannot close.
-    pub async fn shutdown(&self, mode: ShutdownMode) -> Result<ShutdownReport, RuntimeError> {
-        {
-            let _admission = self
-                .inner
-                .admission_gate
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            self.inner.shutting_down.store(true, Ordering::Release);
-        }
-        self.stop_routine_scheduler().await?;
-        let mut cancelled = 0;
-        loop {
-            let changed = self.inner.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-
-            if mode == ShutdownMode::CancelActive {
-                let active = self
-                    .inner
-                    .active
-                    .lock()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                    .iter()
-                    .map(|(run, active)| (*run, active.clone()))
-                    .collect::<Vec<_>>();
-                for (run, active) in active {
-                    if active.cancellation_committed.load(Ordering::Acquire)
-                        || active.terminal_persisted.load(Ordering::Acquire)
-                    {
-                        continue;
-                    }
-                    let finalization = active.finalization.clone();
-                    let _finalization = finalization.lock().await;
-                    let active = self
-                        .inner
-                        .active
-                        .lock()
-                        .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                        .get(&run)
-                        .cloned()
-                        .filter(|active| Arc::ptr_eq(&active.finalization, &finalization));
-                    let Some(active) = active else {
-                        continue;
-                    };
-                    if active.cancellation_committed.load(Ordering::Acquire)
-                        || active.terminal_persisted.load(Ordering::Acquire)
-                    {
-                        continue;
-                    }
-                    if let Err(error) = self.cancel_persisted(run, &active).await {
-                        self.wait_for_store_calls().await;
-                        return Err(error);
-                    }
-                    cancelled += 1;
-                }
-            }
-
-            let active_empty = self
-                .inner
-                .active
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .is_empty();
-            let reservations_empty = self
-                .inner
-                .reservations
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .is_empty();
-            let operations_finished =
-                self.inner.active_public_operations.load(Ordering::Acquire) == 0;
-            if active_empty && reservations_empty && operations_finished {
-                break;
-            }
-            changed.await;
-        }
-        let still_running = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .len();
-        self.wait_for_store_calls().await;
-        self.inner.shell_tasks.shutdown().await;
-        self.shutdown_terminals().await?;
-        close_mcp_sessions(&self.inner.mcp_sessions)
-            .await
-            .map_err(|_| RuntimeError::McpShutdown)?;
-        let store = self
-            .inner
-            .store
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .take();
-        drop(store);
-        Ok(ShutdownReport {
-            cancelled,
-            still_running,
-        })
-    }
-
-    async fn cancel(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let initial_active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .get(&run)
-            .cloned()
-            .ok_or(RuntimeError::RunNotActive)?;
-        let finalization = initial_active.finalization.clone();
-        let _finalization = finalization.lock().await;
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .get(&run)
-            .cloned()
-            .filter(|active| Arc::ptr_eq(&active.finalization, &finalization))
-            .ok_or(RuntimeError::RunNotActive)?;
-        self.cancel_persisted_with_id(command_id, run, &active)
-            .await
-    }
-
-    async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {
-        self.cancel_persisted_with_id(CommandId::new(), run, active)
-            .await
-            .map(|_| ())
-    }
-
-    async fn cancel_persisted_with_id(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        active: &ActiveRun,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let fence = active.fence;
-        let attempt = active.attempt;
-        let receipt = self
-            .store_call(move |store| {
-                if let Some(attempt) = attempt {
-                    store.cancel_run_attempt(command_id, run, attempt, fence)
-                } else {
-                    store.transition_run(command_id, run, RunState::Cancelled, fence)
-                }
-            })
-            .await?;
-        active.cancellation_committed.store(true, Ordering::Release);
-        active.terminal_persisted.store(true, Ordering::Release);
-        active.cancellation.cancel();
-        Ok(receipt)
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -3107,36 +2927,6 @@ impl Runtime {
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
-    }
-
-    fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {
-        let _admission = self
-            .inner
-            .admission_gate
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if self.inner.shutting_down.load(Ordering::Acquire) {
-            return Err(RuntimeError::ShuttingDown);
-        }
-        self.inner
-            .active_public_operations
-            .fetch_add(1, Ordering::AcqRel);
-        let guard = RuntimeOperationGuard {
-            inner: self.inner.clone(),
-        };
-        Ok(guard)
-    }
-
-    async fn wait_for_store_calls(&self) {
-        loop {
-            let changed = self.inner.store_calls_changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            if self.inner.in_flight_store_calls.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            changed.await;
-        }
     }
 
     async fn run_terminal_state(
