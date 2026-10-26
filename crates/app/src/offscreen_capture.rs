@@ -82,7 +82,7 @@ impl OffscreenCapture {
         // The hidden window starts from the owner's real cursor position, which would leave a
         // hover state wherever it happens to sit. Park the pointer outside the window instead.
         cx.update_window(window, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            next_frame(window, cx);
             dispatch(&Step::Move(point(px(-1.), px(-1.))), window, cx);
         })
         .map_err(|error| error.to_string())?;
@@ -94,7 +94,7 @@ impl OffscreenCapture {
                     let path = self.out.join(format!("{name}.png"));
                     let image = cx
                         .update_window(window, |_, window, cx| {
-                            window.draw(cx).clear(cx);
+                            next_frame(window, cx);
                             window.render_to_image()
                         })
                         .map_err(|error| error.to_string())?
@@ -107,7 +107,7 @@ impl OffscreenCapture {
                 input => {
                     cx.update_window(window, |_, window, cx| {
                         // Dispatch runs against the last rendered frame, so bring it up to date.
-                        window.draw(cx).clear(cx);
+                        next_frame(window, cx);
                         dispatch(input, window, cx);
                     })
                     .map_err(|error| error.to_string())?;
@@ -117,6 +117,14 @@ impl OffscreenCapture {
         }
         Ok(())
     }
+}
+
+/// Stands in for the platform frame loop, which never runs for a hidden window: first the
+/// `on_next_frame` callbacks (views move focus there, for example onto an Undo confirm, so
+/// skipping them sends later keys to the wrong element), then a draw.
+fn next_frame(window: &mut Window, cx: &mut App) {
+    window.simulate_next_frame(cx);
+    window.draw(cx).clear(cx);
 }
 
 fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
