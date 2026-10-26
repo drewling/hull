@@ -48,7 +48,11 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error when authorization, cursor validation, journal integrity, or bounds fail.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_lines,
+        reason = "The owned query input defines the authorization and cursor boundary for one bounded briefing page."
+    )]
     pub fn briefing_page(&self, input: BriefingPageInput) -> Result<BriefingPage, StoreError> {
         if input.actor != Actor::User {
             return Err(StoreError::BriefingNotAuthorized);
@@ -193,7 +197,10 @@ impl Store {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This projection keeps event selection and bounded payload decoding together for one briefing snapshot."
+)]
 fn project_events(
     transaction: &rusqlite::Transaction<'_>,
     events: Vec<EventEnvelope>,
@@ -622,7 +629,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One integration test verifies answer-event pins against the latest persisted decision metadata."
+    )]
     fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("decision-briefing.sqlite3");

@@ -19,7 +19,10 @@ fn journal_counts(database: &Path) -> (i64, i64) {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One public-surface test checks authorization failure, no mutation, and bounded page results together."
+)]
 fn public_briefing_rejects_empty_authorization_without_mutating_store_and_keeps_bounds() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("briefing-authorization.sqlite3");
