@@ -364,31 +364,60 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let keymap = cx.try_global::<crate::keymap::KeymapState>();
+        let named_action = keymap.and_then(|keymap| {
+            [
+                (
+                    crate::keymap::ActionId::AcceptInbox,
+                    InboxKeyAction::AcceptSelected,
+                ),
+                (
+                    crate::keymap::ActionId::NextInbox,
+                    InboxKeyAction::MoveSelection(1),
+                ),
+                (
+                    crate::keymap::ActionId::PreviousInbox,
+                    InboxKeyAction::MoveSelection(-1),
+                ),
+                (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
+            ]
+            .into_iter()
+            .find_map(|(id, action)| {
+                crate::keymap::matches_state(event, id, keymap).then_some(action)
+            })
+        });
+        let key = event.keystroke.key.to_ascii_lowercase();
         if self.editor.read(cx).focus_handle(cx).is_focused(window)
             || event.is_held
-            || event.keystroke.modifiers.platform
-            || event.keystroke.modifiers.control
-            || event.keystroke.modifiers.alt
+            || ((event.keystroke.modifiers.platform
+                || event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt)
+                && named_action.is_none())
         {
             return false;
         }
-        match inbox_key_action(
-            &event.keystroke.key,
-            InboxKeyContext {
-                detail_open: self.detail_open,
-                can_snooze: self.state.can_answer(),
-                proposal_action: if self.current_proposal_is_actionable() {
-                    InboxActionAvailability::Available
-                } else {
-                    InboxActionAvailability::Unavailable
-                },
-                retry: if self.can_retry_selected() {
-                    InboxActionAvailability::Available
-                } else {
-                    InboxActionAvailability::Unavailable
-                },
+        let context = InboxKeyContext {
+            detail_open: self.detail_open,
+            can_snooze: self.state.can_answer(),
+            proposal_action: if self.current_proposal_is_actionable() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
             },
-        ) {
+            retry: if self.can_retry_selected() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
+            },
+        };
+        let action = named_action.unwrap_or_else(|| {
+            if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
+                InboxKeyAction::Unhandled
+            } else {
+                inbox_key_action(&key, context)
+            }
+        });
+        match action {
             InboxKeyAction::CloseDetail => {
                 self.detail_open = false;
                 cx.notify();

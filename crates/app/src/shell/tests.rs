@@ -253,6 +253,46 @@ fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
 }
 
 #[gpui::test]
+fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+    let mut keymap = crate::keymap::KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+    keymap
+        .set(
+            crate::keymap::ActionId::OpenCommandPalette,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("persist test shortcut");
+    test_cx.update(|cx| cx.set_global(keymap));
+
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| {
+        assert!(!harness.read(cx).shell.read(cx).palette.is_open());
+    });
+    window.simulate_keystrokes("cmd-p");
+    window.update(|_, cx| {
+        assert!(harness.read(cx).shell.read(cx).palette.is_open());
+    });
+}
+
+#[gpui::test]
 fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {

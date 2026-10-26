@@ -27,8 +27,8 @@ use crate::{
     launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        TOGGLE_SIDEBAR_SHORTCUT, app_palette_results, app_palette_results_with_control,
-        append_prompt_commands, label_match_ranges,
+        app_palette_results, app_palette_results_with_control, append_prompt_commands,
+        apply_keymap_shortcuts, label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
@@ -43,6 +43,7 @@ use crate::{
 
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
+use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 use palette_rendering::app_shell_palette_overlay;
 use project_home_rendering::project_home_view;
@@ -118,6 +119,7 @@ pub struct AppShell {
     capture_retry_proposal: bool,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     user_model_view: Option<gpui::Entity<UserModelView>>,
+    shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
@@ -463,6 +465,9 @@ impl AppShell {
 
     #[allow(clippy::too_many_lines)]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
+        if cx.try_global::<KeymapState>().is_none() {
+            cx.set_global(KeymapState::load());
+        }
         let snapshot = launch
             .fixture
             .clone()
@@ -499,6 +504,7 @@ impl AppShell {
             capture_retry_proposal: launch.capture_retry_proposal,
             routines_view: None,
             user_model_view: None,
+            shortcuts_view: None,
             new_work: None,
             new_work_subscription: None,
             new_work_notice: None,
@@ -1083,6 +1089,9 @@ impl AppShell {
                     start_work_reason,
                     control_state,
                 );
+                if let Some(keymap) = cx.try_global::<KeymapState>() {
+                    apply_keymap_shortcuts(&mut items, keymap);
+                }
                 match registry {
                     Ok(registry) => append_prompt_commands(&mut items, registry.entries()),
                     Err(error) => shell.palette_notice = Some(error),
@@ -1159,55 +1168,7 @@ impl AppShell {
         if self.handle_seat_control_shortcut(event, window, cx) {
             return;
         }
-        if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
-            if self.palette.is_open() {
-                self.close_palette(window, cx);
-            } else {
-                self.palette_notice = None;
-                self.remember_palette_focus();
-                let selected_id = self
-                    .selected_index
-                    .and_then(|index| self.snapshot.seats.get(index))
-                    .map(|seat| seat.id.as_str());
-                let start_work_reason = self
-                    .new_work
-                    .as_ref()
-                    .map_or(Some("Open New work first"), |composer| {
-                        composer.read(cx).palette_start_reason()
-                    });
-                self.palette.replace_items(app_palette_results_with_control(
-                    &self.snapshot,
-                    selected_id,
-                    start_work_reason,
-                    self.selected_control_action_state(cx),
-                ));
-                self.palette.prioritize_running_seats(&self.snapshot.seats);
-                self.palette.open();
-                self.refresh_palette_commands(cx);
-                self.focus_handle.focus(window, cx);
-            }
-            cx.notify();
-            return;
-        }
-        if event.keystroke.modifiers.platform
-            && event.keystroke.modifiers.shift
-            && key.eq_ignore_ascii_case("o")
-            && !event.is_held
-            && !self.palette.is_open()
-            && self.new_work.is_none()
-        {
-            self.ui.switcher_open = !self.ui.switcher_open;
-            window.prevent_default();
-            cx.notify();
-            return;
-        }
-        if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("n") && !event.is_held {
-            self.open_new_work(window, cx);
-            window.prevent_default();
-            return;
-        }
-        if self.schedule_shortcut_requested(event, key, window, cx) {
-            window.prevent_default();
+        if self.handle_named_shortcut(event, window, cx) {
             return;
         }
         if self.palette.is_open() {
@@ -1239,6 +1200,100 @@ impl AppShell {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
+    }
+
+    fn handle_named_shortcut(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::OpenCommandPalette, state))
+        {
+            if self.palette.is_open() {
+                self.close_palette(window, cx);
+            } else {
+                self.palette_notice = None;
+                self.remember_palette_focus();
+                let selected_id = self
+                    .selected_index
+                    .and_then(|index| self.snapshot.seats.get(index))
+                    .map(|seat| seat.id.as_str());
+                let start_work_reason = self
+                    .new_work
+                    .as_ref()
+                    .map_or(Some("Open New work first"), |composer| {
+                        composer.read(cx).palette_start_reason()
+                    });
+                let mut items = app_palette_results_with_control(
+                    &self.snapshot,
+                    selected_id,
+                    start_work_reason,
+                    self.selected_control_action_state(cx),
+                );
+                if let Some(keymap) = cx.try_global::<KeymapState>() {
+                    apply_keymap_shortcuts(&mut items, keymap);
+                }
+                self.palette.replace_items(items);
+                self.palette.prioritize_running_seats(&self.snapshot.seats);
+                self.palette.open();
+                self.refresh_palette_commands(cx);
+                self.focus_handle.focus(window, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        if cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::SwitchProject, state))
+            && !event.is_held
+            && !self.palette.is_open()
+            && self.new_work.is_none()
+        {
+            self.ui.switcher_open = !self.ui.switcher_open;
+            window.prevent_default();
+            cx.notify();
+            return true;
+        }
+        if cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::NewWork, state))
+            && !event.is_held
+        {
+            self.open_new_work(window, cx);
+            window.prevent_default();
+            return true;
+        }
+        if cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::OpenSettings, state))
+            && !event.is_held
+        {
+            self.open_settings(window, cx);
+            window.prevent_default();
+            return true;
+        }
+        if cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::OpenInbox, state))
+            && !event.is_held
+        {
+            self.destination = AppDestination::Inbox;
+            self.initialize_inbox(window, cx);
+            if let Some(inbox) = &self.inbox {
+                inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+            }
+            window.prevent_default();
+            cx.notify();
+            return true;
+        }
+        if self.schedule_shortcut_requested(event, window, cx) {
+            window.prevent_default();
+            return true;
+        }
+        false
     }
 
     fn swallow_palette_enter_repeat(
@@ -1294,19 +1349,17 @@ impl AppShell {
     fn schedule_shortcut_requested(
         &mut self,
         event: &gpui::KeyDownEvent,
-        key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !is_schedule_shortcut(
-            event.keystroke.modifiers.platform,
-            event.keystroke.modifiers.shift,
-            key,
-            event.is_held,
-        ) || !self
-            .new_work
-            .as_ref()
-            .is_some_and(|composer| composer.read(cx).is_open())
+        if !cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::ScheduleWork, state))
+            || event.is_held
+            || !self
+                .new_work
+                .as_ref()
+                .is_some_and(|composer| composer.read(cx).is_open())
         {
             return false;
         }
@@ -1336,7 +1389,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        if event.keystroke.modifiers.platform && key == TOGGLE_SIDEBAR_SHORTCUT.key {
+        if cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::ToggleSidebar, state))
+        {
             if !event.is_held {
                 self.toggle_sidebar_overlay(window, true, cx);
                 cx.notify();
@@ -1538,7 +1594,14 @@ impl AppShell {
         let key = event.keystroke.key.as_str();
         let wide_mode = window.bounds().size.width >= px(960.);
         if event.keystroke.modifiers.platform
-            && key == TOGGLE_SIDEBAR_SHORTCUT.key
+            && keymap::matches_parts_state(
+                key,
+                event.keystroke.modifiers.platform,
+                event.keystroke.modifiers.shift,
+                ActionId::ToggleSidebar,
+                cx.try_global::<KeymapState>()
+                    .unwrap_or(&KeymapState::default()),
+            )
             && !event.is_held
         {
             self.toggle_roster_sidebar(window, cx);
@@ -1608,10 +1671,12 @@ impl AppShell {
     }
 }
 
+#[cfg(test)]
 fn is_schedule_shortcut(platform_modifier: bool, shift: bool, key: &str, is_held: bool) -> bool {
     platform_modifier && shift && key.eq_ignore_ascii_case("s") && !is_held
 }
 
+#[cfg(test)]
 fn is_seat_control_shortcut(
     platform_modifier: bool,
     shift: bool,
@@ -1829,15 +1894,13 @@ impl Render for AppShell {
             this.clear_keyboard_navigation(cx);
         }))
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-            let key = event.keystroke.key.as_str();
-            let palette_shortcut =
-                event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k");
-            let seat_control_shortcut = is_seat_control_shortcut(
-                event.keystroke.modifiers.platform,
-                event.keystroke.modifiers.shift,
-                key,
-                event.is_held,
-            );
+            let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
+                keymap::matches_state(event, ActionId::OpenCommandPalette, state)
+            });
+            let seat_control_shortcut = !event.is_held
+                && cx.try_global::<KeymapState>().is_some_and(|state| {
+                    keymap::matches_state(event, ActionId::SeatControl, state)
+                });
             if this.palette.is_open() || palette_shortcut || seat_control_shortcut {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
@@ -2205,7 +2268,53 @@ impl AppShell {
         if self.destination == AppDestination::UserModel {
             return render_user_model_content(self.user_model_view.as_ref(), theme);
         }
-        let content = if let Some(index) = self.selected_index {
+        if self.destination == AppDestination::Settings {
+            return self.shortcuts_view.as_ref().map_or_else(
+                || {
+                    empty_state(
+                        "Shortcuts unavailable",
+                        "Settings could not be opened.",
+                        theme,
+                    )
+                    .into_any_element()
+                },
+                |view| {
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .child(view.clone())
+                        .into_any_element()
+                },
+            );
+        }
+        let content = if self.selected_index.is_some() {
+            self.render_selected_seat_content(theme, window, cx)
+        } else {
+            main_region(&self.snapshot, theme, cx).into_any_element()
+        };
+
+        if disconnected_banner_visible(&self.snapshot) {
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .bg(theme.bg)
+                .child(disconnected_banner(theme))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        }
+    }
+
+    fn render_selected_seat_content(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
             let runtime_seat = seat_id.and_then(|seat_id| {
                 self.runtime_seats
@@ -2266,20 +2375,6 @@ impl AppShell {
             }
         } else {
             main_region(&self.snapshot, theme, cx).into_any_element()
-        };
-
-        if disconnected_banner_visible(&self.snapshot) {
-            div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .flex_col()
-                .bg(theme.bg)
-                .child(disconnected_banner(theme))
-                .child(content)
-                .into_any_element()
-        } else {
-            content
         }
     }
 }
@@ -2586,6 +2681,11 @@ fn sidebar(
                 selection,
             ));
     }
+    sidebar = sidebar.child(settings_sidebar_row(
+        theme,
+        selection.destination == AppDestination::Settings,
+        shell.clone(),
+    ));
     sidebar.child(provider_usage_footer(provider_usage, theme))
 }
 
@@ -2608,6 +2708,37 @@ fn provider_usage_footer(
                 crate::provider_usage::provider_chip(provider, theme).into_any_element()
             }))
     })
+}
+
+fn settings_sidebar_row(
+    theme: &Theme,
+    active: bool,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    HullRow::new("sidebar-settings", theme)
+        .selected(active)
+        .h(px(36.))
+        .w_full()
+        .items_center()
+        .px(px(crate::sidebar::ROW_PAD_X))
+        .text_size(px(BODY_SIZE))
+        .accessibility_label("Settings and shortcuts")
+        .on_click(move |_, window, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        })
+        .child(
+            h_flex()
+                .h(px(28.))
+                .gap(px(crate::sidebar::STATUS_GAP))
+                .child(
+                    div()
+                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .flex()
+                        .justify_center()
+                        .child("⚙"),
+                )
+                .child("Settings"),
+        )
 }
 
 fn sidebar_seat_roster(
@@ -2820,6 +2951,7 @@ fn narrow_sidebar(
         .iter()
         .map(|seat| (seat.status, seat.name.clone()))
         .collect::<Vec<_>>();
+    let settings_shell = shell.clone();
     div()
         .w(px(SIDEBAR_RAIL_WIDTH))
         .h_full()
@@ -2877,6 +3009,20 @@ fn narrow_sidebar(
             })
             .flex_1()
             .w_full(),
+        )
+        .child(
+            HullRow::new("rail-settings", &theme)
+                .focusable()
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .accessibility_label("Settings and shortcuts")
+                .tooltip("Settings and shortcuts")
+                .child("⚙")
+                .on_click(move |_, window, cx| {
+                    let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                }),
         )
 }
 

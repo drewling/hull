@@ -741,6 +741,14 @@ impl Render for SeatView {
             .child(crate::control_bar::render(
                 self.control,
                 &self.theme,
+                cx.try_global::<crate::keymap::KeymapState>()
+                    .and_then(|keymap| {
+                        crate::keymap::display_state_chord(
+                            crate::keymap::ActionId::SeatControl,
+                            keymap,
+                        )
+                    })
+                    .map(|shortcut| shortcut.to_string()),
                 cx.listener(|this, _, _, cx| match this.control {
                     ControlPresentation::YouHaveControl => this.hand_back(cx),
                     _ => this.take_control(cx),

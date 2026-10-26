@@ -14,6 +14,7 @@ use crate::{
 pub(crate) fn render(
     presentation: ControlPresentation,
     theme: &Theme,
+    shortcut: Option<String>,
     on_action: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let (status, action) = match presentation {
@@ -66,7 +67,12 @@ pub(crate) fn render(
                 .child(label)
                 .focusable()
                 .debug_selector(|| "seat-control-action".into())
-                .tooltip(move |window, cx| Tooltip::new(format!("{label} (⌘⇧T)")).build(window, cx))
+                .tooltip(move |window, cx| {
+                    let hint = shortcut
+                        .as_ref()
+                        .map_or_else(String::new, |shortcut| format!(" ({shortcut})"));
+                    Tooltip::new(format!("{label}{hint}")).build(window, cx)
+                })
                 .on_click(on_action),
         );
     }

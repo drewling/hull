@@ -17,6 +17,7 @@ use hull_runtime::{CreateWorkInput, ProjectListItem};
 
 use crate::{
     composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
+    keymap::{self, ActionId, KeymapState},
     shell::{
         AppShell,
         runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
@@ -193,6 +194,7 @@ fn is_submit_press_enter(event: &InputEvent) -> bool {
     )
 }
 
+#[cfg(test)]
 fn is_sample_voice_shortcut(platform_modifier: bool, shift: bool, key: &str) -> bool {
     sample_voice_preview_enabled() && platform_modifier && shift && key.eq_ignore_ascii_case("v")
 }
@@ -1005,11 +1007,12 @@ impl NewWorkComposer {
                 window.focus_next(cx);
             }
             window.prevent_default();
-        } else if is_sample_voice_shortcut(
-            event.keystroke.modifiers.platform,
-            event.keystroke.modifiers.shift,
-            key,
-        ) {
+        } else if !event.is_held
+            && cx.try_global::<KeymapState>().is_some_and(|state| {
+                sample_voice_preview_enabled()
+                    && keymap::matches_state(event, ActionId::PreviewSampleVoiceDraft, state)
+            })
+        {
             self.toggle_sample_voice_draft(window.window_handle(), window, cx);
             window.prevent_default();
         }

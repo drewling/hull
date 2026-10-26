@@ -13,6 +13,7 @@ pub(in crate::shell) enum AppDestination {
     ProjectHome,
     Routines,
     UserModel,
+    Settings,
 }
 
 pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
@@ -26,6 +27,17 @@ pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
 }
 
 impl AppShell {
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts_view.is_none() {
+            self.shortcuts_view =
+                Some(cx.new(|cx| crate::shortcuts_view::ShortcutsView::new(window, cx)));
+        }
+        self.destination = AppDestination::Settings;
+        self.selected_index = None;
+        self.seat_view_target = None;
+        cx.notify();
+    }
+
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
             self.new_work_notice = Some("Connect to Runtime to view routines".to_owned());
