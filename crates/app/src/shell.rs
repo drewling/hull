@@ -51,6 +51,7 @@ mod destination_navigation;
 mod palette_interactions;
 mod palette_rendering;
 mod palette_rows;
+mod project_home_age;
 mod project_home_rendering;
 mod sidebar_rendering;
 mod sidebar_rows;
