@@ -59,7 +59,7 @@ pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError
     } else {
         encode_legacy(input)
     };
-    payload.map_err(|_| RuntimeError::CommandPayloadEncoding)
+    payload.map_err(RuntimeError::CommandPayloadEncodingCause)
 }
 
 fn encode_seat_message(
@@ -198,6 +198,18 @@ pub(crate) fn route_plan_hash(routes: &[(AttemptId, RouteId)]) -> Vec<(String, S
 mod tests {
     use super::*;
     use hull_core::{ContentBlock, ContentHash, MessageId, ProjectRelativePath, Role};
+
+    #[test]
+    fn payload_encoding_error_retains_source_and_public_message() {
+        let cause = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let error = RuntimeError::CommandPayloadEncodingCause(cause);
+
+        assert_eq!(
+            error.to_string(),
+            "Generate command payload could not be encoded"
+        );
+        assert!(std::error::Error::source(&error).is_some());
+    }
 
     #[test]
     fn route_plan_hash_preserves_attempt_order_and_route_values() {
