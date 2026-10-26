@@ -1,0 +1,220 @@
+//! Keyboard recovery on the empty and failed states: Tab from Update must
+//! reach the control the body actually draws (Retry or Go to Inbox), never a
+//! belief list that is not on screen.
+
+use gpui::{
+    Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Render,
+    VisualTestContext, Window, div, prelude::*,
+};
+
+use super::UserModelView;
+use crate::decisions_view::ShowInbox;
+use crate::shell::runtime_data::RuntimeProjectData;
+
+/// Stands in for the shell around the page: it falls back to the window tab
+/// order when the page does not route Tab itself, as `AppShell` does, and
+/// counts Go to Inbox.
+struct PageHost {
+    view: Entity<UserModelView>,
+    inbox_opened: usize,
+}
+
+impl Render for PageHost {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .on_action(cx.listener(|host, _: &ShowInbox, _, _| host.inbox_opened += 1))
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "tab" {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                }
+            }))
+            .child(self.view.clone())
+    }
+}
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    _executor: tokio::runtime::Runtime,
+    data: RuntimeProjectData,
+}
+
+fn fixture() -> Fixture {
+    let root = tempfile::tempdir().expect("test data directory");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime executor");
+    let runtime = hull_runtime::Runtime::new(
+        hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let project = hull_core::ProjectId::new();
+    executor
+        .block_on(runtime.submit(hull_runtime::RuntimeCommand::CreateProject {
+            command_id: hull_core::CommandId::new(),
+            project,
+            name: "Recovery focus".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Recovery focus",
+    );
+    Fixture {
+        _root: root,
+        _executor: executor,
+        data,
+    }
+}
+
+fn open_page<'a>(
+    test_cx: &'a mut gpui::TestAppContext,
+    data: &RuntimeProjectData,
+) -> (Entity<PageHost>, &'a mut VisualTestContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let data = data.clone();
+    test_cx.add_window_view(move |window, cx| PageHost {
+        view: cx.new(|cx| UserModelView::new(data, window, cx)),
+        inbox_opened: 0,
+    })
+}
+
+fn view_stops(host: &Entity<PageHost>, window: &mut VisualTestContext) -> Vec<FocusHandle> {
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        vec![
+            view.scope_focus.clone(),
+            view.learn_focus.clone(),
+            view.suggest_focus.clone(),
+            view.update_focus.clone(),
+            view.list_focus.clone(),
+        ]
+    })
+}
+
+/// Focuses Update, presses Tab and returns what took focus.
+fn tab_past_update(host: &Entity<PageHost>, window: &mut VisualTestContext) -> FocusHandle {
+    window.update(|window, cx| {
+        let update = host.read(cx).view.read(cx).update_focus.clone();
+        update.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("tab");
+    let stops = view_stops(host, window);
+    window.update(|window, cx| {
+        let focused = window
+            .focused(cx)
+            .expect("Tab from Update keeps focus in the window");
+        for (name, stop) in ["Scope", "Learn", "Suggest", "Update", "Beliefs"]
+            .iter()
+            .zip(&stops)
+        {
+            assert_ne!(&focused, stop, "Tab from Update landed on {name}");
+        }
+        focused
+    })
+}
+
+/// Shift-Tab from the recovery control goes back to Update.
+fn assert_shift_tab_returns_to_update(host: &Entity<PageHost>, window: &mut VisualTestContext) {
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        let update = host.read(cx).view.read(cx).update_focus.clone();
+        assert!(update.is_focused(window), "Shift-Tab returns to Update");
+    });
+}
+
+fn press_enter(window: &mut VisualTestContext) {
+    let keystroke = Keystroke::parse("enter").expect("enter parses");
+    window.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(KeyUpEvent { keystroke });
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn tab_from_update_reaches_retry_when_loading_failed(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.bundle = None;
+            view.loading = false;
+            view.failed = true;
+            cx.notify();
+        });
+    });
+
+    tab_past_update(&host, window);
+    assert_shift_tab_returns_to_update(&host, window);
+
+    tab_past_update(&host, window);
+    press_enter(window);
+    wait_until(&host, window, |view| view.bundle.is_some());
+    window.update(|_, cx| {
+        assert!(
+            !host.read(cx).view.read(cx).failed,
+            "Enter on the focused Retry reloads the model"
+        );
+    });
+}
+
+/// Waits for the view's Runtime-backed load, which completes off the
+/// gpui executor.
+fn wait_until(
+    host: &Entity<PageHost>,
+    window: &mut VisualTestContext,
+    done: impl Fn(&UserModelView) -> bool,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        window.run_until_parked();
+        if window.update(|_, cx| done(host.read(cx).view.read(cx))) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "user model did not reload"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
+fn tab_from_update_reaches_go_to_inbox_when_nothing_is_learned(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        let bundle = view.bundle.as_ref().expect("a fresh model loads");
+        assert!(
+            bundle.snapshot.active_revision.is_none(),
+            "a fresh model has learned nothing"
+        );
+    });
+
+    tab_past_update(&host, window);
+    press_enter(window);
+    assert_eq!(window.update(|_, cx| host.read(cx).inbox_opened), 1);
+
+    tab_past_update(&host, window);
+    assert_shift_tab_returns_to_update(&host, window);
+}

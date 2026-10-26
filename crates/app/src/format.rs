@@ -28,6 +28,22 @@ pub(crate) fn relative_age(elapsed_seconds: i64) -> String {
     format!("{}y", months / 12)
 }
 
+/// Local month and day for a dated list entry: `Oct 26`.
+pub(crate) fn local_month_day(at: hull_core::Timestamp) -> String {
+    at.as_utc()
+        .with_timezone(&chrono::Local)
+        .format("%b %-d")
+        .to_string()
+}
+
+/// Local month, day and time for a last-updated label: `Oct 26, 3:04 PM`.
+pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
+    at.as_utc()
+        .with_timezone(&chrono::Local)
+        .format("%b %-d, %-I:%M %p")
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::relative_age;
