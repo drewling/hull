@@ -272,6 +272,19 @@ impl TranscriptView {
         cx.notify();
     }
 
+    pub(crate) fn refresh_from_durable_event(&mut self, cx: &mut Context<Self>) {
+        self.request_generation = self.request_generation.wrapping_add(1);
+        self.load_task = None;
+        self.blocks.clear();
+        self.next_cursor = None;
+        self.list.reset(0);
+        self.loading = false;
+        self.error = None;
+        self.first_page_loaded = false;
+        self.load_next_page(cx);
+        cx.notify();
+    }
+
     fn accept_page(&mut self, page: TranscriptContentPage) {
         if page.project != self.target.project || Some(page.run) != self.run {
             self.error = Some("This transcript page no longer matches the selected seat.");

@@ -66,7 +66,7 @@ use runtime_data::new_work::{
 };
 use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
 };
 #[allow(clippy::wildcard_imports)]
 use sidebar_rows::*;
@@ -160,11 +160,15 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    project_event_task: Option<Task<()>>,
+    project_event_generation: u64,
+    project_event_cursor: Option<hull_core::EventCursor>,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     focus_handle: FocusHandle,
+    window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
@@ -456,6 +460,7 @@ impl AppShell {
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
+        let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -525,6 +530,9 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            project_event_task: None,
+            project_event_generation: 0,
+            project_event_cursor: None,
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
             _contrast_task: contrast_task,
@@ -533,6 +541,7 @@ impl AppShell {
                 ..Default::default()
             },
             focus_handle,
+            window_handle,
             main_content_focus,
             overlay_focus_handle,
             palette_return_focus: None,
@@ -698,7 +707,8 @@ impl AppShell {
             cx.notify();
             return;
         }
-        if let Some(data) = self.runtime_data.as_ref() {
+        if let Some(data) = self.runtime_data.clone() {
+            self.reset_project_event_consumer();
             self.runtime_data = Some(data.for_project(project, name));
             self.destination = AppDestination::ProjectHome;
             self.selected_index = None;
@@ -716,6 +726,12 @@ impl AppShell {
     ) {
         self.ui.appearance_override = appearance;
         cx.notify();
+    }
+
+    fn reset_project_event_consumer(&mut self) {
+        self.project_event_generation = self.project_event_generation.wrapping_add(1);
+        drop(self.project_event_task.take());
+        self.project_event_cursor = None;
     }
 
     fn rename_project(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
@@ -775,6 +791,7 @@ impl AppShell {
                 match result {
                     Ok(_) => {
                         if let Some((project, name)) = select_created {
+                            shell.reset_project_event_consumer();
                             if let Some(data) = shell.runtime_data.as_ref() {
                                 shell.runtime_data = Some(data.for_project(project, name));
                             }
@@ -893,10 +910,15 @@ impl AppShell {
         home.snoozed = snoozed;
         self.project_home = Some(home);
         let project_name = data.project_name().to_owned();
+        let event_generation = self.project_event_generation;
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.load_project_home(selection).await;
             let _ = this.update(cx, |shell, cx| {
                 let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
+                let snapshot_cursor = seat_snapshot
+                    .as_ref()
+                    .filter(|snapshot| snapshot.project == selection.project())
+                    .map(|snapshot| snapshot.cursor);
                 if let Some(model) = shell.project_home.as_mut()
                     && model.apply(outcome)
                 {
@@ -920,10 +942,199 @@ impl AppShell {
                     drop(shell.project_home_task.take());
                     cx.notify();
                 }
+                if let (Some(cursor), Some(data)) = (snapshot_cursor, shell.runtime_data.clone())
+                    && data.project() == selection.project()
+                    && shell.project_event_generation == event_generation
+                    && shell.project_event_task.is_none()
+                {
+                    let cursor = shell.project_event_cursor.unwrap_or(cursor);
+                    shell.start_project_event_consumer(data, cursor, event_generation, cx);
+                }
             });
         });
         self.project_home_task = Some(task);
         cx.notify();
+    }
+
+    fn start_project_event_consumer(
+        &mut self,
+        data: RuntimeProjectData,
+        cursor: hull_core::EventCursor,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let project = data.project();
+        let window_handle = self.window_handle;
+        self.project_event_cursor = Some(cursor);
+        self.project_event_task = Some(cx.spawn(async move |this, cx| {
+            if let Ok(mut subscription) = data.subscribe_project_events(cursor) {
+                'feed: loop {
+                    let page = match subscription.next_page().await {
+                        Ok(page) => page,
+                        Err(_) => break,
+                    };
+                    let after = subscription.cursor();
+                    if !valid_project_event_page(&page, project, after) {
+                        break;
+                    }
+
+                    loop {
+                        let selection = ProjectSelection::new(project, CommandId::new());
+                        let outcome = data.load_project(selection).await;
+                        let snapshot = match outcome.result {
+                            Ok(snapshot)
+                                if snapshot.project == project
+                                    && snapshot.availability
+                                        == hull_core::ViewAvailability::Available(())
+                                    && snapshot.cursor >= page.next_cursor =>
+                            {
+                                snapshot
+                            }
+                            Err(ProjectLoadError::Busy) => {
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                                continue;
+                            }
+                            _ => break 'feed,
+                        };
+                        let applied = cx.update_window(window_handle, |_, window, app| {
+                            this.update(app, |shell, cx| {
+                                shell.apply_project_event_snapshot(
+                                    project,
+                                    generation,
+                                    snapshot,
+                                    page.next_cursor,
+                                    &page,
+                                    window,
+                                    cx,
+                                )
+                            })
+                        });
+                        if !matches!(applied, Ok(Ok(true))) {
+                            break 'feed;
+                        }
+                        if !subscription.acknowledge(page.next_cursor) {
+                            break 'feed;
+                        }
+                        break;
+                    }
+                }
+            }
+            let _ = this.update(cx, |shell, cx| {
+                if shell.project_event_generation == generation {
+                    shell.project_event_task = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn apply_project_event_snapshot(
+        &mut self,
+        project: ProjectId,
+        generation: u64,
+        snapshot: hull_core::SeatViewSnapshot,
+        cursor: hull_core::EventCursor,
+        page: &hull_runtime::EventPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.project_event_generation != generation
+            || self
+                .runtime_data
+                .as_ref()
+                .is_none_or(|data| data.project() != project)
+            || snapshot.project != project
+            || snapshot.cursor < cursor
+            || snapshot.seats.iter().any(|seat| seat.project != project)
+        {
+            return false;
+        }
+
+        let previously_selected = self
+            .selected_index
+            .and_then(|index| self.snapshot.seats.get(index))
+            .map(|seat| seat.id.clone());
+        let project_name = self
+            .runtime_data
+            .as_ref()
+            .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned());
+        self.runtime_seats.clone_from(&snapshot.seats);
+        self.snapshot = AppSnapshot::from_runtime(project_name, snapshot.clone());
+        self.selected_index = selected_seat_position(
+            &self.snapshot.seats,
+            &mut self.started_seat_to_select,
+            previously_selected.as_deref(),
+        );
+        self.rail_index = self
+            .selected_index
+            .unwrap_or(0)
+            .min(self.snapshot.seats.len().saturating_sub(1));
+        self.project_event_cursor = Some(cursor);
+
+        if let Some(home) = self.project_home.as_mut() {
+            home.apply_seat_snapshot(&snapshot);
+        }
+
+        let selected_seat = self.selected_index.and_then(|index| {
+            let selected_id = self.snapshot.seats.get(index)?.id.as_str();
+            self.runtime_seats
+                .iter()
+                .find(|seat| seat.seat.to_string() == selected_id)
+                .cloned()
+        });
+        if let (Some(data), Some(seat)) = (self.runtime_data.clone(), selected_seat) {
+            let target_changed = self.seat_view_target.is_none_or(|target| {
+                target.project != seat.project
+                    || target.seat != seat.seat
+                    || self
+                        .seat_view_dto
+                        .as_ref()
+                        .is_none_or(|previous| previous.generation != seat.generation)
+            });
+            if target_changed {
+                self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);
+            }
+            let target = SeatViewTarget {
+                project: seat.project,
+                seat: seat.seat,
+                epoch: self.seat_view_epoch,
+            };
+            if let Some(view) = &self.seat_view {
+                view.update(cx, |view, cx| {
+                    view.set_target(data, target, seat.clone(), window, cx);
+                });
+            }
+            self.seat_view_target = Some(target);
+            self.seat_view_dto = Some(seat);
+        }
+
+        let selected_run = self.selected_index.and_then(|index| {
+            let selected_id = self.snapshot.seats.get(index)?.id.as_str();
+            self.runtime_seats
+                .iter()
+                .find(|seat| seat.seat.to_string() == selected_id)
+                .and_then(|seat| match seat.current_run {
+                    hull_core::ViewAvailability::Available(Some(run)) => Some(run),
+                    _ => None,
+                })
+        });
+        let selected_transcript_changed = selected_run.is_some_and(|run| {
+            page.events.iter().any(|envelope| {
+                matches!(
+                    &envelope.event,
+                    hull_core::DomainEvent::TranscriptCommitted { run: committed, .. }
+                        if *committed == run
+                )
+            })
+        });
+        if selected_transcript_changed
+            && let (Some(target), Some(view)) = (self.seat_view_target, self.seat_view.as_ref())
+            && target.project == project
+        {
+            view.update(cx, |view, cx| view.refresh_transcript_for(target, cx));
+        }
+        cx.notify();
+        true
     }
 
     fn start_project_load(&mut self, selection: ProjectSelection, cx: &mut Context<Self>) {
@@ -1833,14 +2044,21 @@ impl AppShell {
             if let Some(started) = started {
                 let project = started.run.project;
                 let owner = started.run.owner;
-                let mut finished = started.run.finished.clone();
                 let notice = format!("Run started in {}", started.project_name);
                 shell.new_work_notice = Some(notice.clone());
-                if let Some(host) = shell.runtime_host.as_ref() {
-                    shell.runtime_data = Some(
-                        host.data()
-                            .for_project(project, started.project_name.clone()),
-                    );
+                if shell
+                    .runtime_data
+                    .as_ref()
+                    .is_none_or(|data| data.project() != project)
+                {
+                    shell.reset_project_event_consumer();
+                    if let Some(host) = shell.runtime_host.as_ref() {
+                        shell.runtime_data = Some(
+                            host.data()
+                                .for_project(project, started.project_name.clone()),
+                        );
+                        shell.request_project_home_load(cx);
+                    }
                 }
                 shell.destination = AppDestination::Seats;
                 shell.pending_run_stream = Some(started.run);
@@ -1850,14 +2068,6 @@ impl AppShell {
                     .seats
                     .iter()
                     .position(|seat| seat.id == owner.to_string());
-                shell.request_project_load(cx);
-                cx.spawn(async move |this, cx| {
-                    if !*finished.borrow() {
-                        let _ = finished.changed().await;
-                    }
-                    let _ = this.update(cx, AppShell::request_project_load);
-                })
-                .detach();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(4)).await;
                     let _ = this.update(cx, |shell, cx| {
@@ -2181,7 +2391,12 @@ impl AppShell {
             });
             if let (Some(data), Some(runtime_seat)) = (self.runtime_data.clone(), runtime_seat) {
                 let target_changed = self.seat_view_target.is_none_or(|target| {
-                    target.project != runtime_seat.project || target.seat != runtime_seat.seat
+                    target.project != runtime_seat.project
+                        || target.seat != runtime_seat.seat
+                        || self
+                            .seat_view_dto
+                            .as_ref()
+                            .is_none_or(|previous| previous.generation != runtime_seat.generation)
                 });
                 if target_changed {
                     self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);

@@ -296,7 +296,6 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
         assert_eq!(output.run, started.run);
         fixture.provider_release.notify_one();
         started.completion.await.unwrap().unwrap();
-        assert!(started.finished.changed().await.is_ok());
 
         let transcript = fixture
             .runtime

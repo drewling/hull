@@ -225,6 +225,41 @@ impl ProjectHomeModel {
         true
     }
 
+    /// Update the seat and cost sections from the event consumer's coherent snapshot while
+    /// preserving roster roles and the independent project-home sections.
+    pub(crate) fn apply_seat_snapshot(&mut self, snapshot: &SeatViewSnapshot) -> bool {
+        if snapshot.project != self.project
+            || snapshot.availability != ViewAvailability::Available(())
+            || snapshot
+                .seats
+                .iter()
+                .any(|seat| seat.project != self.project)
+        {
+            return false;
+        }
+
+        let roles = match &self.seats {
+            ProjectHomeSection::Ready(seats) => seats
+                .iter()
+                .filter_map(|seat| seat.role.clone().map(|role| (seat.view.seat, role)))
+                .collect::<HashMap<_, _>>(),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => HashMap::new(),
+        };
+        self.cost = ProjectCostSummary::from_snapshot(snapshot);
+        self.seats = ProjectHomeSection::Ready(
+            snapshot
+                .seats
+                .iter()
+                .cloned()
+                .map(|view| ProjectHomeSeat {
+                    role: roles.get(&view.seat).cloned(),
+                    view,
+                })
+                .collect(),
+        );
+        true
+    }
+
     pub(crate) fn project_name(&self) -> &str {
         match &self.metadata {
             ProjectHomeSection::Ready(project) => &project.name,

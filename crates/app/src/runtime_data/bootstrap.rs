@@ -20,14 +20,15 @@ pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use todo::TodoPlanLoadState;
 
 use hull_core::{
-    Actor, AttemptId, CommandId, ContentBlock, HeldDeliveryId, Message, MessageId, ProjectId,
-    QueueItemId, Role, RunId, Scope, SeatId, SeatView as RuntimeSeatView, SeatViewSnapshot, TaskId,
-    ViewAvailability,
+    Actor, AttemptId, CommandId, ContentBlock, EventCursor, HeldDeliveryId, Message, MessageId,
+    ProjectId, QueueItemId, Role, RunId, Scope, SeatId, SeatView as RuntimeSeatView,
+    SeatViewSnapshot, TaskId, ViewAvailability,
 };
 use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, DeliverSeatMessageInput, HostProviderRouteSettings,
-    ProjectListPage, ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand,
-    RuntimeError, SeatMessageDelivery, SeatMessageExecution, ShutdownMode, open_host_runtime,
+    ProjectEventSubscription, ProjectListPage, ProviderUsageSnapshot, ProvisionalOutput, Runtime,
+    RuntimeCommand, RuntimeError, SeatMessageDelivery, SeatMessageExecution, ShutdownMode,
+    open_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use std::{
@@ -66,7 +67,6 @@ pub(crate) struct StartedRun {
     pub attempt: AttemptId,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
-    pub finished: tokio::sync::watch::Receiver<bool>,
 }
 
 pub(crate) enum SeatMessageResult {
@@ -322,6 +322,19 @@ impl RuntimeProjectData {
         &self.project_name
     }
 
+    pub(crate) fn subscribe_project_events(
+        &self,
+        cursor: EventCursor,
+    ) -> Result<ProjectEventSubscription, ProjectLoadError> {
+        let _guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        self.runtime
+            .subscribe_project_events(self.project, cursor)
+            .map_err(ProjectLoadError::from)
+    }
+
     pub(crate) async fn send_seat_message(
         &self,
         seat: RuntimeSeatView,
@@ -398,8 +411,6 @@ impl RuntimeProjectData {
         };
         let (completion_tx, completion) = oneshot::channel();
         let _ = completion_tx.send(Ok(receipt));
-        let (finished_tx, finished) = tokio::sync::watch::channel(true);
-        let _ = finished_tx.send(true);
         Ok(SeatMessageResult::Started(StartedRun {
             project,
             task: task_id,
@@ -408,7 +419,6 @@ impl RuntimeProjectData {
             attempt,
             provisional,
             completion,
-            finished,
         }))
     }
 
@@ -853,7 +863,6 @@ impl RuntimeProjectData {
         let attempt = plan.attempt;
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
-        let (finished_tx, finished) = tokio::sync::watch::channel(false);
         let generate = RuntimeCommand::Generate {
             command_id: plan.generate_command,
             run,
@@ -871,13 +880,12 @@ impl RuntimeProjectData {
             let _guard = guard;
             let result = runtime.submit(generate).await;
             let _ = completion_tx.send(result);
-            let _ = finished_tx.send(true);
         });
         loop {
             tokio::select! {
                 event = admitted.recv() => match event {
                     Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion, finished });
+                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err("The run could not be observed after dispatch.".into()),
@@ -892,7 +900,7 @@ impl RuntimeProjectData {
                     if receipt_confirms_run || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
                         let _ = completion_tx.send(result);
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion, finished });
+                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
                     }
                     if result.is_ok() {
                         return Err("The run could not be confirmed for this work. Reload the seat and check its transcript.".into());

@@ -388,6 +388,19 @@ impl SeatView {
         cx.notify();
     }
 
+    pub(crate) fn refresh_transcript_for(
+        &mut self,
+        target: SeatViewTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target {
+            return;
+        }
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.refresh_from_durable_event(cx);
+        });
+    }
+
     fn refresh_control_presentation(&mut self) {
         if self.control_lease.is_some() {
             self.control = ControlPresentation::YouHaveControl;
