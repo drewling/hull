@@ -635,6 +635,92 @@ async fn public_runtime_falls_back_after_rate_limit() {
 }
 
 #[tokio::test]
+async fn public_runtime_tries_more_than_four_valid_fallback_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let task = TaskId::new();
+    let owner = SeatId::new();
+    let providers = (0..6)
+        .map(|index| {
+            Arc::new(FallbackProvider {
+                calls: AtomicUsize::new(0),
+                failure: index < 5,
+                rate_limited: false,
+            })
+        })
+        .collect::<Vec<_>>();
+    let routes = (0..6)
+        .map(|index| {
+            route(
+                &format!("route-{index}"),
+                &format!("provider-{index}"),
+                &format!("model-{index}"),
+            )
+        })
+        .collect::<Vec<_>>();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        routes,
+        providers
+            .iter()
+            .enumerate()
+            .map(|(index, provider)| {
+                let name = format!("provider-{index}");
+                ProviderRegistration {
+                    id: ProviderId::from(name.as_str()),
+                    name,
+                    adapter: provider.clone(),
+                }
+            })
+            .collect(),
+    )
+    .unwrap();
+    create_project_and_task(
+        &runtime,
+        project,
+        task,
+        owner,
+        "Long fallback sequence",
+        "Reach the final configured provider",
+    )
+    .await;
+    let attempts = (0..6).map(|_| AttemptId::new()).collect::<Vec<_>>();
+    runtime
+        .submit(RuntimeCommand::GenerateRoutes {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner,
+            routes: attempts
+                .iter()
+                .enumerate()
+                .map(|(index, attempt)| {
+                    let route_id = format!("route-{index}");
+                    (*attempt, RouteId::from(route_id.as_str()))
+                })
+                .collect(),
+            route_source: route_source(),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "answer briefly".to_owned(),
+                }],
+            )],
+            max_output_tokens: Some(32),
+        })
+        .await
+        .unwrap();
+
+    for provider in providers.iter() {
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn public_runtime_does_not_fallback_after_authentication_failure() {
     let root = tempfile::tempdir().unwrap();
     let primary = Arc::new(AuthenticationFailureProvider {
