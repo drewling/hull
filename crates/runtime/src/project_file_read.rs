@@ -1,0 +1,140 @@
+use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError};
+use hull_core::{
+    ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
+};
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+};
+use tokio::task::JoinError;
+use tokio_util::sync::CancellationToken;
+
+impl Runtime {
+    pub(super) async fn project_file_read(
+        &self,
+        project: ProjectId,
+        root: PathBuf,
+        context: &RunContext,
+        tool_round: u64,
+        call: &ToolCall,
+        cancellation: CancellationToken,
+    ) -> Result<ToolOutcome, RuntimeError> {
+        if context.scope.project() != project || cancellation.is_cancelled() {
+            return Ok(ToolOutcome::Denied {
+                reason: "project file read is outside the authorized project".into(),
+            });
+        }
+        let relative = ProjectRelativePath::new(
+            call.arguments()["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        )
+        .map_err(|_| RuntimeError::InvalidToolArguments)?;
+        let read_path = relative.clone();
+        let text = tokio::task::spawn_blocking(move || read_project_text(&root, &read_path))
+            .await
+            .map_err(project_read_worker_failure)??;
+        crate::project_edit::record_read(
+            self,
+            project,
+            context.owner.seat,
+            context.run,
+            tool_round,
+            &relative,
+            ContentHash::sha256(text.as_bytes()),
+        );
+        Ok(ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        })
+    }
+}
+
+pub(super) fn read_project_text(
+    root: &Path,
+    relative: &ProjectRelativePath,
+) -> Result<String, RuntimeError> {
+    let root = fs::canonicalize(root).map_err(project_read_cause)?;
+    let mut candidate = root.clone();
+    for component in relative.as_str().split('/') {
+        candidate.push(component);
+        let metadata = fs::symlink_metadata(&candidate).map_err(project_read_cause)?;
+        if metadata.file_type().is_symlink() {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+    }
+    let resolved = fs::canonicalize(&candidate).map_err(project_read_cause)?;
+    if !resolved.starts_with(&root) {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let metadata = fs::metadata(&resolved).map_err(project_read_cause)?;
+    if !metadata.is_file() || metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let Ok(capacity) = usize::try_from(metadata.len()) else {
+        return Err(RuntimeError::ArtifactWrite);
+    };
+    let mut bytes = Vec::with_capacity(capacity);
+    File::open(resolved)
+        .and_then(|file| {
+            file.take((MAX_PROJECT_FILE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(project_read_cause)?;
+    if bytes.len() > MAX_PROJECT_FILE_BYTES {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    String::from_utf8(bytes).map_err(project_read_cause)
+}
+
+fn project_read_cause(error: impl std::error::Error + Send + Sync + 'static) -> RuntimeError {
+    // Preserve the existing public error text while keeping the underlying filesystem/UTF-8 cause.
+    RuntimeError::ArtifactWriteCause(Box::new(error))
+}
+
+fn project_read_worker_failure(error: JoinError) -> RuntimeError {
+    RuntimeError::StoreWorkerFailedCause(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn project_file_read_io_failure_retains_cause_and_public_message() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = ProjectRelativePath::new("missing.txt".to_owned()).unwrap();
+
+        let error = read_project_text(directory.path(), &path).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "provider stream output could not be durably written"
+        );
+        assert!(
+            error
+                .source()
+                .and_then(|cause| cause.downcast_ref::<std::io::Error>())
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn project_file_read_worker_failure_retains_join_cause_and_public_message() {
+        let join_error = tokio::task::spawn_blocking(|| panic!("worker failure sentinel"))
+            .await
+            .unwrap_err();
+
+        let error = project_read_worker_failure(join_error);
+
+        assert_eq!(error.to_string(), "blocking Store worker failed");
+        assert!(
+            error
+                .source()
+                .and_then(|cause| cause.downcast_ref::<JoinError>())
+                .is_some()
+        );
+    }
+}
