@@ -272,14 +272,15 @@ impl Provider for AnthropicAdapter {
                 let request = send.json(&body);
                 super::shared::send_cancellable(request, &cancellation).await?
             };
-            let response = super::shared::checked_response(response, |status, source, body| {
-                ProviderError::HttpResponse {
-                    status,
-                    error_type: anthropic_error_type(body),
-                    source: Box::new(source),
-                }
-            })
-            .await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, |status, source, body| {
+                    ProviderError::HttpResponse {
+                        status,
+                        error_type: anthropic_error_type(body),
+                        source: Box::new(source),
+                    }
+                })
+                .await?;
             let http_status = response.status().as_u16();
             let rate_limits = if oauth {
                 crate::rate_limit::anthropic_windows(response.headers(), SystemTime::now())
