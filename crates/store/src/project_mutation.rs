@@ -160,8 +160,8 @@ impl Store {
         })
     }
 
-    /// Counts installed file snapshots for one retained round using SQLite row metadata only.
-    /// Snapshot before-image bytes are never loaded.
+    /// Returns the number of installed snapshots in one retained round using SQLite row metadata.
+    /// This avoids loading any saved file before-images just to show whether Undo is available.
     ///
     /// # Errors
     /// Returns an error if the project/run/seat tuple does not match, the stored identity is
