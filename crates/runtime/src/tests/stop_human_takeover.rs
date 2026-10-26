@@ -14,6 +14,30 @@ fn write_hook_config(path: &std::path::Path, config: &serde_json::Value) {
     fs::write(path.join("hooks.json"), serde_json::to_vec(config).unwrap()).unwrap();
 }
 
+async fn create_controlled_seat(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId) {
+    create_project_and_task(runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "assistant".into(),
+        })
+        .await
+        .unwrap();
+}
+
+async fn wait_for_stop_hook(ready: &std::path::Path) {
+    timeout(Duration::from_secs(5), async {
+        while !ready.exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Stop hook should be active before takeover");
+}
+
 #[tokio::test]
 async fn stop_continuation_does_not_override_a_human_takeover() {
     let root = tempfile::tempdir().unwrap();
@@ -47,17 +71,7 @@ async fn stop_continuation_does_not_override_a_human_takeover() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
+    create_controlled_seat(&runtime, project, seat, task).await;
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
@@ -76,13 +90,7 @@ async fn stop_continuation_does_not_override_a_human_takeover() {
                 .await
         })
     };
-    timeout(Duration::from_secs(5), async {
-        while !ready.exists() {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("Stop hook should be active before takeover");
+    wait_for_stop_hook(&ready).await;
     let snapshot = runtime.seat_view_snapshot(project, 20).await.unwrap();
     let seat_view = snapshot
         .seats
