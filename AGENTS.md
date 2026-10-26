@@ -2,6 +2,8 @@
 
 Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams of AI agents. Build the app, not documents. Tayo judges only the running app.
 
+The team is managed by agents; the only manual team-setting UI control is changing a seat's provider/model.
+
 ## Where things are
 
 - `GOAL.md` is the source of truth. `PRODUCT.md` is the product shape.
