@@ -8,6 +8,7 @@ mod rate_limit;
 mod sse;
 
 pub mod adapters;
+pub mod claude_cli;
 
 pub use fallback::{
     Attempt, Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef,

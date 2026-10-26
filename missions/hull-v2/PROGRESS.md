@@ -2,13 +2,15 @@
 
 ## Current state
 
-2026-10-26 quality pass: finish and land existing open PRs, but start no new features until the pass is complete. The queued V2 builds below, including 03b, team/Pods work and the operator, are paused rather than cancelled. The remove-work-blocking-limits slice draft remains preserved in design-architect's local scratch, not published or accepted. The [quality-pass plan](QUALITY-PASS.md) records owners, strict A1-to-A5 order and done checks, followed by a final code-aligned docs sweep. Existing branches and sessions stay intact.
+The Claude CLI runner is under implementation on `feat/claude-cli-provider`. The current slice is a standalone public process capability with streamed text/result handling, version preflight, cancellation and local child reaping. It disables built-in tools and all MCP servers, rejects tool requests, and does not yet route App/CLI provider selection or execute Hull tools. The existing API-key and subscription paths remain unchanged. The Claude CLI spec proof contract remains open, especially Hull MCP/Runtime integration, real supported-model evidence, and reversible route migration.
+
+2026-10-26 quality pass kickoff: finish and land existing open PRs before starting the previously queued V2 builds below, including 03b, team/Pods work and the operator. The remove-work-blocking-limits slice draft remains preserved in design-architect's local scratch, not published or accepted. The [quality-pass plan](QUALITY-PASS.md) records owners, strict A1-to-A5 order and done checks, followed by a final code-aligned docs sweep. Existing branches and sessions stay intact.
 
 Build specifications reconciled on 2026-10-25 against current main and the one-switch autonomy. Implementation is queued after V1 slice 12, slice 04 acceptance and Open nits, in that order, not parked at specification. All slice proof boxes remain unchecked. The preserved slice10-contract branch is merged as input. The only V1 document change is the approved build queue.
 
 ## Ordered next steps
 
-First after the quality pass: **[Claude CLI provider adapter](CLAUDE-CLI-SPEC.md)**. Use the official unmodified subprocess and a Hull-owned MCP tool bridge, retaining the API-key adapter and the existing subscription path until replacement proof. This approved priority precedes the previously queued slices below; no implementation starts during the pass.
+First approved V2 feature: **[Claude CLI provider adapter](CLAUDE-CLI-SPEC.md)**. The standalone process runner is underway as a bounded first capability. The Hull MCP bridge, Runtime/App route selection, real supported-model proof, and migration remain open; retain the API-key adapter and existing subscription path until replacement proof.
 
 1. **01 Skills and commands.** Discover and load existing skills, expand named commands visibly, then wire the same discovery and invocation into app/CLI.
 2. **02 Hooks.** Normalize the supported configuration, run the six event types through existing process ownership, then show their honest results and failures.
