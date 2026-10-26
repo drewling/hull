@@ -1,4 +1,5 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
+mod detail;
 mod proposal;
 use std::{
     collections::{HashMap, HashSet},
@@ -105,6 +106,8 @@ enum CaptureRetryInjection {
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
+    choice_focus_handle: FocusHandle,
+    choice_selection: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
     state: InboxState,
     data: RuntimeProjectData,
@@ -141,6 +144,7 @@ impl DecisionsView {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         let row_focus_handle = cx.focus_handle();
+        let choice_focus_handle = cx.focus_handle();
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -174,6 +178,8 @@ impl DecisionsView {
         let mut view = Self {
             focus_handle,
             row_focus_handle,
+            choice_focus_handle,
+            choice_selection: None,
             focus_first_row_pending: false,
             state: InboxState::default(),
             data,
@@ -340,7 +346,8 @@ impl DecisionsView {
             && matches!(&proposal.status, ModelProposalStatus::Proposed)
             && proposal.request_revision == snapshot.request.revision
         {
-            self.accept_model_proposal(proposal.clone(), cx);
+            let proposal = proposal.clone();
+            self.accept_model_proposal(&proposal, cx);
             return;
         }
         let Some(option) = snapshot.request.response_options.first() else {
@@ -390,6 +397,9 @@ impl DecisionsView {
             })
         });
         let key = event.keystroke.key.to_ascii_lowercase();
+        if detail::handle_choice_key(self, event, window, cx) {
+            return true;
+        }
         if self.editor.read(cx).focus_handle(cx).is_focused(window)
             || event.is_held
             || ((event.keystroke.modifiers.platform
@@ -460,6 +470,7 @@ impl DecisionsView {
 
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.select(Some(id)) {
+            self.choice_selection = Some((id, 0));
             self.detail_open = true;
             self.editor_decision = Some(id);
             focus_inbox_after_selection(window.bounds().size.width, &self.focus_handle, window, cx);
@@ -664,8 +675,7 @@ impl DecisionsView {
         .detach();
     }
 
-    #[allow(clippy::needless_pass_by_value)]
-    fn accept_model_proposal(&mut self, proposal: UserModelProposal, cx: &mut Context<Self>) {
+    fn accept_model_proposal(&mut self, proposal: &UserModelProposal, cx: &mut Context<Self>) {
         let Some(snapshot) = self.state.selected() else {
             return;
         };
@@ -931,7 +941,7 @@ fn seat_name(
 fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
     match payload {
         DecisionResponsePayload::Choose { value } => {
-            let value = value_label(value);
+            let value = detail::value_label(value);
             if value.is_empty() {
                 option_label.to_owned()
             } else {
@@ -1080,448 +1090,6 @@ impl DecisionsView {
             .map(|(_, name, ids)| (name, ids))
             .collect()
     }
-
-    fn render_decision_row(
-        &self,
-        id: DecisionId,
-        index: usize,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
-        let request = &snapshot.request;
-        let requester = seat_name(
-            request.scope.project(),
-            request.origin.requester,
-            &self.state.seat_names,
-        );
-        let summary = request.blocked.summary.trim();
-        let subtitle = if summary.is_empty() {
-            requester.to_owned()
-        } else {
-            format!("{requester} · {summary}")
-        };
-        let selected = self.state.selected == Some(id);
-        let mut row = HullRow::new(("decision", index), theme)
-            .selected(selected)
-            .accessibility_label(request.question.clone())
-            .w_full()
-            .h(px(INBOX_DECISION_ROW_HEIGHT))
-            .px_3()
-            .py_1()
-            .flex()
-            .flex_col()
-            .justify_start()
-            .overflow_hidden()
-            .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .truncate()
-                    .child(request.question.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .truncate()
-                    .child(subtitle),
-            )
-            .when_some(snapshot.model_proposal.as_ref(), |row, proposal| {
-                let status = match (&proposal.content, &proposal.status) {
-                    (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed)
-                        if proposal.request_revision == request.revision =>
-                    {
-                        "✦ Suggested"
-                    }
-                    (
-                        _,
-                        ModelProposalStatus::Expired { .. }
-                        | ModelProposalStatus::Invalidated { .. }
-                        | ModelProposalStatus::Superseded { .. },
-                    )
-                    | (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed) => {
-                        "Suggestion out of date"
-                    }
-                    _ => "",
-                };
-                if status.is_empty() {
-                    row
-                } else if status == "✦ Suggested" {
-                    row.child(
-                        div().flex().child(
-                            div()
-                                .px_1()
-                                .rounded(px(CONTROL_RADIUS))
-                                .border_1()
-                                .border_color(theme.accent)
-                                .text_size(px(LABEL_SIZE))
-                                .text_color(theme.accent)
-                                .child(status),
-                        ),
-                    )
-                } else {
-                    row.child(
-                        div()
-                            .text_size(px(LABEL_SIZE))
-                            .text_color(theme.text_faint)
-                            .child(status),
-                    )
-                }
-            });
-        if selected {
-            row = row
-                .track_focus(&self.row_focus_handle)
-                .focusable()
-                .keyboard_focused(self.row_focus_handle.is_focused(window));
-        }
-        row = row.on_click(cx.listener(move |this, _, window, cx| {
-            this.select(id, window, cx);
-        }));
-        Some(row.into_any_element())
-    }
-
-    fn render_list(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = *theme;
-        let mut list = div()
-            .w(px(INBOX_LIST_WIDTH))
-            .min_w(px(INBOX_LIST_MIN_WIDTH))
-            .h_full()
-            .flex()
-            .flex_col()
-            .border_r_1()
-            .border_color(theme.border);
-        if self.state.skeleton_visible(Instant::now()) {
-            for _ in 0..3 {
-                list = list.child(
-                    div().h(px(INBOX_SKELETON_ROW_HEIGHT)).p_3().child(
-                        div()
-                            .h(px(INBOX_SKELETON_LINE_HEIGHT))
-                            .w_full()
-                            .bg(theme.hover),
-                    ),
-                );
-            }
-        } else if self.state.visible_rows().next().is_none()
-            && self.state.status == InboxStatus::Ready
-        {
-            list = list.child(
-                div()
-                    .p_6()
-                    .text_color(theme.text_muted)
-                    .child(self.state.empty_message()),
-            );
-        } else {
-            let mut entries = Vec::new();
-            for (name, ids) in self.grouped_visible_ids() {
-                entries.push((Some((name, ids.len())), None));
-                entries.extend(ids.into_iter().map(|id| (None, Some(id))));
-            }
-            let mut rows = Vec::with_capacity(entries.len());
-            for (index, (header, decision)) in entries.into_iter().enumerate() {
-                if let Some((name, count)) = header {
-                    rows.push(
-                        div()
-                            .id(("decision-project", index))
-                            .h(px(LIST_ROW_HEIGHT))
-                            .px_3()
-                            .pt_2()
-                            .text_size(px(META_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(theme.text_muted)
-                            .child(format!("{name}  {count}"))
-                            .into_any_element(),
-                    );
-                    continue;
-                }
-                let Some(id) = decision else { continue };
-                if let Some(row) = self.render_decision_row(id, index, window, &theme, cx) {
-                    rows.push(row);
-                }
-            }
-            list = list.child(
-                div()
-                    .id("inbox-list")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(rows),
-            );
-        }
-        if self.state.next.is_some() {
-            list = list.child(
-                Button::new("more-decisions")
-                    .label("Load more")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
-            );
-        }
-        list
-    }
-
-    fn render_detail(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let mut detail = div()
-            .id("decision-detail")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .p_6()
-            .flex()
-            .flex_col()
-            .gap_3();
-        if let Some(snapshot) = self.state.selected().cloned() {
-            let request = snapshot.request.clone();
-            detail = detail
-                .child(
-                    div()
-                        .text_size(px(TITLE_SIZE))
-                        .child(request.question.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(format!(
-                            "Asked by {} · project {}",
-                            seat_name(
-                                request.scope.project(),
-                                request.origin.requester,
-                                &self.state.seat_names,
-                            ),
-                            self.state
-                                .project_names
-                                .get(&request.scope.project())
-                                .map_or("Unknown project", String::as_str)
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(
-                            request
-                                .route
-                                .iter()
-                                .map(|hop| match hop.holder {
-                                    Actor::User => "you".to_owned(),
-                                    Actor::Seat(id) => seat_name(
-                                        request.scope.project(),
-                                        id,
-                                        &self.state.seat_names,
-                                    )
-                                    .to_owned(),
-                                    Actor::System => "system".to_owned(),
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" > "),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .child(if request.blocked.count == 0 {
-                            "Doesn't block other work".into()
-                        } else {
-                            format!("Blocks {} tasks", request.blocked.count)
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .child(request.blocked.summary.clone()),
-                );
-            for item in &request.blocked.items {
-                detail = detail.child(div().text_size(px(META_SIZE)).child(item.summary.clone()));
-            }
-            for evidence in &request.evidence {
-                detail = detail.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(format!(
-                            "Evidence: {} · {}",
-                            evidence.path, evidence.content_hash
-                        )),
-                );
-            }
-            detail = proposal::render_model_proposal(self, detail, &snapshot, theme, cx);
-            if let Some(banner) = self.notices.banner() {
-                detail = detail.child(div().text_color(theme.status_waiting).child(banner));
-            }
-            if let Some(status) = &self.state.answer_status {
-                detail = detail.child(self.render_answer_status(status, theme, cx));
-            }
-            detail = self.render_answers(detail, &request, theme, cx);
-        }
-        self.render_detail_status(detail, theme, cx)
-    }
-
-    fn render_answer_status(
-        &self,
-        status: &str,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let row = div().w_full().flex().items_center().gap_2().child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(status.to_owned()),
-        );
-        if self.state.can_retry_answer() || self.proposal_transition.is_some() {
-            row.child(
-                Button::new("retry-inbox-inline")
-                    .label("Retry (R)")
-                    .small()
-                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-            )
-        } else {
-            row
-        }
-    }
-
-    fn render_answers(
-        &self,
-        mut detail: gpui::Stateful<gpui::Div>,
-        request: &hull_core::DecisionRequest,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        if self.state.can_answer() {
-            if self
-                .state
-                .selected()
-                .is_some_and(|snapshot| snapshot.model_proposal.is_some())
-            {
-                detail = detail.child(
-                    div()
-                        .py_2()
-                        .text_size(px(LABEL_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.text_faint)
-                        .child("OR ANSWER YOURSELF"),
-                );
-            }
-            detail = detail
-                .child(div().text_size(px(META_SIZE)).child("Your answer"))
-                .child(Textarea::new(&self.editor).h(px(INBOX_ANSWER_INPUT_HEIGHT)));
-            for (index, option) in request.response_options.iter().enumerate() {
-                if let Some(action) = &option.action {
-                    detail = detail.child(
-                        div()
-                            .p_3()
-                            .bg(theme.surface)
-                            .text_size(px(META_SIZE))
-                            .child(format!(
-                                "Exact action: {}\nArtifact: {}\nSource: {}\nRevision: {}",
-                                action.artifact.path,
-                                action.artifact.content_hash,
-                                action.source_revision.path,
-                                action.source_revision.content_hash
-                            )),
-                    );
-                }
-                let payloads = option_payloads(option, &self.state.draft);
-                for (value_index, payload) in payloads.into_iter().enumerate() {
-                    let option_id = option.id;
-                    let label = option_button_label(&option.label, &payload);
-                    detail = detail.child(
-                        Button::new(gpui::SharedString::from(format!(
-                            "answer-{index}-{value_index}"
-                        )))
-                        .accessibility_label(label.clone())
-                        .child(div().w_full().text_left().child(label))
-                        .small()
-                        .w_full()
-                        .justify_start()
-                        .text_left()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.choose(option_id, payload.clone(), false, cx);
-                        })),
-                    );
-                }
-            }
-            detail = detail.child(
-                div().flex().items_center().gap_2().child(
-                    Button::new("snooze-decision")
-                        .label("Snooze (H)")
-                        .small()
-                        .ghost()
-                        .disabled(self.state.answer_in_flight)
-                        .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
-                ),
-            );
-        }
-        if let Some(input) = self.confirmation.clone() {
-            detail = detail
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .child("Approve this exact action? This permits the action shown above."),
-                )
-                .child(
-                    Button::new("cancel-approval")
-                        .label("Cancel")
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirmation = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("confirm-approval")
-                        .label("Approve exact action")
-                        .small()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.begin_submission(input.clone(), cx);
-                        })),
-                );
-        }
-        detail
-    }
-
-    fn render_detail_status(
-        &self,
-        mut detail: gpui::Stateful<gpui::Div>,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        for event in &self.history {
-            detail = detail.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(event.clone()),
-            );
-        }
-        if let Some(error) = self.state.error.as_ref().or(self.notices.error.as_ref()) {
-            detail = detail.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(error.clone()),
-            );
-        }
-        if self.state.error.is_some()
-            || self.notices.error.is_some()
-            || (self.can_retry_selected()
-                && !self.state.can_retry_answer()
-                && self.proposal_transition.is_none())
-        {
-            detail = detail.child(
-                Button::new("retry-inbox")
-                    .label("Retry")
-                    .small()
-                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-            );
-        }
-        detail
-    }
 }
 
 impl Render for DecisionsView {
@@ -1539,7 +1107,7 @@ impl Render for DecisionsView {
         self.schedule_pending_row_focus(window, cx);
         let tabs = self.render_tabs(&theme, cx);
         let list = self.render_list(window, &theme, cx);
-        let detail = self.render_detail(&theme, cx);
+        let detail = self.render_detail(window, &theme, cx);
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let content = if narrow && self.detail_open {
             div()
@@ -1655,13 +1223,6 @@ fn first_visible_decision_id(state: &InboxState) -> Option<DecisionId> {
     state.visible_rows().next().map(|row| row.request.id)
 }
 
-fn value_label(value: &DecisionValue) -> String {
-    match value {
-        DecisionValue::Text(text) => text.clone(),
-        DecisionValue::Count(count) => count.to_string(),
-        DecisionValue::Scope(scope) => format!("{}", scope.project()),
-    }
-}
 fn option_payloads(
     option: &hull_core::DecisionOption,
     draft: &str,

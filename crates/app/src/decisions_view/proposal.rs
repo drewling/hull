@@ -261,7 +261,13 @@ fn render_proposal_card(
             .child(answer.basis.clone()),
     );
     if evidence.is_some() || evidence_error || !answer.evidence.is_empty() {
-        card = card.child(div().mt_1().h(px(1.)).w_full().bg(theme.border));
+        card = card.child(
+            div()
+                .mt_1()
+                .w_full()
+                .border_t_1()
+                .border_color(theme.border),
+        );
     }
     render_evidence(card, answer, evidence, evidence_error, theme)
 }
