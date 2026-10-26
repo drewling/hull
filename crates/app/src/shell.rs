@@ -53,6 +53,7 @@ mod destination_navigation;
 mod palette_interactions;
 mod palette_rendering;
 mod palette_rows;
+mod project_events;
 mod project_home_age;
 mod project_home_rendering;
 mod sidebar_rendering;
@@ -67,7 +68,7 @@ use runtime_data::new_work::{
 };
 use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
 };
 #[allow(clippy::wildcard_imports)]
 use sidebar_rows::*;
@@ -162,11 +163,15 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    project_event_task: Option<Task<()>>,
+    project_event_generation: u64,
+    project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     focus_handle: FocusHandle,
+    window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
@@ -470,6 +475,7 @@ impl AppShell {
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
+        let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -540,6 +546,9 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            project_event_task: None,
+            project_event_generation: 0,
+            project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
             _contrast_task: contrast_task,
@@ -548,6 +557,7 @@ impl AppShell {
                 ..Default::default()
             },
             focus_handle,
+            window_handle,
             main_content_focus,
             overlay_focus_handle,
             palette_return_focus: None,
@@ -714,7 +724,8 @@ impl AppShell {
             cx.notify();
             return;
         }
-        if let Some(data) = self.runtime_data.as_ref() {
+        if let Some(data) = self.runtime_data.clone() {
+            self.reset_project_event_consumer();
             self.runtime_data = Some(data.for_project(project, name));
             self.destination = AppDestination::ProjectHome;
             self.selected_index = None;
@@ -732,6 +743,12 @@ impl AppShell {
     ) {
         self.ui.appearance_override = appearance;
         cx.notify();
+    }
+
+    fn reset_project_event_consumer(&mut self) {
+        self.project_event_generation = self.project_event_generation.wrapping_add(1);
+        drop(self.project_event_task.take());
+        self.project_event_progress = project_events::ProjectEventProgress::default();
     }
 
     fn rename_project(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
@@ -791,6 +808,7 @@ impl AppShell {
                 match result {
                     Ok(_) => {
                         if let Some((project, name)) = select_created {
+                            shell.reset_project_event_consumer();
                             if let Some(data) = shell.runtime_data.as_ref() {
                                 shell.runtime_data = Some(data.for_project(project, name));
                             }
@@ -893,53 +911,6 @@ impl AppShell {
             return;
         }
         self.start_project_load(selection, cx);
-    }
-
-    fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
-        let Some(data) = self.runtime_data.clone() else {
-            return;
-        };
-        let selection = ProjectSelection::new(data.project(), CommandId::new());
-        let snoozed = self
-            .project_home
-            .as_ref()
-            .map(|home| home.snoozed.clone())
-            .unwrap_or_default();
-        let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
-        home.snoozed = snoozed;
-        self.project_home = Some(home);
-        let project_name = data.project_name().to_owned();
-        let task = cx.spawn(async move |this, cx| {
-            let outcome = data.load_project_home(selection).await;
-            let _ = this.update(cx, |shell, cx| {
-                let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
-                if let Some(model) = shell.project_home.as_mut()
-                    && model.apply(outcome)
-                {
-                    let selected_seat = shell
-                        .selected_index
-                        .and_then(|index| shell.snapshot.seats.get(index))
-                        .map(|seat| seat.id.clone());
-                    shell.snapshot = if let Some(snapshot) = seat_snapshot {
-                        shell.runtime_seats.clone_from(&snapshot.seats);
-                        AppSnapshot::from_runtime(project_name, snapshot)
-                    } else {
-                        shell.runtime_seats.clear();
-                        AppSnapshot::load_error(project_name)
-                    };
-                    shell.selected_index = selected_seat
-                        .and_then(|id| shell.snapshot.seats.iter().position(|seat| seat.id == id));
-                    shell.rail_index = shell
-                        .selected_index
-                        .unwrap_or(0)
-                        .min(shell.snapshot.seats.len().saturating_sub(1));
-                    drop(shell.project_home_task.take());
-                    cx.notify();
-                }
-            });
-        });
-        self.project_home_task = Some(task);
-        cx.notify();
     }
 
     fn start_project_load(&mut self, selection: ProjectSelection, cx: &mut Context<Self>) {
@@ -1931,14 +1902,21 @@ impl AppShell {
             if let Some(started) = started {
                 let project = started.run.project;
                 let owner = started.run.owner;
-                let mut finished = started.run.finished.clone();
                 let notice = format!("Run started in {}", started.project_name);
                 shell.new_work_notice = Some(notice.clone());
-                if let Some(host) = shell.runtime_host.as_ref() {
-                    shell.runtime_data = Some(
-                        host.data()
-                            .for_project(project, started.project_name.clone()),
-                    );
+                if shell
+                    .runtime_data
+                    .as_ref()
+                    .is_none_or(|data| data.project() != project)
+                {
+                    shell.reset_project_event_consumer();
+                    if let Some(host) = shell.runtime_host.as_ref() {
+                        shell.runtime_data = Some(
+                            host.data()
+                                .for_project(project, started.project_name.clone()),
+                        );
+                        shell.request_project_home_load(cx);
+                    }
                 }
                 shell.destination = AppDestination::Seats;
                 shell.pending_run_stream = Some(started.run);
@@ -1948,14 +1926,6 @@ impl AppShell {
                     .seats
                     .iter()
                     .position(|seat| seat.id == owner.to_string());
-                shell.request_project_load(cx);
-                cx.spawn(async move |this, cx| {
-                    if !*finished.borrow() {
-                        let _ = finished.changed().await;
-                    }
-                    let _ = this.update(cx, AppShell::request_project_load);
-                })
-                .detach();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(4)).await;
                     let _ = this.update(cx, |shell, cx| {
@@ -2337,7 +2307,12 @@ impl AppShell {
             });
             if let (Some(data), Some(runtime_seat)) = (self.runtime_data.clone(), runtime_seat) {
                 let target_changed = self.seat_view_target.is_none_or(|target| {
-                    target.project != runtime_seat.project || target.seat != runtime_seat.seat
+                    target.project != runtime_seat.project
+                        || target.seat != runtime_seat.seat
+                        || self
+                            .seat_view_dto
+                            .as_ref()
+                            .is_none_or(|previous| previous.generation != runtime_seat.generation)
                 });
                 if target_changed {
                     self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);

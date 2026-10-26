@@ -1,4 +1,5 @@
 mod bootstrap;
+mod project_events;
 pub(crate) use bootstrap::AnswerSubmissionError;
 pub(crate) use bootstrap::ProjectHomeLoadOutcome;
 pub(crate) use bootstrap::ProjectHomeTodo;
@@ -17,3 +18,4 @@ pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeProjectData,
 };
+pub(crate) use project_events::valid_project_event_page;

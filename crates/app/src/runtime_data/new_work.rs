@@ -1573,8 +1573,6 @@ mod tests {
                 let (provisional_tx, provisional) = tokio::sync::broadcast::channel(1);
                 drop(provisional_tx);
                 let (_completion_tx, completion) = tokio::sync::oneshot::channel();
-                let (finished_tx, finished) = tokio::sync::watch::channel(false);
-                drop(finished_tx);
                 composer.complete_start(
                     Ok(StartedRun {
                         project: ProjectId::new(),
@@ -1584,7 +1582,6 @@ mod tests {
                         attempt: AttemptId::new(),
                         provisional,
                         completion,
-                        finished,
                     }),
                     task,
                     "Focus test".to_owned(),
