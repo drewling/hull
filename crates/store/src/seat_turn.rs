@@ -46,7 +46,9 @@ impl Store {
         let max_rounds = match limit {
             SeatTurnLimit::Limited(0) => return Err(StoreError::InvalidSeatTurnLimit),
             SeatTurnLimit::Limited(rounds) => {
-                Some(i64::try_from(rounds).map_err(|_| StoreError::InvalidSeatTurnLimit)?)
+                Some(i64::try_from(rounds).map_err(|source| {
+                    StoreError::caused(StoreError::InvalidSeatTurnLimit, source)
+                })?)
             }
             SeatTurnLimit::Unlimited => None,
         };
@@ -113,7 +115,7 @@ impl Store {
                 .map(|rounds| match rounds {
                     Some(rounds) if rounds > 0 => usize::try_from(rounds)
                         .map(SeatTurnLimit::Limited)
-                        .map_err(|_| StoreError::MalformedRecord),
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)),
                     None => Ok(SeatTurnLimit::Unlimited),
                     _ => Err(StoreError::MalformedRecord),
                 })

@@ -215,7 +215,7 @@ impl Store {
                     sort_order
                 ],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let root = root.map(Path::to_path_buf);
             let cursor = append_event(
                 &transaction,
@@ -255,8 +255,10 @@ impl Store {
         if limit == 0 || limit > super::MAX_PROJECT_LIST_LIMIT {
             return Err(StoreError::LimitExceeded);
         }
-        let query_limit = i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?;
-        let query_offset = i64::try_from(offset).map_err(|_| StoreError::LimitExceeded)?;
+        let query_limit = i64::try_from(limit + 1)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let query_offset = i64::try_from(offset)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         let next_offset = offset.checked_add(limit).ok_or(StoreError::LimitExceeded)?;
         self.with_connection(|connection| {
             let transaction =
@@ -283,7 +285,7 @@ impl Store {
                     .map(parse_timestamp)
                     .transpose()?;
                 let order = u64::try_from(row.get::<_, i64>(4)?)
-                    .map_err(|_| StoreError::MalformedRecord)?;
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 let archived_at = row
                     .get::<_, Option<String>>(5)?
                     .as_deref()
@@ -332,7 +334,8 @@ impl Store {
                 "UPDATE projects SET name=?2 WHERE id=?1",
                 params![project.to_string(), name],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -397,7 +400,7 @@ impl Store {
                 "UPDATE projects SET archived_at=?2,sort_order=COALESCE(?3,sort_order) WHERE id=?1",
                 params![project.to_string(), archived_at.map(timestamp_text), order],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -486,11 +489,15 @@ impl Store {
                     "UPDATE projects SET sort_order=?2 WHERE id=?1",
                     params![
                         id.to_string(),
-                        i64::try_from(order).map_err(|_| StoreError::LimitExceeded)?
+                        i64::try_from(order).map_err(|source| StoreError::caused(
+                            StoreError::LimitExceeded,
+                            source
+                        ))?
                     ],
                 )?;
             }
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -563,7 +570,8 @@ impl Store {
                         .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
                 ],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -634,7 +642,7 @@ impl Store {
             )?;
             let mut rows = statement.query(params![
                 project.to_string(),
-                i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?
+                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
             ])?;
             let mut seats = Vec::with_capacity(limit);
             let mut has_more = false;
@@ -663,7 +671,7 @@ impl Store {
                 project: project_record,
                 seats,
                 cursor: EventCursor::new(
-                    u64::try_from(cursor).map_err(|_| StoreError::MalformedRecord)?,
+                    u64::try_from(cursor).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ),
                 has_more,
             })
