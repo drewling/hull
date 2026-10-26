@@ -4,7 +4,7 @@ State 2026-10-25: in progress. Tayo's one-switch direction replaces the old A2 p
 
 ## Current state
 
-The scoped real-model automatic-answer continuation proof passes using the signed Hull CLI, saved OAuth, and isolated scratch data. The broader away-period and real-app proof contract remains open. No Keychain or system dialog appeared during the proof.
+The scoped real-model automatic-answer continuation proof passes using the signed Hull CLI, saved OAuth, and isolated scratch data. The 2026-10-25 Luna run repeats the #548 continuation claim only: it confirms the auto-answered work resumed and a real provider reply was persisted. The broader away-period and real-app proof contract remains open. No Keychain or system dialog appeared during the proof.
 
 ## Built
 
@@ -13,12 +13,13 @@ The scoped real-model automatic-answer continuation proof passes using the signe
 - Runtime: presence and briefing facade. No complete one-switch autonomous-answer flow or enforcement of the three remaining never-without-asking consequences is evidenced here.
 - Runtime: automatic ResolveBlock answers use the existing atomic answer transaction and wake path. A deterministic integration test proves an Away-mode automatic answer records its receipt and history, clears the blocker, then dispatches exactly one continuation that records the provider response.
 - Runtime: a signed Hull CLI integration proof seeds an Away-mode automatic ResolveBlock answer and queued continuation in isolated scratch data, then verifies a saved-OAuth Luna low response in the persisted transcript. Captured response: “Hi! What can I help you with?” This proves the continuation path only, not the full away-period or real-app contract.
+- Real-model evidence (2026-10-25): the isolated Luna run in `~/.jcode/scratch/slice07-live/luna-away-proof.log` is the same automatic-answer continuation behavior covered by #548, not a new away-period acceptance. The CLI has no presence-set or briefing-read command, so no return-to-Present or return-briefing claim is made.
 - Runtime: configured MCP tools pass their server-declared schemas through without the host-tool schema subset gate. Runtime retains project and catalog checks and sends MCP arguments as objects to the configured server; host tools keep their existing schema validation.
 
 ## Acceptance gaps
 
 - The broader one-switch contract is not demonstrated end to end: configured MCP schema pass-through has local protocol-fixture coverage, but ordinary shell/MCP/project work without approval prompts, the three never-without-asking consequences, transcript completeness and the return briefing still need acceptance evidence.
-- The away switch, complete transcript record and return briefing have not received the recorded real-app proof. Existing UI quality acceptance remains outstanding.
+- The away switch, complete transcript record and return briefing have not received the recorded real-app proof. The CLI currently has no presence-set or briefing-read command, so the existing persisted continuation transcript cannot be followed through the return-to-Present/briefing path without an app or a purpose-built harness. Existing UI quality acceptance remains outstanding.
 
 ## Next, in order
 
