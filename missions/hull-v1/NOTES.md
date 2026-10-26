@@ -41,8 +41,7 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.
 - Seat header metadata still omits the role (comment 6409682153). #599, ui-impl, UI.
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
-- Normalize hand-edited key chords before conflicts()/set() comparisons so cmd-k and secondary-k collide (comments 6411832841/6412664663). #621, ui-impl-2, UI.
-- Show only one Open keymap file action in the malformed-keymap state (comments 6411832841/6412664663). #621, ui-impl-2, UI.
+- Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
 - Startup-only host_config/project_mcp_config filesystem work still runs inside async APIs; audit direct callers separately from the app's dedicated startup thread. #633, core-impl-3, not UI.
 - Adopt shared list stepping in Shortcuts, without treating local text editing as a command binding. #635, ui-impl-2, UI.
