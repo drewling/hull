@@ -1,14 +1,13 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
-use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, ICON_SIZE, spacing};
-use gpui_component::{Icon, IconName, kbd::Kbd};
+use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
+use gpui_component::{IconName, kbd::Kbd};
 
 impl DecisionsView {
     pub(super) fn render_decision_row(
         &self,
         id: DecisionId,
         index: usize,
-        window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
@@ -57,15 +56,6 @@ impl DecisionsView {
                     {
                         "✦ Suggested"
                     }
-                    (
-                        _,
-                        ModelProposalStatus::Expired { .. }
-                        | ModelProposalStatus::Invalidated { .. }
-                        | ModelProposalStatus::Superseded { .. },
-                    )
-                    | (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed) => {
-                        "Suggestion out of date"
-                    }
                     _ => "",
                 };
                 if status.is_empty() {
@@ -94,10 +84,7 @@ impl DecisionsView {
                 }
             });
         if selected {
-            row = row
-                .track_focus(&self.row_focus_handle)
-                .focusable()
-                .keyboard_focused(self.row_focus_handle.is_focused(window));
+            row = row.track_focus(&self.row_focus_handle).focusable();
         }
         row = row.on_click(cx.listener(move |this, _, window, cx| {
             this.select(id, window, cx);
@@ -107,7 +94,7 @@ impl DecisionsView {
 
     pub(super) fn render_list(
         &self,
-        window: &Window,
+        _window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
@@ -174,7 +161,7 @@ impl DecisionsView {
                     continue;
                 }
                 let Some(id) = decision else { continue };
-                if let Some(row) = self.render_decision_row(id, index, window, &theme, cx) {
+                if let Some(row) = self.render_decision_row(id, index, &theme, cx) {
                     rows.push(row);
                 }
             }
@@ -242,22 +229,35 @@ impl DecisionsView {
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .flex()
             .flex_col()
-            .gap(px(spacing::MD));
+            .gap(px(spacing::SM));
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, theme, cx);
         }
         content = self.render_detail_status(content, theme, cx);
-        div()
-            .id("decision-detail")
+        let body = div()
+            .id("decision-detail-scroll")
             .flex_1()
+            .min_h_0()
             .min_w_0()
-            .h_full()
             .overflow_y_scroll()
             .p_6()
             .flex()
             .flex_col()
             .items_start()
-            .child(content)
+            .child(content);
+        let detail = div()
+            .id("decision-detail")
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(body);
+        if self.state.can_answer() {
+            detail.child(self.render_answer_footer(theme, cx))
+        } else {
+            detail
+        }
     }
 
     fn render_selected_detail(
@@ -269,6 +269,21 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let request = &snapshot.request;
+        let requester = seat_name(
+            request.scope.project(),
+            request.origin.requester,
+            &self.state.seat_names,
+        );
+        let project = self
+            .state
+            .project_names
+            .get(&request.scope.project())
+            .map_or("Unknown project", String::as_str);
+        let blocking = if request.blocked.count == 0 {
+            "Doesn't block other work".to_owned()
+        } else {
+            format!("Blocks {} tasks", request.blocked.count)
+        };
         content = content
             .child(
                 div()
@@ -281,56 +296,16 @@ impl DecisionsView {
                     .w_full()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(format!(
-                        "Asked by {} · project {}",
-                        seat_name(
-                            request.scope.project(),
-                            request.origin.requester,
-                            &self.state.seat_names,
-                        ),
-                        self.state
-                            .project_names
-                            .get(&request.scope.project())
-                            .map_or("Unknown project", String::as_str)
-                    )),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(
-                        request
-                            .route
-                            .iter()
-                            .map(|hop| match hop.holder {
-                                Actor::User => "you".to_owned(),
-                                Actor::Seat(id) => {
-                                    seat_name(request.scope.project(), id, &self.state.seat_names)
-                                        .to_owned()
-                                }
-                                Actor::System => "system".to_owned(),
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" > "),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .text_size(px(META_SIZE))
-                    .child(if request.blocked.count == 0 {
-                        "Doesn't block other work".into()
-                    } else {
-                        format!("Blocks {} tasks", request.blocked.count)
-                    }),
-            )
-            .child(
+                    .child(format!("{requester} · {project} · {blocking}")),
+            );
+        if !request.blocked.summary.trim().is_empty() {
+            content = content.child(
                 div()
                     .w_full()
                     .text_size(px(BODY_SIZE))
                     .child(request.blocked.summary.clone()),
             );
+        }
         for item in &request.blocked.items {
             content = content.child(
                 div()
@@ -422,11 +397,8 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        if self
-            .state
-            .selected()
-            .is_some_and(|snapshot| snapshot.model_proposal.is_some())
-        {
+        content = self.render_answer_choices(content, request, window, theme, cx);
+        if !answer_choices(request, &self.state.draft).is_empty() {
             content = content.child(
                 div()
                     .w_full()
@@ -445,7 +417,7 @@ impl DecisionsView {
                     .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
             );
         content = Self::render_action_artifacts(content, request, theme);
-        self.render_answer_choices(content, request, window, theme, cx)
+        content
     }
 
     fn render_action_artifacts(
@@ -492,13 +464,14 @@ impl DecisionsView {
             .choice_selection
             .filter(|(id, _)| *id == decision_id)
             .map_or(0, |(_, index)| index.min(choices.len() - 1));
+        let choice_count = choices.len();
         let rows = choices
             .into_iter()
             .enumerate()
             .map(|(index, (option, payload, label))| {
                 let selected = active && selected_index == index;
                 let click_payload = payload.clone();
-                HullRow::new(("answer-choice", index), theme)
+                let mut row = HullRow::new(("answer-choice", index), theme)
                     .selected(selected)
                     .keyboard_focused(selected)
                     .accessibility_label(label.clone())
@@ -507,28 +480,24 @@ impl DecisionsView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .w(px(ICON_SIZE))
-                            .h(px(CONTROL_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(selected, |mark| {
-                                mark.child(
-                                    Icon::new(IconName::Check)
-                                        .size(px(ICON_SIZE))
-                                        .text_color(theme.accent),
-                                )
-                            }),
-                    )
+                    .when(index + 1 < choice_count, |row| {
+                        row.border_b_1().border_color(theme.border)
+                    })
                     .child(div().flex_1().min_w_0().child(label))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choice_selection = Some((decision_id, index));
                         this.choice_focus_handle.focus(window, cx);
                         this.choose(option, click_payload.clone(), false, cx);
-                    }))
-                    .into_any_element()
+                    }));
+                if index < 2 {
+                    let key = (index + 1).to_string();
+                    let hint = gpui::Keystroke::parse(&key).map_or_else(
+                        |_| div().child(key.clone()).into_any_element(),
+                        |stroke| Kbd::new(stroke).into_any_element(),
+                    );
+                    row = row.child(hint);
+                }
+                row.into_any_element()
             })
             .collect::<Vec<_>>();
         content.child(
@@ -538,12 +507,58 @@ impl DecisionsView {
                 .track_focus(&self.choice_focus_handle)
                 .focusable()
                 .tab_stop(true)
-                .border_1()
-                .border_color(theme.border)
-                .rounded(px(CONTROL_RADIUS))
-                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .w_full()
+                        .py_2()
+                        .text_size(px(LABEL_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.text_faint)
+                        .child("CHOOSE AN ANSWER"),
+                )
                 .children(rows),
         )
+    }
+
+    fn render_answer_footer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let can_answer = self.state.selected().is_some_and(|snapshot| {
+            !snapshot.request.response_options.is_empty()
+                && (snapshot.request.response_options.len() == 1
+                    || self.current_proposal_is_actionable())
+        });
+        div()
+            .w_full()
+            .px_6()
+            .py_2()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.raised)
+            .child(
+                Button::new("snooze-decision-footer")
+                    .label("Snooze · H")
+                    .small()
+                    .disabled(self.state.answer_in_flight)
+                    .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
+            )
+            .child(
+                Button::new("answer-decision-footer")
+                    .label(if can_answer {
+                        "Answer"
+                    } else {
+                        "Choose an answer"
+                    })
+                    .small()
+                    .primary()
+                    .disabled(!can_answer || self.state.answer_in_flight)
+                    .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
+            )
     }
 
     fn render_confirmation(
@@ -679,6 +694,23 @@ pub(super) fn handle_choice_key(
         .filter(|(id, _)| *id == decision_id)
         .map_or(0, |(_, index)| index.min(choices.len() - 1));
     match event.keystroke.key.to_ascii_lowercase().as_str() {
+        "1" | "2" => {
+            let index = event
+                .keystroke
+                .key
+                .parse::<usize>()
+                .unwrap_or(0)
+                .saturating_sub(1);
+            if index < choices.len() {
+                let (option, payload, _) = choices[index].clone();
+                this.choice_selection = Some((decision_id, index));
+                this.choose(option, payload, false, cx);
+                window.prevent_default();
+                true
+            } else {
+                false
+            }
+        }
         "j" | "down" => {
             this.choice_selection = Some((decision_id, (current + 1) % choices.len()));
             cx.notify();
