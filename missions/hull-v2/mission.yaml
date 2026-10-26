@@ -13,3 +13,12 @@ composition:
     - ref: slices/03-web-search/slice.yaml
       order: 30
       active: false
+    - ref: slices/03b-model-change/slice.yaml
+      order: 35
+      active: false
+    - ref: slices/04-agent-run-team/slice.yaml
+      order: 40
+      active: false
+    - ref: slices/05-operator/slice.yaml
+      order: 50
+      active: false
