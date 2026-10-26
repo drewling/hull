@@ -221,6 +221,7 @@ fn provider_failure_reason(error: &ProviderError) -> FailureReason {
             open_tool_blocks,
             stop_reason,
             stop_seen,
+            ..
         } => FailureReason::ProtocolDiagnostic(Box::new(ProtocolDiagnosticDetails {
             http_status: *http_status,
             error_type: *error_type,
@@ -1042,6 +1043,7 @@ mod tests {
             open_tool_blocks: 2,
             stop_reason: Some("tool_use"),
             stop_seen: true,
+            source: None,
         };
         assert_eq!(
             provider_failure_reason(&known).render(),
@@ -1073,6 +1075,7 @@ mod tests {
             open_tool_blocks: 0,
             stop_reason: Some("private stop reason"),
             stop_seen: false,
+            source: None,
         };
         let rendered = provider_failure_reason(&many_events).render();
         assert_eq!(

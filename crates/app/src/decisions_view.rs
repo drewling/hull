@@ -21,7 +21,7 @@ use hull_core::{
     Timestamp, UserModelProposal, UserModelProposalId, WakeId,
 };
 use hull_runtime::TransitionDecisionProposalInput;
-use hull_store::{AnswerDecisionInput, DecisionInboxFilter, ProposalTerminalTransition};
+use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, ProposalTerminalTransition};
 
 use crate::{
     decisions::{InboxState, InboxStatus},
@@ -567,7 +567,7 @@ impl DecisionsView {
                     && page.notifications.iter().any(|notification| {
                         notification.decision == id
                             && notification.eligibility
-                                == hull_store::DecisionNotificationEligibility::HeldByHumanControl
+                                == hull_runtime::DecisionNotificationEligibility::HeldByHumanControl
                     })
                 {
                     this.history
