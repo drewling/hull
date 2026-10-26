@@ -6,6 +6,7 @@ struct ProjectEventProjection<'a> {
     project: ProjectId,
     generation: u64,
     snapshot: &'a hull_core::SeatViewSnapshot,
+    home: &'a crate::shell::runtime_data::ProjectHomeLoadOutcome,
     page: &'a hull_runtime::EventPage,
 }
 
@@ -58,6 +59,28 @@ fn project_event_selection_is_current(
     current_project == Some(event_project) && current_generation == event_generation
 }
 
+fn home_projection_covers_page(
+    outcome: &crate::shell::runtime_data::ProjectHomeLoadOutcome,
+    project: ProjectId,
+    page_cursor: EventCursor,
+) -> bool {
+    outcome.selection.project() == project
+        && outcome.seat_view.as_ref().is_ok_and(|snapshot| {
+            snapshot.project == project
+                && snapshot.availability == ViewAvailability::Available(())
+                && snapshot.cursor >= page_cursor
+        })
+        && outcome
+            .roster
+            .as_ref()
+            .is_ok_and(|roster| roster.project.id == project && roster.cursor >= page_cursor)
+        && outcome.todo_plans.is_ok()
+        && outcome
+            .needs_you
+            .as_ref()
+            .is_ok_and(|page| page.high_water >= page_cursor)
+}
+
 impl AppShell {
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
@@ -87,15 +110,15 @@ impl AppShell {
                         .runtime_data
                         .as_ref()
                         .is_some_and(|data| data.project() == selection.project());
-                let apply_seat_snapshot = crate::project_home::home_seat_snapshot_is_current(
+                let apply_home_projection = crate::project_home::home_seat_snapshot_is_current(
                     snapshot_cursor,
                     shell.project_event_progress.applied_cursor(),
                 );
                 if selection_is_current
                     && let Some(model) = shell.project_home.as_mut()
-                    && model.apply_sections(outcome, apply_seat_snapshot)
+                    && model.apply_sections(outcome, apply_home_projection)
                 {
-                    if apply_seat_snapshot {
+                    if apply_home_projection {
                         let selected_seat = shell
                             .selected_index
                             .and_then(|index| shell.snapshot.seats.get(index))
@@ -165,28 +188,24 @@ impl AppShell {
                     break 'consumer;
                 }
 
-                let snapshot = loop {
+                let home_outcome = loop {
                     let selection = ProjectSelection::new(project, CommandId::new());
-                    let outcome = data.load_project(selection).await;
-                    match outcome.result {
-                        Ok(snapshot)
-                            if snapshot.project == project
-                                && snapshot.availability == ViewAvailability::Available(())
-                                && snapshot.cursor >= page.next_cursor =>
-                        {
-                            break snapshot;
-                        }
-                        _ => {
-                            if data.wait_for_project_event_retry().await.is_err() {
-                                break 'consumer;
-                            }
-                        }
+                    let outcome = data.load_project_home(selection).await;
+                    if home_projection_covers_page(&outcome, project, page.next_cursor) {
+                        break outcome;
                     }
+                    if data.wait_for_project_event_retry().await.is_err() {
+                        break 'consumer;
+                    }
+                };
+                let Ok(snapshot) = &home_outcome.seat_view else {
+                    break 'consumer;
                 };
                 let projection = ProjectEventProjection {
                     project,
                     generation,
-                    snapshot: &snapshot,
+                    snapshot,
+                    home: &home_outcome,
                     page: &page,
                 };
                 #[cfg(test)]
@@ -240,6 +259,7 @@ impl AppShell {
             project,
             generation,
             snapshot,
+            home: _,
             page,
         } = projection;
         let current_project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
@@ -258,6 +278,9 @@ impl AppShell {
             .project_event_progress
             .try_apply_projection(snapshot.cursor);
         if projection_is_current {
+            if let Some(home) = self.project_home.as_mut() {
+                home.apply_event_sections(projection.home);
+            }
             self.apply_project_event_seat_snapshot(snapshot);
         }
 
@@ -288,6 +311,14 @@ impl AppShell {
             if let Some(view) = &self.seat_view {
                 view.update(cx, |view, cx| {
                     view.set_target(data, target, seat.clone(), window, cx);
+                    if projection_is_current
+                        && let Some(plan) =
+                            projection.home.todo_plans.as_ref().ok().and_then(|plans| {
+                                plans.iter().find(|plan| plan.seat == target.seat)
+                            })
+                    {
+                        view.apply_todo_plan(target, plan.plan.clone(), cx);
+                    }
                 });
             }
             self.seat_view_target = Some(target);
@@ -353,6 +384,7 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::{ProjectEventProgress, project_event_selection_is_current};
+    use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
     use hull_core::{CommandId, EventCursor, ProjectId, SeatId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
@@ -601,6 +633,10 @@ mod tests {
             let shell = harness.read(cx).shell.clone();
             shell.update(cx, |shell, cx| {
                 shell.runtime_data = Some(data.clone());
+                shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
+                    ProjectSelection::new(project, CommandId::new()),
+                    "Replay",
+                ));
                 shell.project_event_progress.seed(last_ack);
                 shell.start_project_event_consumer(data.clone(), last_ack, 0, cx);
             });
@@ -655,6 +691,13 @@ mod tests {
                 assert_eq!(
                     shell.project_event_progress.applied_cursor(),
                     Some(expected_page_cursor)
+                );
+                assert_eq!(
+                    shell
+                        .project_home
+                        .as_ref()
+                        .map(crate::project_home::ProjectHomeModel::project_name),
+                    Some("Changed after consumer start")
                 );
                 shell.reset_project_event_consumer();
             });
