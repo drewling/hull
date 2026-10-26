@@ -196,6 +196,8 @@ pub enum ProviderError {
     Transient,
     #[error("provider rejected the request")]
     InvalidRequest,
+    #[error("provider input exceeds the model context window")]
+    ContextWindowExceeded,
     #[error("provider route does not support a requested capability")]
     UnsupportedCapability,
     #[error("provider request was cancelled")]
@@ -441,6 +443,7 @@ impl fmt::Debug for ProviderError {
                 .finish(),
             Self::Transient => formatter.write_str("Transient"),
             Self::InvalidRequest => formatter.write_str("InvalidRequest"),
+            Self::ContextWindowExceeded => formatter.write_str("ContextWindowExceeded"),
             Self::UnsupportedCapability => formatter.write_str("UnsupportedCapability"),
             Self::Cancelled => formatter.write_str("Cancelled"),
             Self::MaxTokens => formatter.write_str("MaxTokens"),
@@ -533,6 +536,7 @@ impl ProviderError {
             Self::RateLimited { .. } => FailureKind::RateLimited,
             Self::Transient => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,
+            Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
             Self::MaxTokens | Self::Protocol | Self::ProtocolDiagnostic { .. } => {
@@ -701,6 +705,18 @@ mod tests {
         assert_eq!(
             ProviderError::InvalidRequest.failure_kind(),
             FailureKind::InvalidRequest
+        );
+        assert_eq!(
+            ProviderError::ContextWindowExceeded.failure_kind(),
+            FailureKind::ContextWindowExceeded
+        );
+        assert_eq!(
+            ProviderError::ContextWindowExceeded.to_string(),
+            "provider input exceeds the model context window"
+        );
+        assert_eq!(
+            format!("{:?}", ProviderError::ContextWindowExceeded),
+            "ContextWindowExceeded"
         );
         assert_eq!(
             ProviderError::UnsupportedCapability.failure_kind(),
