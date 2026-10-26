@@ -337,7 +337,7 @@ pub struct RuntimeProjectData {
     #[cfg(test)]
     event_subscribed_cursor: Arc<Mutex<Option<mpsc::Sender<EventCursor>>>>,
     #[cfg(test)]
-    disconnect_after_applied_page: Arc<std::sync::atomic::AtomicBool>,
+    fail_next_event_page: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
     event_projection_barrier: EventProjectionBarrier,
     #[cfg(test)]
@@ -379,7 +379,7 @@ impl RuntimeProjectData {
             #[cfg(test)]
             event_subscribed_cursor: Arc::new(Mutex::new(None)),
             #[cfg(test)]
-            disconnect_after_applied_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(test)]
             event_projection_barrier: Arc::new(Mutex::new(None)),
             #[cfg(test)]
@@ -443,15 +443,9 @@ impl RuntimeProjectData {
     }
 
     #[cfg(test)]
-    pub(crate) fn disconnect_after_applied_page_for_test(&self) {
-        self.disconnect_after_applied_page
+    pub(crate) fn fail_next_event_page_for_test(&self) {
+        self.fail_next_event_page
             .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn take_disconnect_after_applied_page_for_test(&self) -> bool {
-        self.disconnect_after_applied_page
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     #[cfg(test)]
@@ -504,8 +498,14 @@ impl RuntimeProjectData {
         mut subscription: ProjectEventSubscription,
     ) -> Result<(ProjectEventSubscription, hull_runtime::EventPage), ProjectLoadError> {
         #[cfg(test)]
+        let fail_next_page = self.fail_next_event_page.clone();
+        #[cfg(test)]
         let wait_started = self.event_page_wait_started.clone();
         self.run_on_executor(async move {
+            #[cfg(test)]
+            if fail_next_page.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err(ProjectLoadError::Busy);
+            }
             let page = {
                 let page_future = subscription.next_page();
                 tokio::pin!(page_future);
@@ -789,7 +789,7 @@ impl RuntimeProjectData {
             #[cfg(test)]
             event_subscribed_cursor: self.event_subscribed_cursor.clone(),
             #[cfg(test)]
-            disconnect_after_applied_page: self.disconnect_after_applied_page.clone(),
+            fail_next_event_page: self.fail_next_event_page.clone(),
             #[cfg(test)]
             event_projection_barrier: self.event_projection_barrier.clone(),
             #[cfg(test)]
@@ -1308,9 +1308,7 @@ impl RuntimeHost {
                     #[cfg(test)]
                     event_subscribed_cursor: Arc::new(Mutex::new(None)),
                     #[cfg(test)]
-                    disconnect_after_applied_page: Arc::new(std::sync::atomic::AtomicBool::new(
-                        false,
-                    )),
+                    fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     #[cfg(test)]
                     event_projection_barrier: Arc::new(Mutex::new(None)),
                     #[cfg(test)]

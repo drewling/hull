@@ -201,13 +201,6 @@ impl AppShell {
                 if !matches!(applied, Ok(Ok(true))) {
                     break 'consumer;
                 }
-                #[cfg(test)]
-                if data.take_disconnect_after_applied_page_for_test() {
-                    if data.wait_for_project_event_retry().await.is_err() {
-                        break 'consumer;
-                    }
-                    continue 'consumer;
-                }
                 if !subscription.acknowledge(page.next_cursor) {
                     break 'consumer;
                 }
@@ -361,7 +354,7 @@ impl AppShell {
 mod tests {
     use super::{ProjectEventProgress, project_event_selection_is_current};
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
-    use hull_core::{CommandId, EventCursor, ProjectId};
+    use hull_core::{CommandId, EventCursor, ProjectId, SeatId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
         sync::mpsc,
@@ -403,6 +396,65 @@ mod tests {
             .expect("initial journal cursor loads")
             .next_cursor;
         (project, cursor)
+    }
+
+    fn add_test_seat(
+        executor: &tokio::runtime::Runtime,
+        runtime: &Runtime,
+        project: ProjectId,
+        name: &str,
+    ) {
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: SeatId::new(),
+                name: name.to_owned(),
+                role: "implementer".to_owned(),
+            }))
+            .expect("test seat is created");
+    }
+
+    fn seat_view(
+        executor: &tokio::runtime::Runtime,
+        runtime: &Runtime,
+        project: ProjectId,
+    ) -> hull_core::SeatViewSnapshot {
+        executor
+            .block_on(runtime.seat_view_snapshot(project, 100))
+            .expect("project seat view loads")
+    }
+
+    fn app_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(String, String)> {
+        shell
+            .snapshot
+            .seats
+            .iter()
+            .map(|seat| (seat.id.clone(), seat.name.clone()))
+            .collect()
+    }
+
+    fn runtime_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(SeatId, String)> {
+        shell
+            .runtime_seats
+            .iter()
+            .map(|seat| (seat.seat, seat.display_name.clone()))
+            .collect()
+    }
+
+    fn home_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(SeatId, String)> {
+        shell
+            .project_home
+            .as_ref()
+            .and_then(|home| match &home.seats {
+                crate::project_home::ProjectHomeSection::Ready(seats) => Some(seats.as_slice()),
+                crate::project_home::ProjectHomeSection::Loading
+                | crate::project_home::ProjectHomeSection::Failed(_) => None,
+            })
+            .into_iter()
+            .flatten()
+            .map(|seat| (seat.view.seat, seat.view.display_name.clone()))
+            .collect()
     }
 
     fn shell_harness_view(
@@ -530,7 +582,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn app_shell_consumer_reconnects_from_last_ack_after_applied_page_disconnect(
+    fn app_shell_consumer_retries_page_read_from_last_ack_cursor(
         test_cx: &mut gpui::TestAppContext,
     ) {
         let root = tempfile::tempdir().expect("test data directory");
@@ -541,7 +593,7 @@ mod tests {
         let (applied_tx, applied_rx) = mpsc::channel();
         data.observe_event_subscriptions_for_test(subscribed_tx);
         data.observe_event_apply_for_test(applied_tx);
-        data.disconnect_after_applied_page_for_test();
+        data.fail_next_event_page_for_test();
         test_cx.update(gpui_kit::init);
         let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
@@ -560,6 +612,14 @@ mod tests {
             }),
             last_ack
         );
+        assert_eq!(
+            receive_with_window(&subscribed_rx, || {
+                executor.block_on(tokio::task::yield_now());
+                window.run_until_parked();
+            }),
+            last_ack,
+            "page-read failure retries from the last acknowledged cursor"
+        );
         executor
             .block_on(runtime.submit(RuntimeCommand::RenameProject {
                 command_id: CommandId::new(),
@@ -572,17 +632,6 @@ mod tests {
             .expect("changed journal page loads")
             .next_cursor;
 
-        assert!(receive_with_window(&applied_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }));
-        assert_eq!(
-            receive_with_window(&subscribed_rx, || {
-                executor.block_on(tokio::task::yield_now());
-                window.run_until_parked();
-            }),
-            last_ack
-        );
         assert!(receive_with_window(&applied_rx, || {
             executor.block_on(tokio::task::yield_now());
             window.run_until_parked();
@@ -616,22 +665,32 @@ mod tests {
     }
 
     #[gpui::test]
+    #[allow(clippy::too_many_lines)] // Keeps the valid-before-switch and rejected-after-switch race in one scenario.
     fn app_shell_consumer_rejects_held_old_selection_completion_without_ack(
         test_cx: &mut gpui::TestAppContext,
     ) {
         let root = tempfile::tempdir().expect("test data directory");
         let (executor, runtime) = runtime_and_executor(root.path());
-        let (old_project, old_cursor) =
-            open_test_project(&executor, &runtime, root.path(), "Old project");
-        let (new_project, new_cursor) =
-            open_test_project(&executor, &runtime, root.path(), "New project");
+        let (old_project, _) = open_test_project(&executor, &runtime, root.path(), "Old project");
+        add_test_seat(&executor, &runtime, old_project, "Old seat");
+        let old_cursor = executor
+            .block_on(runtime.events_after(old_project, EventCursor::ZERO))
+            .expect("old project cursor loads")
+            .next_cursor;
+        let (new_project, _) = open_test_project(&executor, &runtime, root.path(), "New project");
+        add_test_seat(&executor, &runtime, new_project, "New seat");
+        let new_cursor = executor
+            .block_on(runtime.events_after(new_project, EventCursor::ZERO))
+            .expect("new project cursor loads")
+            .next_cursor;
         let old_data = runtime_data(runtime.clone(), &executor, old_project, "Old project");
         let new_data = runtime_data(runtime.clone(), &executor, new_project, "New project");
-        let (projection_started, projection_started_rx) = mpsc::channel();
-        let projection_release = std::sync::Arc::new(tokio::sync::Notify::new());
-        old_data.hold_event_projection_for_test(projection_started, projection_release.clone());
         let (applied_tx, applied_rx) = mpsc::channel();
+        let (subscribed_tx, subscribed_rx) = mpsc::channel();
         old_data.observe_event_apply_for_test(applied_tx);
+        old_data.observe_event_subscriptions_for_test(subscribed_tx);
+        let old_snapshot = seat_view(&executor, &runtime, old_project);
+        let new_snapshot = seat_view(&executor, &runtime, new_project);
         test_cx.update(gpui_kit::init);
         let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
@@ -639,38 +698,136 @@ mod tests {
             let shell = harness.read(cx).shell.clone();
             shell.update(cx, |shell, cx| {
                 shell.runtime_data = Some(old_data.clone());
+                shell.project_event_generation = 4;
+                shell.snapshot = crate::fixtures::AppSnapshot::from_runtime(
+                    "Old project".to_owned(),
+                    old_snapshot.clone(),
+                );
+                shell.runtime_seats.clone_from(&old_snapshot.seats);
+                let mut home = crate::project_home::ProjectHomeModel::new(
+                    crate::shell::runtime_data::ProjectSelection::new(
+                        old_project,
+                        CommandId::new(),
+                    ),
+                    "Old project",
+                );
+                home.apply_seat_snapshot(&old_snapshot);
+                shell.project_home = Some(home);
                 shell.project_event_progress.seed(old_cursor);
                 shell.start_project_event_consumer(old_data.clone(), old_cursor, 4, cx);
             });
         });
+        assert_eq!(
+            receive_with_window(&subscribed_rx, || {
+                executor.block_on(tokio::task::yield_now());
+                window.run_until_parked();
+            }),
+            old_cursor
+        );
         executor
             .block_on(runtime.submit(RuntimeCommand::RenameProject {
                 command_id: CommandId::new(),
                 project: old_project,
-                name: "Old project changed".into(),
+                name: "Old project initial event".into(),
+            }))
+            .expect("initial old project event is committed");
+        let first_event_cursor = executor
+            .block_on(runtime.events_after(old_project, old_cursor))
+            .expect("initial old project page loads")
+            .next_cursor;
+        assert!(receive_with_window(&applied_rx, || {
+            executor.block_on(tokio::task::yield_now());
+            window.run_until_parked();
+        }));
+        assert_eq!(
+            receive_with_window(&subscribed_rx, || {
+                executor.block_on(tokio::task::yield_now());
+                window.run_until_parked();
+            }),
+            first_event_cursor
+        );
+        window.update(|_, cx| {
+            let shell = harness.read(cx).shell.clone();
+            shell.update(cx, |shell, _| {
+                assert_eq!(shell.project_event_generation, 4);
+                assert_eq!(
+                    shell
+                        .runtime_data
+                        .as_ref()
+                        .map(crate::shell::runtime_data::RuntimeProjectData::project),
+                    Some(old_project)
+                );
+                assert_eq!(shell.snapshot.project_name.as_deref(), Some("Old project"));
+                assert_eq!(
+                    app_seat_fingerprint(shell),
+                    vec![(
+                        old_snapshot.seats[0].seat.to_string(),
+                        "Old seat".to_owned(),
+                    )]
+                );
+                assert_eq!(
+                    runtime_seat_fingerprint(shell),
+                    vec![(old_snapshot.seats[0].seat, "Old seat".to_owned(),)]
+                );
+            });
+        });
+
+        let (projection_started, projection_started_rx) = mpsc::channel();
+        let projection_release = std::sync::Arc::new(tokio::sync::Notify::new());
+        old_data.hold_event_projection_for_test(projection_started, projection_release.clone());
+        executor
+            .block_on(runtime.submit(RuntimeCommand::RenameProject {
+                command_id: CommandId::new(),
+                project: old_project,
+                name: "Old project pending event".into(),
             }))
             .expect("old project event is committed");
         let expected_old_cursor = executor
             .block_on(runtime.events_after(old_project, old_cursor))
             .expect("old project event page loads")
             .next_cursor;
-        assert_eq!(
-            receive_with_window(&projection_started_rx, || {
-                executor.block_on(tokio::task::yield_now());
-                window.run_until_parked();
-            }),
-            ()
-        );
+        receive_with_window(&projection_started_rx, || {
+            executor.block_on(tokio::task::yield_now());
+            window.run_until_parked();
+        });
 
         window.update(|_, cx| {
             let shell = harness.read(cx).shell.clone();
             shell.update(cx, |shell, _| {
                 shell.runtime_data = Some(new_data);
                 shell.project_event_generation = 5;
+                shell.snapshot = crate::fixtures::AppSnapshot::from_runtime(
+                    "New project".to_owned(),
+                    new_snapshot.clone(),
+                );
+                shell.runtime_seats.clone_from(&new_snapshot.seats);
+                let mut home = crate::project_home::ProjectHomeModel::new(
+                    crate::shell::runtime_data::ProjectSelection::new(
+                        new_project,
+                        CommandId::new(),
+                    ),
+                    "New project",
+                );
+                home.apply_seat_snapshot(&new_snapshot);
+                shell.project_home = Some(home);
                 shell.project_event_progress = ProjectEventProgress::default();
                 shell.project_event_progress.seed(new_cursor);
             });
         });
+        let (expected_app_seats, expected_runtime_seats, expected_home_seats) =
+            window.update(|_, cx| {
+                let shell_entity = harness.read(cx).shell.clone();
+                let shell = shell_entity.read(cx);
+                (
+                    app_seat_fingerprint(shell),
+                    runtime_seat_fingerprint(shell),
+                    home_seat_fingerprint(shell),
+                )
+            });
+        assert_eq!(expected_app_seats.len(), 1);
+        assert_eq!(expected_runtime_seats.len(), 1);
+        assert_eq!(expected_home_seats.len(), 1);
+        assert_eq!(expected_app_seats[0].1, "New seat");
         projection_release.notify_one();
         assert!(!receive_with_window(&applied_rx, || {
             executor.block_on(tokio::task::yield_now());
@@ -696,6 +853,9 @@ mod tests {
                     shell.project_event_progress.applied_cursor(),
                     Some(new_cursor)
                 );
+                assert_eq!(app_seat_fingerprint(shell), expected_app_seats);
+                assert_eq!(runtime_seat_fingerprint(shell), expected_runtime_seats);
+                assert_eq!(home_seat_fingerprint(shell), expected_home_seats);
                 assert_ne!(new_cursor, expected_old_cursor);
                 shell.reset_project_event_consumer();
             });
