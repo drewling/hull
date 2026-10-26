@@ -2,7 +2,7 @@
 
 ## Current state
 
-Slice 09 still depends on Slice 10 cap integration and headless acceptance proof. The Runtime supports an opt-in persisted per-seat tool-round limit for unattended generations; without an explicit limit, work is unlimited. An explicitly limited run gets one bounded tools-off landing call after its configured tool rounds. User-to-seat messages remain unlimited. CLI/UI configuration and the Slice 10 loop-protection follow-ups remain open.
+Slice 09 still depends on Slice 10 cap integration and headless acceptance proof. The Runtime supports an opt-in persisted per-seat tool-round limit for unattended generations; without an explicit limit, work is unlimited. An explicitly limited run gets one bounded tools-off landing call after its configured tool rounds. User-to-seat messages remain unlimited. The Slice 10 loop-protection follow-ups remain open.
 
 ## Built
 
