@@ -69,7 +69,15 @@ def mark_stalled_response_completed(message):
             pass
 
 
+def mark_started():
+    marker = os.environ.get("MCP_START_MARKER")
+    if marker:
+        with open(marker, "a", encoding="utf-8") as handle:
+            handle.write(f"{os.getpid()}\n")
+
+
 def run_stdio():
+    mark_started()
     try:
         for line in sys.stdin:
             try:
