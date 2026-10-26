@@ -1,0 +1,181 @@
+//! Shared HTTP and SSE mechanics for the `OpenAI` and Anthropic wire adapters.
+
+use std::{collections::VecDeque, time::SystemTime};
+
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+    pin_mut,
+    stream::BoxStream,
+};
+use reqwest::{RequestBuilder, Response, StatusCode};
+use tokio_util::sync::CancellationToken;
+
+use crate::{ProviderError, SseDecoder};
+
+const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
+
+/// Sends a provider request while making cancellation interrupt connection setup and response wait.
+pub(crate) async fn send_cancellable(
+    request: RequestBuilder,
+    cancellation: &CancellationToken,
+) -> Result<Response, ProviderError> {
+    if cancellation.is_cancelled() {
+        return Err(ProviderError::Cancelled);
+    }
+
+    let send = request.send();
+    pin_mut!(send);
+    let cancellation_wait = cancellation.clone();
+    let cancelled = cancellation_wait.cancelled();
+    pin_mut!(cancelled);
+    match select(cancelled, send).await {
+        Either::Left(_) => Err(ProviderError::Cancelled),
+        Either::Right((response, _)) => response.map_err(|error| map_transport_error(&error)),
+    }
+}
+
+/// Checks common HTTP status and retry semantics, leaving provider error envelopes to each adapter.
+pub(crate) async fn checked_response(
+    response: Response,
+    map_error: impl FnOnce(u16, ProviderError, &[u8]) -> ProviderError,
+) -> Result<Response, ProviderError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    if status.is_redirection() {
+        return Err(ProviderError::Protocol);
+    }
+
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
+    let mut response = response;
+    let body = consume_error_body_prefix(&mut response).await;
+    let source = match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
+        StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
+        StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
+            ProviderError::InvalidRequest
+        }
+        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::SERVICE_UNAVAILABLE => {
+            ProviderError::Transient
+        }
+        status if status.is_server_error() => ProviderError::Transient,
+        _ => ProviderError::Protocol,
+    };
+    Err(map_error(status.as_u16(), source, &body))
+}
+
+pub(crate) fn map_transport_error(error: &reqwest::Error) -> ProviderError {
+    if error.is_timeout() || error.is_connect() || error.is_body() {
+        ProviderError::Transient
+    } else {
+        ProviderError::Protocol
+    }
+}
+
+async fn consume_error_body_prefix(response: &mut Response) -> Vec<u8> {
+    let mut consumed = 0;
+    let mut body = Vec::with_capacity(MAX_ERROR_BODY_BYTES);
+    while consumed < MAX_ERROR_BODY_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let count = chunk.len().min(MAX_ERROR_BODY_BYTES - consumed);
+                body.extend_from_slice(&chunk[..count]);
+                consumed += count;
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    body
+}
+
+/// Cancellation-aware SSE framing shared by providers while each adapter owns its event schema.
+pub(crate) struct SseResponseStream {
+    body: BoxStream<'static, Result<Vec<u8>, reqwest::Error>>,
+    cancellation: CancellationToken,
+    decoder: SseDecoder,
+    pending: VecDeque<String>,
+    done: bool,
+}
+
+impl SseResponseStream {
+    pub(crate) fn new(response: Response, cancellation: CancellationToken) -> Self {
+        Self {
+            body: response
+                .bytes_stream()
+                .map(|result| result.map(|bytes| bytes.to_vec()))
+                .boxed(),
+            cancellation,
+            decoder: SseDecoder::default(),
+            pending: VecDeque::new(),
+            done: false,
+        }
+    }
+
+    /// Returns one complete SSE data event, or `None` after a clean stream end.
+    pub(crate) async fn next_data(&mut self) -> Result<Option<String>, ProviderError> {
+        if self.cancellation.is_cancelled() {
+            self.done = true;
+            self.pending.clear();
+            return Err(ProviderError::Cancelled);
+        }
+        if let Some(data) = self.pending.pop_front() {
+            return Ok(Some(data));
+        }
+        if self.done {
+            return Ok(None);
+        }
+
+        loop {
+            let outcome = {
+                let next = self.body.next();
+                pin_mut!(next);
+                let cancellation_wait = self.cancellation.clone();
+                let cancelled = cancellation_wait.cancelled();
+                pin_mut!(cancelled);
+                match select(cancelled, next).await {
+                    Either::Left(_) => None,
+                    Either::Right((chunk, _)) => Some(chunk),
+                }
+            };
+
+            let Some(chunk) = outcome else {
+                self.done = true;
+                self.pending.clear();
+                return Err(ProviderError::Cancelled);
+            };
+            match chunk {
+                Some(Ok(chunk)) => {
+                    if let Ok(events) = self.decoder.push(&chunk) {
+                        self.pending.extend(events);
+                    } else {
+                        self.done = true;
+                        self.pending.clear();
+                        return Err(ProviderError::Protocol);
+                    }
+                }
+                Some(Err(error)) => {
+                    self.done = true;
+                    self.pending.clear();
+                    return Err(map_transport_error(&error));
+                }
+                None => {
+                    self.done = true;
+                    if self.decoder.finish().is_err() {
+                        self.pending.clear();
+                        return Err(ProviderError::Protocol);
+                    }
+                    return Ok(None);
+                }
+            }
+            if let Some(data) = self.pending.pop_front() {
+                return Ok(Some(data));
+            }
+        }
+    }
+}
