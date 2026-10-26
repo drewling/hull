@@ -17,8 +17,9 @@ pub use fallback::{
 pub use model_capabilities::{ModelCapabilities, model_capabilities};
 pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{
-    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
+    Provider, ProviderEffort, ProviderError, ProviderErrorClass, ProviderEvent, ProviderFuture,
+    ProviderProtocolDiagnostic, ProviderRateLimitWindow, ProviderRequest, ProviderStream,
+    RateLimitWindowKind,
 };
 pub use sse::{SseDecoder, SseError};
 
@@ -550,6 +551,17 @@ mod tests {
 
         assert_eq!(decoder.push(b"\xef\xbb").unwrap(), Vec::<String>::new());
         assert_eq!(decoder.push(b"\xbfdata: first\n\n").unwrap(), ["first"]);
+    }
+
+    #[test]
+    fn sse_decoder_retains_the_invalid_utf8_source() {
+        use std::error::Error;
+
+        let mut decoder = super::SseDecoder::default();
+        let error = decoder.push(b"data: \xff\n\n").unwrap_err();
+
+        assert_eq!(error.to_string(), "SSE field is not valid UTF-8");
+        assert!(Error::source(&error).is_some());
     }
 
     #[test]

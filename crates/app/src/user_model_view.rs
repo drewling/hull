@@ -922,6 +922,7 @@ impl UserModelView {
                 .focus_handle(cx)
                 .is_focused(window)
             || self.why_input.read(cx).focus_handle(cx).is_focused(window)
+            || !self.list_focus.is_focused(window)
         {
             return;
         }
@@ -1752,7 +1753,7 @@ impl Render for UserModelView {
                                     if all_details.is_empty() {
                                         this.child(div().pl(px(spacing::LG)).text_size(px(META_SIZE)).text_color(theme.text_muted).child("The referenced choices are outside the loaded evidence page."))
                                     } else {
-                                        let mut expansion = this.pl(px(spacing::LG)).flex().flex_col().gap(px(spacing::XS));
+                                        let mut expansion = this.pl(px(spacing::SM)).flex().flex_col().gap(px(spacing::XS));
                                         for (inferred, primary, secondary) in all_details.into_iter().take(visible_details) {
                                             expansion = expansion.child(
                                                 div().flex().flex_col().gap(px(spacing::XXXS))

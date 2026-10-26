@@ -451,21 +451,21 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
         .into_iter()
         .find_map(Result::err)
         .expect("invalid tool delta reports a protocol diagnostic");
-    assert!(matches!(
-        error,
-        ProviderError::ProtocolDiagnostic {
-            http_status: Some(200),
-            error_type: None,
-            event_type: "content_block_delta",
-            block_type: None,
-            delta_type: Some("input_json_delta"),
-            ref event_types,
-            open_tool_blocks: 0,
-            stop_reason: None,
-            stop_seen: false,
-        }
-            if event_types.as_ref() == ["message_start", "content_block_delta"]
-    ));
+    let ProviderError::ProtocolDiagnostic { diagnostic, .. } = &error else {
+        panic!("expected a protocol diagnostic");
+    };
+    assert_eq!(diagnostic.http_status, Some(200));
+    assert_eq!(diagnostic.error_type, None);
+    assert_eq!(diagnostic.event_type, "content_block_delta");
+    assert_eq!(diagnostic.block_type, None);
+    assert_eq!(diagnostic.delta_type, Some("input_json_delta"));
+    assert_eq!(
+        diagnostic.event_types.as_ref(),
+        ["message_start", "content_block_delta"]
+    );
+    assert_eq!(diagnostic.open_tool_blocks, 0);
+    assert_eq!(diagnostic.stop_reason, None);
+    assert!(!diagnostic.stop_seen);
     assert!(!error.to_string().contains(secret_payload));
 }
 
@@ -779,16 +779,16 @@ async fn malformed_open_tool_input_at_message_stop_reports_bounded_context() {
         .find_map(Result::err)
         .expect("invalid partial input must remain a protocol failure");
 
-    assert!(matches!(
-        &error,
-        ProviderError::ProtocolDiagnostic {
-            event_type: "message_stop",
-            event_types,
-            open_tool_blocks: 1,
-            stop_reason: Some("other"),
-            stop_seen: true,
-            ..
-        } if event_types.as_ref() == [
+    let ProviderError::ProtocolDiagnostic { diagnostic, .. } = &error else {
+        panic!("expected a protocol diagnostic");
+    };
+    assert_eq!(diagnostic.event_type, "message_stop");
+    assert_eq!(diagnostic.open_tool_blocks, 1);
+    assert_eq!(diagnostic.stop_reason, Some("other"));
+    assert!(diagnostic.stop_seen);
+    assert_eq!(
+        diagnostic.event_types.as_ref(),
+        [
             "message_start",
             "content_block_start",
             "content_block_delta",
@@ -802,7 +802,8 @@ async fn malformed_open_tool_input_at_message_stop_reports_bounded_context() {
             "ping",
             "ping",
         ]
-    ));
+    );
+    assert!(std::error::Error::source(&error).is_some());
     assert!(!error.to_string().contains(untrusted_stop_reason));
 }
 
@@ -1613,7 +1614,7 @@ async fn credential_error_is_redacted_and_does_not_send_request() {
     struct Missing;
     impl CredentialSource for Missing {
         fn resolve(&self, _reference: &crate::CredentialRef) -> Result<Secret, AuthError> {
-            Err(AuthError)
+            Err(AuthError::unavailable())
         }
     }
     let adapter = AnthropicAdapter::new(
@@ -1635,5 +1636,24 @@ async fn credential_error_is_redacted_and_does_not_send_request() {
         panic!("expected provider error");
     };
     assert_eq!(error, ProviderError::Authentication);
-    assert!(AuthError.to_string().contains("key_REDACTED"));
+    assert!(
+        AuthError::unavailable()
+            .to_string()
+            .contains("key_REDACTED")
+    );
+}
+
+#[test]
+fn credential_lookup_error_keeps_its_source_without_leaking_it_to_debug_or_display() {
+    let marker = "private credential source";
+    let error = AuthError::with_source(std::io::Error::other(marker));
+
+    assert_eq!(error.to_string(), "credential unavailable (key_REDACTED)");
+    assert!(!format!("{error:?}").contains(marker));
+    assert_eq!(
+        std::error::Error::source(&error)
+            .expect("original source")
+            .to_string(),
+        marker
+    );
 }
