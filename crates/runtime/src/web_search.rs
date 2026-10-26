@@ -74,6 +74,7 @@ struct SearchConfigEntry {
 struct SearchProvider {
     kind: ProviderKind,
     key: Option<Arc<str>>,
+    endpoint: String,
 }
 
 struct WebSearchTool {
@@ -215,7 +216,14 @@ impl WebSearchTool {
             }
             usable += 1;
             match self
-                .search_provider(provider.kind, key, query, max_results, cancellation)
+                .search_provider(
+                    provider.kind,
+                    &provider.endpoint,
+                    key,
+                    query,
+                    max_results,
+                    cancellation,
+                )
                 .await
             {
                 Ok(found) if found.is_empty() => attempts.push(SearchAttempt {
@@ -283,6 +291,7 @@ impl WebSearchTool {
     async fn search_provider(
         &self,
         provider: ProviderKind,
+        endpoint: &str,
         key: &str,
         query: &str,
         max_results: usize,
@@ -291,7 +300,7 @@ impl WebSearchTool {
         let request = match provider {
             ProviderKind::Exa => self
                 .client
-                .post(provider.endpoint())
+                .post(endpoint)
                 .header("x-api-key", key)
                 .json(&json!({
                     "query": query,
@@ -299,18 +308,13 @@ impl WebSearchTool {
                     "numResults": max_results,
                     "contents": {"highlights": true}
                 })),
-            ProviderKind::Tavily => {
-                self.client
-                    .post(provider.endpoint())
-                    .bearer_auth(key)
-                    .json(&json!({
-                        "query": query,
-                        "search_depth": "basic",
-                        "max_results": max_results,
-                        "include_answer": false,
-                        "include_raw_content": false
-                    }))
-            }
+            ProviderKind::Tavily => self.client.post(endpoint).bearer_auth(key).json(&json!({
+                "query": query,
+                "search_depth": "basic",
+                "max_results": max_results,
+                "include_answer": false,
+                "include_raw_content": false
+            })),
         };
         let response = tokio::select! {
             () = cancellation.cancelled() => return Err(SearchFailure::Cancelled),
@@ -491,6 +495,7 @@ fn providers_from_entries(entries: Vec<SearchConfigEntry>) -> Option<Vec<SearchP
         providers.push(SearchProvider {
             kind: entry.provider,
             key,
+            endpoint: entry.provider.endpoint().to_owned(),
         });
     }
     Some(providers)
@@ -588,6 +593,10 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
 mod tests {
     use super::*;
     use reqwest::header::HeaderValue;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
 
     #[test]
     fn result_normalization_rejects_unsafe_urls_and_bounds_text() {
@@ -638,5 +647,175 @@ mod tests {
         assert!(!valid_environment_name("EXA-API-KEY"));
         assert!(!valid_environment_name("api_key"));
         assert!(!valid_environment_name(""));
+    }
+
+    #[tokio::test]
+    async fn empty_search_routes_return_an_explicit_empty_outcome() {
+        let (endpoint, server) = loopback_responses(2, StatusCode::OK, r#"{"results":[]}"#).await;
+        let tool = test_tool(&endpoint, vec![ProviderKind::Exa, ProviderKind::Tavily]);
+        let output = tool
+            .search("bounded query".to_owned(), 8, &CancellationToken::new())
+            .await
+            .unwrap_or_else(|_| panic!("empty provider responses should be represented"));
+        server.await.expect("loopback server task completes");
+
+        assert_eq!(
+            output.status,
+            "empty",
+            "unexpected empty-search outcome: {}",
+            serde_json::to_string(&output).expect("search outcome serializes")
+        );
+        assert!(output.results.is_empty());
+        assert_eq!(
+            output
+                .attempts
+                .iter()
+                .map(|attempt| (attempt.provider, attempt.reason))
+                .collect::<Vec<_>>(),
+            [("exa", "empty_results"), ("tavily", "empty_results")]
+        );
+    }
+
+    #[tokio::test]
+    async fn exhausted_search_routes_return_unavailable_without_wire_details() {
+        let (endpoint, server) = loopback_responses(
+            2,
+            StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"error":"private upstream detail"}"#,
+        )
+        .await;
+        let tool = test_tool(&endpoint, vec![ProviderKind::Exa, ProviderKind::Tavily]);
+        let output = tool
+            .search("bounded query".to_owned(), 8, &CancellationToken::new())
+            .await
+            .unwrap_or_else(|_| panic!("provider failures should be represented"));
+        server.await.expect("loopback server task completes");
+
+        let serialized = serde_json::to_string(&output).expect("search outcome serializes");
+        assert_eq!(output.status, "unavailable");
+        assert!(output.results.is_empty());
+        assert_eq!(output.attempts.len(), 2);
+        assert!(
+            output
+                .attempts
+                .iter()
+                .all(|attempt| attempt.reason == "provider_unavailable")
+        );
+        assert!(!serialized.contains("private upstream detail"));
+        assert!(!serialized.contains("test-secret"));
+    }
+
+    #[tokio::test]
+    async fn unsupported_native_provider_is_reported_as_configuration_unavailable() {
+        let directory = tempfile::tempdir().expect("temporary data directory is available");
+        fs::write(
+            directory.path().join(CONFIG_FILE),
+            r#"{"providers":[{"provider":"native","api_key_env":"EXA_API_KEY"}]}"#,
+        )
+        .expect("write unsupported provider configuration");
+        let tool = WebSearchTool::from_data_dir(directory.path());
+        let output = tool
+            .search("bounded query".to_owned(), 8, &CancellationToken::new())
+            .await
+            .unwrap_or_else(|_| panic!("unsupported configuration should have a safe outcome"));
+
+        assert_eq!(output.status, "unavailable");
+        assert!(output.results.is_empty());
+        assert_eq!(output.attempts.len(), 1);
+        assert_eq!(output.attempts[0].provider, "configuration");
+        assert_eq!(output.attempts[0].reason, "configuration_invalid");
+    }
+
+    fn test_tool(endpoint: &str, kinds: Vec<ProviderKind>) -> WebSearchTool {
+        let schema_value: Value = serde_json::from_str(TOOL_SCHEMA).expect("static schema parses");
+        let schema_hash = ContentHash::sha256(
+            &serde_json::to_vec(&schema_value).expect("static schema serializes"),
+        );
+        WebSearchTool {
+            schema: ToolSchema {
+                name: "web_search".to_owned(),
+                version: 1,
+                schema: schema_value,
+                schema_hash,
+            },
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("test HTTP client builds"),
+            providers: kinds
+                .into_iter()
+                .map(|kind| SearchProvider {
+                    kind,
+                    key: Some(Arc::from("test-secret")),
+                    endpoint: endpoint.to_owned(),
+                })
+                .collect(),
+            configuration_error: false,
+            cooldowns: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    async fn loopback_responses(
+        response_count: usize,
+        status: StatusCode,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback search fixture");
+        let address = listener.local_addr().expect("loopback address available");
+        let server = tokio::spawn(async move {
+            for _ in 0..response_count {
+                let (mut stream, _) = listener.accept().await.expect("accept provider request");
+                let mut request = Vec::new();
+                let mut chunk = [0; 1024];
+                let header_end = loop {
+                    let read = stream
+                        .read(&mut chunk)
+                        .await
+                        .expect("read provider request");
+                    assert_ne!(read, 0, "provider request closes before its headers");
+                    request.extend_from_slice(&chunk[..read]);
+                    if let Some(header_end) =
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        break header_end + 4;
+                    }
+                };
+                let headers = String::from_utf8_lossy(&request[..header_end]);
+                let content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or_default();
+                while request.len().saturating_sub(header_end) < content_length {
+                    let read = stream.read(&mut chunk).await.expect("read request body");
+                    assert_ne!(read, 0, "provider request closes before its body");
+                    request.extend_from_slice(&chunk[..read]);
+                }
+                stream
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            status.as_u16(),
+                            status.canonical_reason().unwrap_or("Status"),
+                            body.len(),
+                            body
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .expect("write provider response");
+                stream
+                    .shutdown()
+                    .await
+                    .expect("close provider response cleanly");
+            }
+        });
+        (format!("http://{address}/search"), server)
     }
 }
