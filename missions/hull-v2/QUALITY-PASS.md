@@ -29,7 +29,7 @@ Every refactor updates the one document that describes changed behavior in the s
 
 ## State
 
-Checked against main `dff9a11c` on 2026-10-26, including merged #632-#640 and #642. #641 is still open and is not evidence of completed provider cancellation work. The owner column above governs the remaining work, with design-designer currently building the A4 shared-state consumer.
+Checked through main `d3c260ec` on 2026-10-26, including merged #632-#642. #641 makes bounded provider error-body reads cancellation-aware; it does not close the whole B8 audit. The owner column above governs the remaining work, with design-designer currently building the A4 shared-state consumer.
 
 | Scope | Landed evidence | Still to finish |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Checked against main `dff9a11c` on 2026-10-26, including merged #632-#640 and #6
 | A3/A4 | #621 supplies named actions, editable bindings and Settings > Shortcuts. #635 shares relative ages, Inbox/palette/sidebar stepping and pressed list styling. | ui-impl-2: remaining command paths; design-designer: shared loading/empty/error consumer. Local text editing and focus traversal stay separate. |
 | A5 | #602/#622/#623 supply tokens and consumers; #640 applies them to Inbox details and proposals. | ui-impl: remaining touched surfaces and running-app evidence. No all-screen completion claim. |
 | B6/B7 | #610/#613/#617-#620 retain causes or remove specific hot-path expects; #629 covers app project errors; #637 retains project-read I/O, UTF-8 and worker causes. | core-impl: Runtime; core-impl-2: Store/providers; core-impl-3: app. Retained causes remain subject to the [redacted diagnostic boundary](../../docs/architecture/durability-and-events.md). |
-| B8/B9 | #632/#633 offload skills and hook configuration; #634/#639 offload CLI send and routine-definition file I/O. #604 shares adapter mechanics without merging wire protocols. | core-impl-3: remaining blocking paths and cancellation accounting; core-impl-2: open #641 error-body cancellation. Offloading is not proof a running filesystem operation can be interrupted. |
+| B8/B9 | #632/#633 offload skills and hook configuration; #634/#639 offload CLI send and routine-definition file I/O. #604 shares adapter mechanics without merging wire protocols; #641 adds cancellation to bounded error-body reads. | core-impl-3: remaining blocking paths and cancellation accounting; core-impl-2: remaining provider audit. Offloading is not proof a running filesystem operation can be interrupted. |
 | B10/C15/C16 | #611 supplies correlated diagnostics and a preliminary [footprint baseline](../../docs/qa/footprint-baseline.md). #615 adds offscreen capture; #625/#628 replace targeted timing waits. | core-qa: comparable post-pass footprint and remaining worthwhile sleep replacements; design-designer: native UI acceptance. Offscreen capture is not native interaction proof. |
 | C12/C13/C14 | #626/#630/#638 isolate Store migrations/snapshots/wake queries; #627/#631 isolate Runtime artifacts/route preparation; #636 separates CLI grammar/tests; #642 separates immutable routine inputs. Source maps follow those boundaries. | Existing file owners: remaining hot spots below, only cohesive changes that help finish. Routine transactions stay atomic, with concrete local allowance reasons. design-architect: incremental docs and final sweep. |
 | B11 | Deferred until interfaces settle. | main-lead coordinates file owners for avoidable hot-path copies, not speculative rewrites. |
@@ -46,7 +46,7 @@ Checked against main `dff9a11c` on 2026-10-26, including merged #632-#640 and #6
 
 ### Remaining structural targets
 
-Tracked Rust source bytes at the same main revision, not a new size gate. Production modules over 50,000 bytes are grouped by owner below; embedded tests contribute to these sizes. Prefer finishing the owner's active capability over another splitting stack.
+Tracked Rust source bytes at `dff9a11c`, before #641's provider-only changes, not a new size gate. Production modules over 50,000 bytes are grouped by owner below; embedded tests contribute to these sizes. Prefer finishing the owner's active capability over another splitting stack.
 
 | Owner | Current files and bytes |
 | --- | --- |
