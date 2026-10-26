@@ -864,12 +864,11 @@ async fn configured_anthropic_provider_id_is_used_for_route_validation() {
 async fn anthropic_idle_read_timeout_maps_to_transient_error() {
     let start = event(&json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}));
     let (endpoint, finish, server) = stalled_stream_fixture(&start);
-    let adapter = AnthropicAdapter::with_timeouts(
+    let adapter = AnthropicAdapter::new_with_idle_timeout(
         ProviderId::from("anthropic"),
         endpoint.clone(),
         Arc::new(FixtureCredentials),
-        Duration::from_secs(2),
-        Duration::from_millis(250),
+        Some(Duration::from_millis(250)),
     );
     let stream = adapter
         .stream(
@@ -885,6 +884,47 @@ async fn anthropic_idle_read_timeout_maps_to_transient_error() {
     assert!(
         matches!(events.as_slice(), [Err(error)] if error.failure_kind() == crate::FailureKind::Transient)
     );
+}
+
+#[tokio::test]
+async fn anthropic_disabled_idle_timeout_still_obeys_explicit_cancellation() {
+    let start = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"before stall"}}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, finish, server) = stalled_stream_fixture(&start);
+    let adapter = AnthropicAdapter::new_with_idle_timeout(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+        None,
+    );
+    let cancellation = CancellationToken::new();
+    let mut stream = Box::pin(
+        adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+                cancellation.clone(),
+            )
+            .await
+            .expect("fixture response accepted"),
+    );
+    assert!(matches!(
+        stream.next().await,
+        Some(Ok(ProviderEvent::TextDelta(ref text))) if text == "before stall"
+    ));
+    cancellation.cancel();
+    let cancelled = tokio::time::timeout(Duration::from_secs(1), stream.next())
+        .await
+        .expect("cancellation interrupts a quiet stream");
+    finish.send(()).expect("release stalled fixture");
+    server.join().expect("stalled fixture joins");
+
+    assert!(matches!(cancelled, Some(Err(ProviderError::Cancelled))));
 }
 
 #[tokio::test]

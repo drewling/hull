@@ -32,7 +32,7 @@ enum AnthropicCredentials {
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
 const OAUTH_BETA_HEADERS: &str = "claude-code-20250219,oauth-2025-04-20";
 const CLAUDE_AGENT_SDK_SYSTEM_IDENTITY: &str =
@@ -58,6 +58,26 @@ impl AnthropicAdapter {
         )
     }
 
+    /// Creates an adapter with an optional per-read idle timeout.
+    ///
+    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
+    /// remain active.
+    #[must_use]
+    pub fn new_with_idle_timeout(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_oauth_timeouts(
+            provider_id,
+            base_url,
+            AnthropicCredentials::ApiKey(credentials),
+            DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout,
+        )
+    }
+
     pub(super) fn with_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
@@ -65,12 +85,12 @@ impl AnthropicAdapter {
         connect_timeout: Duration,
         idle_timeout: Duration,
     ) -> Self {
-        Self::with_oauth_timeouts(
+        Self::with_optional_oauth_timeouts(
             provider_id,
             base_url,
             AnthropicCredentials::ApiKey(credentials),
             connect_timeout,
-            idle_timeout,
+            Some(idle_timeout),
         )
     }
 
@@ -81,14 +101,33 @@ impl AnthropicAdapter {
         connect_timeout: Duration,
         idle_timeout: Duration,
     ) -> Self {
+        Self::with_optional_oauth_timeouts(
+            provider_id,
+            base_url,
+            credentials,
+            connect_timeout,
+            Some(idle_timeout),
+        )
+    }
+
+    fn with_optional_oauth_timeouts(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: AnthropicCredentials,
+        connect_timeout: Duration,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        let mut builder = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(HULL_USER_AGENT)
+            .connect_timeout(connect_timeout);
+        if let Some(idle_timeout) = idle_timeout {
+            builder = builder.read_timeout(idle_timeout);
+        }
         Self {
             // Client construction can fail while initializing the TLS backend. Its policy and
             // timeouts are fixed here, so this is not request- or project-data dependent.
-            client: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .user_agent(HULL_USER_AGENT)
-                .connect_timeout(connect_timeout)
-                .read_timeout(idle_timeout)
+            client: builder
                 .build()
                 .expect("static reqwest client configuration is valid"),
             provider_id,
@@ -109,6 +148,25 @@ impl AnthropicAdapter {
             AnthropicCredentials::Subscription(sessions),
             DEFAULT_CONNECT_TIMEOUT,
             DEFAULT_IDLE_TIMEOUT,
+        )
+    }
+
+    /// Creates a subscription OAuth adapter with an optional per-read idle timeout.
+    ///
+    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
+    /// remain active.
+    #[must_use]
+    pub fn with_subscription_oauth_and_idle_timeout(
+        provider_id: ProviderId,
+        sessions: Arc<AnthropicOAuthSessionManager>,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_oauth_timeouts(
+            provider_id,
+            API_BASE_URL,
+            AnthropicCredentials::Subscription(sessions),
+            DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout,
         )
     }
 
