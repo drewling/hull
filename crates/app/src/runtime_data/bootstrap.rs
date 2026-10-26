@@ -20,18 +20,20 @@ pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use todo::TodoPlanLoadState;
 
 use hull_core::{
-    Actor, AttemptId, CommandId, ContentBlock, HeldDeliveryId, Message, MessageId, ProjectId,
-    QueueItemId, Role, RunId, Scope, SeatId, SeatView as RuntimeSeatView, SeatViewSnapshot, TaskId,
-    ViewAvailability,
+    Actor, AttemptId, CommandId, ContentBlock, EventCursor, HeldDeliveryId, Message, MessageId,
+    ProjectId, QueueItemId, Role, RunId, Scope, SeatId, SeatView as RuntimeSeatView,
+    SeatViewSnapshot, TaskId, ViewAvailability,
 };
 use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, DeliverSeatMessageInput, HostProviderRouteSettings,
-    ProjectListPage, ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand,
-    RuntimeError, SeatMessageDelivery, SeatMessageExecution, ShutdownMode, open_host_runtime,
+    ProjectEventSubscription, ProjectListPage, ProviderUsageSnapshot, ProvisionalOutput, Runtime,
+    RuntimeCommand, RuntimeError, SeatMessageDelivery, SeatMessageExecution, ShutdownMode,
+    open_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use std::{
     fs,
+    future::Future,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak, mpsc},
     thread,
@@ -39,7 +41,7 @@ use std::{
 use tokio::{
     runtime::Handle,
     sync::{Notify, broadcast, oneshot},
-    task::JoinError,
+    task::{JoinError, JoinSet},
 };
 use uuid::Uuid;
 
@@ -66,7 +68,6 @@ pub(crate) struct StartedRun {
     pub attempt: AttemptId,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
-    pub finished: tokio::sync::watch::Receiver<bool>,
 }
 
 pub(crate) enum SeatMessageResult {
@@ -204,6 +205,7 @@ impl std::error::Error for ProjectCommandError {
 struct Reads {
     accepting: bool,
     active: usize,
+    foreground: usize,
 }
 
 enum ReadAdmission {
@@ -226,11 +228,15 @@ impl ReadTracker {
         if !reads.accepting {
             return ReadAdmission::Closed;
         }
-        if reads.active >= MAX_ACTIVE_READS {
+        if reads.foreground >= MAX_ACTIVE_READS {
             return ReadAdmission::Busy;
         }
         reads.active += 1;
-        ReadAdmission::Acquired(ReadGuard(self.clone()))
+        reads.foreground += 1;
+        ReadAdmission::Acquired(ReadGuard {
+            tracker: self.clone(),
+            foreground: true,
+        })
     }
 
     fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
@@ -242,7 +248,10 @@ impl ReadTracker {
             return None;
         }
         reads.active += 1;
-        Some(ReadGuard(self.clone()))
+        Some(ReadGuard {
+            tracker: self.clone(),
+            foreground: false,
+        })
     }
 
     async fn wait_for_capacity(&self) -> bool {
@@ -255,7 +264,7 @@ impl ReadTracker {
                     .reads
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (reads.accepting, reads.active < MAX_ACTIVE_READS)
+                (reads.accepting, reads.foreground < MAX_ACTIVE_READS)
             };
             if !accepting {
                 return false;
@@ -295,25 +304,44 @@ impl ReadTracker {
     }
 }
 
-struct ReadGuard(Arc<ReadTracker>);
+struct ReadGuard {
+    tracker: Arc<ReadTracker>,
+    foreground: bool,
+}
 
 impl Drop for ReadGuard {
     fn drop(&mut self) {
         let mut reads = self
-            .0
+            .tracker
             .reads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reads.active -= 1;
-        self.0.changed.notify_one();
+        if self.foreground {
+            reads.foreground -= 1;
+        }
+        self.tracker.changed.notify_one();
     }
 }
+
+#[cfg(test)]
+type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>>;
 
 #[derive(Clone)]
 pub struct RuntimeProjectData {
     runtime: Runtime,
     executor: Handle,
     tracker: Arc<ReadTracker>,
+    #[cfg(test)]
+    event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+    #[cfg(test)]
+    event_subscribed_cursor: Arc<Mutex<Option<mpsc::Sender<EventCursor>>>>,
+    #[cfg(test)]
+    fail_next_event_page: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(test)]
+    event_projection_barrier: EventProjectionBarrier,
+    #[cfg(test)]
+    event_apply_result: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
     route_settings: HostProviderRouteSettings,
     project: ProjectId,
     project_name: String,
@@ -346,10 +374,21 @@ impl RuntimeProjectData {
             runtime,
             executor,
             route_settings: HostProviderRouteSettings::default(),
+            #[cfg(test)]
+            event_page_wait_started: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            event_subscribed_cursor: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            #[cfg(test)]
+            event_projection_barrier: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            event_apply_result: Arc::new(Mutex::new(None)),
             tracker: Arc::new(ReadTracker {
                 reads: Mutex::new(Reads {
                     accepting: true,
                     active: 0,
+                    foreground: 0,
                 }),
                 changed: Notify::new(),
             }),
@@ -363,6 +402,167 @@ impl RuntimeProjectData {
     }
     pub fn project_name(&self) -> &str {
         &self.project_name
+    }
+
+    pub(crate) fn subscribe_project_events(
+        &self,
+        cursor: EventCursor,
+    ) -> Result<ProjectEventSubscription, ProjectLoadError> {
+        #[cfg(test)]
+        if let Some(observer) = self
+            .event_subscribed_cursor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = observer.send(cursor);
+        }
+        let _guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        self.runtime
+            .subscribe_project_events(self.project, cursor)
+            .map_err(ProjectLoadError::from)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn signal_event_page_wait_for_test(&mut self, sender: mpsc::Sender<()>) {
+        *self
+            .event_page_wait_started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_event_subscriptions_for_test(&self, sender: mpsc::Sender<EventCursor>) {
+        *self
+            .event_subscribed_cursor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_event_page_for_test(&self) {
+        self.fail_next_event_page
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_event_projection_for_test(
+        &self,
+        started: mpsc::Sender<()>,
+        release: Arc<Notify>,
+    ) {
+        *self
+            .event_projection_barrier
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((started, release));
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn wait_event_projection_barrier_for_test(&self) {
+        let barrier = self
+            .event_projection_barrier
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((started, release)) = barrier {
+            let _ = started.send(());
+            release.notified().await;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_event_apply_for_test(&self, sender: mpsc::Sender<bool>) {
+        *self
+            .event_apply_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn report_event_apply_for_test(&self, applied: bool) {
+        if let Some(observer) = self
+            .event_apply_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = observer.send(applied);
+        }
+    }
+
+    pub(crate) async fn next_project_event_page(
+        &self,
+        mut subscription: ProjectEventSubscription,
+    ) -> Result<(ProjectEventSubscription, hull_runtime::EventPage), ProjectLoadError> {
+        #[cfg(test)]
+        let fail_next_page = self.fail_next_event_page.clone();
+        #[cfg(test)]
+        let wait_started = self.event_page_wait_started.clone();
+        self.run_on_executor(async move {
+            #[cfg(test)]
+            if fail_next_page.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err(ProjectLoadError::Busy);
+            }
+            let page = {
+                let page_future = subscription.next_page();
+                tokio::pin!(page_future);
+                #[cfg(test)]
+                let mut wait_signal = wait_started
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                std::future::poll_fn(|cx| {
+                    let result = page_future.as_mut().poll(cx);
+                    #[cfg(test)]
+                    if result.is_pending()
+                        && let Some(sender) = wait_signal.take()
+                    {
+                        let _ = sender.send(());
+                    }
+                    result
+                })
+                .await
+                .map_err(ProjectLoadError::from)?
+            };
+            Ok((subscription, page))
+        })
+        .await
+    }
+
+    pub(crate) async fn wait_for_project_event_retry(&self) -> Result<(), ProjectLoadError> {
+        self.run_on_executor(async {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn run_on_executor<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, ProjectLoadError>> + Send + 'static,
+    {
+        let mut tasks = JoinSet::new();
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        tasks.spawn_on(
+            async move {
+                let _guard = guard;
+                future.await
+            },
+            &self.executor,
+        );
+        tasks
+            .join_next()
+            .await
+            .transpose()
+            .map_err(map_join_error)?
+            .ok_or(ProjectLoadError::ExecutorStopped)?
     }
 
     pub(crate) async fn send_seat_message(
@@ -441,8 +641,6 @@ impl RuntimeProjectData {
         };
         let (completion_tx, completion) = oneshot::channel();
         let _ = completion_tx.send(Ok(receipt));
-        let (finished_tx, finished) = tokio::sync::watch::channel(true);
-        let _ = finished_tx.send(true);
         Ok(SeatMessageResult::Started(StartedRun {
             project,
             task: task_id,
@@ -451,7 +649,6 @@ impl RuntimeProjectData {
             attempt,
             provisional,
             completion,
-            finished,
         }))
     }
 
@@ -587,6 +784,16 @@ impl RuntimeProjectData {
             runtime: self.runtime.clone(),
             executor: self.executor.clone(),
             tracker: self.tracker.clone(),
+            #[cfg(test)]
+            event_page_wait_started: self.event_page_wait_started.clone(),
+            #[cfg(test)]
+            event_subscribed_cursor: self.event_subscribed_cursor.clone(),
+            #[cfg(test)]
+            fail_next_event_page: self.fail_next_event_page.clone(),
+            #[cfg(test)]
+            event_projection_barrier: self.event_projection_barrier.clone(),
+            #[cfg(test)]
+            event_apply_result: self.event_apply_result.clone(),
             route_settings: self.route_settings.clone(),
             project,
             project_name: project_name.into(),
@@ -945,7 +1152,6 @@ impl RuntimeProjectData {
         let attempt = plan.attempt;
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
-        let (finished_tx, finished) = tokio::sync::watch::channel(false);
         let generate = RuntimeCommand::Generate {
             command_id: plan.generate_command,
             run,
@@ -963,13 +1169,12 @@ impl RuntimeProjectData {
             let _guard = guard;
             let result = runtime.submit(generate).await;
             let _ = completion_tx.send(result);
-            let _ = finished_tx.send(true);
         });
         loop {
             tokio::select! {
                 event = admitted.recv() => match event {
                     Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion, finished });
+                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err("The run could not be observed after dispatch.".into()),
@@ -984,7 +1189,7 @@ impl RuntimeProjectData {
                     if receipt_confirms_run || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
                         let _ = completion_tx.send(result);
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion, finished });
+                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
                     }
                     if result.is_ok() {
                         return Err("The run could not be confirmed for this work. Reload the seat and check its transcript.".into());
@@ -1090,6 +1295,7 @@ impl RuntimeHost {
                     reads: Mutex::new(Reads {
                         accepting: true,
                         active: 0,
+                        foreground: 0,
                     }),
                     changed: Notify::new(),
                 });
@@ -1097,6 +1303,16 @@ impl RuntimeHost {
                     runtime: runtime.clone(),
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
+                    #[cfg(test)]
+                    event_page_wait_started: Arc::new(Mutex::new(None)),
+                    #[cfg(test)]
+                    event_subscribed_cursor: Arc::new(Mutex::new(None)),
+                    #[cfg(test)]
+                    fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    #[cfg(test)]
+                    event_projection_barrier: Arc::new(Mutex::new(None)),
+                    #[cfg(test)]
+                    event_apply_result: Arc::new(Mutex::new(None)),
                     route_settings,
                     project,
                     project_name,

@@ -121,6 +121,24 @@ pub(crate) struct ProjectHomeModel {
     pub snoozed: HashSet<hull_core::DecisionId>,
 }
 
+pub(crate) fn home_seat_snapshot_is_current(
+    snapshot_cursor: Option<hull_core::EventCursor>,
+    latest_applied_cursor: Option<hull_core::EventCursor>,
+) -> bool {
+    match (snapshot_cursor, latest_applied_cursor) {
+        (Some(snapshot), applied) => projection_cursor_is_current(snapshot, applied),
+        (None, Some(_)) => false,
+        _ => true,
+    }
+}
+
+pub(crate) fn projection_cursor_is_current(
+    candidate: hull_core::EventCursor,
+    latest_applied: Option<hull_core::EventCursor>,
+) -> bool {
+    latest_applied.is_none_or(|latest| candidate >= latest)
+}
+
 impl ProjectHomeModel {
     pub(crate) fn new(selection: ProjectSelection, project_name: impl Into<String>) -> Self {
         Self {
@@ -136,9 +154,14 @@ impl ProjectHomeModel {
         }
     }
 
-    /// Applies only results for the current selection token. Successful sections survive a
-    /// failure in another independent Runtime read.
-    pub(crate) fn apply(&mut self, outcome: ProjectHomeLoadOutcome) -> bool {
+    /// Applies independent home sections without allowing an older load to replace a newer
+    /// seats/cost projection supplied by the live project-event consumer. Results for a stale
+    /// selection token are ignored, and independent sections retain their own failure state.
+    pub(crate) fn apply_sections(
+        &mut self,
+        outcome: ProjectHomeLoadOutcome,
+        apply_seat_view: bool,
+    ) -> bool {
         if outcome.selection != self.selection {
             return false;
         }
@@ -164,36 +187,38 @@ impl ProjectHomeModel {
             Err(error) => ProjectHomeSection::Failed(error),
         };
 
-        self.seats = match seat_view {
-            Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
-                self.cost = ProjectCostSummary::from_snapshot(&snapshot);
-                for seat in &snapshot.seats {
-                    requester_names
-                        .entry(seat.seat)
-                        .or_insert_with(|| seat.display_name.clone());
+        if apply_seat_view {
+            self.seats = match seat_view {
+                Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
+                    self.cost = ProjectCostSummary::from_snapshot(&snapshot);
+                    for seat in &snapshot.seats {
+                        requester_names
+                            .entry(seat.seat)
+                            .or_insert_with(|| seat.display_name.clone());
+                    }
+                    ProjectHomeSection::Ready(
+                        snapshot
+                            .seats
+                            .into_iter()
+                            .map(|view| ProjectHomeSeat {
+                                role: seat_roles.get(&view.seat).cloned(),
+                                view,
+                            })
+                            .collect(),
+                    )
                 }
-                ProjectHomeSection::Ready(
-                    snapshot
-                        .seats
-                        .into_iter()
-                        .map(|view| ProjectHomeSeat {
-                            role: seat_roles.get(&view.seat).cloned(),
-                            view,
-                        })
-                        .collect(),
-                )
-            }
-            Ok(_) => {
-                self.cost = ProjectCostSummary::unknown();
-                ProjectHomeSection::Failed(ProjectLoadError::from(
-                    hull_runtime::RuntimeError::InvalidProjectCommand,
-                ))
-            }
-            Err(error) => {
-                self.cost = ProjectCostSummary::unknown();
-                ProjectHomeSection::Failed(error)
-            }
-        };
+                Ok(_) => {
+                    self.cost = ProjectCostSummary::unknown();
+                    ProjectHomeSection::Failed(ProjectLoadError::from(
+                        hull_runtime::RuntimeError::InvalidProjectCommand,
+                    ))
+                }
+                Err(error) => {
+                    self.cost = ProjectCostSummary::unknown();
+                    ProjectHomeSection::Failed(error)
+                }
+            };
+        }
 
         self.todo_plans = match todo_plans {
             Ok(plans) => ProjectHomeSection::Ready(plans),
@@ -227,6 +252,41 @@ impl ProjectHomeModel {
         true
     }
 
+    /// Update the seat and cost sections from the event consumer's coherent snapshot while
+    /// preserving roster roles and the independent project-home sections.
+    pub(crate) fn apply_seat_snapshot(&mut self, snapshot: &SeatViewSnapshot) -> bool {
+        if snapshot.project != self.project
+            || snapshot.availability != ViewAvailability::Available(())
+            || snapshot
+                .seats
+                .iter()
+                .any(|seat| seat.project != self.project)
+        {
+            return false;
+        }
+
+        let roles = match &self.seats {
+            ProjectHomeSection::Ready(seats) => seats
+                .iter()
+                .filter_map(|seat| seat.role.clone().map(|role| (seat.view.seat, role)))
+                .collect::<HashMap<_, _>>(),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => HashMap::new(),
+        };
+        self.cost = ProjectCostSummary::from_snapshot(snapshot);
+        self.seats = ProjectHomeSection::Ready(
+            snapshot
+                .seats
+                .iter()
+                .cloned()
+                .map(|view| ProjectHomeSeat {
+                    role: roles.get(&view.seat).cloned(),
+                    view,
+                })
+                .collect(),
+        );
+        true
+    }
+
     pub(crate) fn project_name(&self) -> &str {
         match &self.metadata {
             ProjectHomeSection::Ready(project) => &project.name,
@@ -247,21 +307,25 @@ mod tests {
     use super::*;
     use hull_core::{SeatUsage, UsageStatus};
 
-    fn snapshot(usages: Vec<ViewAvailability<SeatUsage>>) -> SeatViewSnapshot {
+    fn snapshot(
+        project: ProjectId,
+        cursor: hull_core::EventCursor,
+        usages: Vec<ViewAvailability<SeatUsage>>,
+    ) -> SeatViewSnapshot {
         use hull_core::{
             DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
             SeatAttention, SeatDeliveryControl, SeatLifecycleState, ViewAvailability,
         };
         SeatViewSnapshot {
-            project: ProjectId::new(),
-            cursor: hull_core::EventCursor::new(0),
+            project,
+            cursor,
             observed_at: hull_core::Timestamp::now(),
             availability: ViewAvailability::Available(()),
             seats: usages
                 .into_iter()
                 .enumerate()
                 .map(|(index, usage)| SeatView {
-                    project: ProjectId::new(),
+                    project,
                     seat: SeatId::new(),
                     pod: ViewAvailability::Unknown,
                     generation: ViewAvailability::Unknown,
@@ -307,13 +371,17 @@ mod tests {
 
     #[test]
     fn project_cost_sums_by_currency_and_preserves_partial_coverage() {
-        let snapshot = snapshot(vec![
-            usage(UsageCoverage::Partial, vec![cost(1_200_000, "USD")]),
-            usage(
-                UsageCoverage::Complete,
-                vec![cost(300_000, "USD"), cost(900_000, "EUR")],
-            ),
-        ]);
+        let snapshot = snapshot(
+            ProjectId::new(),
+            hull_core::EventCursor::ZERO,
+            vec![
+                usage(UsageCoverage::Partial, vec![cost(1_200_000, "USD")]),
+                usage(
+                    UsageCoverage::Complete,
+                    vec![cost(300_000, "USD"), cost(900_000, "EUR")],
+                ),
+            ],
+        );
         let summary = ProjectCostSummary::from_snapshot(&snapshot);
         assert_eq!(summary.coverage, ProjectCostCoverage::Partial);
         assert_eq!(
@@ -324,7 +392,11 @@ mod tests {
 
     #[test]
     fn unknown_usage_never_becomes_a_zero_cost() {
-        let snapshot = snapshot(vec![usage(UsageCoverage::Unknown, Vec::new())]);
+        let snapshot = snapshot(
+            ProjectId::new(),
+            hull_core::EventCursor::ZERO,
+            vec![usage(UsageCoverage::Unknown, Vec::new())],
+        );
         let summary = ProjectCostSummary::from_snapshot(&snapshot);
         assert_eq!(summary.coverage, ProjectCostCoverage::Unknown);
         assert_eq!(summary.amounts, Vec::<CostAmount>::new());
@@ -332,10 +404,14 @@ mod tests {
 
     #[test]
     fn known_costs_remain_a_lower_bound_when_another_seat_is_unknown() {
-        let snapshot = snapshot(vec![
-            usage(UsageCoverage::Complete, vec![cost(1_250_000, "USD")]),
-            ViewAvailability::Unknown,
-        ]);
+        let snapshot = snapshot(
+            ProjectId::new(),
+            hull_core::EventCursor::ZERO,
+            vec![
+                usage(UsageCoverage::Complete, vec![cost(1_250_000, "USD")]),
+                ViewAvailability::Unknown,
+            ],
+        );
         let summary = ProjectCostSummary::from_snapshot(&snapshot);
         assert_eq!(summary.coverage, ProjectCostCoverage::Partial);
         assert_eq!(summary.amounts, vec![cost(1_250_000, "USD")]);
@@ -343,13 +419,79 @@ mod tests {
 
     #[test]
     fn cost_sum_overflow_is_reported_as_unknown() {
-        let snapshot = snapshot(vec![
-            usage(UsageCoverage::Complete, vec![cost(u64::MAX, "USD")]),
-            usage(UsageCoverage::Complete, vec![cost(1, "USD")]),
-        ]);
+        let snapshot = snapshot(
+            ProjectId::new(),
+            hull_core::EventCursor::ZERO,
+            vec![
+                usage(UsageCoverage::Complete, vec![cost(u64::MAX, "USD")]),
+                usage(UsageCoverage::Complete, vec![cost(1, "USD")]),
+            ],
+        );
         assert_eq!(
             ProjectCostSummary::from_snapshot(&snapshot).coverage,
             ProjectCostCoverage::Unknown
         );
+    }
+
+    #[test]
+    fn delayed_home_load_keeps_newer_event_seats_but_applies_other_sections() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        let snapshot_a = snapshot(
+            project,
+            hull_core::EventCursor::new(10),
+            vec![usage(UsageCoverage::Complete, vec![cost(100, "USD")])],
+        );
+        let snapshot_b = snapshot(
+            project,
+            hull_core::EventCursor::new(11),
+            vec![
+                usage(UsageCoverage::Complete, vec![cost(200, "USD")]),
+                usage(UsageCoverage::Complete, vec![cost(300, "USD")]),
+            ],
+        );
+        let snapshot_b_cursor = snapshot_b.cursor;
+        assert!(!projection_cursor_is_current(
+            snapshot_a.cursor,
+            Some(snapshot_b_cursor),
+        ));
+        assert!(home.apply_sections(
+            home_outcome(selection, snapshot_b, Err(ProjectLoadError::Busy)),
+            true,
+        ));
+        let newer_cost = home.cost.clone();
+
+        // Event projection B has been applied, but the page ack may still be at A while the
+        // delayed home load carrying snapshot A completes.
+        let may_apply_a =
+            home_seat_snapshot_is_current(Some(snapshot_a.cursor), Some(snapshot_b_cursor));
+        assert!(!may_apply_a);
+        assert!(home.apply_sections(
+            home_outcome(selection, snapshot_a, Ok(Vec::new())),
+            may_apply_a,
+        ));
+
+        let ProjectHomeSection::Ready(seats) = &home.seats else {
+            panic!("the newer event-projected seats remain available");
+        };
+        assert_eq!(seats.len(), 2);
+        assert_eq!(home.cost, newer_cost);
+        assert!(matches!(home.todo_plans, ProjectHomeSection::Ready(plans) if plans.is_empty()));
+    }
+
+    fn home_outcome(
+        selection: ProjectSelection,
+        seat_view: SeatViewSnapshot,
+        todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
+    ) -> ProjectHomeLoadOutcome {
+        ProjectHomeLoadOutcome {
+            selection,
+            roster: Err(ProjectLoadError::Busy),
+            seat_view: Ok(seat_view),
+            needs_you: Err(ProjectLoadError::Busy),
+            todo_plans,
+            observed_at: hull_core::Timestamp::now(),
+        }
     }
 }
