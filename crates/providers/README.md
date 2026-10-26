@@ -1,0 +1,11 @@
+# hull-providers
+
+Provider transport, credentials, normalized streaming, fallback policy and pricing. Start at [src/lib.rs](src/lib.rs) for exports, [provider.rs](src/provider.rs) for the Provider seam, and [adapters](src/adapters) for OpenAI and Anthropic implementations.
+
+- Requests own immutable run, attempt, route, messages and tools. Shared adapters do not mutate a global current model.
+- Streams distinguish text fragments, incomplete tool arguments, complete proposals, usage and termination. Runtime alone admits effects after complete proposals.
+- [fallback.rs](src/fallback.rs) selects among configured routes using failure classification and retry policy. It does not dispatch or persist an attempt. Runtime persists the selected route before calling it.
+- A provider timeout does not prove a tool failed to run. Retry generation, never replay a completed or uncertain effect as a transport retry.
+- [pricing.rs](src/pricing.rs) pins catalog revisions and exact cost units. Missing usage or price remains unknown, not zero. Failed and cancelled attempts may still cost money.
+
+Credential resolution stays in auth/adapter services and secrets stay out of diagnostics. Cancellation tokens propagate through attempts, but durable cancellation and owner fences remain Runtime/Store responsibilities. See [durability and events](../../docs/architecture/durability-and-events.md) for accounting and settlement.

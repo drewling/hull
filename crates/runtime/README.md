@@ -1,0 +1,24 @@
+# hull-runtime
+
+One async facade and harness for the desktop app and headless `hull` CLI. Start at [src/lib.rs](src/lib.rs). Store operations cross a bounded blocking boundary, never a database guard held over a provider await.
+
+| Job | Source |
+| --- | --- |
+| Shared configured host bootstrap | [host_config.rs](src/host_config.rs), `open_host_runtime` |
+| CLI and binary | [cli.rs](src/cli.rs), [bin/hull.rs](src/bin/hull.rs) |
+| Tool registration and schemas | [tools.rs](src/tools.rs), [tool_schema.rs](src/tool_schema.rs) |
+| Seat control and terminal | [seat_view.rs](src/seat_view.rs), [terminal.rs](src/terminal.rs) |
+| Routines and todos | [routines.rs](src/routines.rs), [routine_scheduler.rs](src/routine_scheduler.rs), [todo.rs](src/todo.rs) |
+| Authored context and extensions | [skills.rs](src/skills.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
+
+## Run ordering
+
+1. Validate scope, authored input and configured route. Commit the run and owner generation before provider work.
+2. Persist each attempt and immutable route. Stream provisional output separately from committed history and assemble complete tool calls.
+3. Persist the effect intent and admit dispatch atomically against current ownership and cancellation. MCP reaches the same boundary through its broker callback.
+4. Record effect result or uncertainty before continuing generation. Completed or unknown effects are not automatically repeated after fallback or restart.
+5. Commit terminal state and keyed usage. A final answer is not automatic task acceptance.
+
+Persist cancellation before signalling tokens. Old owners cannot advance work, but already-dispatched effects retain a settlement path. A cancelled future is not proof of execution quiescence. Runtime owns process descendants and generation-bound input, not the app's focus state.
+
+Snapshots and event pages carry durable cursors. Provisional output is replaceable presentation data, not a committed event. Selection changes reject late previous-project output without deleting history. Read-only views must not wake seats. See [durability](../../docs/architecture/durability-and-events.md), [seat view](../../docs/architecture/seat-view-ui.md) and [terminal](../../docs/architecture/terminal.md) for the full contracts. Operator work reuses this harness, with planned process coordination tracked in hull-v2 slice 05.
