@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.17"]
 
 # Slice 01: Skills and commands
 
-First in V2, in the approved mission queue. Reconciled against main `79f9e576` and [merged research #492](../../../../docs/research/hull-v2-skills-and-commands.md) on 2026-10-25. [GOAL-V2](../../../../GOAL-V2.md#01-skills-and-slash-commands) supplies Hull's defaults. Claude's metadata-first loading and Jcode's eager in-memory bodies are different implementations, not interchangeable compatibility claims. Hull chooses metadata-only prompt indexing and explicit on-demand body loading. One autonomy switch and the two ask-first limits apply unchanged. Imported metadata never grants permissions.
+First in V2, in the approved mission queue. Reconciled against main `79f9e576` and [merged research #492](../../../../docs/research/hull-v2-skills-and-commands.md) on 2026-10-25. [GOAL-V2](../../../../GOAL-V2.md#01-skills-and-slash-commands) supplies Hull's defaults. Claude's metadata-first loading and Jcode's eager in-memory bodies are different implementations, not interchangeable compatibility claims. Hull chooses metadata-only prompt indexing and explicit on-demand body loading. One autonomy switch and no consequence-based approval holds apply unchanged. Imported metadata never grants permissions.
 
 ## Observable requirements
 

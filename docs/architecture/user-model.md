@@ -6,7 +6,7 @@ Updated 2026-10-25 for Tayo's [one-switch autonomy direction](autonomy.md). This
 
 Keep a compact, replaceable understanding of the user's priorities, tradeoffs, risk posture, taste and communication. Learn from actual choices and corrections. Keep attributable episodes and counterevidence outside the active prompt. Rewrite the active model rather than appending instructions forever. Silence and an agent repeating its own suggestion are not user endorsements.
 
-The model helps propose and make ordinary decisions. Its measured quality and uncertainty must be reported honestly, but they are not a second permission system. One app-wide autonomy switch controls ordinary automatic answers. There is no separate self-answer control, 95 percent unlock or per-scope evaluation approval. Only client-facing sends and irreversible harm outside the project require asking the user. Shell and MCP are ordinary tools. Project-root checks stay.
+The model helps propose and make ordinary decisions. Its measured quality and uncertainty must be reported honestly, but they are not a second permission system. One app-wide autonomy switch controls ordinary automatic answers. There is no separate self-answer control, 95 percent unlock or per-scope evaluation approval. There is no ask-first list or consequence-based approval hold. Shell and MCP are ordinary tools. Project-root checks stay.
 
 ## Ownership
 

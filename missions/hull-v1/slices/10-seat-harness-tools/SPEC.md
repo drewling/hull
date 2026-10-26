@@ -13,7 +13,9 @@ depends_on: ["OPR.99.0.17.9"]
 
 From Tayo's harness feature specs (`docs/research/harness-feature-specs-original.md`, sections 1 to 7, with reference links). Runs in numeric order after slice 09 and before slice 11, in `hull-runtime` and `hull-providers`. Use the shared formats (`AGENTS.md`) so existing configs work unchanged. Research first: cite how Claude Code, Codex, OpenCode and Aider do each item.
 
-The [one-switch autonomy contract](../../../../docs/architecture/autonomy.md) applies throughout. Shell, MCP and ordinary in-project edits need no per-action approval. A seat file's `permissions` frontmatter is compatibility metadata, not a second permission switch or tool-class approval matrix. Preserve project-root checks and ask only for client-facing sends or irreversible harm outside the project. These are planned harness requirements, not evidence of implementation.
+The [one-switch autonomy contract](../../../../docs/architecture/autonomy.md) applies throughout. Shell, MCP and ordinary in-project edits need no per-action approval. A seat file's `permissions` frontmatter is compatibility metadata, not a second permission switch or tool-class approval matrix. Preserve project-root checks. There is no ask-first list or per-action approval gate. These are planned harness requirements, not evidence of implementation.
+
+The default base prompt includes one soft line: "Avoid irreversible harm outside the project and think twice before anything that cannot be undone." This is guidance, not a block or approval hold.
 
 ## Mini-requirements
 
