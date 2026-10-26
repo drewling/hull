@@ -10,6 +10,7 @@ use hull_runtime::{
     cli::{self, CliCommand},
 };
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -99,9 +100,28 @@ async fn run() -> Result<(), (String, bool)> {
         return Ok(());
     }
 
-    let value = cli::execute(&runtime, project, &artifact_root, &request.command)
-        .await
-        .map_err(|error| (error.to_string(), json_output));
+    let value = if matches!(&request.command, CliCommand::SeatTranscript { .. }) {
+        let cancellation = CancellationToken::new();
+        let execution = cli::execute_with_cancellation(
+            &runtime,
+            project,
+            &artifact_root,
+            &request.command,
+            cancellation.clone(),
+        );
+        tokio::pin!(execution);
+        tokio::select! {
+            result = &mut execution => result,
+            signal = tokio::signal::ctrl_c() => {
+                signal.map_err(|error| (format!("wait for interrupt: {error}"), json_output))?;
+                cancellation.cancel();
+                execution.await
+            }
+        }
+    } else {
+        cli::execute(&runtime, project, &artifact_root, &request.command).await
+    }
+    .map_err(|error| (error.to_string(), json_output));
     let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
     let value = value?;
     shutdown.map_err(|error| (error.to_string(), json_output))?;

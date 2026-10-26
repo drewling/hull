@@ -8,7 +8,7 @@ use hull_core::{
     HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId,
     Role, RoutineDefinition, RoutineId, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SliceId,
-    SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
+    SourceRevision, TaskId, Timestamp, TranscriptCursor, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
@@ -23,6 +23,7 @@ use std::{
     error::Error,
     fmt, fs,
     fs::File,
+    future::Future,
     os::fd::AsRawFd,
     path::{Path, PathBuf},
     time::Duration,
@@ -32,12 +33,12 @@ use crate::{
     DecisionInboxFilter, DecisionReadContext, Runtime, RuntimeCommand, ShutdownMode,
     eligible_seat_ids,
 };
+use tokio_util::sync::CancellationToken;
 
 const ROSTER_LIMIT: usize = 500;
 const PROJECT_LIST_LIMIT: usize = 500;
 const TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
-const TRANSCRIPT_MAX_PAGES: usize = 100;
 const STARTUP_LIMIT: usize = 10_000;
 const MISSION_HISTORY_EVENT_LIMIT: usize = 100_000;
 
@@ -249,6 +250,27 @@ pub async fn execute(
     artifact_root: &Path,
     command: &CliCommand,
 ) -> Result<Value, CliError> {
+    execute_with_cancellation(
+        runtime,
+        project,
+        artifact_root,
+        command,
+        CancellationToken::new(),
+    )
+    .await
+}
+
+/// Executes a CLI request while allowing transcript traversal to stop at a page boundary.
+///
+/// # Errors
+/// Returns an error when Runtime cannot load or submit the requested operation.
+pub async fn execute_with_cancellation(
+    runtime: &Runtime,
+    project: ProjectId,
+    artifact_root: &Path,
+    command: &CliCommand,
+    cancellation: CancellationToken,
+) -> Result<Value, CliError> {
     match command {
         CliCommand::Pipe { .. } => Err(CliError(
             "pipe mode requires the foreground command runner".into(),
@@ -261,7 +283,9 @@ pub async fn execute(
             let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
             serde_json::to_value(snapshot).map_err(json_error)
         }
-        CliCommand::SeatTranscript { seat } => transcript(runtime, project, seat).await,
+        CliCommand::SeatTranscript { seat } => {
+            transcript(runtime, project, seat, cancellation).await
+        }
         CliCommand::SeatSend {
             seat,
             text,
@@ -791,6 +815,7 @@ async fn transcript(
     runtime: &Runtime,
     project: ProjectId,
     seat_id: &str,
+    cancellation: CancellationToken,
 ) -> Result<Value, CliError> {
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
@@ -815,33 +840,127 @@ async fn transcript(
             .map(|record| record.context.run),
     };
     let Some(run) = run else {
-        return Ok(
-            json!({ "project": project, "seat": seat_id, "messages": [], "next_cursor": null }),
-        );
+        return Ok(json!({
+            "project": project,
+            "seat": seat_id,
+            "messages": [],
+            "next_cursor": null,
+            "has_more": false,
+                "complete": true,
+                "cancelled": false,
+                "restart_required": false,
+                "snapshot_cursor": null,
+            "high_water_sequence": null,
+            "scanned_range": null,
+        }));
     };
+    let scan = collect_transcript_pages(
+        |cursor| async move {
+            runtime
+                .transcript_content_page(
+                    project,
+                    run,
+                    cursor,
+                    TRANSCRIPT_PAGE_LIMIT,
+                    TRANSCRIPT_PAGE_BYTES,
+                )
+                .await
+                .map_err(CliError::from)
+        },
+        cancellation,
+    )
+    .await?;
+    let scanned_range = match (
+        scan.blocks.first().map(|block| block.sequence),
+        scan.blocks.last().map(|block| block.sequence),
+    ) {
+        (Some(first), Some(last)) => {
+            Some(json!({ "first_sequence": first, "last_sequence": last }))
+        }
+        _ => None,
+    };
+    Ok(json!({
+        "project": project,
+        "seat": seat_id,
+        "run": run,
+        "messages": scan.blocks,
+        "next_cursor": scan.next_cursor,
+        "has_more": scan.snapshot_cursor.map(|_| scan.next_cursor.is_some()),
+        "complete": scan.snapshot_cursor.is_some() && scan.next_cursor.is_none(),
+        "cancelled": scan.cancelled,
+        "restart_required": scan.cancelled && scan.snapshot_cursor.is_none(),
+        "snapshot_cursor": scan.snapshot_cursor,
+        "high_water_sequence": scan.high_water_sequence,
+        "scanned_range": scanned_range,
+    }))
+}
+
+struct TranscriptScan {
+    blocks: Vec<crate::TranscriptMessageBlock>,
+    next_cursor: Option<TranscriptCursor>,
+    snapshot_cursor: Option<EventCursor>,
+    high_water_sequence: Option<u64>,
+    cancelled: bool,
+}
+
+async fn collect_transcript_pages<F, Fut>(
+    mut fetch_page: F,
+    cancellation: CancellationToken,
+) -> Result<TranscriptScan, CliError>
+where
+    F: FnMut(Option<TranscriptCursor>) -> Fut,
+    Fut: Future<Output = Result<crate::TranscriptContentPage, CliError>>,
+{
     let mut cursor = None;
-    let mut pages = Vec::new();
-    for _ in 0..TRANSCRIPT_MAX_PAGES {
-        let page = runtime
-            .transcript_content_page(
-                project,
-                run,
-                cursor,
-                TRANSCRIPT_PAGE_LIMIT,
-                TRANSCRIPT_PAGE_BYTES,
-            )
-            .await?;
-        cursor = page.next_cursor;
-        let is_done = cursor.is_none();
-        pages.extend(page.blocks);
-        if is_done {
+    let mut blocks = Vec::new();
+    let mut snapshot_cursor = None;
+    let mut high_water_sequence = None;
+    let mut cancelled = false;
+
+    loop {
+        let page = tokio::select! {
+            () = cancellation.cancelled() => {
+                cancelled = true;
+                break;
+            }
+            page = fetch_page(cursor) => page?,
+        };
+
+        if let Some(expected_snapshot) = snapshot_cursor {
+            if page.snapshot_cursor != expected_snapshot
+                || page.high_water_sequence != high_water_sequence
+            {
+                return Err(CliError(
+                    "transcript page changed its snapshot while continuing".into(),
+                ));
+            }
+        } else {
+            snapshot_cursor = Some(page.snapshot_cursor);
+            high_water_sequence = page.high_water_sequence;
+        }
+
+        let next_cursor = page.next_cursor;
+        if next_cursor.is_some() && next_cursor == cursor {
+            return Err(CliError("transcript cursor did not advance".into()));
+        }
+        blocks.extend(page.blocks);
+        cursor = next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+        if cancellation.is_cancelled() {
+            cancelled = true;
             break;
         }
     }
-    let next_cursor = cursor;
-    Ok(
-        json!({ "project": project, "seat": seat_id, "run": run, "messages": pages, "next_cursor": next_cursor }),
-    )
+
+    Ok(TranscriptScan {
+        blocks,
+        next_cursor: cursor,
+        snapshot_cursor,
+        high_water_sequence,
+        cancelled,
+    })
 }
 
 async fn undo(
@@ -1435,41 +1554,41 @@ async fn pipe_assistant_transcript(
     project: ProjectId,
     run: RunId,
 ) -> Result<(String, Vec<Value>), CliError> {
-    let mut cursor = None;
+    let scan = collect_transcript_pages(
+        |cursor| async move {
+            runtime
+                .transcript_content_page(
+                    project,
+                    run,
+                    cursor,
+                    TRANSCRIPT_PAGE_LIMIT,
+                    TRANSCRIPT_PAGE_BYTES,
+                )
+                .await
+                .map_err(CliError::from)
+        },
+        CancellationToken::new(),
+    )
+    .await?;
     let mut assistant_messages = Vec::new();
-    for _ in 0..TRANSCRIPT_MAX_PAGES {
-        let page = runtime
-            .transcript_content_page(
-                project,
-                run,
-                cursor,
-                TRANSCRIPT_PAGE_LIMIT,
-                TRANSCRIPT_PAGE_BYTES,
-            )
-            .await?;
-        cursor = page.next_cursor;
-        for block in page.blocks {
-            if block.message.role() != Role::Assistant {
-                continue;
-            }
-            let mut message_text = String::new();
-            for content in block.message.content() {
-                match content {
-                    ContentBlock::Text { text } => message_text.push_str(text),
-                    ContentBlock::ToolCall(call) => assistant_messages.push(json!({
-                        "type": "tool_call",
-                        "name": call.name(),
-                        "arguments": call.arguments(),
-                    })),
-                    ContentBlock::Image { .. } | ContentBlock::ToolResult(_) => {}
-                }
-            }
-            if !message_text.is_empty() {
-                assistant_messages.push(json!({"type": "message", "text": message_text}));
+    for block in scan.blocks {
+        if block.message.role() != Role::Assistant {
+            continue;
+        }
+        let mut message_text = String::new();
+        for content in block.message.content() {
+            match content {
+                ContentBlock::Text { text } => message_text.push_str(text),
+                ContentBlock::ToolCall(call) => assistant_messages.push(json!({
+                    "type": "tool_call",
+                    "name": call.name(),
+                    "arguments": call.arguments(),
+                })),
+                ContentBlock::Image { .. } | ContentBlock::ToolResult(_) => {}
             }
         }
-        if cursor.is_none() {
-            break;
+        if !message_text.is_empty() {
+            assistant_messages.push(json!({"type": "message", "text": message_text}));
         }
     }
     let answer = assistant_messages
@@ -1744,6 +1863,139 @@ pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliErro
 mod tests {
     use super::*;
     use crate::{RuntimeCommand, ShutdownMode};
+
+    fn transcript_block(sequence: u64) -> crate::TranscriptMessageBlock {
+        let bytes = sequence.to_string();
+        let path = ProjectRelativePath::new(format!("transcript/{sequence}.json")).unwrap();
+        crate::TranscriptMessageBlock {
+            sequence,
+            artifact: ArtifactRef {
+                path,
+                content_hash: ContentHash::sha256(bytes.as_bytes()),
+                media_type: Some("application/json".into()),
+            },
+            message: Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: format!("page {sequence}"),
+                }],
+            ),
+        }
+    }
+
+    #[tokio::test]
+    async fn transcript_scan_crosses_more_than_one_hundred_bounded_pages() {
+        let project = ProjectId::new();
+        let run = RunId::new();
+        let snapshot_cursor = EventCursor::new(900);
+        let high_water = 101;
+        let mut requests = 0_u64;
+
+        let scan = collect_transcript_pages(
+            |cursor| {
+                let index = requests;
+                requests += 1;
+                async move {
+                    assert_eq!(
+                        cursor.and_then(TranscriptCursor::after_sequence),
+                        (index > 0).then_some(index)
+                    );
+                    let sequence = index + 1;
+                    Ok(crate::TranscriptContentPage {
+                        project,
+                        run,
+                        snapshot_cursor,
+                        high_water_sequence: Some(high_water),
+                        blocks: vec![transcript_block(sequence)],
+                        next_cursor: (sequence < high_water).then(|| {
+                            TranscriptCursor::new(
+                                project,
+                                run,
+                                Some(sequence),
+                                high_water,
+                                snapshot_cursor,
+                            )
+                        }),
+                    })
+                }
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(requests, 101);
+        assert_eq!(scan.blocks.len(), 101);
+        assert_eq!(scan.blocks.first().unwrap().sequence, 1);
+        assert_eq!(scan.blocks.last().unwrap().sequence, high_water);
+        assert_eq!(scan.snapshot_cursor, Some(snapshot_cursor));
+        assert_eq!(scan.high_water_sequence, Some(high_water));
+        assert!(scan.next_cursor.is_none());
+        assert!(!scan.cancelled);
+    }
+
+    #[tokio::test]
+    async fn cancelled_transcript_scan_returns_the_exact_next_page_cursor() {
+        let project = ProjectId::new();
+        let run = RunId::new();
+        let snapshot_cursor = EventCursor::new(42);
+        let cancellation = CancellationToken::new();
+        let fetch_cancellation = cancellation.clone();
+        let mut requests = 0;
+
+        let scan = collect_transcript_pages(
+            |cursor| {
+                requests += 1;
+                let cancellation = fetch_cancellation.clone();
+                async move {
+                    if cursor.is_some() {
+                        cancellation.cancel();
+                        return std::future::pending().await;
+                    }
+                    Ok(crate::TranscriptContentPage {
+                        project,
+                        run,
+                        snapshot_cursor,
+                        high_water_sequence: Some(2),
+                        blocks: vec![transcript_block(1)],
+                        next_cursor: Some(TranscriptCursor::new(
+                            project,
+                            run,
+                            Some(1),
+                            2,
+                            snapshot_cursor,
+                        )),
+                    })
+                }
+            },
+            cancellation,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(requests, 2);
+        assert_eq!(
+            scan.blocks
+                .iter()
+                .map(|block| block.sequence)
+                .collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert_eq!(
+            scan.next_cursor,
+            Some(TranscriptCursor::new(
+                project,
+                run,
+                Some(1),
+                2,
+                snapshot_cursor,
+            ))
+        );
+        assert_eq!(scan.snapshot_cursor, Some(snapshot_cursor));
+        assert_eq!(scan.high_water_sequence, Some(2));
+        assert!(scan.cancelled);
+    }
 
     #[tokio::test]
     async fn cli_workspace_uses_the_launch_directory_as_its_project_root() {
