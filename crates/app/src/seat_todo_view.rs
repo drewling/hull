@@ -414,7 +414,9 @@ fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoEleme
 fn todo_load_error(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Runtime is busy. Try again shortly.",
-        ProjectLoadError::Runtime => "The saved plan could not be read.",
+        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
+            "The saved plan could not be read."
+        }
         ProjectLoadError::ExecutorStopped => "Runtime is stopping. Reopen the project to retry.",
     }
 }
@@ -470,7 +472,9 @@ mod tests {
     #[test]
     fn failed_plan_read_offers_retry_instead_of_refresh() {
         assert_eq!(
-            todo_plan_refresh_label(&TodoPlanLoadState::Failed(ProjectLoadError::Runtime)),
+            todo_plan_refresh_label(&TodoPlanLoadState::Failed(ProjectLoadError::from(
+                hull_runtime::RuntimeError::ShuttingDown,
+            ))),
             "Retry"
         );
         assert_eq!(

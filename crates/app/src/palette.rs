@@ -2,21 +2,12 @@ use crate::fixtures::{AppSeat, AppSnapshot};
 use crate::seat_view::{ControlActionState, ControlPresentation};
 use std::{collections::HashMap, ops::Range};
 
+use crate::keymap::{self, ActionId, KeymapState};
+
 const MAX_VISIBLE_SEATS: usize = 50;
 const MIN_PROMPT_COMMAND_MATCH_SCORE: i32 = 200;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PaletteShortcut {
-    pub key: &'static str,
-    pub label: &'static str,
-}
-
-pub const TOGGLE_SIDEBAR_SHORTCUT: PaletteShortcut = PaletteShortcut {
-    key: "\\",
-    label: "secondary-\\",
-};
-
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum PaletteCommandId {
     FocusSeatList,
     ToggleSidebar,
@@ -35,11 +26,14 @@ pub enum PaletteCommandId {
     OpenProject,
     ClearSearch,
     OpenInbox,
+    OpenSettings,
+    OpenShortcuts,
     OpenRoutines,
     OpenUserModel,
     NewWork,
     ScheduleWork,
     StartWork,
+    UndoFileChanges,
     PreviewSampleVoiceDraft,
 }
 
@@ -71,6 +65,35 @@ pub struct PaletteResult {
     pub keywords: Vec<String>,
     pub shortcut: Option<String>,
     pub availability: Availability,
+}
+
+pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &KeymapState) {
+    for result in results {
+        let PaletteResultId::Command(command) = &result.id else {
+            continue;
+        };
+        let action = match command {
+            PaletteCommandId::ToggleSidebar => Some(ActionId::ToggleSidebar),
+            PaletteCommandId::SwitchProject | PaletteCommandId::OpenProjectSwitcher => {
+                Some(ActionId::SwitchProject)
+            }
+            PaletteCommandId::TakeControl | PaletteCommandId::HandBackControl => {
+                Some(ActionId::SeatControl)
+            }
+            PaletteCommandId::OpenInbox => Some(ActionId::OpenInbox),
+            PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts => {
+                Some(ActionId::OpenSettings)
+            }
+            PaletteCommandId::NewWork => Some(ActionId::NewWork),
+            PaletteCommandId::ScheduleWork => Some(ActionId::ScheduleWork),
+            PaletteCommandId::StartWork => Some(ActionId::StartWork),
+            PaletteCommandId::PreviewSampleVoiceDraft => Some(ActionId::PreviewSampleVoiceDraft),
+            _ => None,
+        };
+        if let Some(action) = action {
+            result.shortcut = keymap.chord(action).map(str::to_owned);
+        }
+    }
 }
 
 impl PaletteResult {
@@ -148,7 +171,7 @@ pub(crate) fn app_palette_results_with_control(
                 "Preview sample voice draft".to_owned(),
                 "Insert a sample draft in New Work. Sample, not speech.".to_owned(),
                 &["voice", "dictation", "microphone", "new work"],
-                Some("⌘⇧V".to_owned()),
+                keymap::chord(ActionId::PreviewSampleVoiceDraft).map(str::to_owned),
                 Availability::Available,
             ),
         );
@@ -211,7 +234,7 @@ fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
             "New work".to_owned(),
             "Open the composer for this project".to_owned(),
             &["new", "work", "task", "composer"],
-            Some("cmd-n".to_owned()),
+            keymap::chord(ActionId::NewWork).map(str::to_owned),
             Availability::Available,
         ),
         PaletteResult::new(
@@ -223,7 +246,7 @@ fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
                 str::to_owned,
             ),
             &["schedule", "routine", "automation", "recurring"],
-            Some("⌘⇧S".to_owned()),
+            keymap::chord(ActionId::ScheduleWork).map(str::to_owned),
             start_work_reason.map_or(Availability::Available, |reason| {
                 Availability::Unavailable(reason.to_owned())
             }),
@@ -236,7 +259,7 @@ fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
                 .unwrap_or("Start the current ask")
                 .to_owned(),
             &["start", "run", "submit", "send"],
-            Some("cmd-enter".to_owned()),
+            keymap::chord(ActionId::StartWork).map(str::to_owned),
             start_work_reason.map_or(Availability::Available, |reason| {
                 Availability::Unavailable(reason.to_owned())
             }),
@@ -258,7 +281,7 @@ fn control_actions(
             "Switch project…".to_owned(),
             "Open the Hull project and account menu".to_owned(),
             &["project switcher", "account", "menu"],
-            Some("cmd-shift-o".to_owned()),
+            keymap::chord(ActionId::SwitchProject).map(str::to_owned),
             Availability::Available,
         ),
         PaletteResult::new(
@@ -270,7 +293,7 @@ fn control_actions(
                 |seat| seat.name.clone(),
             ),
             &["control", "take over"],
-            Some("cmd-shift-t".to_owned()),
+            keymap::chord(ActionId::SeatControl).map(str::to_owned),
             take_control_availability(selected_seat, no_seat, disconnected, control_state),
         ),
         PaletteResult::new(
@@ -279,7 +302,7 @@ fn control_actions(
             "Hand back control".to_owned(),
             "Return control to the agent".to_owned(),
             &["release", "control"],
-            Some("cmd-shift-t".to_owned()),
+            keymap::chord(ActionId::SeatControl).map(str::to_owned),
             hand_back_control_availability(selected_seat, no_seat, control_state),
         ),
         PaletteResult::new(
@@ -344,7 +367,42 @@ fn control_actions(
             None,
             runtime_unavailable.clone(),
         ),
+        undo_file_changes_action(selected_seat, no_seat, disconnected),
     ]
+}
+
+fn undo_file_changes_action(
+    selected_seat: Option<&AppSeat>,
+    no_seat: &Availability,
+    disconnected: bool,
+) -> PaletteResult {
+    PaletteResult::new(
+        PaletteResultId::Command(PaletteCommandId::UndoFileChanges),
+        "Actions",
+        "Undo file changes".to_owned(),
+        selected_seat.map_or_else(
+            || "Select a seat first".to_owned(),
+            |seat| format!("Restore files from {}'s last change", seat.name),
+        ),
+        &["undo", "restore", "revert", "files"],
+        None,
+        undo_file_changes_availability(selected_seat, no_seat, disconnected),
+    )
+}
+
+fn undo_file_changes_availability(
+    selected_seat: Option<&AppSeat>,
+    no_seat: &Availability,
+    disconnected: bool,
+) -> Availability {
+    match selected_seat {
+        None => no_seat.to_owned(),
+        Some(_) if disconnected => Availability::Unavailable("Runtime disconnected".to_owned()),
+        Some(seat) if seat.status == crate::fixtures::AppSeatStatus::Running => {
+            Availability::Unavailable("Available when the seat is idle".to_owned())
+        }
+        Some(_) => Availability::Available,
+    }
 }
 
 fn take_control_availability(
@@ -503,7 +561,7 @@ fn navigation_actions(
             "Toggle sidebar".to_owned(),
             "Show or hide the seat sidebar".to_owned(),
             &["sidebar"],
-            Some(TOGGLE_SIDEBAR_SHORTCUT.label.to_owned()),
+            keymap::chord(ActionId::ToggleSidebar).map(str::to_owned),
             Availability::Available,
         ),
         PaletteResult::new(
@@ -522,11 +580,35 @@ fn navigation_actions(
             },
         ),
     ];
+    actions.extend(settings_palette_actions());
     if !selected_seat_exists {
         actions
             .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
     }
     actions
+}
+
+fn settings_palette_actions() -> [PaletteResult; 2] {
+    [
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenSettings),
+            "Navigation",
+            "Open settings".to_owned(),
+            "Change Hull preferences".to_owned(),
+            &["settings", "preferences", "shortcuts"],
+            keymap::chord(ActionId::OpenSettings).map(str::to_owned),
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenShortcuts),
+            "Navigation",
+            "Open shortcuts".to_owned(),
+            "View and change keyboard shortcuts".to_owned(),
+            &["shortcuts", "keymap", "settings"],
+            keymap::chord(ActionId::OpenSettings).map(str::to_owned),
+            Availability::Available,
+        ),
+    ]
 }
 
 fn palette_seat_result(seat: &AppSeat) -> PaletteResult {
@@ -727,7 +809,7 @@ fn visible_results(
             .iter()
             .filter_map(|id| {
                 items.iter().find(|item| {
-                    item.id == PaletteResultId::Command(id.clone())
+                    item.id == PaletteResultId::Command(*id)
                         && (item.availability.is_available()
                             || (id == &PaletteCommandId::TakeControl
                                 && items.iter().any(|candidate| {
@@ -1062,39 +1144,24 @@ impl PaletteState {
     }
 
     fn move_selection(&mut self, forward: bool) {
-        if self.results.is_empty() {
-            self.selected_id = None;
-            return;
-        }
-
-        let selected_index = self.selected_id.as_ref().and_then(|selected_id| {
-            self.results
-                .iter()
-                .position(|result| &result.id == selected_id)
-        });
-        let next_index = match (selected_index, forward) {
-            (None, true) => 0,
-            (None | Some(0), false) => self.results.len() - 1,
-            (Some(index), true) => (index + 1) % self.results.len(),
-            (Some(index), false) => index - 1,
-        };
-        self.selected_id = Some(self.results[next_index].id.clone());
+        let selected_index = self.selected_index();
+        self.selected_id =
+            crate::list_nav::step_wrapping(selected_index, self.results.len(), forward)
+                .map(|index| self.results[index].id.clone());
     }
 
     fn move_selection_by(&mut self, delta: isize) {
-        if self.results.is_empty() {
-            self.selected_id = None;
-            return;
-        }
-        let current = self
-            .selected_id
-            .as_ref()
-            .and_then(|id| self.results.iter().position(|result| &result.id == id))
-            .unwrap_or(0);
-        let next = current
-            .saturating_add_signed(delta)
-            .min(self.results.len() - 1);
-        self.selected_id = Some(self.results[next].id.clone());
+        // Page keys step from the first row when nothing is selected yet.
+        let current = Some(self.selected_index().unwrap_or(0));
+        self.selected_id = crate::list_nav::step_clamped(current, self.results.len(), delta)
+            .map(|index| self.results[index].id.clone());
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        let selected_id = self.selected_id.as_ref()?;
+        self.results
+            .iter()
+            .position(|result| &result.id == selected_id)
     }
 
     fn activate_selected(&self) -> Option<PaletteEffect> {
@@ -1130,6 +1197,7 @@ mod tests {
         rank_results,
     };
     use crate::fixtures::{AppScreen, fixture_snapshot};
+    use crate::keymap::{self, ActionId};
     use crate::seat_view::{ControlActionState, ControlPresentation};
     use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
@@ -1334,9 +1402,38 @@ mod tests {
                             | PaletteCommandId::PreviewSampleVoiceDraft
                             | PaletteCommandId::TakeControl
                             | PaletteCommandId::HandBackControl
+                            | PaletteCommandId::OpenInbox
+                            | PaletteCommandId::OpenSettings
+                            | PaletteCommandId::OpenShortcuts
+                            | PaletteCommandId::SwitchProject
                     )
                 )
         }));
+    }
+
+    #[test]
+    fn undo_file_changes_palette_action_requires_an_idle_selected_seat() {
+        let mut snapshot = fixture_snapshot(AppScreen::Populated);
+        let selected_id = snapshot.seats[0].id.clone();
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Idle;
+        let idle = app_palette_results(&snapshot, Some(&selected_id), None);
+        let undo = idle
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::UndoFileChanges))
+            .expect("Undo stays searchable for the selected seat");
+        assert_eq!(undo.label, "Undo file changes");
+        assert_eq!(undo.availability, Availability::Available);
+
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
+        let running = app_palette_results(&snapshot, Some(&selected_id), None);
+        let undo = running
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::UndoFileChanges))
+            .expect("Undo remains discoverable while unavailable");
+        assert_eq!(
+            undo.availability,
+            Availability::Unavailable("Available when the seat is idle".to_owned())
+        );
     }
 
     #[test]
@@ -1435,8 +1532,14 @@ mod tests {
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::HandBackControl))
             .expect("Hand back remains discoverable");
         assert_eq!(take.availability, Availability::Available);
-        assert_eq!(take.shortcut.as_deref(), Some("cmd-shift-t"));
-        assert_eq!(hand_back.shortcut.as_deref(), Some("cmd-shift-t"));
+        assert_eq!(
+            take.shortcut.as_deref(),
+            keymap::chord(ActionId::SeatControl)
+        );
+        assert_eq!(
+            hand_back.shortcut.as_deref(),
+            keymap::chord(ActionId::SeatControl)
+        );
         assert_eq!(
             hand_back.availability,
             Availability::Unavailable("You don't have control".to_owned())
@@ -1568,7 +1671,10 @@ mod tests {
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::ScheduleWork))
             .expect("Schedule work command should be registered");
-        assert_eq!(schedule.shortcut.as_deref(), Some("⌘⇧S"));
+        assert_eq!(
+            schedule.shortcut.as_deref(),
+            keymap::chord(ActionId::ScheduleWork)
+        );
         assert_eq!(schedule.availability, Availability::Available);
 
         let blocked =

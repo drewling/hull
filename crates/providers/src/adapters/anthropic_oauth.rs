@@ -203,6 +203,7 @@ struct Endpoints {
 impl Endpoints {
     fn production() -> Self {
         Self {
+            // These are checked-in production URL literals, not project or user configuration.
             authorization: Url::parse(AUTHORIZATION_URL).expect("valid authorization endpoint"),
             token: Url::parse(TOKEN_URL).expect("valid token endpoint"),
         }

@@ -8,8 +8,11 @@ mod fixtures;
 #[cfg(test)]
 mod focus_test_support;
 mod focus_trap;
+mod format;
 mod hull_row;
+mod keymap;
 mod launch;
+mod list_nav;
 mod notices;
 #[cfg(feature = "offscreen-capture")]
 mod offscreen_capture;
@@ -20,6 +23,7 @@ mod routines_view;
 mod seat_todo_view;
 mod seat_view;
 mod shell;
+mod shortcuts_view;
 mod sidebar;
 mod theme;
 mod transcript;
@@ -38,6 +42,7 @@ use theme::TITLEBAR_LIGHT_POSITION;
 actions!(hull_app, [ShowAbout, Quit]);
 
 fn main() {
+    hull_runtime::diagnostics::init();
     let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
         Err(error) if error == usage() => {
@@ -69,7 +74,9 @@ fn main() {
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            cx.set_global(keymap::KeymapState::load());
             cx.bind_keys(routines_view::editor_tab_bindings());
+            cx.bind_keys(transcript::undo_confirmation_tab_bindings());
             cx.on_action(show_about);
             cx.on_action(quit);
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);

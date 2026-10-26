@@ -11,7 +11,7 @@ cargo build -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 scripts/ui-capture/capture.sh target/shots/light light 1280x800 scripts/ui-capture/workbench.scn -- --data-dir "$CAPTURE_DATA"
 ```
 
-Same scenario files and tokens. Frames are 2x PNGs named after the shot. `move:x,y` and `click:x,y` take window points here, and the pointer starts outside the window, so hover appears only where a scenario puts it. A binary built without the feature ignores the scenario and keeps running. `capture.sh` stops it after `HULL_CAPTURE_TIMEOUT` seconds (default 120) and exits 6. The feature only takes effect on capture runs (`--capture-fixture` or a scratch `--data-dir`) and is never part of a shipped build.
+Same scenario files and tokens. Frames are 2x PNGs named after the shot. `move:x,y`, `click:x,y`, `press:x,y` and `release:x,y` take window points here (`press:` holds the button down so a shot shows the pressed state), and the pointer starts outside the window, so hover appears only where a scenario puts it. A binary built without the feature ignores the scenario and keeps running. `capture.sh` stops it after `HULL_CAPTURE_TIMEOUT` seconds (default 120) and exits 6. The feature only takes effect on capture runs (`--capture-fixture` or a scratch `--data-dir`) and is never part of a shipped build.
 
 ## Window mode
 
@@ -45,6 +45,32 @@ scripts/ui-capture/capture.sh target/shots/proposal-accepted light 1280x900 scri
 ```
 
 `--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. The fixture uses an in-process fake provider and never accesses credentials. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
+
+For a seat Undo capture, seed disposable projects with completed Runtime mutation snapshots. The conflict fixture leaves one long path changed after the recorded seat write, so a real undo restores the clean file and reports that path without overwriting it:
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+mkdir -p "$SCRATCH_ROOT"
+UNDO_SUCCESS=$(mktemp -d "$SCRATCH_ROOT/undo-success.XXXXXX")
+UNDO_SUCCESS_DARK=$(mktemp -d "$SCRATCH_ROOT/undo-success-dark.XXXXXX")
+UNDO_CONFLICT=$(mktemp -d "$SCRATCH_ROOT/undo-conflict.XXXXXX")
+UNDO_CONFLICT_LIGHT=$(mktemp -d "$SCRATCH_ROOT/undo-conflict-light.XXXXXX")
+UNDO_RUNNING=$(mktemp -d "$SCRATCH_ROOT/undo-running.XXXXXX")
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS"
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS_DARK"
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT"
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT_LIGHT"
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- "$UNDO_RUNNING"
+CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-light" light 1280x900 scripts/ui-capture/undo.scn -- --data-dir "$UNDO_SUCCESS"
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-dark" dark 1280x900 scripts/ui-capture/undo.scn -- --data-dir "$UNDO_SUCCESS_DARK"
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-conflict-light" light 1280x900 scripts/ui-capture/undo-result.scn -- --data-dir "$UNDO_CONFLICT_LIGHT"
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-conflict-dark" dark 1280x900 scripts/ui-capture/undo-result.scn -- --data-dir "$UNDO_CONFLICT"
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-running-light" light 1280x900 scripts/ui-capture/undo-running.scn -- --data-dir "$UNDO_RUNNING"
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-running-dark" dark 1280x900 scripts/ui-capture/undo-running.scn -- --data-dir "$UNDO_RUNNING"
+```
+
+The `undo.scn` flow selects a seat, captures the available action in the seat header overflow, then invokes it from the keyboard palette and captures the confirmation. Use `undo-result.scn` with the conflict fixture for the per-path result, and `undo-running.scn` with a real active-run fixture to verify the idle-only menu action is disabled while the transcript remains read-only. Use a fresh fixture directory for each run because confirming Undo changes its Store data. The capture seed writes only to its requested scratch directory and uses the normal Store snapshot APIs. Never point it at the user's Hull data directory.
 
 Limits:
 

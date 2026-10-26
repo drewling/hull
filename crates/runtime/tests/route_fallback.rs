@@ -1036,15 +1036,18 @@ async fn assert_multiturn_usage_cost(second_turn: SecondUsageTurn) {
 
 #[tokio::test]
 async fn public_runtime_accumulates_multiturn_usage_and_persists_catalog_cost() {
-    assert_multiturn_usage_cost(SecondUsageTurn::Reported).await;
+    Box::pin(assert_multiturn_usage_cost(SecondUsageTurn::Reported)).await;
 }
 
 #[tokio::test]
 async fn public_runtime_suppresses_cost_when_later_completed_turn_omits_usage() {
-    assert_multiturn_usage_cost(SecondUsageTurn::Missing).await;
+    Box::pin(assert_multiturn_usage_cost(SecondUsageTurn::Missing)).await;
 }
 
 #[tokio::test]
 async fn public_runtime_suppresses_cost_when_later_failed_turn_omits_usage() {
-    assert_multiturn_usage_cost(SecondUsageTurn::FailedWithoutUsage).await;
+    Box::pin(assert_multiturn_usage_cost(
+        SecondUsageTurn::FailedWithoutUsage,
+    ))
+    .await;
 }

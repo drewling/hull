@@ -10,7 +10,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 - `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
 - The mission is `missions/hull-v1`, with 12 slices accepted in numeric order: 01 research and spec, 02 architecture, 03 foundation (done), then 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, 12 harness completeness. Start at `missions/hull-v1/NOTES.md`. Each slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built, what is next, in order).
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
-- Code is in `crates/`. The app is `crates/app`.
+- Code is in `crates/`. The app is `crates/app` and uses only the Runtime facade for Store and provider APIs, never direct `hull_store` or `hull_providers` dependencies.
 
 ## How work flows
 
@@ -59,6 +59,8 @@ The team is managed by agents; the only manual team-setting UI control is changi
 ## UI work
 
 Start from the user's job in ia.md, then the proven pattern it names (Linear, Zed, Codex, Conductor, Cursor, Mobbin). gpui-component and gpui-kit are our UI library. Screenshots come from `scripts/ui-capture` and stay out of git. The designer grades the running release build against Zed and Zeron.
+
+Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
 Screenshots are window-only (scripts/ui-capture or screencapture -l <window id>), never full screen, so nothing outside Hull is captured.
 

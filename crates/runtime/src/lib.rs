@@ -9,7 +9,9 @@ pub mod auth;
 mod auto_seat;
 pub mod cli;
 pub mod commands;
+pub mod diagnostics;
 mod generation_payload;
+mod generation_setup;
 mod hooks;
 pub mod host_config;
 pub mod lifecycle;
@@ -17,6 +19,7 @@ mod presence;
 mod project_apply_patch;
 mod project_edit;
 mod project_events;
+mod project_file_read;
 mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
@@ -28,10 +31,12 @@ mod routine_scheduler_task;
 mod routines;
 mod seat_view;
 mod shell;
+mod skill_tool;
 pub mod skills;
 pub mod terminal;
 mod todo;
 mod tool_schema;
+mod transcript_artifacts;
 mod turn_loop;
 mod user_model;
 mod web_fetch;
@@ -120,9 +125,8 @@ use skills::SkillRegistry;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs,
     future::Future,
-    io::{Read, Write},
     path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
@@ -390,10 +394,16 @@ pub enum RuntimeError {
     EffectOutcomeUncertain,
     #[error("provider stream output could not be durably written")]
     ArtifactWrite,
+    #[error("provider stream output could not be durably written")]
+    ArtifactWriteCause(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("committed transcript history could not be read or verified")]
     TranscriptRead,
+    #[error("committed transcript history could not be read or verified")]
+    TranscriptReadCause(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("blocking Store worker failed")]
     StoreWorkerFailed,
+    #[error("blocking Store worker failed")]
+    StoreWorkerFailedCause(#[source] tokio::task::JoinError),
     #[error("Generate command payload could not be encoded")]
     CommandPayloadEncoding,
     #[error("provisional event subscribers lagged behind the bounded stream")]
@@ -2773,28 +2783,27 @@ impl Runtime {
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<UserModelRewriteDispatchPin>,
     ) -> Result<CommandReceipt, RuntimeError> {
-        let result = self
-            .generate_inner(
-                command_id,
-                run,
-                attempt,
-                task,
-                scope,
-                owner,
-                route_id,
-                route_source,
-                messages,
-                max_output_tokens,
-                effort,
-                retry_interrupted,
-                route_plan,
-                held_submission,
-                wake_admission,
-                tool_dispatch,
-                rewrite_pin,
-                None,
-            )
-            .await;
+        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route_id,
+            route_source,
+            messages,
+            max_output_tokens,
+            effort,
+            retry_interrupted,
+            route_plan,
+            held_submission,
+            wake_admission,
+            tool_dispatch,
+            rewrite_pin,
+            seat_message: None,
+        }))
+        .await;
         self.inner.shell_tasks.finish_run(run).await;
         match result? {
             GenerateOutcome::Submitted(receipt) => Ok(receipt),
@@ -2809,171 +2818,72 @@ impl Runtime {
     ) -> Result<GenerateOutcome, RuntimeError> {
         let execution = input.execution;
         let run = execution.run;
-        let result = self
-            .generate_inner(
-                input.command_id,
-                execution.run,
-                execution.attempt,
-                execution.task,
-                execution.scope,
-                input.seat,
-                execution.route,
-                execution.route_source,
-                vec![input.message],
-                execution.max_output_tokens,
-                None,
-                false,
-                None,
-                None,
-                None,
-                ToolDispatchMode::Enabled,
-                None,
-                Some(seat_message),
-            )
-            .await;
+        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
+            command_id: input.command_id,
+            run: execution.run,
+            attempt: execution.attempt,
+            task: execution.task,
+            scope: execution.scope,
+            owner: input.seat,
+            route_id: execution.route,
+            route_source: execution.route_source,
+            messages: vec![input.message],
+            max_output_tokens: execution.max_output_tokens,
+            effort: None,
+            retry_interrupted: false,
+            route_plan: None,
+            held_submission: None,
+            wake_admission: None,
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            seat_message: Some(seat_message),
+        }))
+        .await;
         self.inner.shell_tasks.finish_run(run).await;
         result
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Generation lifecycle ordering remains centralized while route preparation is extracted as a phase."
+    )]
+    #[tracing::instrument(
+        name = "runtime.run",
+        skip_all,
+        fields(
+            run_id = %input.run,
+            attempt_id = %input.attempt,
+            task_id = %input.task,
+            project_id = %input.scope.project(),
+            seat_id = %input.owner,
+            route_id = %input.route_id.as_str(),
+        )
+    )]
     async fn generate_inner(
         &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: Scope,
-        owner: SeatId,
-        route_id: RouteId,
-        route_source: SourceRevision,
-        mut messages: Vec<Message>,
-        max_output_tokens: Option<u32>,
-        effort: Option<ProviderEffort>,
-        retry_interrupted: bool,
-        route_plan: Option<Vec<(AttemptId, RouteId)>>,
-        held_submission: Option<hull_store::HeldGenerateAdmission>,
-        wake_admission: Option<hull_store::WakeGenerateAdmission>,
-        tool_dispatch: ToolDispatchMode,
-        rewrite_pin: Option<UserModelRewriteDispatchPin>,
-        seat_message: Option<hull_store::SeatMessageAdmissionInput>,
+        input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let route_plan_hash = route_plan
-            .as_deref()
-            .map(generation_payload::route_plan_hash);
-        if seat_message.is_some()
-            && (retry_interrupted
-                || held_submission.is_some()
-                || wake_admission.is_some()
-                || route_plan.is_some()
-                || tool_dispatch == ToolDispatchMode::Disabled)
-        {
-            return Err(RuntimeError::InvalidRouteSet);
-        }
-        let payload_bytes = if let Some(seat_message) = seat_message.as_ref() {
-            serde_json::to_vec(&(
-                "deliver_seat_message_v1",
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-                seat_message,
-            ))
-        } else if tool_dispatch == ToolDispatchMode::Disabled {
-            if wake_admission.is_some() || held_submission.is_some() || route_plan.is_some() {
-                return Err(RuntimeError::InvalidRouteSet);
-            }
-            serde_json::to_vec(&(
-                "generate_text_only_v1",
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-                effort.map(ProviderEffort::as_str),
-            ))
-        } else if let Some(wake) = wake_admission.as_ref() {
-            serde_json::to_vec(&(
-                "dispatch_wake_v1",
-                wake,
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-            ))
-        } else if let Some(held) = held_submission.as_ref() {
-            if route_plan.is_some() {
-                return Err(RuntimeError::InvalidRouteSet);
-            }
-            serde_json::to_vec(&(
-                "submit_held_delivery_v1",
-                held,
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-            ))
-        } else if route_plan.is_some() {
-            serde_json::to_vec(&(
-                "generate_routes_v1",
-                route_plan_hash
-                    .as_ref()
-                    .ok_or(RuntimeError::InvalidRouteSet)?,
-                run,
-                task,
-                &scope,
-                owner,
-                &route_source,
-                &messages,
-                max_output_tokens,
-            ))
-        } else if let Some(effort) = effort {
-            serde_json::to_vec(&(
-                "generate_with_effort_v1",
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-                effort.as_str(),
-            ))
-        } else {
-            // Keep the legacy Generate payload tuple byte-for-byte stable for replay compatibility.
-            serde_json::to_vec(&(
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-            ))
-        }
-        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let payload_bytes = generation_payload::encode(&input)?;
+        let generation_payload::GenerateInnerInput {
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route_id,
+            route_source,
+            mut messages,
+            max_output_tokens,
+            effort,
+            retry_interrupted,
+            route_plan,
+            held_submission,
+            wake_admission,
+            tool_dispatch,
+            rewrite_pin,
+            seat_message,
+        } = input;
         let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
         let hash_for_replay = external_payload_hash.clone();
         if seat_message.is_none()
@@ -3044,109 +2954,26 @@ impl Runtime {
             );
         }
 
-        if let Some(routes) = &route_plan {
-            let mut route_ids = HashSet::new();
-            let mut attempt_ids = HashSet::new();
-            if routes.is_empty()
-                || routes.len() > MAX_ROUTE_ATTEMPTS
-                || routes.first() != Some(&(attempt, route_id.clone()))
-                || routes.iter().any(|(candidate_attempt, candidate_route)| {
-                    !route_ids.insert(candidate_route.clone())
-                        || !attempt_ids.insert(*candidate_attempt)
-                })
-            {
-                return Err(RuntimeError::InvalidRouteSet);
-            }
-        }
-        self.reconcile_project_startup(scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
+        let prepared_routes = self
+            .prepare_generation_routes(generation_setup::RoutePreparationInput {
+                run,
+                attempt,
+                scope: &scope,
+                route_id: &route_id,
+                route_plan: route_plan.as_deref(),
+                wake_admission: wake_admission.as_ref(),
+                tool_dispatch,
+            })
             .await?;
-
-        let route = self
-            .inner
-            .routes
-            .get(&route_id)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let has_tools = tool_dispatch == ToolDispatchMode::Enabled
-            && route.available_capabilities.contains(Capability::ToolCalls)
-            && self
-                .inner
-                .tools
-                .keys()
-                .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
-        if !route
-            .available_capabilities
-            .supports(&route.required_capabilities)
-            || !route.available_capabilities.contains(Capability::Streaming)
-            || (route.required_capabilities.contains(Capability::ToolCalls) && !has_tools)
-            || (has_tools && !route.available_capabilities.contains(Capability::ToolCalls))
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
-        let provider = self
-            .inner
-            .providers
-            .get(&route.provider)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let adapter_capabilities = provider.adapter.capabilities(&route);
-        if !adapter_capabilities.supports(&route.required_capabilities)
-            || !adapter_capabilities.contains(Capability::Streaming)
-            || (has_tools && !adapter_capabilities.contains(Capability::ToolCalls))
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
-        let mut candidate_routes = vec![(attempt, route.clone(), provider.clone())];
-        if let Some(routes) = &route_plan {
-            for (candidate_attempt, candidate_id) in routes.iter().skip(1) {
-                let candidate_route = self
-                    .inner
-                    .routes
-                    .get(candidate_id)
-                    .cloned()
-                    .ok_or(RuntimeError::UnknownRoute)?;
-                if !candidate_route
-                    .available_capabilities
-                    .supports(&candidate_route.required_capabilities)
-                    || !candidate_route
-                        .available_capabilities
-                        .contains(Capability::Streaming)
-                    || (candidate_route
-                        .required_capabilities
-                        .contains(Capability::ToolCalls)
-                        && !has_tools)
-                    || (has_tools
-                        && !candidate_route
-                            .available_capabilities
-                            .contains(Capability::ToolCalls))
-                {
-                    return Err(RuntimeError::UnsupportedCapability);
-                }
-                let candidate_provider = self
-                    .inner
-                    .providers
-                    .get(&candidate_route.provider)
-                    .cloned()
-                    .ok_or(RuntimeError::UnknownRoute)?;
-                let capabilities = candidate_provider.adapter.capabilities(&candidate_route);
-                if !capabilities.supports(&candidate_route.required_capabilities)
-                    || !capabilities.contains(Capability::Streaming)
-                    || (has_tools && !capabilities.contains(Capability::ToolCalls))
-                {
-                    return Err(RuntimeError::UnsupportedCapability);
-                }
-                candidate_routes.push((*candidate_attempt, candidate_route, candidate_provider));
-            }
-        }
-        let route_deadline = route_plan.as_ref().map(|_| {
-            tokio::time::Instant::now() + std::time::Duration::from_secs(ROUTE_SET_DEADLINE_SECONDS)
-        });
-        let expiry = Timestamp::from_utc(
-            chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-        );
-        let admission_holder = wake_admission
-            .as_ref()
-            .map_or_else(|| format!("hull-runtime:{run}"), |wake| wake.holder.clone());
+        let generation_setup::PreparedGenerationRoutes {
+            route,
+            provider,
+            has_tools,
+            candidate_routes,
+            route_deadline,
+            expiry,
+            admission_holder,
+        } = prepared_routes;
         let hash_for_admission = external_payload_hash.clone();
         let (admission, lease, mut transcript_history, mut prior_transcript_sequence) =
             if retry_interrupted {
@@ -4180,6 +4007,18 @@ impl Runtime {
         clippy::too_many_lines,
         reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
     )]
+    #[tracing::instrument(
+        name = "runtime.provider_call",
+        skip_all,
+        fields(
+            run_id = %run,
+            attempt_id = %attempt,
+            route_id = %route.id.as_str(),
+            provider_id = %route.provider.as_str(),
+            model = %route.model,
+            max_output_tokens,
+        )
+    )]
     async fn run_provider(
         &self,
         run: RunId,
@@ -4201,7 +4040,10 @@ impl Runtime {
             () = wait_for_route_deadline(route_deadline) => return Err((RuntimeError::Provider(ProviderError::Transient), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
-                Err(error) => return Err((RuntimeError::Provider(error), Box::new(empty_turn()))),
+                Err(error) => {
+                    tracing::warn!(failure_class = provider_error_class(&error), "provider call failed to start");
+                    return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
+                }
             }
         };
         let mut stream = stream;
@@ -4335,7 +4177,13 @@ impl Runtime {
                         Box::new(turn),
                     ));
                 }
-                Some(Err(error)) => return Err((RuntimeError::Provider(error), Box::new(turn))),
+                Some(Err(error)) => {
+                    tracing::warn!(
+                        failure_class = provider_error_class(&error),
+                        "provider stream failed"
+                    );
+                    return Err((RuntimeError::Provider(error), Box::new(turn)));
+                }
                 Some(Ok(_)) => {
                     return Err((
                         RuntimeError::Provider(ProviderError::UnsupportedCapability),
@@ -4367,6 +4215,16 @@ impl Runtime {
     #[allow(
         clippy::too_many_lines,
         reason = "The intent, dispatch marker, execution and settlement sequence must remain auditable in one broker path."
+    )]
+    #[tracing::instrument(
+        name = "runtime.tool",
+        skip_all,
+        fields(
+            run_id = %context.run,
+            attempt_id = %attempt,
+            tool_call_id = %call.id(),
+            tool_round,
+        )
     )]
     async fn dispatch_tool(
         &self,
@@ -4459,14 +4317,23 @@ impl Runtime {
                 None | Some("run" | "start")
             ) {
             let roster = self.project_roster(project, 1).await?;
-            let root = match roster.project.root {
-                Some(root) => root,
-                None => std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?,
-            };
-            let root = fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-            if !root.is_dir() {
-                return Err(RuntimeError::InvalidProjectRoot);
-            }
+            let root = roster.project.root;
+            let root = self
+                .blocking_call(move || {
+                    let root = match root {
+                        Some(root) => root,
+                        None => {
+                            std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?
+                        }
+                    };
+                    let root =
+                        fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                    if !root.is_dir() {
+                        return Err(RuntimeError::InvalidProjectRoot);
+                    }
+                    Ok(root)
+                })
+                .await?;
             Some(root)
         } else {
             None
@@ -4571,20 +4438,19 @@ impl Runtime {
                 .await
         } else if let ToolBackend::Skill { user_root } = &registration.backend {
             let roster = self.project_roster(project, 1).await?;
-            let project_root = roster.project.root.as_deref().map(Path::new);
-            let registry = SkillRegistry::discover(project_root, Some(user_root));
-            let name = call.arguments()["name"].as_str().unwrap_or_default();
-            match registry.load_for_model(name) {
-                Ok(skill) => ToolOutcome::Success {
-                    content: vec![ContentBlock::Text {
-                        text: format!("# {}\n\n{}", skill.metadata.name, skill.body),
-                    }],
-                },
-                Err(_) => ToolOutcome::Error {
-                    code: "skill_unavailable".into(),
-                    message: "skill is unavailable or cannot be loaded".into(),
-                },
-            }
+            let project_root = roster.project.root;
+            let user_root = user_root.clone();
+            let name = call.arguments()["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            skill_tool::dispatch(
+                cancellation.clone(),
+                self.blocking_call(move || {
+                    Ok(skill_tool::load(project_root.as_deref(), &user_root, &name))
+                }),
+            )
+            .await
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
             self.execute_project_shell(project_shell_root, context, &call, cancellation.clone())
                 .await
@@ -4666,6 +4532,10 @@ impl Runtime {
                 },
             }
         };
+        tracing::info!(
+            outcome = tool_outcome_class(&outcome),
+            "tool execution finished"
+        );
         let effect_for_settlement = effect;
         let recorded_dispatch_fence = fence;
         let outcome_for_settlement = outcome.clone();
@@ -5158,35 +5028,20 @@ impl Runtime {
         Ok(())
     }
 
-    async fn persist_transcript(
+    async fn load_hook_config(
         &self,
-        project: ProjectId,
-        run: RunId,
-        attempt: AttemptId,
-        sequence: u64,
-        message: Message,
-        fence: OwnerFence,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        let bytes = serde_json::to_vec(&message).map_err(|_| RuntimeError::ArtifactWrite)?;
-        let path = ProjectRelativePath::new(format!(
-            "{project}/transcripts/{run}-{attempt}-{sequence}.json"
-        ))
-        .map_err(|_| RuntimeError::ArtifactWrite)?;
-        let full_path = self.inner.artifact_root.join(path.as_str());
-        let hash = ContentHash::sha256(&bytes);
-        tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        let artifact = ArtifactRef {
-            path,
-            content_hash: hash,
-            media_type: Some("application/json".to_owned()),
-        };
-        self.store_call(move |store| {
-            store.commit_transcript(CommandId::new(), run, artifact.clone(), sequence, fence)?;
-            Ok(artifact)
-        })
-        .await
+        paths: &hooks::HookConfigPaths,
+        cancellation: CancellationToken,
+    ) -> Result<hooks::HookConfig, RuntimeError> {
+        let user_data_dir = paths.user_data_dir.clone();
+        let project_root = paths.project_root.clone();
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            config = self.blocking_call(move || {
+                Ok(hooks::load_hook_config(&user_data_dir, &project_root))
+            }) => config,
+        }
     }
 
     async fn run_pre_tool_use_hooks(
@@ -5202,7 +5057,7 @@ impl Runtime {
             sequence,
             cancellation,
         } = spec;
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(paths, cancellation.clone()).await?;
         for diagnostic in config.diagnostics {
             let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
             *sequence = sequence.saturating_add(1);
@@ -5290,7 +5145,7 @@ impl Runtime {
         prompt: String,
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision, u64), RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
             let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
@@ -5389,7 +5244,7 @@ impl Runtime {
         let Some(paths) = self.inner.hook_config_paths.clone() else {
             return Ok(Vec::new());
         };
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
         for diagnostic in config.diagnostics {
             self.persist_hook_diagnostic(
@@ -5481,7 +5336,7 @@ impl Runtime {
         sequence: &mut u64,
         cancellation: CancellationToken,
     ) -> Result<Option<String>, RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
         for diagnostic in config.diagnostics {
             self.persist_hook_diagnostic(
@@ -5574,6 +5429,17 @@ impl Runtime {
         Ok(())
     }
 
+    #[tracing::instrument(
+        name = "runtime.hook",
+        skip_all,
+        fields(
+            run_id = %spec.context.run,
+            attempt_id = %spec.attempt,
+            hook_event = %spec.handler.event.as_str(),
+            hook_source = %spec.handler.source.label(),
+            hook_order = spec.handler.order,
+        )
+    )]
     async fn execute_hook_handler(
         &self,
         spec: HookExecutionSpec<'_>,
@@ -5608,6 +5474,10 @@ impl Runtime {
         )
         .await;
         let outcome = hooks::redact_hook_outcome(outcome);
+        tracing::info!(
+            outcome = tool_outcome_class(&outcome),
+            "hook handler finished"
+        );
         let settled = outcome.clone();
         let effect_id = invocation.effect_id;
         let fence = context.owner;
@@ -5782,7 +5652,7 @@ impl Runtime {
         mut sequence: u64,
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, u64), RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
             sequence = sequence.saturating_add(1);
@@ -6009,28 +5879,6 @@ impl Runtime {
         Ok((transcript, sequence))
     }
 
-    async fn load_transcript_history(&self, run: RunId) -> Result<Vec<Message>, RuntimeError> {
-        let transcripts = self
-            .store_call(move |store| store.transcripts_for_run(run))
-            .await?;
-        let artifact_root = self.inner.artifact_root.clone();
-        tokio::task::spawn_blocking(move || {
-            transcripts
-                .into_iter()
-                .map(|transcript| {
-                    let bytes = fs::read(artifact_root.join(transcript.artifact.path.as_str()))
-                        .map_err(|_| RuntimeError::TranscriptRead)?;
-                    if ContentHash::sha256(&bytes) != transcript.artifact.content_hash {
-                        return Err(RuntimeError::TranscriptRead);
-                    }
-                    serde_json::from_slice(&bytes).map_err(|_| RuntimeError::TranscriptRead)
-                })
-                .collect()
-        })
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
-    }
-
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
     where
         T: Send + 'static,
@@ -6216,38 +6064,7 @@ impl Runtime {
     }
 }
 
-fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
-    let parent = final_path.parent().ok_or(RuntimeError::ArtifactWrite)?;
-    fs::create_dir_all(parent).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if final_path.exists() {
-        let existing = fs::read(final_path).map_err(|_| RuntimeError::ArtifactWrite)?;
-        if ContentHash::sha256(&existing) == ContentHash::sha256(bytes) {
-            return Ok(());
-        }
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let temporary = parent.join(format!(".{}.tmp", RunId::new()));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)
-            .map_err(|_| RuntimeError::ArtifactWrite)?;
-        file.write_all(bytes)
-            .map_err(|_| RuntimeError::ArtifactWrite)?;
-        file.sync_all().map_err(|_| RuntimeError::ArtifactWrite)?;
-        drop(file);
-        fs::rename(&temporary, final_path).map_err(|_| RuntimeError::ArtifactWrite)?;
-        File::open(parent)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|_| RuntimeError::ArtifactWrite)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
-}
+pub(crate) use transcript_artifacts::write_artifact;
 
 fn empty_turn() -> ProviderTurn {
     ProviderTurn {
@@ -6619,6 +6436,32 @@ fn shell_task_outcome(
     }
 }
 
+fn provider_error_class(error: &ProviderError) -> &'static str {
+    match error {
+        ProviderError::Authentication => "authentication",
+        ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
+        ProviderError::RateLimited { .. } => "rate_limited",
+        ProviderError::Transient => "transient",
+        ProviderError::InvalidRequest => "invalid_request",
+        ProviderError::UnsupportedCapability => "unsupported_capability",
+        ProviderError::Cancelled => "cancelled",
+        ProviderError::MaxTokens => "max_tokens",
+        ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => "protocol",
+        ProviderError::HttpResponse { .. } => "http_response",
+        _ => "other",
+    }
+}
+
+const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
+    match outcome {
+        ToolOutcome::Success { .. } => "success",
+        ToolOutcome::Error { .. } => "error",
+        ToolOutcome::Denied { .. } => "denied",
+        ToolOutcome::Unknown { .. } => "unknown",
+        ToolOutcome::Cancelled => "cancelled",
+    }
+}
+
 async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError> {
     let mut first_error = None;
     for session in sessions {
@@ -6949,81 +6792,6 @@ fn process_group_exists(process_group: u32) -> bool {
         return true;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-impl Runtime {
-    async fn project_file_read(
-        &self,
-        project: ProjectId,
-        root: PathBuf,
-        context: &RunContext,
-        tool_round: u64,
-        call: &ToolCall,
-        cancellation: CancellationToken,
-    ) -> Result<ToolOutcome, RuntimeError> {
-        if context.scope.project() != project || cancellation.is_cancelled() {
-            return Ok(ToolOutcome::Denied {
-                reason: "project file read is outside the authorized project".into(),
-            });
-        }
-        let relative = ProjectRelativePath::new(
-            call.arguments()["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-        .map_err(|_| RuntimeError::InvalidToolArguments)?;
-        let read_path = relative.clone();
-        let text = tokio::task::spawn_blocking(move || read_project_text(&root, &read_path))
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        project_edit::record_read(
-            self,
-            project,
-            context.owner.seat,
-            context.run,
-            tool_round,
-            &relative,
-            ContentHash::sha256(text.as_bytes()),
-        );
-        Ok(ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        })
-    }
-}
-
-fn read_project_text(root: &Path, relative: &ProjectRelativePath) -> Result<String, RuntimeError> {
-    let root = fs::canonicalize(root).map_err(|_| RuntimeError::ArtifactWrite)?;
-    let mut candidate = root.clone();
-    for component in relative.as_str().split('/') {
-        candidate.push(component);
-        let metadata = fs::symlink_metadata(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
-        if metadata.file_type().is_symlink() {
-            return Err(RuntimeError::ArtifactWrite);
-        }
-    }
-    let resolved = fs::canonicalize(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !resolved.starts_with(&root) {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let metadata = fs::metadata(&resolved).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !metadata.is_file() || metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let Ok(capacity) = usize::try_from(metadata.len()) else {
-        return Err(RuntimeError::ArtifactWrite);
-    };
-    let mut bytes = Vec::with_capacity(capacity);
-    File::open(resolved)
-        .and_then(|file| {
-            file.take((MAX_PROJECT_FILE_BYTES + 1) as u64)
-                .read_to_end(&mut bytes)
-        })
-        .map_err(|_| RuntimeError::ArtifactWrite)?;
-    if bytes.len() > MAX_PROJECT_FILE_BYTES {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    String::from_utf8(bytes).map_err(|_| RuntimeError::ArtifactWrite)
 }
 
 fn merge_usage(current: Option<TokenUsage>, next: Option<TokenUsage>) -> Option<TokenUsage> {

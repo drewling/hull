@@ -5,11 +5,16 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Job | Source |
 | --- | --- |
 | Shared configured host bootstrap | [host_config.rs](src/host_config.rs), `open_host_runtime` |
-| CLI and binary | [cli.rs](src/cli.rs), [bin/hull.rs](src/bin/hull.rs) |
+| CLI execution and binary | [cli.rs](src/cli.rs), [bin/hull.rs](src/bin/hull.rs) |
+| CLI argument grammar and usage | [cli/args.rs](src/cli/args.rs), re-exported by `cli` |
 | Tool registration and schemas | [tools.rs](src/tools.rs), [tool_schema.rs](src/tool_schema.rs) |
 | Seat control and terminal | [seat_view.rs](src/seat_view.rs), [terminal.rs](src/terminal.rs) |
+| Bounded project file reads | [project_file_read.rs](src/project_file_read.rs), [project_edit.rs](src/project_edit.rs) |
 | Routines and todos | [routines.rs](src/routines.rs), [routine_scheduler.rs](src/routine_scheduler.rs), [todo.rs](src/todo.rs) |
-| Authored context and extensions | [skills.rs](src/skills.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
+| Authored context and extensions | [skills.rs](src/skills.rs), [skill_tool.rs](src/skill_tool.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
+| Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
+| Generation route validation and candidate preparation | [generation_setup.rs](src/generation_setup.rs) |
+| Transcript history and durable artifact persistence | [transcript_artifacts.rs](src/transcript_artifacts.rs) |
 
 ## Run ordering
 
@@ -20,5 +25,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 5. Commit terminal state and keyed usage. A final answer is not automatic task acceptance.
 
 Persist cancellation before signalling tokens. Old owners cannot advance work, but already-dispatched effects retain a settlement path. A cancelled future is not proof of execution quiescence. Runtime owns process descendants and generation-bound input, not the app's focus state.
+
+ProjectShell root resolution and validation, Skill discovery and explicit loads, hook configuration reads and parsing, CLI route/source reads, held-message writes, and routine definition reads use the tracked blocking pool. Skill and hook dispatch can stop waiting on cancellation; a started worker stays shutdown-accounted until it exits. Offloading CLI reads or ProjectShell root checks does not make filesystem operations interruptible. Skill registry loads preserve trusted-root precedence and byte/count limits. Held-message artifacts are written before their delivery records commit. Standalone auth CLI metadata reads/writes and browser-opening process status use awaited `spawn_blocking` calls, not the Runtime tracked pool. Cancelling the caller cannot stop already-started blocking work, and Runtime Drain does not account for these standalone calls. The synchronous auth route-reference lookup during host-route startup remains separate and is not part of this offload. Other blocking paths remain under audit; this is not a whole-Runtime cancellation claim.
 
 Snapshots and event pages carry durable cursors. Provisional output is replaceable presentation data, not a committed event. Selection changes reject late previous-project output without deleting history. Read-only views must not wake seats. See [durability](../../docs/architecture/durability-and-events.md), [seat view](../../docs/architecture/seat-view-ui.md) and [terminal](../../docs/architecture/terminal.md) for the full contracts. Operator work reuses this harness, with planned process coordination tracked in hull-v2 slice 05.

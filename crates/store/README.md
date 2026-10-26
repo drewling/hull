@@ -6,9 +6,13 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | --- | --- |
 | Run admission, effects and settlement | [execution.rs](src/execution.rs), [seat_turn.rs](src/seat_turn.rs) |
 | Project work and queue transitions | [project_work.rs](src/project_work.rs) |
+| Coherent startup recovery snapshots | [startup_snapshot.rs](src/startup_snapshot.rs) |
+| Coherent work snapshots and atomic wake claims | [work_snapshot.rs](src/work_snapshot.rs), [wake_claim.rs](src/wake_claim.rs) |
 | Lifecycle, control and roster | [lifecycle.rs](src/lifecycle.rs), [seat_view.rs](src/seat_view.rs) |
 | Filesystem intents and undo | [staged_write.rs](src/staged_write.rs), [project_mutation.rs](src/project_mutation.rs) |
+| Project schema migrations | [migration.rs](src/migration.rs), with subsystem migrations in their owning modules |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
+| Immutable routine occurrence inputs and replay hashes | [routine/occurrence_input.rs](src/routine/occurrence_input.rs) |
 
 ## Mutation and recovery
 
@@ -18,6 +22,6 @@ Recovery reads a coherent cursor with persisted runs, attempts and unsettled eff
 
 Transcript metadata is immutable by run and sequence: identical artifacts deduplicate, different artifacts conflict. Usage reports deduplicate by run, attempt and report key, upgrade monotonically, and retain pinned prices and explicit unknown cost. Consumers replace revisions rather than adding both reports as charges.
 
-The detailed filesystem and cursor rules live once in [durability-and-events.md](../../docs/architecture/durability-and-events.md). Never hold a SQLite transaction over network or filesystem work. Source signatures, not copied declarations in documentation, define command DTOs.
+The detailed filesystem and cursor rules live once in [durability-and-events.md](../../docs/architecture/durability-and-events.md). Never hold a SQLite transaction over network work. Staged installation deliberately keeps its owner check and checked filesystem dispatch inside one Immediate transaction to serialize Store mutations, then records settlement separately. That is not atomic commit across SQLite and the filesystem. Source signatures, not copied declarations in documentation, define command DTOs.
 
 Store errors keep their stable public context while retaining typed causes from failed database decoding, validation, and bounded conversions. Consumers can classify source-wrapped errors by their original Store error kind without discarding the source. Mutex poisoning remains a safe `Poisoned` error; the synchronous facade does not unwrap locks on production paths.

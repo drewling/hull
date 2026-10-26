@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
+    Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -30,12 +30,14 @@ use hull_runtime::{
     SetRoutinePausedInput,
 };
 
+use crate::components::{empty_state, error_state, loading_state};
 use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
-        BODY_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, ROUTINE_NEXT_RUN_WIDTH,
-        ROUTINE_SEAT_MAX_WIDTH, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, DIALOG_WIDTH, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
+        ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS,
+        TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -933,7 +935,7 @@ impl RoutinesView {
                 cx,
             ));
         }
-        rows.mr(px(8.))
+        rows.mr(px(spacing::XS))
     }
 
     fn render_row(
@@ -968,15 +970,20 @@ impl RoutinesView {
             .w(px(54.))
             .flex_shrink_0()
             .items_center()
-            .gap(px(6.))
-            .child(div().size(px(7.)).rounded_full().bg(if routine.enabled {
-                theme.status_running
-            } else {
-                theme.text_faint
-            }))
+            .gap(px(spacing::ICON_GAP))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .size(px(STATUS_DOT_SIZE))
+                    .rounded_full()
+                    .bg(if routine.enabled {
+                        theme.status_running
+                    } else {
+                        theme.text_faint
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(if routine.enabled { "Active" } else { "Paused" }),
             )
@@ -1013,8 +1020,8 @@ impl RoutinesView {
             .w_full()
             .min_w_0()
             .items_center()
-            .px(px(if compact { 12. } else { 16. }))
-            .py(px(12.))
+            .px(px(if compact { spacing::SM } else { spacing::MD }))
+            .py(px(spacing::SM))
             .when(has_bottom_border, |row| {
                 row.border_b_1().border_color(theme.border)
             });
@@ -1040,7 +1047,7 @@ impl RoutinesView {
         h_flex()
             .items_center()
             .justify_end()
-            .gap(px(8.))
+            .gap(px(spacing::XS))
             .child(
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
@@ -1084,53 +1091,34 @@ impl RoutinesView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let mut content = div().flex().flex_col().w_full().gap(px(16.));
+        let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD));
         if self.state.loading && self.state.rows.is_empty() {
-            content = content.child(
-                div()
-                    .py(px(12.))
-                    .text_color(theme.text_muted)
-                    .child("Loading routines…"),
-            );
+            content = content.child(loading_state("Loading routines…", theme));
         } else if self.state.error && self.state.rows.is_empty() {
-            content = content.child(
-                h_flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .text_color(theme.text_muted)
-                            .child("Couldn't load routines."),
-                    )
-                    .child(
-                        Button::new("routines-retry")
-                            .label("Retry")
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                    ),
-            );
+            content = content.child(error_state(
+                "routines-retry",
+                "Couldn't load routines.",
+                self.state.loading,
+                cx.listener(|this, _, _, cx| this.reload(cx)),
+                theme,
+            ));
         } else if self.state.rows.is_empty() {
-            content = content.child(empty_routines_state(theme));
+            content = content.child(empty_state(
+                IconName::Calendar,
+                "No routines yet",
+                "Schedule work to run on its own, like a daily review.",
+                theme,
+            ));
         } else {
             content = content.child(self.render_rows(compact, theme, cx));
             if self.state.error {
-                content = content.child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .text_color(theme.status_error)
-                                .child("Couldn't load more routines."),
-                        )
-                        .child(
-                            Button::new("routines-retry-page")
-                                .label("Retry")
-                                .small()
-                                .disabled(self.state.loading)
-                                .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
-                        ),
-                );
+                content = content.child(error_state(
+                    "routines-retry-page",
+                    "Couldn't load more routines.",
+                    self.state.loading,
+                    cx.listener(|this, _, _, cx| this.load_more(cx)),
+                    theme,
+                ));
             }
             if self.state.next_offset.is_some() {
                 content = content.child(
@@ -1147,25 +1135,16 @@ impl RoutinesView {
             }
         }
         if let Some(error) = self.mutation_error {
-            content = content.child(
-                h_flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(div().text_color(theme.status_error).child(error))
-                    .child(
-                        Button::new("routine-mutation-retry")
-                            .label("Retry")
-                            .small()
-                            .disabled(
-                                self.mutation_busy
-                                    || (self.pending_command.is_none()
-                                        && self.pending_author.is_none()),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.retry_command(cx))),
-                    ),
-            );
+            content = content.child(error_state(
+                "routine-mutation-retry",
+                error,
+                self.mutation_busy
+                    || (self.pending_command.is_none() && self.pending_author.is_none()),
+                cx.listener(|this, _, _, cx| this.retry_command(cx)),
+                theme,
+            ));
         } else if self.mutation_busy {
-            content = content.child(div().text_color(theme.text_muted).child("Saving routine…"));
+            content = content.child(loading_state("Saving routine…", theme));
         }
         content.into_any_element()
     }
@@ -1196,11 +1175,11 @@ impl RoutinesView {
                     .tab_stop(false)
                     .w_full()
                     .max_w(px(520.))
-                    .mx(px(24.))
-                    .p(px(24.))
+                    .mx(px(spacing::LG))
+                    .p(px(spacing::LG))
                     .flex()
                     .flex_col()
-                    .gap(px(14.))
+                    .gap(px(spacing::SM))
                     .rounded(px(SURFACE_RADIUS))
                     .border_1()
                     .border_color(theme.border)
@@ -1221,7 +1200,7 @@ impl RoutinesView {
                     .when_some(self.editor_error, |panel, error| {
                         panel.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(px(META_SIZE))
                                 .text_color(theme.status_error)
                                 .child(error),
                         )
@@ -1249,12 +1228,12 @@ impl RoutinesView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(420.))
-                    .mx(px(24.))
-                    .p(px(24.))
+                    .max_w(px(DIALOG_WIDTH))
+                    .mx(px(spacing::LG))
+                    .p(px(spacing::LG))
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
+                    .gap(px(spacing::MD))
                     .rounded(px(SURFACE_RADIUS))
                     .border_1()
                     .border_color(theme.border)
@@ -1268,7 +1247,7 @@ impl RoutinesView {
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(px(BODY_SIZE))
                             .text_color(theme.text_muted)
                             .child(format!(
                                 "\"{}\" will be removed from this project.",
@@ -1278,7 +1257,7 @@ impl RoutinesView {
                     .child(
                         h_flex()
                             .justify_end()
-                            .gap(px(8.))
+                            .gap(px(spacing::XS))
                             .child(
                                 Button::new("routine-delete-cancel")
                                     .label("Cancel")
@@ -1312,10 +1291,10 @@ impl RoutinesView {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(spacing::SM))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child("Name"),
             )
@@ -1324,7 +1303,7 @@ impl RoutinesView {
                 panel
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child("Work instruction"),
                     )
@@ -1333,10 +1312,10 @@ impl RoutinesView {
             .child(
                 h_flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(spacing::XS))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child("Schedule"),
                     )
@@ -1355,7 +1334,7 @@ impl RoutinesView {
                     .child(Input::new(&self.time_input).w(px(110.)))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child("local time"),
                     ),
@@ -1369,7 +1348,7 @@ impl RoutinesView {
                 |panel| {
                     panel.child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child("This one-off keeps its scheduled time. Choose Daily or Weekdays to change it."),
                     )
@@ -1378,10 +1357,10 @@ impl RoutinesView {
             .child(
                 h_flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(spacing::XS))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child("Seat"),
                     )
@@ -1399,7 +1378,7 @@ impl RoutinesView {
     fn render_editor_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
         h_flex()
             .justify_end()
-            .gap(px(8.))
+            .gap(px(spacing::XS))
             .child(
                 Button::new("routine-editor-cancel")
                     .label("Cancel")
@@ -1430,13 +1409,13 @@ impl RoutinesView {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(spacing::XS))
             .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(spacing::XXS))
                     .child(
                         Button::new("routines-back")
                             .label(self.data.project_name())
@@ -1471,7 +1450,7 @@ impl RoutinesView {
                     .min_w_0()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.))
+                    .gap(px(spacing::SM))
                     .child(
                         div()
                             .min_w_0()
@@ -1541,12 +1520,12 @@ impl Render for RoutinesView {
                     div()
                         .w_full()
                         .max_w(content_max_width)
-                        .px(px(24.))
-                        .pt(px(64.))
-                        .pb(px(32.))
+                        .px(px(spacing::LG))
+                        .pt(px(spacing::XXXL))
+                        .pb(px(spacing::XL))
                         .flex()
                         .flex_col()
-                        .gap(px(24.))
+                        .gap(px(spacing::LG))
                         .child(header)
                         .child(content),
                 ),
@@ -1554,31 +1533,6 @@ impl Render for RoutinesView {
             .child(editor)
             .child(delete_confirmation)
     }
-}
-
-fn empty_routines_state(theme: &Theme) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(10.))
-        .py(px(8.))
-        .child(
-            Icon::new(IconName::Calendar)
-                .size(px(20.))
-                .text_color(theme.text_faint),
-        )
-        .child(
-            div()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child("No routines yet"),
-        )
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme.text_muted)
-                .child("Schedule work to run on its own, like a daily review."),
-        )
 }
 
 fn parse_clock(value: &str) -> Option<(i8, i8)> {
@@ -1643,7 +1597,7 @@ fn compact_routine_row_content(
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(8.))
+        .gap(px(spacing::XS))
         .child(
             h_flex()
                 .w_full()
@@ -1658,7 +1612,7 @@ fn compact_routine_row_content(
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(spacing::XS))
                 .child(schedule)
                 .child(status)
                 .child(next),
@@ -1718,20 +1672,20 @@ fn wide_routine_row_content(
         .min_w_0()
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(spacing::SM))
         .child(title)
         .child(schedule)
         .child(
             h_flex()
                 .flex_shrink_0()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(spacing::XS))
                 .child(
                     h_flex()
                         .w(px(390.))
                         .flex_shrink_0()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(spacing::XS))
                         .child(status)
                         .child(next)
                         .child(last_run),
@@ -1878,9 +1832,10 @@ fn next_run_tooltip(
         Err(crate::shell::runtime_data::ProjectLoadError::Busy) => {
             "The routine preview is busy. It will be retried shortly."
         }
-        Err(crate::shell::runtime_data::ProjectLoadError::Runtime) => {
-            "Hull could not load a schedule preview. Try refreshing the project."
-        }
+        Err(
+            crate::shell::runtime_data::ProjectLoadError::Runtime(_)
+            | crate::shell::runtime_data::ProjectLoadError::TaskFailed(_),
+        ) => "Hull could not load a schedule preview. Try refreshing the project.",
         Err(crate::shell::runtime_data::ProjectLoadError::ExecutorStopped) => {
             "The schedule preview stopped before it could finish."
         }
@@ -1965,7 +1920,9 @@ fn render_last_run(
         .when(compact, |element| {
             element.items_center().gap(px(spacing::SM))
         })
-        .when(!compact, |element| element.flex_col().gap(px(2.)))
+        .when(!compact, |element| {
+            element.flex_col().gap(px(spacing::XXXS))
+        })
         .child(
             div()
                 .text_size(px(META_SIZE))

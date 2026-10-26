@@ -11,12 +11,25 @@ pub(super) fn project_home_view(
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
     let project_name = model.map_or("Project", ProjectHomeModel::project_name);
+    let new_work_shortcut = cx
+        .try_global::<crate::keymap::KeymapState>()
+        .and_then(|keymap| {
+            keymap
+                .chord(crate::keymap::ActionId::NewWork)
+                .map(str::to_owned)
+        });
     let mut content = div()
         .flex()
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP))
-        .child(project_home_header(project_name, model, theme, shell));
+        .child(project_home_header(
+            project_name,
+            model,
+            theme,
+            shell,
+            new_work_shortcut,
+        ));
     if let Some(model) = model {
         content = content.child(project_home_sections(model, theme, shell, window, cx));
     }
@@ -63,7 +76,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                             .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip_path.clone()).build(window, cx)
                             })
-                            .child(Icon::new(IconName::Folder).size(px(14.)))
+                            .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))
                             .child(folder_name),
                     );
                 }
@@ -92,7 +105,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
             metadata = metadata.child(
                 h_flex()
                     .gap(px(spacing::XXXS))
-                    .child(Icon::new(IconName::ChartPie).size(px(14.)))
+                    .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
                     .child(project_cost_label(model)),
             );
         }
@@ -105,6 +118,7 @@ fn project_home_header(
     model: Option<&ProjectHomeModel>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    new_work_shortcut: Option<String>,
 ) -> impl IntoElement {
     let metadata = project_home_metadata(model, theme);
     let weak = shell.clone();
@@ -139,7 +153,7 @@ fn project_home_header(
                                 .small()
                                 .ghost()
                                 .tab_stop(true)
-                                .h(px(28.))
+                                .h(px(CONTROL_HEIGHT))
                                 .rounded(px(CONTROL_RADIUS))
                                 .on_click({
                                     let weak = weak.clone();
@@ -155,9 +169,13 @@ fn project_home_header(
                                 .label("New work")
                                 .small()
                                 .primary()
-                                .h(px(28.))
+                                .h(px(CONTROL_HEIGHT))
                                 .rounded(px(CONTROL_RADIUS))
-                                .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
+                                .when_some(
+                                    new_work_shortcut
+                                        .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
+                                    |button, shortcut| button.child(Kbd::new(shortcut)),
+                                )
                                 .on_click(move |_, window, cx| {
                                     let _ = weak
                                         .update(cx, |shell, cx| shell.open_new_work(window, cx));
@@ -178,7 +196,7 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
         .items_center()
         .child(
             h_flex()
-                .gap(px(6.))
+                .gap(px(spacing::ICON_GAP))
                 .items_center()
                 .child(status_dot(AppSeatStatus::Running, theme))
                 .child(format!("{working} working")),
@@ -186,7 +204,7 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
         .child("·")
         .child(
             h_flex()
-                .gap(px(6.))
+                .gap(px(spacing::ICON_GAP))
                 .items_center()
                 .child(status_dot(AppSeatStatus::Idle, theme))
                 .child(format!("{idle} idle")),
@@ -325,7 +343,7 @@ fn project_home_sections(
                                 .label("Answer")
                                 .ghost()
                                 .tab_stop(false)
-                                .h(px(24.))
+                                .h(px(CONTROL_HEIGHT_SM))
                                 .opacity(0.)
                                 .group_hover(group_id.clone(), |style| style.opacity(1.))
                                 .focus(|style| style.opacity(1.))
@@ -340,7 +358,7 @@ fn project_home_sections(
                                 .label("Snooze")
                                 .ghost()
                                 .tab_stop(false)
-                                .h(px(24.))
+                                .h(px(CONTROL_HEIGHT_SM))
                                 .opacity(0.)
                                 .group_hover(group_id, |style| style.opacity(1.))
                                 .focus(|style| style.opacity(1.))
@@ -521,7 +539,7 @@ fn project_home_sections(
                                 Button::new(("project-home-message", index))
                                     .label("Message")
                                     .ghost()
-                                    .h(px(24.))
+                                    .h(px(CONTROL_HEIGHT_SM))
                                     .opacity(0.)
                                     .group_hover(group_id, |style| style.opacity(1.))
                                     .focus(|style| style.opacity(1.))
@@ -754,7 +772,7 @@ fn project_home_section_heading(
     theme: &Theme,
 ) -> impl IntoElement {
     h_flex()
-        .gap(px(8.))
+        .gap(px(spacing::XS))
         .text_size(px(META_SIZE))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_muted)
@@ -765,7 +783,7 @@ fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl Into
     project_home_section(
         title,
         div()
-            .h(px(36.))
+            .h(px(PROJECT_HOME_ROW_HEIGHT))
             .w(px(180.))
             .rounded(px(CONTROL_RADIUS))
             .bg(theme.hover),
@@ -783,7 +801,7 @@ fn project_home_error_section(
     project_home_section(
         title,
         h_flex()
-            .gap(px(10.))
+            .gap(px(spacing::XS))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(project_load_error_label(error))
@@ -803,7 +821,9 @@ fn project_home_error_section(
 fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Project data is busy",
-        ProjectLoadError::Runtime => "Couldn't load project data",
+        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
+            "Couldn't load project data"
+        }
         ProjectLoadError::ExecutorStopped => "Project data service stopped",
     }
 }

@@ -1,0 +1,59 @@
+//! Shared text formatting for values shown on more than one screen.
+
+/// Compact age for a list column: `now`, `5m`, `3h`, `2d`, `4mo`, `1y`.
+///
+/// Negative input (a clock running behind the observed event) reads as `now`
+/// instead of a negative age. Every label fits in four characters so roster
+/// and project home columns keep their width.
+pub(crate) fn relative_age(elapsed_seconds: i64) -> String {
+    let minutes = elapsed_seconds.max(0) / 60;
+    if minutes == 0 {
+        return "now".to_owned();
+    }
+    if minutes < 60 {
+        return format!("{minutes}m");
+    }
+    let hours = minutes / 60;
+    if hours < 24 {
+        return format!("{hours}h");
+    }
+    let days = hours / 24;
+    if days < 30 {
+        return format!("{days}d");
+    }
+    let months = days / 30;
+    if months < 12 {
+        return format!("{months}mo");
+    }
+    format!("{}y", months / 12)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relative_age;
+
+    #[test]
+    fn relative_age_is_compact_at_unit_boundaries() {
+        let cases = [
+            (-1, "now"),
+            (0, "now"),
+            (59, "now"),
+            (60, "1m"),
+            (3_599, "59m"),
+            (3_600, "1h"),
+            (86_399, "23h"),
+            (86_400, "1d"),
+            (2_592_000, "1mo"),
+            (31_536_000, "1y"),
+        ];
+
+        for (seconds, expected) in cases {
+            let age = relative_age(seconds);
+            assert_eq!(age, expected, "elapsed seconds: {seconds}");
+            assert!(
+                age.chars().count() <= 4,
+                "age should fit a list column: {age}"
+            );
+        }
+    }
+}

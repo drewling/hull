@@ -22,7 +22,7 @@ impl From<RuntimeError> for AnswerSubmissionError {
     fn from(error: RuntimeError) -> Self {
         // These answer_decision errors exit before transaction commit. Replay is checked first.
         // Everything else, including future Runtime errors, retains the original command.
-        let rejection = match error {
+        let rejection = match &error {
             RuntimeError::Store(error)
                 if error.is_kind(&hull_runtime::StoreError::InvalidDecision) =>
             {
@@ -40,7 +40,7 @@ impl From<RuntimeError> for AnswerSubmissionError {
             RuntimeError::Store(hull_runtime::StoreError::DecisionBlockerChanged) => {
                 AnswerRejection::BlockerChanged
             }
-            _ => return Self::RetrySameCommand(ProjectLoadError::Runtime),
+            _ => return Self::RetrySameCommand(ProjectLoadError::from(error)),
         };
         Self::Rejected(rejection)
     }
@@ -330,7 +330,7 @@ mod tests {
         ] {
             assert!(matches!(
                 AnswerSubmissionError::from(error),
-                AnswerSubmissionError::RetrySameCommand(ProjectLoadError::Runtime)
+                AnswerSubmissionError::RetrySameCommand(ProjectLoadError::Runtime(_))
             ));
         }
     }
@@ -542,7 +542,7 @@ mod tests {
             DecisionInboxFilter::WaitingOnYou,
             None,
         ));
-        assert!(matches!(invalid.result, Err(ProjectLoadError::Runtime)));
+        assert!(matches!(invalid.result, Err(ProjectLoadError::Runtime(_))));
         assert_eq!(
             block_on_without_tokio(data.load_decision_notifications(projects.clone(), None))
                 .unwrap()

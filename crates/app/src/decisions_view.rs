@@ -32,7 +32,10 @@ use crate::{
         RuntimeProjectData,
     },
     theme::{
-        CONTROL_RADIUS, INBOX_DECISION_ROW_HEIGHT, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, CONTROL_RADIUS, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT,
+        INBOX_DETAIL_BREAKPOINT, INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH,
+        INBOX_SKELETON_LINE_HEIGHT, INBOX_SKELETON_ROW_HEIGHT, LABEL_SIZE, LIST_ROW_HEIGHT,
+        META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -206,7 +209,7 @@ impl DecisionsView {
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_first_row_pending = true;
-        if window.bounds().size.width < px(1100.) {
+        if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
             self.detail_open = false;
         }
         if let Some(id) = first_visible_decision_id(&self.state) {
@@ -364,31 +367,60 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let keymap = cx.try_global::<crate::keymap::KeymapState>();
+        let named_action = keymap.and_then(|keymap| {
+            [
+                (
+                    crate::keymap::ActionId::AcceptInbox,
+                    InboxKeyAction::AcceptSelected,
+                ),
+                (
+                    crate::keymap::ActionId::NextInbox,
+                    InboxKeyAction::MoveSelection(1),
+                ),
+                (
+                    crate::keymap::ActionId::PreviousInbox,
+                    InboxKeyAction::MoveSelection(-1),
+                ),
+                (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
+            ]
+            .into_iter()
+            .find_map(|(id, action)| {
+                crate::keymap::matches_state(event, id, keymap).then_some(action)
+            })
+        });
+        let key = event.keystroke.key.to_ascii_lowercase();
         if self.editor.read(cx).focus_handle(cx).is_focused(window)
             || event.is_held
-            || event.keystroke.modifiers.platform
-            || event.keystroke.modifiers.control
-            || event.keystroke.modifiers.alt
+            || ((event.keystroke.modifiers.platform
+                || event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt)
+                && named_action.is_none())
         {
             return false;
         }
-        match inbox_key_action(
-            &event.keystroke.key,
-            InboxKeyContext {
-                detail_open: self.detail_open,
-                can_snooze: self.state.can_answer(),
-                proposal_action: if self.current_proposal_is_actionable() {
-                    InboxActionAvailability::Available
-                } else {
-                    InboxActionAvailability::Unavailable
-                },
-                retry: if self.can_retry_selected() {
-                    InboxActionAvailability::Available
-                } else {
-                    InboxActionAvailability::Unavailable
-                },
+        let context = InboxKeyContext {
+            detail_open: self.detail_open,
+            can_snooze: self.state.can_answer(),
+            proposal_action: if self.current_proposal_is_actionable() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
             },
-        ) {
+            retry: if self.can_retry_selected() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
+            },
+        };
+        let action = named_action.unwrap_or_else(|| {
+            if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
+                InboxKeyAction::Unhandled
+            } else {
+                inbox_key_action(&key, context)
+            }
+        });
+        match action {
             InboxKeyAction::CloseDetail => {
                 self.detail_open = false;
                 cx.notify();
@@ -703,7 +735,9 @@ impl DecisionsView {
                     && result.is_ok()
                 {
                     this.capture_retry_injection = CaptureRetryInjection::Injected;
-                    Err(ProposalTransitionError::Retry(ProjectLoadError::Runtime))
+                    Err(ProposalTransitionError::Retry(ProjectLoadError::from(
+                        hull_runtime::RuntimeError::ShuttingDown,
+                    )))
                 } else {
                     result
                 };
@@ -834,7 +868,7 @@ fn read_error(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Runtime is busy. Try again when it is ready.",
         ProjectLoadError::ExecutorStopped => "Runtime disconnected. Reconnect before answering.",
-        ProjectLoadError::Runtime => {
+        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
             "Couldn't confirm the result. Retry is safe and won't answer twice."
         }
     }
@@ -936,7 +970,7 @@ impl DecisionsView {
 
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut tabs = div()
-            .h(px(32.))
+            .h(px(LIST_ROW_HEIGHT))
             .flex()
             .items_center()
             .gap_1()
@@ -986,7 +1020,7 @@ impl DecisionsView {
                                 this.reload(false, cx);
                             })),
                     )
-                    .child(div().h(px(2.)).w_full().bg(if selected {
+                    .child(div().h(px(spacing::XXXS)).w_full().bg(if selected {
                         theme.accent
                     } else {
                         theme.bg
@@ -1013,7 +1047,7 @@ impl DecisionsView {
         };
         tabs = tabs.child(
             div()
-                .text_size(px(10.))
+                .text_size(px(LABEL_SIZE))
                 .text_color(theme.text_muted)
                 .child(proposal_hint),
         );
@@ -1082,13 +1116,13 @@ impl DecisionsView {
             .overflow_hidden()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(BODY_SIZE))
                     .truncate()
                     .child(request.question.clone()),
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(subtitle),
@@ -1121,7 +1155,7 @@ impl DecisionsView {
                                 .rounded(px(CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(theme.accent)
-                                .text_size(px(10.))
+                                .text_size(px(LABEL_SIZE))
                                 .text_color(theme.accent)
                                 .child(status),
                         ),
@@ -1129,7 +1163,7 @@ impl DecisionsView {
                 } else {
                     row.child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(px(LABEL_SIZE))
                             .text_color(theme.text_faint)
                             .child(status),
                     )
@@ -1150,8 +1184,8 @@ impl DecisionsView {
     fn render_list(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let theme = *theme;
         let mut list = div()
-            .w(px(350.))
-            .min_w(px(280.))
+            .w(px(INBOX_LIST_WIDTH))
+            .min_w(px(INBOX_LIST_MIN_WIDTH))
             .h_full()
             .flex()
             .flex_col()
@@ -1160,10 +1194,12 @@ impl DecisionsView {
         if self.state.skeleton_visible(Instant::now()) {
             for _ in 0..3 {
                 list = list.child(
-                    div()
-                        .h(px(45.))
-                        .p_3()
-                        .child(div().h(px(10.)).w_full().bg(theme.hover)),
+                    div().h(px(INBOX_SKELETON_ROW_HEIGHT)).p_3().child(
+                        div()
+                            .h(px(INBOX_SKELETON_LINE_HEIGHT))
+                            .w_full()
+                            .bg(theme.hover),
+                    ),
                 );
             }
         } else if self.state.visible_rows().next().is_none()
@@ -1187,10 +1223,10 @@ impl DecisionsView {
                     rows.push(
                         div()
                             .id(("decision-project", index))
-                            .h(px(32.))
+                            .h(px(LIST_ROW_HEIGHT))
                             .px_3()
                             .pt_2()
-                            .text_size(px(11.))
+                            .text_size(px(META_SIZE))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.text_muted)
                             .child(format!("{name}  {count}"))
@@ -1237,10 +1273,14 @@ impl DecisionsView {
         if let Some(snapshot) = self.state.selected().cloned() {
             let request = snapshot.request.clone();
             detail = detail
-                .child(div().text_size(px(17.)).child(request.question.clone()))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(TITLE_SIZE))
+                        .child(request.question.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
                         .child(format!(
                             "Asked by {} · project {}",
@@ -1256,25 +1296,30 @@ impl DecisionsView {
                         )),
                 )
                 .child(
-                    div().text_size(px(11.)).text_color(theme.text_muted).child(
-                        request
-                            .route
-                            .iter()
-                            .map(|hop| match hop.holder {
-                                Actor::User => "you".to_owned(),
-                                Actor::Seat(id) => {
-                                    seat_name(request.scope.project(), id, &self.state.seat_names)
-                                        .to_owned()
-                                }
-                                Actor::System => "system".to_owned(),
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" > "),
-                    ),
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(
+                            request
+                                .route
+                                .iter()
+                                .map(|hop| match hop.holder {
+                                    Actor::User => "you".to_owned(),
+                                    Actor::Seat(id) => seat_name(
+                                        request.scope.project(),
+                                        id,
+                                        &self.state.seat_names,
+                                    )
+                                    .to_owned(),
+                                    Actor::System => "system".to_owned(),
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" > "),
+                        ),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(META_SIZE))
                         .child(if request.blocked.count == 0 {
                             "Doesn't block other work".into()
                         } else {
@@ -1283,16 +1328,22 @@ impl DecisionsView {
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(BODY_SIZE))
                         .child(request.blocked.summary.clone()),
                 );
             for item in &request.blocked.items {
-                detail = detail.child(div().text_size(px(12.)).child(item.summary.clone()));
+                detail = detail.child(div().text_size(px(META_SIZE)).child(item.summary.clone()));
             }
             for evidence in &request.evidence {
-                detail = detail.child(div().text_size(px(11.)).text_color(theme.text_muted).child(
-                    format!("Evidence: {} · {}", evidence.path, evidence.content_hash),
-                ));
+                detail = detail.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!(
+                            "Evidence: {} · {}",
+                            evidence.path, evidence.content_hash
+                        )),
+                );
             }
             detail = proposal::render_model_proposal(self, detail, &snapshot, theme, cx);
             if let Some(banner) = self.notices.banner() {
@@ -1316,7 +1367,7 @@ impl DecisionsView {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(11.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(status.to_owned()),
         );
@@ -1349,26 +1400,30 @@ impl DecisionsView {
                 detail = detail.child(
                     div()
                         .py_2()
-                        .text_size(px(10.))
+                        .text_size(px(LABEL_SIZE))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text_faint)
                         .child("OR ANSWER YOURSELF"),
                 );
             }
             detail = detail
-                .child(div().text_size(px(12.)).child("Your answer"))
-                .child(Textarea::new(&self.editor).h(px(76.)));
+                .child(div().text_size(px(META_SIZE)).child("Your answer"))
+                .child(Textarea::new(&self.editor).h(px(INBOX_ANSWER_INPUT_HEIGHT)));
             for (index, option) in request.response_options.iter().enumerate() {
                 if let Some(action) = &option.action {
-                    detail = detail.child(div().p_3().bg(theme.surface).text_size(px(12.)).child(
-                        format!(
-                            "Exact action: {}\nArtifact: {}\nSource: {}\nRevision: {}",
-                            action.artifact.path,
-                            action.artifact.content_hash,
-                            action.source_revision.path,
-                            action.source_revision.content_hash
-                        ),
-                    ));
+                    detail = detail.child(
+                        div()
+                            .p_3()
+                            .bg(theme.surface)
+                            .text_size(px(META_SIZE))
+                            .child(format!(
+                                "Exact action: {}\nArtifact: {}\nSource: {}\nRevision: {}",
+                                action.artifact.path,
+                                action.artifact.content_hash,
+                                action.source_revision.path,
+                                action.source_revision.content_hash
+                            )),
+                    );
                 }
                 let payloads = option_payloads(option, &self.state.draft);
                 for (value_index, payload) in payloads.into_iter().enumerate() {
@@ -1405,7 +1460,7 @@ impl DecisionsView {
             detail = detail
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(META_SIZE))
                         .child("Approve this exact action? This permits the action shown above."),
                 )
                 .child(
@@ -1438,7 +1493,7 @@ impl DecisionsView {
         for event in &self.history {
             detail = detail.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(event.clone()),
             );
@@ -1446,7 +1501,7 @@ impl DecisionsView {
         if let Some(error) = self.state.error.as_ref().or(self.notices.error.as_ref()) {
             detail = detail.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.status_error)
                     .child(error.clone()),
             );
@@ -1485,7 +1540,7 @@ impl Render for DecisionsView {
         let tabs = self.render_tabs(&theme, cx);
         let list = self.render_list(window, &theme, cx);
         let detail = self.render_detail(&theme, cx);
-        let narrow = window.bounds().size.width < px(1100.);
+        let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let content = if narrow && self.detail_open {
             div()
                 .flex_1()
@@ -1518,7 +1573,7 @@ impl Render for DecisionsView {
             .flex_col()
             .bg(theme.bg)
             .text_color(theme.text)
-            .text_size(px(13.))
+            .text_size(px(BODY_SIZE))
             .child(Self::render_header())
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
@@ -1540,7 +1595,7 @@ impl Render for DecisionsView {
                 .border_1()
                 .border_color(theme.border)
                 .shadow_md()
-                .text_size(px(12.))
+                .text_size(px(META_SIZE))
                 .child(toast.text.clone())
                 .on_hover(cx.listener(|this, hovered, _, _cx| {
                     if let Some(toast) = &mut this.notices.toast {
@@ -1591,7 +1646,7 @@ fn focus_inbox_after_selection(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    if width < px(1100.) {
+    if width < px(INBOX_DETAIL_BREAKPOINT) {
         focus_handle.focus(window, cx);
     }
 }
