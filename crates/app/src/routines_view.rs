@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
+    Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -30,11 +30,12 @@ use hull_runtime::{
     SetRoutinePausedInput,
 };
 
+use crate::components::{empty_state, error_state, loading_state};
 use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
-        BODY_SIZE, DIALOG_WIDTH, ICON_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
+        BODY_SIZE, DIALOG_WIDTH, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
         ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS,
         TITLE_SIZE, Theme, spacing,
     },
@@ -1092,51 +1093,32 @@ impl RoutinesView {
     ) -> gpui::AnyElement {
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD));
         if self.state.loading && self.state.rows.is_empty() {
-            content = content.child(
-                div()
-                    .py(px(spacing::SM))
-                    .text_color(theme.text_muted)
-                    .child("Loading routines…"),
-            );
+            content = content.child(loading_state("Loading routines…", theme));
         } else if self.state.error && self.state.rows.is_empty() {
-            content = content.child(
-                h_flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .text_color(theme.text_muted)
-                            .child("Couldn't load routines."),
-                    )
-                    .child(
-                        Button::new("routines-retry")
-                            .label("Retry")
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                    ),
-            );
+            content = content.child(error_state(
+                "routines-retry",
+                "Couldn't load routines.",
+                self.state.loading,
+                cx.listener(|this, _, _, cx| this.reload(cx)),
+                theme,
+            ));
         } else if self.state.rows.is_empty() {
-            content = content.child(empty_routines_state(theme));
+            content = content.child(empty_state(
+                IconName::Calendar,
+                "No routines yet",
+                "Schedule work to run on its own, like a daily review.",
+                theme,
+            ));
         } else {
             content = content.child(self.render_rows(compact, theme, cx));
             if self.state.error {
-                content = content.child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(spacing::SM))
-                        .child(
-                            div()
-                                .text_color(theme.status_error)
-                                .child("Couldn't load more routines."),
-                        )
-                        .child(
-                            Button::new("routines-retry-page")
-                                .label("Retry")
-                                .small()
-                                .disabled(self.state.loading)
-                                .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
-                        ),
-                );
+                content = content.child(error_state(
+                    "routines-retry-page",
+                    "Couldn't load more routines.",
+                    self.state.loading,
+                    cx.listener(|this, _, _, cx| this.load_more(cx)),
+                    theme,
+                ));
             }
             if self.state.next_offset.is_some() {
                 content = content.child(
@@ -1153,25 +1135,16 @@ impl RoutinesView {
             }
         }
         if let Some(error) = self.mutation_error {
-            content = content.child(
-                h_flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(div().text_color(theme.status_error).child(error))
-                    .child(
-                        Button::new("routine-mutation-retry")
-                            .label("Retry")
-                            .small()
-                            .disabled(
-                                self.mutation_busy
-                                    || (self.pending_command.is_none()
-                                        && self.pending_author.is_none()),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.retry_command(cx))),
-                    ),
-            );
+            content = content.child(error_state(
+                "routine-mutation-retry",
+                error,
+                self.mutation_busy
+                    || (self.pending_command.is_none() && self.pending_author.is_none()),
+                cx.listener(|this, _, _, cx| this.retry_command(cx)),
+                theme,
+            ));
         } else if self.mutation_busy {
-            content = content.child(div().text_color(theme.text_muted).child("Saving routine…"));
+            content = content.child(loading_state("Saving routine…", theme));
         }
         content.into_any_element()
     }
@@ -1560,31 +1533,6 @@ impl Render for RoutinesView {
             .child(editor)
             .child(delete_confirmation)
     }
-}
-
-fn empty_routines_state(theme: &Theme) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(spacing::XS))
-        .py(px(spacing::XS))
-        .child(
-            Icon::new(IconName::Calendar)
-                .size(px(ICON_SIZE))
-                .text_color(theme.text_faint),
-        )
-        .child(
-            div()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child("No routines yet"),
-        )
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Schedule work to run on its own, like a daily review."),
-        )
 }
 
 fn parse_clock(value: &str) -> Option<(i8, i8)> {
