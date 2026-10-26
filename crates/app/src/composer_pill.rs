@@ -8,6 +8,7 @@ use gpui_component::{
     input::{Textarea, TextareaState},
 };
 
+use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
     COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM,
     META_SIZE, SURFACE_RADIUS, Theme, spacing,
@@ -81,6 +82,7 @@ pub(crate) struct ComposerPillHandlers {
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
     pub voice_action: Option<Listener>,
+    pub capture_key_down: Option<KeyListener>,
     pub key_down: Option<KeyListener>,
 }
 
@@ -218,6 +220,7 @@ impl ComposerPill {
         id: String,
         handler: Option<Listener>,
         key_handler: Option<KeyListener>,
+        shortcut: Option<String>,
         focus: &FocusHandle,
         theme: &Theme,
     ) -> impl IntoElement {
@@ -229,7 +232,10 @@ impl ComposerPill {
             .ghost()
             .rounded_full()
             .focus(|style| style.border_1().border_color(theme.focus))
-            .tooltip("Create a routine from this work (⌘⇧S)")
+            .tooltip(shortcut.map_or_else(
+                || "Create a routine from this work".to_owned(),
+                |shortcut| format!("Create a routine from this work ({shortcut})"),
+            ))
             .disabled(handler.is_none())
             .tab_stop(false)
             .when_some(handler, |button, handler| {
@@ -250,7 +256,12 @@ impl ComposerPill {
             .child(button)
     }
 
-    fn toolbar(&self, theme: &Theme, presentation: &ComposerPillPresentation) -> gpui::AnyElement {
+    fn toolbar(
+        &self,
+        theme: &Theme,
+        presentation: &ComposerPillPresentation,
+        schedule_shortcut: Option<String>,
+    ) -> gpui::AnyElement {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let model_handler = self
             .props
@@ -302,6 +313,7 @@ impl ComposerPill {
                     id("schedule"),
                     self.handlers.schedule.clone(),
                     self.handlers.schedule_key.clone(),
+                    schedule_shortcut,
                     &self.props.schedule_focus,
                     theme,
                 ))
@@ -387,7 +399,10 @@ impl RenderOnce for ComposerPill {
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 4.0);
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
-        let toolbar = self.toolbar(&theme, &presentation);
+        let schedule_shortcut = cx
+            .try_global::<KeymapState>()
+            .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
+        let toolbar = self.toolbar(&theme, &presentation, schedule_shortcut);
 
         let mut pill = div()
             .id(id("surface"))
@@ -452,6 +467,9 @@ impl RenderOnce for ComposerPill {
             );
         }
 
+        if let Some(handler) = self.handlers.capture_key_down {
+            pill = pill.capture_key_down(move |event, window, cx| handler(event, window, cx));
+        }
         if let Some(handler) = self.handlers.key_down {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
         }

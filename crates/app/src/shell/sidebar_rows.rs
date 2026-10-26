@@ -454,21 +454,24 @@ pub(super) fn project_switcher_only(
         .border_r_1()
         .border_color(theme.border)
         .child(switcher)
-        .child(
-            div()
-                .px(px(16.))
-                .py(px(12.))
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Recent projects"),
-        )
-        .children(snapshot.recent_projects.iter().map(|project| {
-            div()
-                .h(px(SEAT_ROW_HEIGHT))
-                .px(px(16.))
-                .flex()
-                .items_center()
-                .child(project.clone())
-        }))
-        .child(provider_usage_footer(provider_usage, theme))
+        .when(width > SIDEBAR_RAIL_WIDTH, |sidebar| {
+            sidebar
+                .child(
+                    div()
+                        .px(px(16.))
+                        .py(px(12.))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Recent projects"),
+                )
+                .children(snapshot.recent_projects.iter().map(|project| {
+                    div()
+                        .h(px(SEAT_ROW_HEIGHT))
+                        .px(px(16.))
+                        .flex()
+                        .items_center()
+                        .child(project.clone())
+                }))
+                .child(provider_usage_footer(provider_usage, theme))
+        })
 }

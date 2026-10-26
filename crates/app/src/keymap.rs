@@ -1,0 +1,394 @@
+use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke};
+use gpui_component::kbd::Kbd;
+use std::{collections::BTreeMap, fs, path::PathBuf};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum ActionId {
+    OpenCommandPalette,
+    ToggleSidebar,
+    OpenSettings,
+    SwitchProject,
+    NewWork,
+    StartWork,
+    ScheduleWork,
+    SeatControl,
+    PreviewSampleVoiceDraft,
+    AcceptInbox,
+    NextInbox,
+    PreviousInbox,
+    SnoozeInbox,
+    OpenInbox,
+}
+
+impl ActionId {
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::OpenCommandPalette => "open_command_palette",
+            Self::ToggleSidebar => "toggle_sidebar",
+            Self::OpenSettings => "open_settings",
+            Self::SwitchProject => "switch_project",
+            Self::NewWork => "new_work",
+            Self::StartWork => "start_work",
+            Self::ScheduleWork => "schedule_work",
+            Self::SeatControl => "seat_control",
+            Self::PreviewSampleVoiceDraft => "preview_sample_voice_draft",
+            Self::AcceptInbox => "accept_inbox",
+            Self::NextInbox => "next_inbox",
+            Self::PreviousInbox => "previous_inbox",
+            Self::SnoozeInbox => "snooze_inbox",
+            Self::OpenInbox => "open_inbox",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ActionBinding {
+    pub id: ActionId,
+    pub label: &'static str,
+    pub section: &'static str,
+    pub chord: &'static str,
+    pub context: &'static str,
+}
+
+/// Ordered dispatch table. If a hand-edited keymap creates a conflict, the
+/// first action listed here wins and the settings page marks both rows.
+pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
+    ActionBinding {
+        id: ActionId::OpenCommandPalette,
+        label: "Command palette",
+        section: "General",
+        chord: "secondary-k",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::ToggleSidebar,
+        label: "Toggle sidebar",
+        section: "General",
+        chord: "secondary-\\",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::OpenSettings,
+        label: "Settings",
+        section: "General",
+        chord: "secondary-,",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::NewWork,
+        label: "New work",
+        section: "Work",
+        chord: "secondary-n",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::StartWork,
+        label: "Start work",
+        section: "Work",
+        chord: "secondary-enter",
+        context: "New Work is open",
+    },
+    ActionBinding {
+        id: ActionId::ScheduleWork,
+        label: "Schedule work",
+        section: "Work",
+        chord: "secondary-shift-s",
+        context: "New Work is open",
+    },
+    ActionBinding {
+        id: ActionId::PreviewSampleVoiceDraft,
+        label: "Preview sample voice draft",
+        section: "Work",
+        chord: "secondary-shift-v",
+        context: "Sample voice preview enabled",
+    },
+    ActionBinding {
+        id: ActionId::SeatControl,
+        label: "Take control / Hand back",
+        section: "Seat",
+        chord: "secondary-shift-t",
+        context: "Selected seat",
+    },
+    ActionBinding {
+        id: ActionId::AcceptInbox,
+        label: "Accept",
+        section: "Inbox",
+        chord: "enter",
+        context: "In the Inbox",
+    },
+    ActionBinding {
+        id: ActionId::NextInbox,
+        label: "Next",
+        section: "Inbox",
+        chord: "j",
+        context: "In the Inbox",
+    },
+    ActionBinding {
+        id: ActionId::PreviousInbox,
+        label: "Previous",
+        section: "Inbox",
+        chord: "k",
+        context: "In the Inbox",
+    },
+    ActionBinding {
+        id: ActionId::SnoozeInbox,
+        label: "Snooze",
+        section: "Inbox",
+        chord: "h",
+        context: "In the Inbox",
+    },
+    ActionBinding {
+        id: ActionId::OpenInbox,
+        label: "Open Inbox",
+        section: "Inbox",
+        chord: "secondary-i",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::SwitchProject,
+        label: "Switch project",
+        section: "Navigation",
+        chord: "secondary-shift-o",
+        context: "Anywhere",
+    },
+];
+
+#[derive(Clone, Debug)]
+pub(crate) struct KeymapState {
+    overrides: BTreeMap<String, Option<String>>,
+    pub file_path: PathBuf,
+    pub file_error_line: Option<usize>,
+}
+
+impl gpui::Global for KeymapState {}
+
+impl Default for KeymapState {
+    fn default() -> Self {
+        Self::with_path(keymap_path())
+    }
+}
+
+impl KeymapState {
+    pub(crate) fn with_path(file_path: PathBuf) -> Self {
+        Self {
+            overrides: BTreeMap::new(),
+            file_path,
+            file_error_line: None,
+        }
+    }
+
+    pub(crate) fn load() -> Self {
+        Self::load_from_path(keymap_path())
+    }
+
+    fn load_from_path(file_path: PathBuf) -> Self {
+        let mut state = Self::with_path(file_path);
+        let content = match fs::read_to_string(&state.file_path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return state,
+            Err(_) => {
+                state.file_error_line = Some(1);
+                return state;
+            }
+        };
+        match serde_json::from_str::<BTreeMap<String, Option<String>>>(&content) {
+            Ok(overrides) => {
+                state.overrides = overrides
+                    .into_iter()
+                    .filter(|(key, _)| ACTION_BINDINGS.iter().any(|item| item.id.key() == key))
+                    .collect();
+            }
+            Err(error) => state.file_error_line = Some(error.line()),
+        }
+        state
+    }
+
+    pub(crate) fn chord(&self, id: ActionId) -> Option<&str> {
+        self.overrides
+            .get(id.key())
+            .map_or_else(|| binding(id).map(|item| item.chord), Option::as_deref)
+    }
+
+    pub(crate) fn is_customized(&self, id: ActionId) -> bool {
+        self.overrides.contains_key(id.key())
+    }
+
+    pub(crate) fn set(&mut self, id: ActionId, chord: Option<String>) -> Result<(), String> {
+        if let Some(ref chord) = chord {
+            if let Some(conflict) = ACTION_BINDINGS
+                .iter()
+                .find(|item| item.id != id && self.chord(item.id) == Some(chord))
+            {
+                return Err(conflict.label.to_owned());
+            }
+            if Keystroke::parse(chord).is_err() {
+                return Err("That key combination cannot be used".to_owned());
+            }
+        }
+        let previous = self.overrides.clone();
+        self.overrides.insert(id.key().to_owned(), chord);
+        if let Err(error) = self.persist() {
+            self.overrides = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reset(&mut self, id: ActionId) -> Result<(), String> {
+        let previous = self.overrides.clone();
+        self.overrides.remove(id.key());
+        if let Err(error) = self.persist() {
+            self.overrides = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn restore_defaults(&mut self) -> Result<(), String> {
+        let previous = std::mem::take(&mut self.overrides);
+        if let Err(error) = self.persist() {
+            self.overrides = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn restore_from(&mut self, previous: &Self) -> Result<(), String> {
+        let current = self.overrides.clone();
+        self.overrides = previous.overrides.clone();
+        if let Err(error) = self.persist() {
+            self.overrides = current;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn customized(&self) -> bool {
+        !self.overrides.is_empty()
+    }
+
+    pub(crate) fn conflicts(&self) -> Vec<(ActionId, ActionId)> {
+        let mut conflicts = Vec::new();
+        for (index, first) in ACTION_BINDINGS.iter().enumerate() {
+            let Some(first_chord) = self.chord(first.id) else {
+                continue;
+            };
+            for second in ACTION_BINDINGS.iter().skip(index + 1) {
+                if self.chord(second.id) == Some(first_chord) {
+                    conflicts.push((first.id, second.id));
+                }
+            }
+        }
+        conflicts
+    }
+
+    fn persist(&mut self) -> Result<(), String> {
+        if let Some(parent) = self.file_path.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let content =
+            serde_json::to_string_pretty(&self.overrides).map_err(|error| error.to_string())?;
+        fs::write(&self.file_path, format!("{content}\n")).map_err(|error| error.to_string())?;
+        self.file_error_line = None;
+        Ok(())
+    }
+}
+
+fn keymap_path() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join("Library/Application Support/Hull/keymap.json");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return PathBuf::from(appdata).join("Hull/keymap.json");
+        }
+    }
+    if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(config).join("hull/keymap.json");
+    }
+    std::env::var_os("HOME").map_or_else(
+        || PathBuf::from("keymap.json"),
+        |home| PathBuf::from(home).join(".config/hull/keymap.json"),
+    )
+}
+
+pub(crate) fn binding(id: ActionId) -> Option<&'static ActionBinding> {
+    ACTION_BINDINGS.iter().find(|binding| binding.id == id)
+}
+
+pub(crate) fn chord(id: ActionId) -> Option<&'static str> {
+    binding(id).map(|binding| binding.chord)
+}
+
+pub(crate) fn matches_state(event: &KeyDownEvent, id: ActionId, state: &KeymapState) -> bool {
+    let Some(chord) = state.chord(id) else {
+        return false;
+    };
+    if !matches_chord(event, Some(chord)) {
+        return false;
+    }
+    !ACTION_BINDINGS
+        .iter()
+        .take_while(|binding| binding.id != id)
+        .any(|binding| state.chord(binding.id) == Some(chord))
+}
+
+fn matches_chord(event: &KeyDownEvent, chord: Option<&str>) -> bool {
+    chord
+        .and_then(|chord| Keystroke::parse(chord).ok())
+        .map(KeybindingKeystroke::from_keystroke)
+        .is_some_and(|target| event.keystroke.should_match(&target))
+}
+
+pub(crate) fn display_state_chord(id: ActionId, state: &KeymapState) -> Option<String> {
+    format_chord(state.chord(id)?)
+}
+
+pub(crate) fn format_chord(chord: &str) -> Option<String> {
+    Keystroke::parse(chord)
+        .ok()
+        .map(|stroke| Kbd::format(&stroke))
+}
+
+pub(crate) fn format_keystroke(stroke: &Keystroke) -> String {
+    Kbd::format(stroke)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatted_chords_use_the_same_platform_glyphs_as_palette_keys() {
+        assert_eq!(format_chord("secondary-enter").as_deref(), Some("⌘⏎"));
+        assert_eq!(format_chord("secondary-shift-s").as_deref(), Some("⇧⌘S"));
+    }
+
+    #[test]
+    fn defaults_parse_and_have_no_conflicts() {
+        for binding in ACTION_BINDINGS {
+            assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
+        }
+        assert_eq!(KeymapState::default().conflicts(), Vec::new());
+    }
+
+    #[test]
+    fn recording_refuses_duplicate_chords_and_allows_unbinding() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let path = directory.path().join("keymap.json");
+        let mut state = KeymapState::with_path(path.clone());
+        assert!(
+            state
+                .set(ActionId::OpenSettings, Some("secondary-k".to_owned()))
+                .is_err()
+        );
+        assert!(state.set(ActionId::ToggleSidebar, None).is_ok());
+        assert_eq!(state.chord(ActionId::ToggleSidebar), None);
+        let loaded = KeymapState::load_from_path(path);
+        assert_eq!(loaded.chord(ActionId::ToggleSidebar), None);
+    }
+}
