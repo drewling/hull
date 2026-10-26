@@ -217,6 +217,19 @@ impl TranscriptView {
                         window.prevent_default();
                         cx.stop_propagation();
                     }
+                    ConfirmationAction::Confirm => {
+                        this.confirm_undo_file_changes(cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    ConfirmationAction::Cancel => {
+                        this.undo_phase = UndoPhase::Ready;
+                        let focus = this.undo_button_focus.clone();
+                        cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+                        cx.notify();
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
                     ConfirmationAction::Ignore => {}
                 }
             }))
@@ -393,6 +406,8 @@ enum ConfirmationFocus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ConfirmationAction {
     Close,
+    Confirm,
+    Cancel,
     Focus(ConfirmationFocus),
     Ignore,
 }
@@ -404,6 +419,8 @@ fn confirmation_key_action(
 ) -> ConfirmationAction {
     match key {
         "escape" => ConfirmationAction::Close,
+        "enter" | "space" if undo_focused => ConfirmationAction::Confirm,
+        "enter" | "space" if cancel_focused => ConfirmationAction::Cancel,
         "tab" => ConfirmationAction::Focus(next_confirmation_focus(undo_focused, cancel_focused)),
         _ => ConfirmationAction::Ignore,
     }
@@ -475,6 +492,125 @@ mod tests {
             confirmation_key_action("a", true, false),
             ConfirmationAction::Ignore
         );
+    }
+
+    #[test]
+    fn undo_confirmation_enter_and_space_activate_only_the_focused_action() {
+        for key in ["enter", "space"] {
+            assert_eq!(
+                confirmation_key_action(key, true, false),
+                ConfirmationAction::Confirm
+            );
+            assert_eq!(
+                confirmation_key_action(key, false, true),
+                ConfirmationAction::Cancel
+            );
+            assert_eq!(
+                confirmation_key_action(key, false, false),
+                ConfirmationAction::Ignore
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn focused_undo_and_cancel_buttons_activate_on_enter_and_space(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{Context, Render, Window, div, prelude::*};
+        use gpui_component::{button::Button, button::ButtonVariants};
+
+        struct ActivationHarness {
+            undo_focus: gpui::FocusHandle,
+            cancel_focus: gpui::FocusHandle,
+            undo_activations: usize,
+            cancel_activations: usize,
+        }
+
+        impl Render for ActivationHarness {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .key_context("TranscriptUndoConfirmation")
+                    .capture_key_down(cx.listener(
+                        |this, event: &gpui::KeyDownEvent, window, cx| {
+                            let action = confirmation_key_action(
+                                event.keystroke.key.as_str(),
+                                this.undo_focus.is_focused(window),
+                                this.cancel_focus.is_focused(window),
+                            );
+                            match action {
+                                ConfirmationAction::Confirm => this.undo_activations += 1,
+                                ConfirmationAction::Cancel => this.cancel_activations += 1,
+                                ConfirmationAction::Close
+                                | ConfirmationAction::Focus(_)
+                                | ConfirmationAction::Ignore => return,
+                            }
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            cx.notify();
+                        },
+                    ))
+                    .child(crate::theme::focus_ring(
+                        div().child(Button::new("undo-keyboard-test").label("Undo").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.undo_activations += 1;
+                                cx.notify();
+                            }),
+                        )),
+                        &self.undo_focus,
+                        window,
+                        &crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false),
+                    ))
+                    .child(crate::theme::focus_ring(
+                        div().child(
+                            Button::new("cancel-keyboard-test")
+                                .label("Cancel")
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_activations += 1;
+                                    cx.notify();
+                                })),
+                        ),
+                        &self.cancel_focus,
+                        window,
+                        &crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false),
+                    ))
+            }
+        }
+
+        test_cx.update(gpui_kit::init);
+        for (key, focus_undo) in [
+            ("enter", true),
+            ("space", true),
+            ("enter", false),
+            ("space", false),
+        ] {
+            let (view, window) = test_cx.add_window_view(|_, cx| {
+                let undo_focus = cx.focus_handle().tab_stop(true);
+                let cancel_focus = cx.focus_handle().tab_stop(true);
+                ActivationHarness {
+                    undo_focus,
+                    cancel_focus,
+                    undo_activations: 0,
+                    cancel_activations: 0,
+                }
+            });
+            window.update(|window, cx| {
+                let view = view.read(cx);
+                let focus = if focus_undo {
+                    view.undo_focus.clone()
+                } else {
+                    view.cancel_focus.clone()
+                };
+                focus.focus(window, cx);
+            });
+            window.simulate_keystrokes(key);
+            window.run_until_parked();
+            let counts = window.update(|_, cx| {
+                let view = view.read(cx);
+                (view.undo_activations, view.cancel_activations)
+            });
+            assert_eq!(counts, if focus_undo { (1, 0) } else { (0, 1) });
+        }
     }
 
     #[test]
