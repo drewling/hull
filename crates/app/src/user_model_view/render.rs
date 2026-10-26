@@ -1,0 +1,556 @@
+//! The page frame: header, control bar, notices, the forget confirmation and
+//! the loading, failed and empty states around the belief and evidence lists.
+
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, Context, FontWeight, IntoElement, Render, Window, div,
+    prelude::*, px,
+};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::scroll::ScrollableElement;
+use gpui_component::switch::Switch;
+use gpui_component::{Disableable, IconName, Selectable, Sizable, h_flex};
+use hull_core::{CommandId, ModelScope};
+
+use super::UserModelView;
+use super::interaction::{
+    UserModelActivity, choice_count_label, choice_word, forget_scope_copy,
+    schedule_list_focus_restore,
+};
+use crate::components::{empty_state, error_state, loading_state};
+use crate::shell::runtime_data::ProjectSelection;
+use crate::theme::{
+    BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH,
+    STATUS_DOT_SIZE, SURFACE_RADIUS, Theme, USER_MODEL_STACK_BREAKPOINT, spacing,
+};
+
+impl Render for UserModelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(focus) = self.pending_list_focus_restore.take() {
+            schedule_list_focus_restore(focus, window, cx);
+        }
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
+        let content = div()
+            .w_full()
+            .max_w(px(PROJECT_HOME_MAX_WIDTH))
+            .mx_auto()
+            .p(px(spacing::XL))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::LG))
+            .child(self.render_header(&theme))
+            .child(self.render_control_bar(&theme, window, cx))
+            .child(self.render_notice(&theme))
+            .children(self.render_status_lines(&theme))
+            .children(self.render_forget_confirmation(&theme, cx))
+            .children(self.render_body(&theme, window, cx));
+        div()
+            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key == "tab"
+                    && !event.is_held
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && !modifiers.function
+                    && view.focus_tab_stop(modifiers.shift, window, cx)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .overflow_y_scrollbar()
+            .bg(theme.bg)
+            .text_color(theme.text)
+            .child(content)
+    }
+}
+
+impl UserModelView {
+    fn render_header(&self, theme: &Theme) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(self.data.project_name().to_owned())
+                    .child("›"),
+            )
+            .child(
+                div()
+                    .text_size(px(PAGE_TITLE_SIZE))
+                    .line_height(px(PAGE_TITLE_LINE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("What Hull has learned"),
+            )
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("How you decide, learned from your answers and corrections. Hull uses it to suggest Inbox answers. Fix anything that is wrong."),
+            )
+    }
+
+    /// Choice count plus the last update time, or why choices are missing.
+    fn choice_summary(&self) -> String {
+        let bundle = self.bundle.as_ref();
+        let summary = if self.failed && bundle.is_none() {
+            "Choices unavailable".to_owned()
+        } else if let Some(bundle) = bundle {
+            let count = bundle.evidence.episodes.len();
+            if bundle.evidence.next.is_some() {
+                format!("{count}+ {}", choice_word(count))
+            } else {
+                choice_count_label(count)
+            }
+        } else {
+            "Loading choices".to_owned()
+        };
+        let updated = bundle
+            .and_then(|bundle| bundle.snapshot.active_revision.as_ref())
+            .map(|revision| crate::format::local_month_day_time(revision.committed_at()));
+        match updated {
+            Some(updated) => format!("{summary} · Updated {updated}"),
+            None => summary,
+        }
+    }
+
+    fn render_control_bar(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let compact = window.bounds().size.width < px(USER_MODEL_STACK_BREAKPOINT);
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(spacing::SM))
+            .when(compact, |this| {
+                this.flex_col().items_stretch().justify_start()
+            })
+            .border_b_1()
+            .border_color(theme.border)
+            .pb(px(spacing::SM))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(self.render_scope_toggle(theme, window, cx))
+                    .child(self.render_switches(theme, window, cx)),
+            )
+            .child(self.render_update(theme, window, cx))
+    }
+
+    fn render_scope_toggle(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let project_scope = matches!(self.scope, ModelScope::Project(_));
+        let project_weak = cx.entity().downgrade();
+        let everywhere_weak = project_weak.clone();
+        h_flex()
+            .items_center()
+            .gap(px(spacing::XXXS))
+            .p(px(spacing::XXXS))
+            .border_1()
+            .border_color(if self.scope_focus.is_focused(window) {
+                theme.focus
+            } else {
+                theme.border
+            })
+            .rounded(px(CONTROL_RADIUS))
+            .bg(theme.surface)
+            .track_focus(&self.scope_focus)
+            .tab_stop(true)
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                let next_scope = match event.keystroke.key.as_str() {
+                    "left" if matches!(view.scope, ModelScope::OwnerGlobal) => {
+                        Some(ModelScope::Project(view.data.project()))
+                    }
+                    "right" if matches!(view.scope, ModelScope::Project(_)) => {
+                        Some(ModelScope::OwnerGlobal)
+                    }
+                    _ => None,
+                };
+                if let Some(scope) = next_scope {
+                    view.scope = scope;
+                    view.selection = ProjectSelection::new(view.data.project(), CommandId::new());
+                    view.bundle = None;
+                    view.expanded = None;
+                    view.correcting = None;
+                    view.reload(cx);
+                    window.prevent_default();
+                }
+            }))
+            .child(
+                Button::new("user-model-scope-project")
+                    .label("This project")
+                    .small()
+                    .selected(project_scope)
+                    .tab_stop(false)
+                    .on_click(move |_, _, cx| {
+                        let _ = project_weak.update(cx, |view, cx| {
+                            if !matches!(view.scope, ModelScope::Project(_)) {
+                                view.toggle_scope(cx);
+                            }
+                        });
+                    }),
+            )
+            .child(
+                Button::new("user-model-scope-everywhere")
+                    .label("Everywhere")
+                    .small()
+                    .selected(!project_scope)
+                    .tab_stop(false)
+                    .on_click(move |_, _, cx| {
+                        let _ = everywhere_weak.update(cx, |view, cx| {
+                            if matches!(view.scope, ModelScope::Project(_)) {
+                                view.toggle_scope(cx);
+                            }
+                        });
+                    }),
+            )
+    }
+
+    fn render_switches(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let snapshot = self.bundle.as_ref().map(|bundle| &bundle.snapshot);
+        let disabled = self.activity.is_busy() || snapshot.is_none();
+        let switch = |id: &'static str,
+                      label: &'static str,
+                      checked: bool,
+                      learning: bool,
+                      focus: &gpui::FocusHandle,
+                      cx: &mut Context<Self>| {
+            let weak = cx.entity().downgrade();
+            div()
+                .track_focus(focus)
+                .tab_stop(true)
+                .when(focus.is_focused(window), |this| {
+                    this.rounded(px(CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(theme.focus)
+                })
+                .child(
+                    Switch::new(id)
+                        .checked(checked)
+                        .disabled(disabled)
+                        .tab_stop(false)
+                        .label(label)
+                        .on_change(move |_, _, cx| {
+                            let _ = weak.update(cx, |view, cx| {
+                                view.toggle_control(learning, cx);
+                            });
+                        }),
+                )
+        };
+        let learning = snapshot.is_some_and(|snapshot| snapshot.controls.learn_enabled());
+        let use_model = snapshot.is_some_and(|snapshot| snapshot.controls.use_enabled());
+        h_flex()
+            .items_center()
+            .gap(px(spacing::XS))
+            .child(switch(
+                "user-model-learn",
+                "Learn",
+                learning,
+                true,
+                &self.learn_focus,
+                cx,
+            ))
+            .child(switch(
+                "user-model-suggest",
+                "Suggest answers",
+                use_model,
+                false,
+                &self.suggest_focus,
+                cx,
+            ))
+    }
+
+    fn render_update(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let update_reason = self.update_reason();
+        let update_disabled = self.activity.is_busy() || update_reason.is_some();
+        let weak = cx.entity().downgrade();
+        h_flex()
+            .items_center()
+            .gap(px(spacing::SM))
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .child(self.choice_summary())
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .track_focus(&self.update_focus)
+                            .tab_stop(true)
+                            .rounded(px(CONTROL_RADIUS))
+                            .border_1()
+                            .border_color(if self.update_focus.is_focused(window) {
+                                theme.focus
+                            } else {
+                                gpui::transparent_black().into()
+                            })
+                            .on_key_down(cx.listener(
+                                |view, event: &gpui::KeyDownEvent, window, cx| {
+                                    view.handle_update_key(event, window, cx);
+                                },
+                            ))
+                            .child(
+                                Button::new("user-model-update")
+                                    .label("Update now")
+                                    .small()
+                                    .outline()
+                                    .tab_stop(false)
+                                    .disabled(update_disabled)
+                                    .loading(self.activity == UserModelActivity::Updating)
+                                    .tooltip(update_reason.unwrap_or(
+                                        "Rebuild the project model from active sources.",
+                                    ))
+                                    .on_click(move |_, _, cx| {
+                                        let _ = weak.update(cx, |view, cx| {
+                                            view.update_user_model(cx);
+                                        });
+                                    }),
+                            ),
+                    )
+                    .when_some(update_reason, gpui::prelude::ParentElement::child),
+            )
+    }
+
+    /// One reserved line for the saved or failed notice, so the list below
+    /// does not jump when it appears. The saved notice fades out.
+    fn render_notice(&self, theme: &Theme) -> AnyElement {
+        let line = div()
+            .w_full()
+            .min_h(px(META_SIZE + spacing::XS))
+            .text_size(px(META_SIZE))
+            .text_color(if self.notice_is_error {
+                theme.status_error
+            } else {
+                theme.text_muted
+            });
+        let Some(notice) = &self.notice else {
+            return line.into_any_element();
+        };
+        let line = line.child(notice.clone());
+        if self.notice_fading_revision == Some(self.notice_revision) {
+            line.with_animation(
+                format!("user-model-saved-notice-{}", self.notice_revision),
+                Animation::new(Duration::from_millis(240)),
+                |element, delta| element.opacity(1.0 - delta),
+            )
+            .into_any_element()
+        } else {
+            line.into_any_element()
+        }
+    }
+
+    /// Learning-off and new-choices lines under the control bar.
+    fn render_status_lines(&self, theme: &Theme) -> Vec<AnyElement> {
+        let mut lines = Vec::new();
+        let Some(bundle) = self.bundle.as_ref() else {
+            return lines;
+        };
+        if !bundle.snapshot.controls.learn_enabled() {
+            lines.push(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Learning is off. Hull keeps what it learned but won't add to it.")
+                    .into_any_element(),
+            );
+        }
+        let new_choices = bundle
+            .snapshot
+            .active_revision
+            .as_ref()
+            .map_or(0, |revision| {
+                bundle
+                    .evidence
+                    .episodes
+                    .iter()
+                    .filter(|episode| {
+                        episode.recorded_at().as_utc() > revision.committed_at().as_utc()
+                    })
+                    .count()
+            });
+        if new_choices > 0 {
+            let count = if bundle.evidence.next.is_some() {
+                format!("{new_choices}+")
+            } else {
+                new_choices.to_string()
+            };
+            lines.push(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(
+                        div()
+                            .size(px(STATUS_DOT_SIZE))
+                            .rounded_full()
+                            .bg(theme.status_waiting),
+                    )
+                    .child(format!(
+                        "{count} new {} since the last update.",
+                        choice_word(new_choices)
+                    ))
+                    .into_any_element(),
+            );
+        }
+        lines
+    }
+
+    fn render_forget_confirmation(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let source = self.forgetting?;
+        let cancel_weak = cx.entity().downgrade();
+        let confirm_weak = cancel_weak.clone();
+        Some(
+            div()
+                .w_full()
+                .p(px(spacing::SM))
+                .border_1()
+                .border_color(theme.border_strong)
+                .rounded(px(SURFACE_RADIUS))
+                .bg(theme.raised)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Forget this source?"),
+                )
+                .child(
+                    div()
+                        .py(px(spacing::XS))
+                        .text_color(theme.text_muted)
+                        .child(forget_scope_copy(self.bundle.as_ref(), source)),
+                )
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap(px(spacing::XS))
+                        .child(
+                            Button::new("cancel-forget-source")
+                                .label("Cancel")
+                                .small()
+                                .ghost()
+                                .disabled(self.activity.is_busy())
+                                .on_click(move |_, _, cx| {
+                                    let _ = cancel_weak.update(cx, |view, cx| {
+                                        view.forgetting = None;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("confirm-forget-source")
+                                .label("Forget")
+                                .small()
+                                .disabled(self.activity.is_busy())
+                                .on_click(move |_, _, cx| {
+                                    let _ = confirm_weak.update(cx, |view, cx| {
+                                        view.confirm_forget(source, cx);
+                                    });
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Loading, failed with Retry, never learned, or the lists themselves.
+    fn render_body(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(bundle) = self.bundle.as_ref() else {
+            if self.failed {
+                return vec![
+                    error_state(
+                        "user-model-retry",
+                        "Couldn't load what Hull has learned.",
+                        self.loading,
+                        cx.listener(|view, _, _, cx| view.reload(cx)),
+                        theme,
+                    )
+                    .into_any_element(),
+                ];
+            }
+            if self.loading {
+                return vec![
+                    loading_state("Loading what Hull has learned…", theme).into_any_element(),
+                ];
+            }
+            return Vec::new();
+        };
+        let Some(revision) = bundle.snapshot.active_revision.as_ref() else {
+            return vec![
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::SM))
+                    .child(empty_state(
+                        IconName::Inbox,
+                        "Nothing learned yet",
+                        "Answer a few questions in the Inbox and Hull learns how you decide.",
+                        theme,
+                    ))
+                    .child(
+                        Button::new("user-model-go-to-inbox")
+                            .label("Go to Inbox")
+                            .small()
+                            .outline()
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(crate::decisions_view::ShowInbox),
+                                    cx,
+                                );
+                            }),
+                    )
+                    .into_any_element(),
+            ];
+        };
+        let mut body = vec![self.render_belief_list(bundle, revision, theme, window, cx)];
+        body.extend(self.render_evidence_list(bundle, theme, cx));
+        body
+    }
+}
