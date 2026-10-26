@@ -5,7 +5,7 @@
 //! so requests that need tools are rejected before a process is spawned.
 
 use crate::ProviderEffort;
-use std::{path::PathBuf, process::Stdio};
+use std::{fmt, path::PathBuf, process::Stdio};
 use thiserror::Error;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -19,6 +19,7 @@ const STDIN_TASK_PROMPT: &str = "Respond to the request provided through standar
 const EMPTY_MCP_CONFIG: &str = r#"{"mcpServers":{}}"#;
 // `--permission-prompts none` requires Claude Code 2.1.259 or newer.
 const MINIMUM_CLI_VERSION: [u64; 3] = [2, 1, 259];
+const MAX_CLI_VERSION_OUTPUT_BYTES: usize = 4096;
 const PROVIDER_OVERRIDE_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -97,7 +98,7 @@ impl ClaudeCliRunner {
         if cancellation.is_cancelled() {
             return Err(ClaudeCliError::Cancelled);
         }
-        self.check_version().await?;
+        self.check_version(&cancellation).await?;
         if cancellation.is_cancelled() {
             return Err(ClaudeCliError::Cancelled);
         }
@@ -159,18 +160,55 @@ impl ClaudeCliRunner {
         })
     }
 
-    async fn check_version(&self) -> Result<(), ClaudeCliError> {
-        let output = Command::new(&self.executable)
+    async fn check_version(&self, cancellation: &CancellationToken) -> Result<(), ClaudeCliError> {
+        let mut child = Command::new(&self.executable)
             .arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true)
-            .output()
-            .await
+            .spawn()
             .map_err(ClaudeCliError::Spawn)?;
-        if !output.status.success()
-            || parse_cli_version(&String::from_utf8_lossy(&output.stdout))
+        let stdout = child.stdout.take().ok_or(ClaudeCliError::MissingPipe)?;
+        let probe = async {
+            let mut output = Vec::with_capacity(MAX_CLI_VERSION_OUTPUT_BYTES + 1);
+            let mut stdout = stdout.take((MAX_CLI_VERSION_OUTPUT_BYTES + 1) as u64);
+            stdout
+                .read_to_end(&mut output)
+                .await
+                .map_err(ClaudeCliError::Io)?;
+            if output.len() > MAX_CLI_VERSION_OUTPUT_BYTES {
+                return Ok((output, None));
+            }
+            let status = child.wait().await.map_err(ClaudeCliError::Io)?;
+            Ok::<_, ClaudeCliError>((output, Some(status)))
+        };
+        let (output, status) = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => {
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Err(ClaudeCliError::Cancelled);
+            }
+            result = probe => match result {
+                Ok(result) => result,
+                Err(error) => {
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                    return Err(error);
+                }
+            }
+        };
+        if output.len() > MAX_CLI_VERSION_OUTPUT_BYTES {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Err(ClaudeCliError::UnsupportedVersion);
+        }
+        let Some(status) = status else {
+            return Err(ClaudeCliError::UnsupportedVersion);
+        };
+        if !status.success()
+            || parse_cli_version(&String::from_utf8_lossy(&output))
                 .is_none_or(|version| version < MINIMUM_CLI_VERSION)
         {
             return Err(ClaudeCliError::UnsupportedVersion);
@@ -248,7 +286,7 @@ impl Drop for ClaudeCliRun {
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Error)]
 #[non_exhaustive]
 pub enum ClaudeCliError {
     #[error("Claude CLI request is invalid")]
@@ -275,16 +313,25 @@ pub enum ClaudeCliError {
     Cancelled,
     #[error("Claude CLI process was interrupted because its event receiver was dropped")]
     ReceiverDropped,
-    #[error("Claude CLI process could not be started: {0}")]
+    #[error("Claude CLI process could not be started")]
     Spawn(#[source] std::io::Error),
-    #[error("Claude CLI process I/O failed: {0}")]
+    #[error("Claude CLI process I/O failed")]
     Io(#[source] std::io::Error),
-    #[error("Claude CLI worker failed: {0}")]
+    #[error("Claude CLI worker failed")]
     Worker(#[source] tokio::task::JoinError),
     #[error("Claude CLI worker is unavailable")]
     WorkerUnavailable,
     #[error("Claude CLI process did not provide the requested pipes")]
     MissingPipe,
+}
+
+impl fmt::Debug for ClaudeCliError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("ClaudeCliError")
+            .field(&self.to_string())
+            .finish()
+    }
 }
 
 fn validate_request(request: &ClaudeCliRequest) -> Result<(), ClaudeCliError> {
@@ -519,6 +566,7 @@ mod tests {
     use super::{ClaudeCliError, ClaudeCliEvent, ClaudeCliRequest, ClaudeCliRunner};
     use crate::ProviderEffort;
     use std::{
+        error::Error as StdError,
         fs,
         os::unix::fs::PermissionsExt,
         path::{Path, PathBuf},
@@ -531,11 +579,23 @@ mod tests {
     }
 
     fn fake_cli_with_version(directory: &Path, version: &str, script: &str) -> PathBuf {
+        fake_cli_with_version_script(
+            directory,
+            &format!("printf '%s\\n' '{version}'; exit 0"),
+            script,
+        )
+    }
+
+    fn fake_cli_with_version_script(
+        directory: &Path,
+        version_script: &str,
+        script: &str,
+    ) -> PathBuf {
         let path = directory.join("fake-claude");
         fs::write(
             &path,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf '%s\\n' '{version}'; exit 0; fi\n{script}\n"
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n{version_script}\nfi\n{script}\n"
             ),
         )
         .expect("write fake CLI");
@@ -642,6 +702,21 @@ mod tests {
         assert!(super::parse_cli_version("2.1.258").unwrap() < super::MINIMUM_CLI_VERSION);
         assert_eq!(super::parse_cli_version("Claude Code"), None);
         assert_eq!(super::parse_cli_version("2.1"), None);
+    }
+
+    #[test]
+    fn cli_error_hides_cause_from_debug_and_display_but_retains_source() {
+        let sentinel = "private-cli-diagnostic-sentinel";
+        let error = ClaudeCliError::Io(std::io::Error::other(sentinel));
+        let display = error.to_string();
+        let debug = format!("{error:?}");
+
+        assert!(!display.contains(sentinel));
+        assert!(!debug.contains(sentinel));
+        assert_eq!(
+            StdError::source(&error).map(ToString::to_string).as_deref(),
+            Some(sentinel)
+        );
     }
 
     #[tokio::test]
@@ -757,5 +832,70 @@ mod tests {
             .await
             .expect("cancelled process should be reaped promptly");
         assert!(matches!(finish, Err(ClaudeCliError::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn cli_cancellation_kills_and_reaps_a_hanging_version_probe() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let pid_path = directory.path().join("version-pid");
+        let executable = fake_cli_with_version_script(
+            directory.path(),
+            &format!(
+                "printf '%s\\n' \"$$\" > '{}'; exec /bin/sleep 30",
+                pid_path.display()
+            ),
+            "exit 0",
+        );
+        let runner = ClaudeCliRunner::with_executable(executable);
+        let cancellation = CancellationToken::new();
+        let start_cancel = cancellation.clone();
+        let start = tokio::spawn(async move {
+            runner
+                .start(request(directory.path().to_owned()), start_cancel)
+                .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !pid_path.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("version process should start");
+        let pid = fs::read_to_string(&pid_path)
+            .expect("version pid")
+            .trim()
+            .parse::<libc::pid_t>()
+            .expect("valid version process id");
+        cancellation.cancel();
+
+        let result = tokio::time::timeout(Duration::from_secs(2), start)
+            .await
+            .expect("cancelled start should return promptly")
+            .expect("start task should join");
+        assert!(matches!(result, Err(ClaudeCliError::Cancelled)));
+        // SAFETY: signal 0 only checks whether this child PID still exists.
+        let process_exists = unsafe { libc::kill(pid, 0) } == 0;
+        assert!(!process_exists, "version process should be reaped");
+    }
+
+    #[tokio::test]
+    async fn cli_rejects_oversized_version_output_without_starting_turn() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let marker = directory.path().join("turn-started");
+        let executable = fake_cli_with_version_script(
+            directory.path(),
+            "yes x | head -c 4097; exit 0",
+            &format!("touch '{}'", marker.display()),
+        );
+        let runner = ClaudeCliRunner::with_executable(executable);
+        let result = runner
+            .start(
+                request(directory.path().to_owned()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(matches!(result, Err(ClaudeCliError::UnsupportedVersion)));
+        assert!(!marker.exists());
     }
 }
