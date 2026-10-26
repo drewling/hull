@@ -5,9 +5,40 @@ Every screen builds from these. Each is one function in `crates/app/src/componen
 | Pattern | Shape | Where |
 |---|---|---|
 | **Screen header** | Row 1: title at `TITLE_SIZE` (page screens use `PAGE_TITLE_SIZE`), then on the right an optional status chip, one primary button and an optional `...` overflow. Row 2: meta line at `META_SIZE` muted, " · " joined, unknown values left out. Padding `spacing::MD` x, `spacing::SM` y. Optional underline tabs on its bottom edge. | Seat view, project home, Inbox, Routines, What Hull has learned |
-| **Status chip** | Pill (`rounded_full`), 20 px high, `META_SIZE`. A 6 px dot in `status_mark_color`, then one or two words. Pending states swap the dot for `LoaderCircle`. Tooltip gives the sentence. Not clickable, so no hover. | Seat view header, project home seat strip, Inbox detail |
+| **Status chip** | Pill (`rounded_full`), `CHIP_HEIGHT`, `META_SIZE`. A `STATUS_DOT_SIZE` dot in `status_mark_color`, then one or two words. Pending states swap the dot for `LoaderCircle`. Tooltip gives the sentence. Not clickable, so no hover. | Seat view header, project home seat strip, Inbox detail |
 | **Plan item** | One row, 28 px, `BODY_SIZE`. State icon at 14 px: `Circle` muted (next), `LoaderCircle` accent (in progress), `CircleCheck` muted (done, text muted), `TriangleAlert` waiting colour (blocked, reason on a second line in `META_SIZE` waiting colour). No state words. Row hover is full width and square. | Seat view plan strip, project home seat plans |
 | **Message block** | You: a `raised` card, `SURFACE_RADIUS`, 1 px `border`, `spacing::SM` padding, no label. Assistant: plain body text on `bg`, no label, no card. Tool and system: one compact line, `LABEL_SIZE` role in `text_faint`, then a mono summary, which expands on click. `spacing::LG` between turns, no rules. | Seat view chat, Inbox context excerpt |
-| **Button tiers** | Primary: gpui-component `primary()`, a high-contrast fill (near black in light, white in dark), one per screen. Accent is for state, not buttons. Secondary: 1 px `border`, `text`. Ghost: no border, `text_muted`, used for icon buttons with a tooltip. Danger: `status_error` text and border, filled only inside its confirm step. All 28 px high, `CONTROL_RADIUS`, `META_SIZE`, with hover, pressed, focus and disabled tokens from `theme.rs`. A label is one or two words, never a sentence. | Every screen |
+| **Button tiers** | Primary: gpui-component `primary()`, a high-contrast fill (near black in light, white in dark), one per screen. Accent is for state, not buttons. Secondary: 1 px `border`, `text`. Ghost: no border, `text_muted`, used for icon buttons with a tooltip. Danger: `status_error` text and border, filled only inside its confirm step. All `CONTROL_HEIGHT`, `CONTROL_RADIUS`, `META_SIZE`, with hover, pressed, focus and disabled tokens from `theme.rs`. A label is one or two words, never a sentence. | Every screen |
 
 Before adding a sixth style of anything, use one of these or change this page in the same PR.
+
+## Token scale
+
+UI code never writes a raw size or colour. Every padding, gap, height, width, text size, radius and colour comes from `crates/app/src/theme.rs`. A value used by one component only (a chip's max width) may be a named `const` at the top of that file. `px(0.)`, `px(1.)` borders and computed sizes (`lines * LINE_HEIGHT`) stay as they are.
+
+| Kind | Tokens |
+|---|---|
+| Spacing | `spacing::XXXS` 2, `XXS` 4, `ICON_GAP` 6 (icon to its label only), `XS` 8, `SM` 12, `MD` 16, `LG` 24, `XL` 32 |
+| Text | `LABEL_SIZE` 11, `META_SIZE` 12, `BODY_SIZE` 13, `COMPOSER_INPUT_SIZE` 14, `TITLE_SIZE` 15, `PAGE_TITLE_SIZE` 22 |
+| Heights | `CHIP_HEIGHT` 20, `CONTROL_HEIGHT_SM` 24, `CONTROL_HEIGHT` 28, `LIST_ROW_HEIGHT` 32, `PROJECT_HOME_ROW_HEIGHT` 36, `PALETTE_SEARCH_HEIGHT` 44 |
+| Icons | `ICON_SIZE_SM` 12, `ICON_SIZE` 16, `STATUS_DOT_SIZE` 6 |
+| Widths | `DIALOG_WIDTH` 420, `COMPOSER_MAX_WIDTH` 640, `CHAT_COLUMN_MAX_WIDTH` 720, `PROJECT_HOME_MAX_WIDTH` 880 |
+| Radius | `CONTROL_RADIUS` 6 (controls), `SURFACE_RADIUS` 8 (cards, dialogs, popovers), `rounded_full` (pills). Rows are square. |
+| Colour | `Theme` fields only. Modal scrim is `theme.overlay_scrim`. Clear fill is `gpui::transparent_black()`. No `rgba(0x...)` or `black().opacity()` outside `theme.rs`. |
+
+Snap off-scale values to the nearest token, never add a token for one stray number:
+
+| Found | Use |
+|---|---|
+| gap or padding 3, 5 | `XXS` 4 or `ICON_GAP` 6 (6 next to an icon) |
+| 7, 9, 10, 11 | `XS` 8 |
+| 14, 18, 20 | `SM` 12 inside a control, `MD` 16 for a screen edge, `LG` 24 for a dialog |
+| text 9, 10 | `LABEL_SIZE` |
+| text 14 outside the composer | `BODY_SIZE` |
+| text 16, 17 | `TITLE_SIZE` |
+| control height 26, 30 | `CONTROL_HEIGHT` |
+| row height 30, 34 | `LIST_ROW_HEIGHT` |
+| dialog width 400 to 460 | `DIALOG_WIDTH` |
+| a dialog with `CONTROL_RADIUS` | `SURFACE_RADIUS` |
+
+Worked example: `composer_pill.rs`, `components/status_chip.rs`, `shell/palette_rows.rs`, and the rename dialog, detail actions and disconnected banner in `shell.rs`. Remaining files, in order: `routines_view.rs`, `shell.rs`, `decisions_view.rs`, `shell/sidebar_rendering.rs`, `shell/project_home_rendering.rs`, `terminal.rs`, `shell/sidebar_rows.rs`, `proposal.rs`, `seat_view.rs`, `transcript.rs`, then the rest by `rg -c 'px\([0-9]'`.
