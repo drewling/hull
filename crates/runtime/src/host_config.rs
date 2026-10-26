@@ -846,3 +846,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "host_config_acceptance.rs"]
+mod acceptance;
