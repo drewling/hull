@@ -3,7 +3,7 @@ shot base
 enter
 sleep:1200
 shot undo-enabled
-click:1288,145
+click:1248,65
 sleep:400
 shot seat-header-overflow
 esc
