@@ -6,6 +6,24 @@ use crate::{
 use keyring_core::{api::CredentialStore, mock};
 use std::sync::Arc;
 
+#[test]
+fn credential_store_error_retains_source_without_exposing_it_in_safe_diagnostics() {
+    let marker = "private keychain detail";
+    let error = super::CredentialStoreError::with_source(std::io::Error::other(marker));
+
+    assert_eq!(
+        error.to_string(),
+        "provider credential operation failed (key_REDACTED)"
+    );
+    assert!(!format!("{error:?}").contains(marker));
+    assert_eq!(
+        std::error::Error::source(&error)
+            .expect("original source")
+            .to_string(),
+        marker
+    );
+}
+
 fn memory_store() -> KeychainCredentialStore {
     let backend: Arc<CredentialStore> =
         mock::Store::new().expect("create in-memory credential store");
