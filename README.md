@@ -30,9 +30,9 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 ### Seats you can watch
 
-Every agent in a project is a seat. Open one to read its transcript or its terminal, live, while it works. Seats are read-only until you take control.
+Every agent in a project is a seat. Open one chat to follow its conversation and status as it works. Type to take control and continue in the same view.
 
-<img src="assets/readme/seat.webp" width="100%" alt="The Builder seat in dark mode, showing its work plan and transcript with Transcript and Terminal tabs and an Observing, read-only bar with a Take control button">
+<img src="assets/readme/seat.webp" width="100%" alt="The Builder seat in dark mode, showing one chat view, its work plan, and the seat control action in the header">
 
 ### One inbox for every question
 
@@ -67,7 +67,7 @@ Hull is built in slices under [`missions/hull-v1`](missions/hull-v1/NOTES.md). E
 **Working now**
 
 - Runtime, storage that survives quitting and crashes, OpenAI and Anthropic providers with fallback, and MCP tools.
-- The app in light and dark: sidebar, project home, seat view with transcript and terminal, and the command palette.
+- The app in light and dark: sidebar, project home, one chat view for seat activity, and the command palette.
 - New work from the composer, the decision inbox, routines (with next-run preview, pause, Run now and delete), and the "What Hull has learned" page.
 - Saved seat work plans in the seat view and project home, plus project-scoped foreground and background shell tools in Runtime.
 - The `hull` command line, including `hull -p` pipe mode.
