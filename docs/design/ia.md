@@ -4,11 +4,11 @@ Owner: design.designer. Source: GOAL.md and Tayo's direction of 2026-10-23. Refe
 
 **Whole screen first.** Before an implementer starts a new screen or a major change to one, the designer posts a one-page spec in `docs/design/screens/` as part of that slice. It covers the job, the one primary action, what is secondary or hidden, the type scale, the states, and a side-by-side crop against the closest reference. Specs build from the [shared patterns](patterns.md). At each slice acceptance, the designer runs one full-screen pass against the reference for every screen the slice touched and adds what it finds to the fix list in `missions/hull-v1/PROGRESS.md`. This is part of acceptance, not an extra gate.
 
-Specs: [Seat view](screens/seat-view.md).
+Specs: [Seat view](screens/seat-view.md), [Sidebar](screens/sidebar.md).
 
 ## Structure
 
-The sidebar holds Inbox at the top, then **projects**. Pods are not a nav level. A project expands to show what needs you, active work and seats. The main area shows whatever is selected. Seat rows say what the seat is doing (the current task title), with the role second. Never "impl-2" alone, never a bare age, never "held". When the task is unknown, the row says "No current task", never an invented one.
+The sidebar holds Inbox at the top, then **projects** as a collapsible tree ([spec](screens/sidebar.md)): project, then Needs you, Missions (each mission expands to its slices) and Pods (each pod expands to its seats). A project with one pod or none lists its seats flat. Needs-you counts roll up to every level. The main area shows whatever is selected. Seat rows say what the seat is doing (the current task title), with the role second. Never "impl-2" alone, never a bare age, never "held". When the task is unknown, the row says "No current task", never an invented one.
 
 ## Radius and row treatment
 
@@ -18,7 +18,7 @@ Use `CONTROL_RADIUS` (6 px) for controls and `SURFACE_RADIUS` (8 px) for grouped
 | Screen | User job | What it shows | Key actions | Reference |
 |---|---|---|---|---|
 | Launch | "Pick up where I left off" | The last project open in the main area, with the sidebar. The Inbox count is visible. With no projects, Onboarding. | Cmd-K, Cmd-N | Linear opens the last view. Zed restores the workspace. |
-| Projects sidebar | "Go to any project and see what needs me" | Inbox with an unanswered count. Projects, each with a needs-you count. Expanded: Needs you (the questions), Active work (missions and ad-hoc threads, each with a status mark and a one-line state), Seats (task title, role, status). Collapsed: the name plus its count. Footer: away switch and settings. | + New project. Enter opens. Rename inline by double-clicking the name or from the menu. Hover "..." menu: Rename, Archive (no confirm, Undo toast, "Archived" at the list end), Settings, Open in Finder. Drag to reorder, or Cmd-Opt-Up/Down. Empty sections are hidden. Each section shows at most 5 rows, then "Show all N" opens the project home. Arrow keys, Left and Right to collapse and expand. States: empty, loading (skeleton rows, not zero), error (inline retry). | Linear's sidebar (teams expand with a hover menu). Zed's threads sidebar (threads grouped by project, + on the header). Conductor (workspaces per repo). |
+| Projects sidebar | "Go to any project and see what needs me" | See [the spec](screens/sidebar.md). Inbox with an unanswered count. Projects as a tree, each with a rolled-up needs-you count. Expanded: Needs you, Missions (slices inside), Pods (seats inside, task title first, role, status). One pod or none: seats flat. Collapsed: the name plus its count. Footer: away switch and settings. | + New project. Enter opens. Rename inline by double-clicking the name or from the menu. Hover "..." menu: Rename, Archive (no confirm, Undo toast, "Archived" at the list end), Settings, Open in Finder. Drag to reorder, or Cmd-Opt-Up/Down. Empty sections are hidden. Each section shows at most 5 rows, then "Show all N" opens the project home. Arrow keys per the tree pattern (Right opens or enters, Left closes or goes to the parent). States: empty, loading (skeleton rows, not zero), error (inline retry). | Linear's sidebar (teams expand with a hover menu). Zed's threads sidebar (threads grouped by project, + on the header). Conductor (workspaces per repo). |
 | Project home | "What is this project doing and what's stuck?" | Header with the name, the cost to date, and New work. Sections: Needs you, Active work, Recently done, Routines. Seats in a compact strip; only seats with saved plans add a plan summary below. | New work, open an item, take over a seat | The Linear project overview. The Cursor Agents Window. |
 | Seat view | "Watch a seat, take over, hand back" | See [the spec](screens/seat-view.md). One chat view, no tabs. Header with the task title, a status chip and Hand back when you have control. A collapsed plan strip, the chat, and a composer at the bottom. Typing in the composer takes control. Inbox answers to this seat queue while you have control. | Type to take control, Hand back (Cmd-Shift-T). Overflow: Open task, Pause delivery, Undo file changes. | Zed's agent panel thread ([crop](ia/seat-view-zed.webp)). OpenCode desktop chat. Claude Code. |
 | Inbox | "Answer what's blocking the team, fast" | A list grouped by project. Each row: who asks, what's blocked, the proposed answer. Detail: the question, context and source, the proposed answer, then Accept or edit. It keeps the draft and status for each question, and on an unknown commit it offers a Retry instead of claiming failure. Answered-for-you items show as Review. | Accept (Enter), Edit, Snooze, J and K to move, G then I to open | Linear Inbox (Priority tab, J/K, snooze) |
@@ -50,13 +50,13 @@ Keyboard: J and K move across all rows in page order, Enter opens, Cmd-N opens N
 
 ## Cut
 
-- Pods as the top level of the sidebar. Pods become a filter or a small label on seats.
+- Pods as the top level of the sidebar. Pods sit inside a project, under it.
 - Seat names shown alone. The current task leads, the name is secondary.
 - Bare ages ("3h"). Show the state in words, for example "Waiting on you 3h".
 - "held". Say "2 messages waiting".
 - Fixture seats in any real build.
 - The Inbox without a count.
-- Attention states hidden inside pods. Needs you sits at the top of each project and the counts roll up.
+- Attention states hidden inside collapsed pods or missions. Every level shows its rolled-up count.
 
 ## Reference shots
 
