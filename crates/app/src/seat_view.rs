@@ -718,9 +718,11 @@ impl SeatView {
             .border_b_1()
             .border_color(self.theme.border)
             .child(tab_button(
-                "Transcript",
-                SeatViewTab::Transcript,
-                self.tab,
+                SeatTabButton {
+                    label: "Transcript",
+                    tab: SeatViewTab::Transcript,
+                    active: self.tab,
+                },
                 &self.theme,
                 &self.transcript_tab_focus,
                 window,
@@ -736,9 +738,11 @@ impl SeatView {
                 }),
             ))
             .child(tab_button(
-                "Terminal",
-                SeatViewTab::Terminal,
-                self.tab,
+                SeatTabButton {
+                    label: "Terminal",
+                    tab: SeatViewTab::Terminal,
+                    active: self.tab,
+                },
                 &self.theme,
                 &self.terminal_tab_focus,
                 window,
@@ -895,13 +899,6 @@ impl SeatView {
             None if self.turn_limit_error.is_some() => "Unavailable".to_owned(),
             None => "20 rounds by default".to_owned(),
         };
-        let default_rounds = match self.turn_limit {
-            Some(SeatTurnLimit::Limited(rounds)) => rounds,
-            Some(SeatTurnLimit::Unlimited) => 20,
-            None => 20,
-        };
-        let unlimited = matches!(self.turn_limit, Some(SeatTurnLimit::Unlimited));
-        let known_default = self.turn_limit_loaded && self.turn_limit.is_none();
         let mut row = div()
             .w_full()
             .flex()
@@ -917,77 +914,8 @@ impl SeatView {
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text)
                     .child(current),
-            );
-        row = row.child(seat_setting_button(
-            "turn-limit-decrease",
-            "Decrease unattended tool rounds",
-            Some(IconName::Minus),
-            busy || unlimited || default_rounds <= 1,
-            &self.turn_limit_decrease_focus,
-            window,
-            &theme,
-            cx.listener(|this, _, _, cx| this.adjust_turn_limit(false, cx)),
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if keyboard_button_activation(event) {
-                    this.adjust_turn_limit(false, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        ));
-        row = row.child(seat_setting_button(
-            "turn-limit-increase",
-            "Increase unattended tool rounds",
-            Some(IconName::Plus),
-            busy || unlimited || default_rounds == usize::MAX,
-            &self.turn_limit_increase_focus,
-            window,
-            &theme,
-            cx.listener(|this, _, _, cx| this.adjust_turn_limit(true, cx)),
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if keyboard_button_activation(event) {
-                    this.adjust_turn_limit(true, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        ));
-        row = row.child(seat_setting_button(
-            "turn-limit-unlimited",
-            "Set unattended tool rounds to unlimited",
-            None,
-            busy || unlimited,
-            &self.turn_limit_unlimited_focus,
-            window,
-            &theme,
-            cx.listener(|this, _, _, cx| {
-                this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
-            }),
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if keyboard_button_activation(event) {
-                    this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        ));
-        row = row.child(seat_setting_button(
-            "turn-limit-default",
-            "Use the default unattended tool round limit",
-            None,
-            busy || known_default,
-            &self.turn_limit_default_focus,
-            window,
-            &theme,
-            cx.listener(|this, _, _, cx| this.update_turn_limit(None, cx)),
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if keyboard_button_activation(event) {
-                    this.update_turn_limit(None, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        ));
+            )
+            .child(self.render_turn_limit_controls(window, cx));
         let note = if let Some(error) = &self.turn_limit_error {
             div()
                 .text_size(px(META_SIZE))
@@ -1006,22 +934,128 @@ impl SeatView {
             .child(row)
             .child(note)
     }
+
+    fn render_turn_limit_controls(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let busy = self.turn_limit_busy;
+        let default_rounds = match self.turn_limit {
+            Some(SeatTurnLimit::Limited(rounds)) => rounds,
+            Some(SeatTurnLimit::Unlimited) | None => 20,
+        };
+        let unlimited = matches!(self.turn_limit, Some(SeatTurnLimit::Unlimited));
+        let known_default = self.turn_limit_loaded && self.turn_limit.is_none();
+        let mut controls = div().flex().items_center().gap(px(spacing::XS));
+        controls = controls.child(seat_setting_button(
+            SeatSettingButton {
+                id: "turn-limit-decrease",
+                label: "Decrease unattended tool rounds",
+                icon: Some(IconName::Minus),
+                disabled: busy || unlimited || default_rounds <= 1,
+                focus: self.turn_limit_decrease_focus.clone(),
+            },
+            window,
+            &theme,
+            cx.listener(|this, _, _, cx| this.adjust_turn_limit(false, cx)),
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if keyboard_button_activation(event) {
+                    this.adjust_turn_limit(false, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
+        ));
+        controls = controls.child(seat_setting_button(
+            SeatSettingButton {
+                id: "turn-limit-increase",
+                label: "Increase unattended tool rounds",
+                icon: Some(IconName::Plus),
+                disabled: busy || unlimited || default_rounds == usize::MAX,
+                focus: self.turn_limit_increase_focus.clone(),
+            },
+            window,
+            &theme,
+            cx.listener(|this, _, _, cx| this.adjust_turn_limit(true, cx)),
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if keyboard_button_activation(event) {
+                    this.adjust_turn_limit(true, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
+        ));
+        controls = controls.child(seat_setting_button(
+            SeatSettingButton {
+                id: "turn-limit-unlimited",
+                label: "Set unattended tool rounds to unlimited",
+                icon: None,
+                disabled: busy || unlimited,
+                focus: self.turn_limit_unlimited_focus.clone(),
+            },
+            window,
+            &theme,
+            cx.listener(|this, _, _, cx| {
+                this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
+            }),
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if keyboard_button_activation(event) {
+                    this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
+        ));
+        controls = controls.child(seat_setting_button(
+            SeatSettingButton {
+                id: "turn-limit-default",
+                label: "Use the default unattended tool round limit",
+                icon: None,
+                disabled: busy || known_default,
+                focus: self.turn_limit_default_focus.clone(),
+            },
+            window,
+            &theme,
+            cx.listener(|this, _, _, cx| this.update_turn_limit(None, cx)),
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if keyboard_button_activation(event) {
+                    this.update_turn_limit(None, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
+        ));
+        controls
+    }
 }
 
-fn seat_setting_button(
+struct SeatSettingButton {
     id: &'static str,
     label: &'static str,
     icon: Option<IconName>,
     disabled: bool,
-    focus: &FocusHandle,
+    focus: FocusHandle,
+}
+
+fn seat_setting_button(
+    spec: SeatSettingButton,
     window: &Window,
     theme: &Theme,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_key_activate: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::AnyElement {
+    let SeatSettingButton {
+        id,
+        label,
+        icon,
+        disabled,
+        focus,
+    } = spec;
     let button = div()
         .id(id)
-        .track_focus(focus)
+        .track_focus(&focus)
         .tab_stop(!disabled)
         .role(gpui::Role::Button)
         .aria_label(label)
@@ -1081,15 +1115,14 @@ fn keyboard_button_activation(event: &gpui::KeyDownEvent) -> bool {
 }
 
 fn tab_button(
-    label: &'static str,
-    tab: SeatViewTab,
-    active: SeatViewTab,
+    spec: SeatTabButton,
     theme: &Theme,
     focus: &FocusHandle,
     window: &Window,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_key_activate: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let SeatTabButton { label, tab, active } = spec;
     div()
         .id(label)
         .track_focus(focus)
@@ -1115,6 +1148,12 @@ fn tab_button(
         .on_click(on_click)
         .on_key_down(on_key_activate)
         .child(label)
+}
+
+struct SeatTabButton {
+    label: &'static str,
+    tab: SeatViewTab,
+    active: SeatViewTab,
 }
 
 #[cfg(test)]
@@ -1158,11 +1197,13 @@ mod tests {
             let tab_activations = self.activations.clone();
             div()
                 .child(seat_setting_button(
-                    "keyboard-stepper-test",
-                    "Increase unattended tool rounds",
-                    Some(IconName::Plus),
-                    false,
-                    &self.stepper_focus,
+                    SeatSettingButton {
+                        id: "keyboard-stepper-test",
+                        label: "Increase unattended tool rounds",
+                        icon: Some(IconName::Plus),
+                        disabled: false,
+                        focus: self.stepper_focus.clone(),
+                    },
                     window,
                     &self.theme,
                     move |_, _, _| {
@@ -1180,9 +1221,11 @@ mod tests {
                     },
                 ))
                 .child(tab_button(
-                    "Keyboard tab",
-                    SeatViewTab::Transcript,
-                    SeatViewTab::Transcript,
+                    SeatTabButton {
+                        label: "Keyboard tab",
+                        tab: SeatViewTab::Transcript,
+                        active: SeatViewTab::Transcript,
+                    },
                     &self.theme,
                     &self.tab_focus,
                     window,
