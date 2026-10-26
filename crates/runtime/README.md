@@ -5,7 +5,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Job | Source |
 | --- | --- |
 | Shared configured host bootstrap | [host_config.rs](src/host_config.rs), `open_host_runtime` |
-| CLI execution and binary | [cli.rs](src/cli.rs), [cli/pipe.rs](src/cli/pipe.rs), [cli/mission_history.rs](src/cli/mission_history.rs), [bin/hull.rs](src/bin/hull.rs) |
+| CLI execution and binary | [cli.rs](src/cli.rs), [cli/pipe.rs](src/cli/pipe.rs), [cli/seat_send.rs](src/cli/seat_send.rs), [cli/mission_history.rs](src/cli/mission_history.rs), [bin/hull.rs](src/bin/hull.rs) |
 | CLI argument grammar and usage | [cli/args.rs](src/cli/args.rs), re-exported by `cli` |
 | Tool registration and schemas | [tools.rs](src/tools.rs), [tool_schema.rs](src/tool_schema.rs) |
 | Seat control and terminal | [seat_view.rs](src/seat_view.rs), [terminal.rs](src/terminal.rs) |
@@ -13,6 +13,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Routines and todos | [routines.rs](src/routines.rs), [routine_scheduler.rs](src/routine_scheduler.rs), [todo.rs](src/todo.rs) |
 | Authored context and extensions | [skills.rs](src/skills.rs), [skill_tool.rs](src/skill_tool.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
 | Runtime construction and initialization | [runtime_builder.rs](src/runtime_builder.rs) |
+| Runtime project read projections and event cursor pages | [runtime_read.rs](src/runtime_read.rs), public methods remain on `Runtime` |
 | Human-control leases, owner fencing and idle reconciliation | [runtime_control.rs](src/runtime_control.rs) |
 | Startup snapshots, staged-write recovery and interrupted-run reconciliation | [startup_reconciliation.rs](src/startup_reconciliation.rs) |
 | Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
