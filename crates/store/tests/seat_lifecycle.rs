@@ -176,7 +176,10 @@ fn wake_defer_is_idempotent_due_filtered_and_survives_reopen() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One lifecycle scenario checks human-control leases and owner validation against explicit time."
+)]
 fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

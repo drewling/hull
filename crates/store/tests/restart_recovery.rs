@@ -55,7 +55,10 @@ fn setup(store: &Store) -> (ProjectId, RunId, OwnerFence, AttemptRouteSnapshot) 
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One restart scenario verifies interrupted-run persistence and explicit-only retry admission."
+)]
 fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
