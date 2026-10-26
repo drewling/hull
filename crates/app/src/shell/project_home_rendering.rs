@@ -1,7 +1,7 @@
 use super::project_home_age::{active_time_label, waiting_time_label};
 use super::*;
-use gpui_component::FocusableExt;
 use crate::components::status_chip;
+use gpui_component::FocusableExt;
 
 pub(super) fn project_home_view(
     model: Option<&ProjectHomeModel>,
@@ -276,7 +276,7 @@ fn project_home_sections(
                         .when(index > 0, |this| {
                             this.border_t_1().border_color(theme.border)
                         })
-                        .when(focus_handle.is_focused(window), |style| {
+                        .when(focus_handle.contains_focused(window, cx), |style| {
                             style.border_color(theme.focus)
                         })
                         .child(

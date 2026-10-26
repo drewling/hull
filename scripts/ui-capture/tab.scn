@@ -1,14 +1,11 @@
-# Main-pane Tab traversal across the header and ordered decision rows.
+# Main-pane Tab traversal across ordered project decision rows.
+sleep:5000
 shot launch
 tab
-shot tab1
+shot first-row
 tab
-shot tab2
+shot second-row
 tab
-shot tab3
-tab
-shot row1
-tab
-shot row2
+shot third-row
 shift+tab
-shot back1
+shot back-to-second

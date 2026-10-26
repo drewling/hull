@@ -1477,10 +1477,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.destination == AppDestination::ProjectHome
-            && !self.main_content_focus.contains_focused(window, cx)
-        {
-            self.main_content_focus.focus(window, cx);
+        if self.destination == AppDestination::ProjectHome {
+            if !self.main_content_focus.contains_focused(window, cx) {
+                self.main_content_focus.focus(window, cx);
+            }
             if reverse {
                 window.focus_prev(cx);
             } else {
