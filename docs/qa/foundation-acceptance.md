@@ -1,5 +1,7 @@
 # Slice 03 acceptance map and fixture plan
 
+Historical foundation record, 2026-10-21. The checkpoints, pending interfaces and test instructions below describe that date, not today's build or policy. Use current slice PROGRESS files and the [foundation source map](../architecture/foundation-interfaces.md) for new work. This record is evidence, not an additional gate.
+
 Status: acceptance design with partial F2a implementation evidence recorded below. Workspace PR #12 merged to `main` at 2026-10-21 05:12:04Z (merge commit `597b37f`). Interface and implementation-plan PR #14 merged to `main` at 2026-10-21 05:19:04Z (merge commit `99c88e0`). F1 contract implementation and 14 core public-contract tests are on the current main line. F2a store implementation merged in PR #31 at `09288a4`; nine public `hull-store` integration tests against temporary SQLite pass locally. Runtime public-facade acceptance remains pending F5 implementation. This is partial F2a store evidence, not a Slice 03 completion claim.
 
 ## Acceptance map
