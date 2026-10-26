@@ -11,6 +11,7 @@ pub mod cli;
 pub mod commands;
 pub mod diagnostics;
 mod generation_payload;
+mod generation_setup;
 mod hooks;
 pub mod host_config;
 pub mod lifecycle;
@@ -2841,7 +2842,10 @@ impl Runtime {
         result
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Generation lifecycle ordering remains centralized while route preparation is extracted as a phase."
+    )]
     #[tracing::instrument(
         name = "runtime.run",
         skip_all,
@@ -2949,109 +2953,26 @@ impl Runtime {
             );
         }
 
-        if let Some(routes) = &route_plan {
-            let mut route_ids = HashSet::new();
-            let mut attempt_ids = HashSet::new();
-            if routes.is_empty()
-                || routes.len() > MAX_ROUTE_ATTEMPTS
-                || routes.first() != Some(&(attempt, route_id.clone()))
-                || routes.iter().any(|(candidate_attempt, candidate_route)| {
-                    !route_ids.insert(candidate_route.clone())
-                        || !attempt_ids.insert(*candidate_attempt)
-                })
-            {
-                return Err(RuntimeError::InvalidRouteSet);
-            }
-        }
-        self.reconcile_project_startup(scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
+        let prepared_routes = self
+            .prepare_generation_routes(generation_setup::RoutePreparationInput {
+                run,
+                attempt,
+                scope: &scope,
+                route_id: &route_id,
+                route_plan: route_plan.as_deref(),
+                wake_admission: wake_admission.as_ref(),
+                tool_dispatch,
+            })
             .await?;
-
-        let route = self
-            .inner
-            .routes
-            .get(&route_id)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let has_tools = tool_dispatch == ToolDispatchMode::Enabled
-            && route.available_capabilities.contains(Capability::ToolCalls)
-            && self
-                .inner
-                .tools
-                .keys()
-                .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
-        if !route
-            .available_capabilities
-            .supports(&route.required_capabilities)
-            || !route.available_capabilities.contains(Capability::Streaming)
-            || (route.required_capabilities.contains(Capability::ToolCalls) && !has_tools)
-            || (has_tools && !route.available_capabilities.contains(Capability::ToolCalls))
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
-        let provider = self
-            .inner
-            .providers
-            .get(&route.provider)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let adapter_capabilities = provider.adapter.capabilities(&route);
-        if !adapter_capabilities.supports(&route.required_capabilities)
-            || !adapter_capabilities.contains(Capability::Streaming)
-            || (has_tools && !adapter_capabilities.contains(Capability::ToolCalls))
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
-        let mut candidate_routes = vec![(attempt, route.clone(), provider.clone())];
-        if let Some(routes) = &route_plan {
-            for (candidate_attempt, candidate_id) in routes.iter().skip(1) {
-                let candidate_route = self
-                    .inner
-                    .routes
-                    .get(candidate_id)
-                    .cloned()
-                    .ok_or(RuntimeError::UnknownRoute)?;
-                if !candidate_route
-                    .available_capabilities
-                    .supports(&candidate_route.required_capabilities)
-                    || !candidate_route
-                        .available_capabilities
-                        .contains(Capability::Streaming)
-                    || (candidate_route
-                        .required_capabilities
-                        .contains(Capability::ToolCalls)
-                        && !has_tools)
-                    || (has_tools
-                        && !candidate_route
-                            .available_capabilities
-                            .contains(Capability::ToolCalls))
-                {
-                    return Err(RuntimeError::UnsupportedCapability);
-                }
-                let candidate_provider = self
-                    .inner
-                    .providers
-                    .get(&candidate_route.provider)
-                    .cloned()
-                    .ok_or(RuntimeError::UnknownRoute)?;
-                let capabilities = candidate_provider.adapter.capabilities(&candidate_route);
-                if !capabilities.supports(&candidate_route.required_capabilities)
-                    || !capabilities.contains(Capability::Streaming)
-                    || (has_tools && !capabilities.contains(Capability::ToolCalls))
-                {
-                    return Err(RuntimeError::UnsupportedCapability);
-                }
-                candidate_routes.push((*candidate_attempt, candidate_route, candidate_provider));
-            }
-        }
-        let route_deadline = route_plan.as_ref().map(|_| {
-            tokio::time::Instant::now() + std::time::Duration::from_secs(ROUTE_SET_DEADLINE_SECONDS)
-        });
-        let expiry = Timestamp::from_utc(
-            chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-        );
-        let admission_holder = wake_admission
-            .as_ref()
-            .map_or_else(|| format!("hull-runtime:{run}"), |wake| wake.holder.clone());
+        let generation_setup::PreparedGenerationRoutes {
+            route,
+            provider,
+            has_tools,
+            candidate_routes,
+            route_deadline,
+            expiry,
+            admission_holder,
+        } = prepared_routes;
         let hash_for_admission = external_payload_hash.clone();
         let (admission, lease, mut transcript_history, mut prior_transcript_sequence) =
             if retry_interrupted {
