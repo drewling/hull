@@ -1,4 +1,3 @@
-pub(super) const DEFAULT_UNATTENDED_TURN_LIMIT: usize = 20;
 pub(super) const LANDING_OUTPUT_TOKEN_LIMIT: u32 = 1_024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,11 +55,11 @@ impl TurnLoop {
 
 #[cfg(test)]
 mod tests {
-    use super::{CallKind, DEFAULT_UNATTENDED_TURN_LIMIT, TurnLoop};
+    use super::{CallKind, TurnLoop};
 
     #[test]
-    fn unattended_work_gets_twenty_tool_rounds_and_one_tools_off_landing_call() {
-        let mut loop_state = TurnLoop::new(Some(DEFAULT_UNATTENDED_TURN_LIMIT));
+    fn explicit_twenty_round_limit_gets_one_tools_off_landing_call() {
+        let mut loop_state = TurnLoop::new(Some(20));
         for _ in 0..20 {
             assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
             loop_state.record_tool_round();
@@ -70,12 +69,13 @@ mod tests {
     }
 
     #[test]
-    fn interactive_work_is_unlimited_and_does_not_use_a_landing_call() {
+    fn unlimited_work_runs_past_twenty_rounds_without_a_landing_call() {
         let mut loop_state = TurnLoop::new(None);
-        for _ in 0..40 {
+        for _ in 0..21 {
             assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
             loop_state.record_tool_round();
         }
+        assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
     }
 
     #[test]
@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn per_seat_limit_controls_rounds_without_counting_the_landing_call() {
+    fn explicit_seat_limit_controls_rounds_without_counting_the_landing_call() {
         let limit = Some(2);
         let mut loop_state = TurnLoop::new(limit);
         assert_eq!(loop_state.current_tool_round(), 1);

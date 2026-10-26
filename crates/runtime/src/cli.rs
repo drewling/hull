@@ -1102,7 +1102,7 @@ async fn set_seat_turn_limit(
     let setting = match effective {
         Some(SeatTurnLimit::Limited(rounds)) => json!({ "mode": "limited", "rounds": rounds }),
         Some(SeatTurnLimit::Unlimited) => json!({ "mode": "unlimited" }),
-        None => json!({ "mode": "default", "rounds": 20 }),
+        None => json!({ "mode": "default" }),
     };
     Ok(json!({ "seat": seat, "turn_limit": setting }))
 }
@@ -2006,7 +2006,8 @@ mod tests {
 
         assert_eq!(run("7").await["turn_limit"]["rounds"], 7);
         assert_eq!(run("unlimited").await["turn_limit"]["mode"], "unlimited");
-        assert_eq!(run("default").await["turn_limit"]["mode"], "default");
+        let default_setting = run("default").await["turn_limit"].clone();
+        assert_eq!(default_setting, json!({ "mode": "default" }));
         assert_eq!(runtime.seat_turn_limit(seat).await.unwrap(), None);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
