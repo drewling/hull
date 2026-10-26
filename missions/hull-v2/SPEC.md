@@ -32,7 +32,7 @@ Build and accept in this order, after V1 slice 12, slice 04 acceptance and Open 
 
 1. App and CLI use the same underlying Runtime behavior and durable transcript. A restart does not silently replace loaded instructions, duplicate an effect or forget the reason work stopped.
 2. The user can see the selected source/configuration, what happened, what failed and what to do next. Invalid files, unavailable tools and empty discovery have designed states and a keyboard path where interactive.
-3. Keep the one autonomy switch, no consequence-based approval holds, project-root checks and existing cancellation/control/turn limits. No imported skill, hook result or fetched page can grant authority. No hook reapproval system or second queue.
+3. Keep the one autonomy switch, no consequence-based approval holds, project-root checks and existing cancellation/control checks and any turn limit explicitly configured through the headless CLI. No imported skill, hook result or fetched page can grant authority. No hook reapproval system or second queue.
 4. Acceptance is demonstrated through the real app and CLI. Existing behavior tests and evidence are reused, with tiny real cheap-model calls for model paths under AGENTS.md. One reviewer and the normal designer pass for UI work apply, not a new testing or approval process.
 
 ## Not included

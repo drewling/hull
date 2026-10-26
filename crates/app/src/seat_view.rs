@@ -11,7 +11,7 @@ use hull_runtime::ControlLease;
 
 use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
-    theme::{CONTROL_RADIUS, Theme, focus_ring},
+    theme::{CONTROL_RADIUS, Theme, focus_ring, spacing},
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -618,7 +618,7 @@ impl SeatView {
             .px(px(16.))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(spacing::XXS))
             .border_b_1()
             .border_color(self.theme.border)
             .child(tab_button(
@@ -718,7 +718,7 @@ impl Render for SeatView {
             .py(px(14.))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(spacing::XXS))
             .child(div().text_size(px(16.)).child(self.task_title().to_owned()))
             .child(
                 div()
