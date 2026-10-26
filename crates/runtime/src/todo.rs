@@ -1104,16 +1104,15 @@ mod tests {
                 .items,
             vec![item]
         );
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        restarted
+            .shutdown(crate::ShutdownMode::Drain)
+            .await
+            .unwrap();
         assert_eq!(
             restarted_provider.calls.load(Ordering::SeqCst),
             0,
             "opening a saved plan must not initiate a repeated model wake"
         );
-        restarted
-            .shutdown(crate::ShutdownMode::Drain)
-            .await
-            .unwrap();
     }
 
     #[tokio::test]
