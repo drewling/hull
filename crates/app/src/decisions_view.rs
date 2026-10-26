@@ -1037,7 +1037,7 @@ impl DecisionsView {
             .py_1()
             .flex()
             .flex_col()
-            .justify_center()
+            .justify_start()
             .overflow_hidden()
             .child(
                 div()
