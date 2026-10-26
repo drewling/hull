@@ -30,6 +30,7 @@ mod routine_scheduler_task;
 mod routines;
 mod seat_view;
 mod shell;
+mod skill_tool;
 pub mod skills;
 pub mod terminal;
 mod todo;
@@ -4428,20 +4429,19 @@ impl Runtime {
                 .await
         } else if let ToolBackend::Skill { user_root } = &registration.backend {
             let roster = self.project_roster(project, 1).await?;
-            let project_root = roster.project.root.as_deref().map(Path::new);
-            let registry = SkillRegistry::discover(project_root, Some(user_root));
-            let name = call.arguments()["name"].as_str().unwrap_or_default();
-            match registry.load_for_model(name) {
-                Ok(skill) => ToolOutcome::Success {
-                    content: vec![ContentBlock::Text {
-                        text: format!("# {}\n\n{}", skill.metadata.name, skill.body),
-                    }],
-                },
-                Err(_) => ToolOutcome::Error {
-                    code: "skill_unavailable".into(),
-                    message: "skill is unavailable or cannot be loaded".into(),
-                },
-            }
+            let project_root = roster.project.root;
+            let user_root = user_root.clone();
+            let name = call.arguments()["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            skill_tool::dispatch(
+                cancellation.clone(),
+                self.blocking_call(move || {
+                    Ok(skill_tool::load(project_root.as_deref(), &user_root, &name))
+                }),
+            )
+            .await
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
             self.execute_project_shell(project_shell_root, context, &call, cancellation.clone())
                 .await
