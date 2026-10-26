@@ -76,7 +76,7 @@ pub use user_model::{
 mod tools;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CommitReceipt,
     CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreateRoutineInput,
     CreateSliceInput, CreateWorkInput, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
@@ -108,7 +108,7 @@ use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
 use hull_store::{
-    CommitReceipt, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions, OwnerLease,
+    GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions, OwnerLease,
     SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeFailure, WakeState,
     WakeStopReason,
 };
