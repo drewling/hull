@@ -1,4 +1,5 @@
 use super::Secret;
+use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use keyring_core::{Entry, api::CredentialStore};
@@ -8,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fmt,
+    path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -187,6 +189,7 @@ pub struct AnthropicOAuthSessionManager {
     client: Client,
     store: Arc<dyn OAuthStore>,
     endpoints: Endpoints,
+    lock_root: PathBuf,
 }
 
 impl fmt::Debug for AnthropicOAuthSessionManager {
@@ -216,6 +219,15 @@ impl AnthropicOAuthSessionManager {
     /// # Errors
     /// Returns a redacted error if the Keychain or HTTP client cannot be initialized.
     pub fn new() -> Result<Self, AnthropicOAuthError> {
+        let lock_root = default_lock_root().map_err(|_| AnthropicOAuthError::Other)?;
+        Self::new_with_lock_root(lock_root)
+    }
+
+    /// Creates a production session manager whose refresh locks live under `lock_root`.
+    ///
+    /// # Errors
+    /// Returns a redacted error if the Keychain or HTTP client cannot be initialized.
+    pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, AnthropicOAuthError> {
         let store = Arc::new(KeychainAnthropicOAuthStore::new()?);
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -228,15 +240,35 @@ impl AnthropicOAuthSessionManager {
             client,
             store,
             endpoints: Endpoints::production(),
+            lock_root: lock_root.into(),
         })
     }
 
     #[cfg(test)]
     fn with_parts(client: Client, store: Arc<dyn OAuthStore>, endpoints: Endpoints) -> Self {
+        Self::with_parts_and_lock_root(
+            client,
+            store,
+            endpoints,
+            std::env::temp_dir().join(format!(
+                "hull-anthropic-oauth-test-locks-{}",
+                std::process::id()
+            )),
+        )
+    }
+
+    #[cfg(test)]
+    fn with_parts_and_lock_root(
+        client: Client,
+        store: Arc<dyn OAuthStore>,
+        endpoints: Endpoints,
+        lock_root: PathBuf,
+    ) -> Self {
         Self {
             client,
             store,
             endpoints,
+            lock_root,
         }
     }
 
@@ -349,10 +381,27 @@ impl AnthropicOAuthSessionManager {
             return Err(AnthropicOAuthError::Other);
         }
         if tokens.expires_at <= unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
+            let file_lock =
+                OAuthFileLock::acquire(&self.lock_root, "anthropic", reference.as_str())
+                    .await
+                    .map_err(|_| AnthropicOAuthError::Other)?;
+            let tokens = self
+                .load(reference)
+                .await?
+                .ok_or(AnthropicOAuthError::Other)?;
+            validate_tokens(&tokens)?;
+            if !tokens.scopes.iter().any(|scope| scope == "user:inference") {
+                return Err(AnthropicOAuthError::Other);
+            }
+            if tokens.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
+                return Ok(Secret::new(tokens.access_token));
+            }
             let manager = self.clone();
             let reference = reference.clone();
             return tokio::spawn(async move {
-                manager.refresh_access_token(reference, tokens, guard).await
+                manager
+                    .refresh_access_token(reference, tokens, guard, file_lock)
+                    .await
             })
             .await
             .map_err(|_| AnthropicOAuthError::Other)?;
@@ -382,6 +431,7 @@ impl AnthropicOAuthSessionManager {
         reference: CredentialRef,
         tokens: StoredTokens,
         guard: OwnedMutexGuard<u64>,
+        _file_lock: OAuthFileLock,
     ) -> Result<Secret, AnthropicOAuthError> {
         let rotated = self.refresh(&tokens.refresh_token).await?;
         if !rotated.token_type.eq_ignore_ascii_case("bearer") || rotated.expires_in == 0 {
@@ -412,6 +462,9 @@ impl AnthropicOAuthSessionManager {
         let lock = profile_lock(reference);
         let mut epoch = Arc::clone(&lock).lock_owned().await;
         *epoch = epoch.checked_add(1).ok_or(AnthropicOAuthError::Other)?;
+        let _file_lock = OAuthFileLock::acquire(&self.lock_root, "anthropic", reference.as_str())
+            .await
+            .map_err(|_| AnthropicOAuthError::Other)?;
         self.remove_locked(reference, epoch).await
     }
 

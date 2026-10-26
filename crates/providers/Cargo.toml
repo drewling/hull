@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 hull-core = { path = "../core" }
+libc = { workspace = true }
 futures-util = { workspace = true }
 httpdate = { workspace = true }
 keyring-core = { workspace = true }
@@ -26,6 +27,7 @@ url = { workspace = true }
 apple-native-keyring-store = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros"] }
 
 [lints]
