@@ -3,9 +3,9 @@ use super::{
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
 };
 use crate::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
-    SseDecoder,
+    Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
+    ProviderFuture, ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream,
+    RateLimitWindowKind, SseDecoder,
 };
 use futures_util::{
     StreamExt,
@@ -201,7 +201,12 @@ impl Provider for AnthropicAdapter {
             sessions
                 .session_expires_at(&credential_ref)
                 .await
-                .map_err(|_| ProviderError::CredentialStateUnavailable)
+                .map_err(|source| {
+                    ProviderError::with_source(
+                        ProviderErrorClass::CredentialStateUnavailable,
+                        source,
+                    )
+                })
         }))
     }
 
@@ -233,16 +238,18 @@ impl Provider for AnthropicAdapter {
                 .ok_or(ProviderError::Authentication)?;
             let (secret, oauth) = match credentials {
                 AnthropicCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(|_| ProviderError::Authentication)?,
+                    source.resolve(credential_ref).map_err(|source| {
+                        ProviderError::with_source(ProviderErrorClass::Authentication, source)
+                    })?,
                     false,
                 ),
                 AnthropicCredentials::Subscription(sessions) => (
                     sessions
                         .valid_access_token(credential_ref)
                         .await
-                        .map_err(|_| ProviderError::Authentication)?,
+                        .map_err(|source| {
+                            ProviderError::with_source(ProviderErrorClass::Authentication, source)
+                        })?,
                     true,
                 ),
             };
@@ -774,7 +781,9 @@ impl AnthropicStreamState {
                         } else {
                             serde_json::from_str(&tool.arguments)
                         }
-                        .map_err(|_| ProviderError::Protocol)?;
+                        .map_err(|source| {
+                            ProviderError::with_source(ProviderErrorClass::Protocol, source)
+                        })?;
                         Ok((*index, tool.id.clone(), tool.name.clone(), arguments))
                     })
                     .collect::<Result<Vec<_>, ProviderError>>()?;
@@ -851,7 +860,9 @@ impl AnthropicStreamState {
                 .tool_names
                 .get(wire_name)
                 .ok_or(ProviderError::Protocol)?;
-            let id = ProviderCallId::new(id).map_err(|_| ProviderError::Protocol)?;
+            let id = ProviderCallId::new(id).map_err(|source| {
+                ProviderError::with_source(ProviderErrorClass::Protocol, source)
+            })?;
             self.tools.insert(
                 index,
                 ActiveTool {
@@ -912,7 +923,9 @@ impl AnthropicStreamState {
             let arguments = if tool.arguments.is_empty() {
                 json!({})
             } else {
-                serde_json::from_str(&tool.arguments).map_err(|_| ProviderError::Protocol)?
+                serde_json::from_str(&tool.arguments).map_err(|source| {
+                    ProviderError::with_source(ProviderErrorClass::Protocol, source)
+                })?
             };
             self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
                 index,

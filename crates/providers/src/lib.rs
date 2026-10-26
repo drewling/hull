@@ -17,7 +17,7 @@ pub use fallback::{
 pub use model_capabilities::{ModelCapabilities, model_capabilities};
 pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{
-    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
+    Provider, ProviderEffort, ProviderError, ProviderErrorClass, ProviderEvent, ProviderFuture,
     ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
 };
 pub use sse::{SseDecoder, SseError};

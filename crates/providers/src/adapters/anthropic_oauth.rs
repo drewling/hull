@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    error::Error as StdError,
     fmt,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
@@ -38,15 +39,29 @@ const MAX_CALLBACK_BYTES: usize = 8 * 1024;
 const MAX_TOKEN_RESPONSE_BYTES: usize = 32 * 1024;
 
 /// Redacted error returned by Hull's Anthropic subscription sign-in.
-#[derive(Clone, Copy, Eq, PartialEq, Error)]
+#[derive(Clone, Error)]
 pub enum AnthropicOAuthError {
     /// The Keychain reported that its secure storage could not be accessed.
     #[error("Anthropic sign-in failed")]
     KeychainDenied,
+    /// A keychain access failure with its original diagnostic retained as a source.
+    #[error("Anthropic sign-in failed")]
+    KeychainDeniedCause(#[source] Arc<dyn StdError + Send + Sync>),
     /// An OAuth, validation, or unclassified Keychain operation failed.
     #[error("Anthropic sign-in failed")]
     Other,
+    /// An operation failure with its original diagnostic retained as a source.
+    #[error("Anthropic sign-in failed")]
+    OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
 }
+
+impl PartialEq for AnthropicOAuthError {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_keychain_denied() == other.is_keychain_denied()
+    }
+}
+
+impl Eq for AnthropicOAuthError {}
 
 impl fmt::Debug for AnthropicOAuthError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -58,14 +73,24 @@ impl AnthropicOAuthError {
     /// Whether the failure came from the Keychain's explicit no-storage-access category.
     #[must_use]
     pub const fn is_keychain_denied(&self) -> bool {
-        matches!(self, Self::KeychainDenied)
+        matches!(self, Self::KeychainDenied | Self::KeychainDeniedCause(_))
     }
 
-    fn from_keyring_error(error: &keyring_core::error::Error) -> Self {
-        match error {
-            keyring_core::error::Error::NoStorageAccess(_) => Self::KeychainDenied,
-            _ => Self::Other,
+    fn from_keyring_error(error: keyring_core::error::Error) -> Self {
+        let denied = matches!(&error, keyring_core::error::Error::NoStorageAccess(_));
+        let source: Arc<dyn StdError + Send + Sync> = Arc::new(error);
+        if denied {
+            Self::KeychainDeniedCause(source)
+        } else {
+            Self::OtherCause(source)
         }
+    }
+
+    fn with_source<E>(error: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self::OtherCause(Arc::new(error))
     }
 }
 
@@ -108,7 +133,7 @@ impl KeychainAnthropicOAuthStore {
         #[cfg(target_os = "macos")]
         {
             let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
-                .map_err(|error| AnthropicOAuthError::from_keyring_error(&error))?;
+                .map_err(|error| AnthropicOAuthError::from_keyring_error(error))?;
             Ok(Self { store })
         }
         #[cfg(not(target_os = "macos"))]
@@ -128,7 +153,7 @@ impl KeychainAnthropicOAuthStore {
         }
         self.store
             .build(KEYCHAIN_SERVICE, reference.as_str(), None)
-            .map_err(|error| AnthropicOAuthError::from_keyring_error(&error))
+            .map_err(|error| AnthropicOAuthError::from_keyring_error(error))
     }
 }
 
@@ -137,9 +162,9 @@ impl OAuthStore for KeychainAnthropicOAuthStore {
         match self.entry(reference)?.get_password() {
             Ok(value) => serde_json::from_str(&value)
                 .map(Some)
-                .map_err(|_| AnthropicOAuthError::Other),
+                .map_err(AnthropicOAuthError::with_source),
             Err(keyring_core::error::Error::NoEntry) => Ok(None),
-            Err(error) => Err(AnthropicOAuthError::from_keyring_error(&error)),
+            Err(error) => Err(AnthropicOAuthError::from_keyring_error(error)),
         }
     }
 
@@ -149,16 +174,16 @@ impl OAuthStore for KeychainAnthropicOAuthStore {
         tokens: &StoredTokens,
     ) -> Result<(), AnthropicOAuthError> {
         validate_tokens(tokens)?;
-        let serialized = serde_json::to_string(tokens).map_err(|_| AnthropicOAuthError::Other)?;
+        let serialized = serde_json::to_string(tokens).map_err(AnthropicOAuthError::with_source)?;
         self.entry(reference)?
             .set_password(&serialized)
-            .map_err(|error| AnthropicOAuthError::from_keyring_error(&error))
+            .map_err(|error| AnthropicOAuthError::from_keyring_error(error))
     }
 
     fn remove(&self, reference: &CredentialRef) -> Result<(), AnthropicOAuthError> {
         match self.entry(reference)?.delete_credential() {
             Ok(()) | Err(keyring_core::error::Error::NoEntry) => Ok(()),
-            Err(error) => Err(AnthropicOAuthError::from_keyring_error(&error)),
+            Err(error) => Err(AnthropicOAuthError::from_keyring_error(error)),
         }
     }
 }
@@ -219,7 +244,7 @@ impl AnthropicOAuthSessionManager {
     /// # Errors
     /// Returns a redacted error if the Keychain or HTTP client cannot be initialized.
     pub fn new() -> Result<Self, AnthropicOAuthError> {
-        let lock_root = default_lock_root().map_err(|_| AnthropicOAuthError::Other)?;
+        let lock_root = default_lock_root().map_err(AnthropicOAuthError::with_source)?;
         Self::new_with_lock_root(lock_root)
     }
 
@@ -235,7 +260,7 @@ impl AnthropicOAuthSessionManager {
             .connect_timeout(Duration::from_secs(10))
             .timeout(TOKEN_TIMEOUT)
             .build()
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         Ok(Self {
             client,
             store,
@@ -286,10 +311,10 @@ impl AnthropicOAuthSessionManager {
         let epoch = *profile_lock(&reference).lock().await;
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         let address = listener
             .local_addr()
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         let redirect_uri = format!("http://localhost:{}{CALLBACK_PATH}", address.port());
         let state = random_value(32)?;
         let verifier = random_value(64)?;
@@ -384,7 +409,7 @@ impl AnthropicOAuthSessionManager {
             let file_lock =
                 OAuthFileLock::acquire(&self.lock_root, "anthropic", reference.as_str())
                     .await
-                    .map_err(|_| AnthropicOAuthError::Other)?;
+                    .map_err(AnthropicOAuthError::with_source)?;
             let tokens = self
                 .load(reference)
                 .await?
@@ -404,7 +429,7 @@ impl AnthropicOAuthSessionManager {
                     .await
             })
             .await
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         }
         Ok(Secret::new(tokens.access_token))
     }
@@ -464,7 +489,7 @@ impl AnthropicOAuthSessionManager {
         *epoch = epoch.checked_add(1).ok_or(AnthropicOAuthError::Other)?;
         let _file_lock = OAuthFileLock::acquire(&self.lock_root, "anthropic", reference.as_str())
             .await
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         self.remove_locked(reference, epoch).await
     }
 
@@ -489,9 +514,9 @@ impl AnthropicOAuthSessionManager {
             }))
             .send()
             .await
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         let response = checked_response(response).await?;
-        serde_json::from_slice(&response).map_err(|_| AnthropicOAuthError::Other)
+        serde_json::from_slice(&response).map_err(AnthropicOAuthError::with_source)
     }
 
     async fn refresh(&self, refresh_token: &str) -> Result<RefreshResponse, AnthropicOAuthError> {
@@ -507,9 +532,9 @@ impl AnthropicOAuthSessionManager {
             }))
             .send()
             .await
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         let response = checked_response(response).await?;
-        serde_json::from_slice(&response).map_err(|_| AnthropicOAuthError::Other)
+        serde_json::from_slice(&response).map_err(AnthropicOAuthError::with_source)
     }
 
     async fn load(
@@ -520,7 +545,7 @@ impl AnthropicOAuthSessionManager {
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || store.load(&reference))
             .await
-            .map_err(|_| AnthropicOAuthError::Other)?
+            .map_err(AnthropicOAuthError::with_source)?
     }
 
     async fn save_locked(
@@ -537,7 +562,7 @@ impl AnthropicOAuthSessionManager {
             result
         })
         .await
-        .map_err(|_| AnthropicOAuthError::Other)?
+        .map_err(AnthropicOAuthError::with_source)?
     }
 
     async fn remove_locked(
@@ -553,7 +578,7 @@ impl AnthropicOAuthSessionManager {
             result
         })
         .await
-        .map_err(|_| AnthropicOAuthError::Other)?
+        .map_err(AnthropicOAuthError::with_source)?
     }
 }
 
@@ -610,7 +635,7 @@ async fn checked_response(response: Response) -> Result<Vec<u8>, AnthropicOAuthE
         let chunk = response
             .chunk()
             .await
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         let Some(chunk) = chunk else { break };
         let remaining = MAX_TOKEN_RESPONSE_BYTES.saturating_sub(body.len());
         if chunk.len() > remaining {
@@ -637,7 +662,7 @@ async fn wait_for_callback(
 ) -> Result<Callback, AnthropicOAuthError> {
     timeout(CALLBACK_TIMEOUT, async move {
         for _ in 0..5 {
-            let (mut stream, address) = listener.accept().await.map_err(|_| AnthropicOAuthError::Other)?;
+            let (mut stream, address) = listener.accept().await.map_err(AnthropicOAuthError::with_source)?;
             if !address.ip().is_loopback() {
                 continue;
             }
@@ -657,7 +682,7 @@ async fn wait_for_callback(
             }
         }
         Err(AnthropicOAuthError::Other)
-    }).await.map_err(|_| AnthropicOAuthError::Other)?
+    }).await.map_err(AnthropicOAuthError::with_source)?
 }
 
 async fn parse_callback_request(
@@ -675,7 +700,7 @@ async fn parse_callback_request(
         let count = stream
             .read(&mut chunk[..read_limit])
             .await
-            .map_err(|_| AnthropicOAuthError::Other)?;
+            .map_err(AnthropicOAuthError::with_source)?;
         if count == 0 || request.len().saturating_add(count) > MAX_CALLBACK_BYTES {
             return Err(AnthropicOAuthError::Other);
         }
@@ -689,7 +714,7 @@ async fn parse_callback_request(
         return Err(AnthropicOAuthError::Other);
     }
     let headers =
-        std::str::from_utf8(&request[..header_end]).map_err(|_| AnthropicOAuthError::Other)?;
+        std::str::from_utf8(&request[..header_end]).map_err(AnthropicOAuthError::with_source)?;
     let mut lines = headers.split("\r\n");
     let first: Vec<_> = lines
         .next()
@@ -699,7 +724,7 @@ async fn parse_callback_request(
     if first.len() != 3 || first[0] != "GET" || first[2] != "HTTP/1.1" {
         return Err(AnthropicOAuthError::Other);
     }
-    let redirect = Url::parse(redirect_uri).map_err(|_| AnthropicOAuthError::Other)?;
+    let redirect = Url::parse(redirect_uri).map_err(AnthropicOAuthError::with_source)?;
     let expected_host = format!(
         "localhost:{}",
         redirect.port().ok_or(AnthropicOAuthError::Other)?
@@ -727,7 +752,7 @@ async fn parse_callback_request(
         return Err(AnthropicOAuthError::Other);
     }
     let request_url = Url::parse(&format!("http://localhost{}", first[1]))
-        .map_err(|_| AnthropicOAuthError::Other)?;
+        .map_err(AnthropicOAuthError::with_source)?;
     if request_url.path() != CALLBACK_PATH {
         return Err(AnthropicOAuthError::Other);
     }
@@ -754,7 +779,7 @@ async fn parse_callback_request(
 
 fn random_value(bytes: usize) -> Result<String, AnthropicOAuthError> {
     let mut value = vec![0_u8; bytes];
-    getrandom::fill(&mut value).map_err(|_| AnthropicOAuthError::Other)?;
+    getrandom::fill(&mut value).map_err(AnthropicOAuthError::with_source)?;
     Ok(URL_SAFE_NO_PAD.encode(value))
 }
 

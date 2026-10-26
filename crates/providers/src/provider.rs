@@ -1,6 +1,6 @@
 use futures_util::Stream;
 use hull_core::{AttemptId, Message, RunId, TokenUsage, ToolSchema};
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{error::Error as StdError, fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 use crate::{CapabilityAvailability, FailureKind, Route};
@@ -183,7 +183,7 @@ pub enum ProviderEvent {
 }
 
 /// Safe, provider-neutral failure classes for routing and retry decisions.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ProviderError {
     #[error("provider authentication failed")]
@@ -225,7 +225,171 @@ pub enum ProviderError {
         #[source]
         source: Box<Self>,
     },
+    #[error("{class}")]
+    Caused {
+        class: ProviderErrorClass,
+        #[source]
+        source: ProviderErrorSource,
+    },
 }
+
+/// Safe classification for a provider failure that also retains its typed source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProviderErrorClass {
+    Authentication,
+    CredentialStateUnavailable,
+    InvalidRequest,
+    Protocol,
+}
+
+impl fmt::Display for ProviderErrorClass {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Authentication => "provider authentication failed",
+            Self::CredentialStateUnavailable => "provider credential state is unavailable",
+            Self::InvalidRequest => "provider rejected the request",
+            Self::Protocol => "provider returned an invalid response",
+        })
+    }
+}
+
+/// Retains a provider error source while ensuring ordinary formatting stays redacted.
+#[derive(Clone)]
+pub struct ProviderErrorSource(Arc<dyn StdError + Send + Sync>);
+
+impl ProviderErrorSource {
+    fn new<E>(source: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self(Arc::new(source))
+    }
+}
+
+impl fmt::Debug for ProviderErrorSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ProviderErrorSource([REDACTED])")
+    }
+}
+
+impl fmt::Display for ProviderErrorSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("provider error source ([REDACTED])")
+    }
+}
+
+impl StdError for ProviderErrorSource {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+impl PartialEq for ProviderErrorSource {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for ProviderErrorSource {}
+
+impl ProviderError {
+    /// Attach a typed cause while preserving the public provider failure class.
+    #[must_use]
+    pub fn with_source<E>(class: ProviderErrorClass, source: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self::Caused {
+            class,
+            source: ProviderErrorSource::new(source),
+        }
+    }
+}
+
+impl ProviderErrorClass {
+    const fn failure_kind(self) -> FailureKind {
+        match self {
+            Self::Authentication => FailureKind::Authentication,
+            Self::CredentialStateUnavailable | Self::Protocol => FailureKind::Other,
+            Self::InvalidRequest => FailureKind::InvalidRequest,
+        }
+    }
+
+    fn matches(self, error: &ProviderError) -> bool {
+        matches!(
+            (self, error),
+            (Self::Authentication, ProviderError::Authentication)
+                | (
+                    Self::CredentialStateUnavailable,
+                    ProviderError::CredentialStateUnavailable
+                )
+                | (Self::InvalidRequest, ProviderError::InvalidRequest)
+                | (Self::Protocol, ProviderError::Protocol)
+        )
+    }
+}
+
+impl PartialEq for ProviderError {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Caused { class, .. }, Self::Caused { class: other, .. }) => class == other,
+            (Self::Caused { class, .. }, other) => class.matches(other),
+            (this, Self::Caused { class, .. }) => class.matches(this),
+            (Self::RateLimited { retry_after }, Self::RateLimited { retry_after: other }) => {
+                retry_after == other
+            }
+            (
+                Self::ProtocolDiagnostic {
+                    http_status,
+                    error_type,
+                    event_type,
+                    block_type,
+                    delta_type,
+                    event_types,
+                    open_tool_blocks,
+                    stop_reason,
+                    stop_seen,
+                },
+                Self::ProtocolDiagnostic {
+                    http_status: other_status,
+                    error_type: other_error,
+                    event_type: other_event,
+                    block_type: other_block,
+                    delta_type: other_delta,
+                    event_types: other_events,
+                    open_tool_blocks: other_open,
+                    stop_reason: other_reason,
+                    stop_seen: other_seen,
+                },
+            ) => {
+                http_status == other_status
+                    && error_type == other_error
+                    && event_type == other_event
+                    && block_type == other_block
+                    && delta_type == other_delta
+                    && event_types == other_events
+                    && open_tool_blocks == other_open
+                    && stop_reason == other_reason
+                    && stop_seen == other_seen
+            }
+            (
+                Self::HttpResponse {
+                    status,
+                    error_type,
+                    source,
+                },
+                Self::HttpResponse {
+                    status: other_status,
+                    error_type: other_type,
+                    source: other_source,
+                },
+            ) => status == other_status && error_type == other_type && source == other_source,
+            (this, other) => std::mem::discriminant(this) == std::mem::discriminant(other),
+        }
+    }
+}
+
+impl Eq for ProviderError {}
 
 /// Provider adapter boundary. Implementations are immutable and may be shared across routes.
 ///
@@ -287,6 +451,7 @@ impl ProviderError {
                 FailureKind::Other
             }
             Self::HttpResponse { source, .. } => source.failure_kind(),
+            Self::Caused { class, .. } => class.failure_kind(),
         }
     }
 }
@@ -430,6 +595,33 @@ mod tests {
         assert_eq!(
             ProviderError::Protocol.to_string(),
             "provider returned an invalid response"
+        );
+    }
+
+    #[test]
+    fn caused_provider_error_preserves_source_and_safe_classification() {
+        let error = ProviderError::with_source(
+            ProviderErrorClass::Protocol,
+            std::io::Error::other("secret provider response marker"),
+        );
+
+        assert_eq!(error, ProviderError::Protocol);
+        assert_eq!(error.failure_kind(), FailureKind::Other);
+        assert_eq!(error.to_string(), "provider returned an invalid response");
+        assert!(!format!("{error:?}").contains("secret provider response marker"));
+
+        let source = StdError::source(&error).expect("the typed error source is retained");
+        assert!(
+            !source
+                .to_string()
+                .contains("secret provider response marker")
+        );
+        assert!(
+            source
+                .source()
+                .expect("the original provider cause is chained")
+                .to_string()
+                .contains("secret provider response marker")
         );
     }
 }

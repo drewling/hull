@@ -1,8 +1,8 @@
 use super::{CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager};
 use crate::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
-    SseDecoder,
+    Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
+    ProviderFuture, ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream,
+    RateLimitWindowKind, SseDecoder,
 };
 use futures_util::{
     StreamExt,
@@ -166,7 +166,12 @@ impl Provider for OpenAiAdapter {
             sessions
                 .session_expires_at(&credential_ref)
                 .await
-                .map_err(|_| ProviderError::CredentialStateUnavailable)
+                .map_err(|source| {
+                    ProviderError::with_source(
+                        ProviderErrorClass::CredentialStateUnavailable,
+                        source,
+                    )
+                })
         }))
     }
 
@@ -210,9 +215,11 @@ impl Provider for OpenAiAdapter {
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("reasoning");
             let secret = match credentials {
-                OpenAiCredentials::ApiKey(source) => source
-                    .resolve(credential_ref)
-                    .map_err(|_| ProviderError::Authentication)?,
+                OpenAiCredentials::ApiKey(source) => {
+                    source.resolve(credential_ref).map_err(|source| {
+                        ProviderError::with_source(ProviderErrorClass::Authentication, source)
+                    })?
+                }
                 OpenAiCredentials::Siwc(_) => return conservative_input_token_estimate(&body),
             };
             let send = client
@@ -250,8 +257,9 @@ impl Provider for OpenAiAdapter {
                 }
                 bytes.extend_from_slice(&chunk);
             }
-            let value: Value =
-                serde_json::from_slice(&bytes).map_err(|_| ProviderError::Protocol)?;
+            let value: Value = serde_json::from_slice(&bytes).map_err(|source| {
+                ProviderError::with_source(ProviderErrorClass::Protocol, source)
+            })?;
             let count = value
                 .get("input_tokens")
                 .and_then(Value::as_u64)
@@ -290,16 +298,18 @@ impl Provider for OpenAiAdapter {
                 .ok_or(ProviderError::Authentication)?;
             let (secret, siwc) = match credentials {
                 OpenAiCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(|_| ProviderError::Authentication)?,
+                    source.resolve(credential_ref).map_err(|source| {
+                        ProviderError::with_source(ProviderErrorClass::Authentication, source)
+                    })?,
                     false,
                 ),
                 OpenAiCredentials::Siwc(sessions) => (
                     sessions
                         .valid_access_token(credential_ref)
                         .await
-                        .map_err(|_| ProviderError::Authentication)?,
+                        .map_err(|source| {
+                            ProviderError::with_source(ProviderErrorClass::Authentication, source)
+                        })?,
                     true,
                 ),
             };
@@ -342,9 +352,11 @@ impl Provider for OpenAiAdapter {
 
 fn conservative_input_token_estimate(body: &Value) -> Result<u32, ProviderError> {
     const TOKEN_MARGIN: usize = 256;
-    let serialized = serde_json::to_vec(body).map_err(|_| ProviderError::InvalidRequest)?;
+    let serialized = serde_json::to_vec(body)
+        .map_err(|source| ProviderError::with_source(ProviderErrorClass::InvalidRequest, source))?;
     let estimate = serialized.len().div_ceil(3).saturating_add(TOKEN_MARGIN);
-    u32::try_from(estimate).map_err(|_| ProviderError::InvalidRequest)
+    u32::try_from(estimate)
+        .map_err(|source| ProviderError::with_source(ProviderErrorClass::InvalidRequest, source))
 }
 
 fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
@@ -656,7 +668,8 @@ impl OpenAiStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
-        let event: Value = serde_json::from_str(data).map_err(|_| ProviderError::Protocol)?;
+        let event: Value = serde_json::from_str(data)
+            .map_err(|source| ProviderError::with_source(ProviderErrorClass::Protocol, source))?;
         match event.get("type").and_then(Value::as_str) {
             Some("response.output_text.delta") => {
                 let delta = event
@@ -732,7 +745,8 @@ impl OpenAiStreamState {
             .get("call_id")
             .and_then(Value::as_str)
             .ok_or(ProviderError::Protocol)?;
-        let call_id = ProviderCallId::new(call_id).map_err(|_| ProviderError::Protocol)?;
+        let call_id = ProviderCallId::new(call_id)
+            .map_err(|source| ProviderError::with_source(ProviderErrorClass::Protocol, source))?;
         let wire_name = item
             .get("name")
             .and_then(Value::as_str)
@@ -816,10 +830,14 @@ impl OpenAiStreamState {
             if final_arguments.is_empty() {
                 json!({})
             } else {
-                serde_json::from_str(final_arguments).map_err(|_| ProviderError::Protocol)?
+                serde_json::from_str(final_arguments).map_err(|source| {
+                    ProviderError::with_source(ProviderErrorClass::Protocol, source)
+                })?
             }
         } else {
-            serde_json::from_str(&tool.arguments).map_err(|_| ProviderError::Protocol)?
+            serde_json::from_str(&tool.arguments).map_err(|source| {
+                ProviderError::with_source(ProviderErrorClass::Protocol, source)
+            })?
         };
         self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
             index,

@@ -1,4 +1,4 @@
-use std::{env, fmt};
+use std::{env, error::Error as StdError, fmt, sync::Arc};
 
 /// Resolves a local credential reference without exposing the underlying value in diagnostics.
 pub trait CredentialSource: Send + Sync {
@@ -24,9 +24,45 @@ impl Secret {
 }
 
 /// A credential lookup failure that never contains provider or secret material.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("credential unavailable (key_REDACTED)")]
-pub struct AuthError;
+#[derive(Clone)]
+pub struct AuthError {
+    source: Option<Arc<dyn StdError + Send + Sync>>,
+}
+
+impl AuthError {
+    pub(crate) const fn unavailable() -> Self {
+        Self { source: None }
+    }
+
+    pub(crate) fn with_source<E>(source: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self {
+            source: Some(Arc::new(source)),
+        }
+    }
+}
+
+impl fmt::Debug for AuthError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AuthError([REDACTED])")
+    }
+}
+
+impl fmt::Display for AuthError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("credential unavailable (key_REDACTED)")
+    }
+}
+
+impl StdError for AuthError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn StdError + 'static))
+    }
+}
 
 /// Development/test credential lookup through an explicitly selected environment variable.
 pub struct EnvCredentialSource {
@@ -51,11 +87,11 @@ impl EnvCredentialSource {
 
 impl CredentialSource for EnvCredentialSource {
     fn resolve(&self, _reference: &crate::CredentialRef) -> Result<Secret, AuthError> {
-        env::var(self.variable)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .map(Secret::new)
-            .ok_or(AuthError)
+        let value = env::var(self.variable).map_err(AuthError::with_source)?;
+        if value.trim().is_empty() {
+            return Err(AuthError::unavailable());
+        }
+        Ok(Secret::new(value))
     }
 }
 
