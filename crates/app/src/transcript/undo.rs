@@ -184,7 +184,7 @@ impl TranscriptView {
         }
 
         let result = self.undo_result.as_ref()?;
-        Some(self.render_undo_result(result, theme, cx))
+        Some(Self::render_undo_result(result, theme, cx))
     }
 
     fn render_undo_check_error(error: &str, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -263,7 +263,6 @@ impl TranscriptView {
     }
 
     fn render_undo_result(
-        &self,
         result: &Result<hull_runtime::ProjectUndoResult, String>,
         theme: &Theme,
         cx: &mut Context<Self>,
