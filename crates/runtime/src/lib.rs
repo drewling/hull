@@ -1167,9 +1167,9 @@ impl Runtime {
 
     /// Sets the tool-round limit used for unattended work dispatched to this seat.
     ///
-    /// A missing configuration uses the default of 20 rounds. Interactive user-to-seat messages
-    /// remain unlimited regardless of this setting. `SeatTurnLimit::Unlimited` disables the cap
-    /// for unattended work for this seat.
+    /// A missing configuration leaves unattended work unlimited. Interactive user-to-seat messages
+    /// remain unlimited regardless of this setting. `SeatTurnLimit::Limited` opts this seat into a
+    /// tool-round cap, while `SeatTurnLimit::Unlimited` explicitly clears that cap.
     ///
     /// # Errors
     /// Returns [`RuntimeError::InvalidSeatTurnLimit`] for a zero-round limit, or
@@ -1186,7 +1186,7 @@ impl Runtime {
             .await
     }
 
-    /// Clears a seat's explicit unattended turn limit so the default of 20 applies again.
+    /// Clears a seat's explicit unattended turn limit so unattended work is unlimited again.
     ///
     /// # Errors
     /// Returns [`RuntimeError::Store`] if the seat is missing or persistence fails.
@@ -1195,7 +1195,7 @@ impl Runtime {
             .await
     }
 
-    /// Reads a seat's explicit unattended turn limit. `None` means the default of 20 applies.
+    /// Reads a seat's explicit unattended turn limit. `None` means unattended work is unlimited.
     ///
     /// # Errors
     /// Returns [`RuntimeError::Store`] if reading the setting fails.
@@ -3505,9 +3505,7 @@ impl Runtime {
             } else {
                 self.store_call(move |store| store.seat_turn_limit(owner))
                     .await?
-                    .unwrap_or(SeatTurnLimit::Limited(
-                        turn_loop::DEFAULT_UNATTENDED_TURN_LIMIT,
-                    ))
+                    .unwrap_or(SeatTurnLimit::Unlimited)
             };
             let turn_limit = match configured_limit {
                 SeatTurnLimit::Limited(limit) => Some(limit),

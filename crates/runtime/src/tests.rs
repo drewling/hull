@@ -317,7 +317,8 @@ struct ToolLoopProvider {
 
 struct TurnLimitProvider {
     calls: Arc<AtomicUsize>,
-    landing_call_had_no_tools: Arc<AtomicBool>,
+    tool_rounds: usize,
+    final_call_had_no_tools: Arc<AtomicBool>,
 }
 
 struct ConfigurableToolProvider {
@@ -818,12 +819,14 @@ impl Provider for TurnLimitProvider {
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
-        if invocation == 0 {
+        if invocation < self.tool_rounds {
             let Some(tool) = request.tools().first() else {
                 return Box::pin(async { Err(ProviderError::Transient) });
             };
             let name = tool.name.clone();
-            let provider_call_id = ProviderCallId::new("limited-call-1").unwrap();
+            let provider_call_id = ProviderCallId::new(format!("turn-limit-call-{invocation}"))
+                .expect("test provider call id is valid");
+            let arguments = serde_json::json!({"text": format!("round-{invocation}")});
             return Box::pin(async move {
                 Ok(Box::pin(stream::iter(vec![
                     Ok(ProviderEvent::ToolCallStarted {
@@ -833,19 +836,19 @@ impl Provider for TurnLimitProvider {
                     }),
                     Ok(ProviderEvent::ToolCallArgumentsDelta {
                         index: 0,
-                        fragment: r#"{"text":"one"}"#.into(),
+                        fragment: serde_json::to_string(&arguments).unwrap(),
                     }),
                     Ok(ProviderEvent::ToolCallComplete {
                         index: 0,
                         provider_call_id,
                         name,
-                        arguments: serde_json::json!({"text":"one"}),
+                        arguments,
                     }),
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream)
             });
         }
-        self.landing_call_had_no_tools
+        self.final_call_had_no_tools
             .store(request.tools().is_empty(), Ordering::SeqCst);
         Box::pin(async {
             Ok(Box::pin(stream::iter(vec![
@@ -3025,7 +3028,8 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
         root.path(),
         Arc::new(TurnLimitProvider {
             calls: provider_calls.clone(),
-            landing_call_had_no_tools: landing_call_had_no_tools.clone(),
+            tool_rounds: 1,
+            final_call_had_no_tools: landing_call_had_no_tools.clone(),
         }),
         vec![tool],
     );
@@ -3070,6 +3074,73 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     assert!(landing_call_had_no_tools.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn unattended_generation_runs_past_twenty_rounds_without_an_explicit_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let final_call_had_no_tools = Arc::new(AtomicBool::new(true));
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let schema_value = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    let tool = ToolRegistration::new(Arc::new(EchoTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+            schema: schema_value,
+        },
+        calls: tool_calls.clone(),
+    }));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(TurnLimitProvider {
+            calls: provider_calls.clone(),
+            tool_rounds: 21,
+            final_call_had_no_tools: final_call_had_no_tools.clone(),
+        }),
+        vec![tool],
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "assistant".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(runtime.seat_turn_limit(seat).await.unwrap(), None);
+
+    let result = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "continue working",
+            Some(64),
+        ))
+        .await;
+
+    assert!(result.is_ok());
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 22);
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 21);
+    assert!(!final_call_had_no_tools.load(Ordering::SeqCst));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
