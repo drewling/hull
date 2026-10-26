@@ -27,7 +27,24 @@ Also record a zero-seat coordinator reference. Use one coordinator, real SQLite,
 
 The Runtime emits correlated `runtime.run`, `runtime.provider_call`, `runtime.tool`, and `runtime.hook` spans. The CLI, desktop app, and `f6_footprint` example install the shared stderr subscriber at startup. Set `RUST_LOG` to adjust filtering; the default enables Hull Runtime, provider, and MCP targets at info level. CLI diagnostics stay on stderr so JSON and JSONL responses on stdout remain machine-readable. Span fields are identifiers and bounded outcome classes only. Prompts, provider responses, tool arguments/results, hook commands, credentials, endpoints, and auth headers are not tracing fields.
 
-The current `f6_footprint --smoke` path is a preliminary one-seat Runtime/SQLite sample with a deterministic provider fixture. Its three idle and three active observations can establish an initial process RSS reference only. It does not measure the desktop app, launcher, process tree, MCP sessions/connections, or file descriptors, and it does not close any GOAL 13 acceptance row.
+The current `f6_footprint --smoke` path is a preliminary one-seat Runtime/SQLite sample with a deterministic provider fixture. Its three idle and three active observations establish a reproducible initial process RSS reference only. It does not measure the desktop app, launcher, process tree, MCP sessions/connections, or file descriptors, and it does not close any GOAL 13 acceptance row.
+
+### Preliminary Runtime-only sample
+
+Captured 2026-10-26 04:53:01-04:56:25 UTC on candidate `69d7a50d676eb5a881139eea840fde91279db0b9`, macOS 27.2 (Mac17,4, arm64), Rust 1.99.1, Cargo dev profile. The machine was on AC power when checked immediately after the run; host load during the samples was not recorded. Each row is one fresh one-seat Runtime/SQLite fixture process. Idle follows the runner's 2-second preparation and 20-second observation window. Active uses the deterministic fixture provider and a 27-second held stream. Values are raw runner output. RSS is KiB for the runner process only.
+
+Reproduce with `scripts/cargo-gate cargo run -p hull-runtime --example f6_footprint -- --smoke`.
+
+| State | Sample | Startup ms | RSS start KiB | RSS end KiB | CPU % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 1 | 5.129 | 17072 | 17088 | 0.000 |
+| Idle | 2 | 1.999 | 17376 | 17312 | 0.000 |
+| Idle | 3 | 1.677 | 17424 | 17360 | 0.000 |
+| Active | 1 | 1.936 | 19168 | 19088 | 0.000 |
+| Active | 2 | 1.858 | 19840 | 19760 | 0.050 |
+| Active | 3 | 1.462 | 19888 | 19808 | 0.000 |
+
+This small fixture run is not comparable to the required five-sample production matrix. It has no desktop app or launcher, no controlled host-load record, no MCP server or lifecycle measurements, no process-tree aggregation, no file-descriptor counts, and no grow/shrink or isolation exercise. Treat the values as an initial Runtime-process reference, not a footprint acceptance result or threshold pass.
 
 ## Regression proposal
 
@@ -47,4 +64,4 @@ This checklist is prepared before the measurement runner exists. Do not report a
 
 ## Deferred evidence
 
-This document does not establish current RSS, process, connection, or file-descriptor values. It does not claim a threshold pass. Execution is blocked until the F5a3/F5b runtime path and diagnostic contract are integrated. The separate Slice 04 U7 native app/frame workload does not replace these runtime footprint cells.
+The preliminary Runtime-only values above do not establish an accepted footprint baseline, current threshold pass, or GOAL 13 completion. The full measurement remains blocked until all F6 acceptance steps are satisfied, including a controlled local MCP server, the 0/1/5/20-seat matrix, at least five samples per cell, process-tree and file-descriptor measurements, MCP session/connection accounting, and grow/shrink plus isolation evidence. The separate Slice 04 U7 native app/frame workload does not replace these runtime footprint cells.
