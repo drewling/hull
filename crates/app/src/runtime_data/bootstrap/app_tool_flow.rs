@@ -317,14 +317,13 @@ async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_to
         fs::read_to_string(project_root.join("src/main.rs")).unwrap(),
         "fn main() { AFTER }\n"
     );
-    let nudges = observed_nudges.lock().unwrap();
+    let nudges = observed_nudges.lock().unwrap().clone();
     assert!(
         nudges.len() >= 2,
         "unfinished plan is reintroduced as system context"
     );
     assert!(nudges[0].contains("Inspect and update the source file"));
     assert!(nudges[0].contains("Verify the app-dispatched result"));
-    drop(nudges);
 
     let projected_plan = data.load_seat_todo_plan(started.owner).await.unwrap();
     let stored_plan = store
@@ -350,6 +349,7 @@ async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_to
         .unwrap();
     let transcript_dump = format!("{:?}", transcript.blocks);
     for expected in [
+        "todo",
         "project.read_file",
         "project.edit",
         "project.grep",
@@ -357,7 +357,9 @@ async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_to
         "project.list_dir",
         "shell",
         "APP_FLOW_COMMAND_OK",
+        "BEFORE",
         "AFTER",
+        "main.rs",
         "Inspect and update the source file",
         "App tool flow completed with saved progress.",
     ] {
