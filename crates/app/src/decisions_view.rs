@@ -218,10 +218,12 @@ impl DecisionsView {
         if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
             self.detail_open = false;
         }
-        if let Some(id) = first_visible_decision_id(&self.state) {
-            self.state.select(Some(id));
-        } else {
-            self.focus_handle.focus(window, cx);
+        if self.state.selected().is_none() {
+            if let Some(id) = first_visible_decision_id(&self.state) {
+                self.state.select(Some(id));
+            } else {
+                self.focus_handle.focus(window, cx);
+            }
         }
         cx.notify();
     }
@@ -297,13 +299,18 @@ impl DecisionsView {
                 if !accepted {
                     return;
                 }
-                if let Some(id) = this.pending_decision.take()
-                    && this.state.rows.iter().any(|row| row.request.id == id)
-                {
-                    this.state.select(Some(id));
-                    this.detail_open = true;
-                    this.editor_decision = None;
-                    this.refresh_history(cx);
+                if let Some(id) = this.pending_decision {
+                    if this.state.rows.iter().any(|row| row.request.id == id) {
+                        this.pending_decision = None;
+                        this.state.select(Some(id));
+                        this.detail_open = true;
+                        this.editor_decision = None;
+                        this.refresh_history(cx);
+                    } else if this.state.next.is_some() {
+                        this.reload(true, cx);
+                    } else {
+                        this.pending_decision = None;
+                    }
                 }
                 this.refresh_proposal_evidence(cx);
                 this.notices.disconnected = disconnected;
@@ -988,7 +995,10 @@ impl DecisionsView {
             .border_b_1()
             .border_color(theme.border);
         let waiting_label = match self.state.inbox_count {
-            crate::decisions::InboxCountState::Ready(count) => format!("Waiting on you  {count}"),
+            crate::decisions::InboxCountState::Ready(count) => format!(
+                "Waiting on you  {}",
+                self.state.displayed_waiting_count(count)
+            ),
             crate::decisions::InboxCountState::Loading
             | crate::decisions::InboxCountState::Failed => "Waiting on you".to_owned(),
         };
@@ -1152,7 +1162,7 @@ impl Render for DecisionsView {
             let mut toast_view = div()
                 .id("inbox-toast")
                 .absolute()
-                .bottom_4()
+                .bottom(px(spacing::XL + spacing::LG))
                 .right_4()
                 .px_3()
                 .py_2()
