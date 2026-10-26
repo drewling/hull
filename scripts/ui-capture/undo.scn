@@ -1,8 +1,5 @@
 # Seat-level Undo states on a real Runtime-backed project.
-# Capture with HULL_CAPTURE_ORIGIN set so the confirmation row can be clicked.
 shot base
-down
-down
 enter
 sleep:1200
 shot undo-enabled

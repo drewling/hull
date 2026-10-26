@@ -340,7 +340,7 @@ impl AppShell {
             return;
         };
         let requested = view.update(cx, |view, cx| {
-            view.request_undo_file_changes_for(project, seat, cx)
+            view.request_undo_file_changes_for(project, seat, window, cx)
         });
         if !requested {
             self.palette_notice =

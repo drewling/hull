@@ -2,7 +2,8 @@
 mod undo;
 
 use gpui::{
-    Context, FollowMode, ListAlignment, ListState, Render, Task, Window, div, list, prelude::*, px,
+    Context, FocusHandle, FollowMode, ListAlignment, ListState, Render, Task, Window, div, list,
+    prelude::*, px,
 };
 use gpui_component::{
     Sizable,
@@ -46,6 +47,8 @@ pub(crate) struct TranscriptView {
     undo_result: Option<Result<hull_runtime::ProjectUndoResult, String>>,
     undo_generation: u64,
     undo_task: Option<Task<()>>,
+    undo_button_focus: FocusHandle,
+    undo_confirmation_focus: FocusHandle,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -98,6 +101,8 @@ impl TranscriptView {
             undo_result: None,
             undo_generation: 0,
             undo_task: None,
+            undo_button_focus: cx.focus_handle().tab_stop(true),
+            undo_confirmation_focus: cx.focus_handle().tab_stop(true),
         };
         view.list.set_follow_mode(FollowMode::Tail);
         view.load_next_page(cx);
@@ -356,7 +361,7 @@ impl TranscriptView {
         transcript_truncation_notice(self.next_cursor.is_some()).map(str::to_owned)
     }
 
-    fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_toolbar(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let mut toolbar = div()
             .w_full()
             .flex()
@@ -419,7 +424,7 @@ impl TranscriptView {
                 );
             }
         }
-        toolbar.child(self.render_undo_button(theme, cx))
+        toolbar.child(self.render_undo_button(theme, window, cx))
     }
 
     fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -538,7 +543,7 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .bg(theme.bg)
-            .child(self.render_toolbar(&theme, cx))
+            .child(self.render_toolbar(&theme, window, cx))
             .children(self.render_undo_feedback(&theme, cx))
             .child(self.render_content(&theme, cx))
     }

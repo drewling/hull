@@ -44,12 +44,13 @@ UNDO_RUNNING=$(mktemp -d "$SCRATCH_ROOT/undo-running.XXXXXX")
 scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS"
 scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT"
 scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- "$UNDO_RUNNING"
-CARGO_INCREMENTAL=0 CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app
+CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app
 HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-light" light 1280x900 scripts/ui-capture/undo.scn -- --data-dir "$UNDO_SUCCESS"
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-conflict" dark 1280x900 scripts/ui-capture/undo-result.scn -- --data-dir "$UNDO_CONFLICT"
 HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-running-light" light 1280x900 scripts/ui-capture/undo-running.scn -- --data-dir "$UNDO_RUNNING"
 ```
 
-The `undo.scn` flow selects a seat, captures the available toolbar action, then invokes it from the keyboard palette and captures the inline confirmation. Use a fresh fixture directory for each run because confirming Undo changes its Store data. The capture seed writes only to its requested scratch directory and uses the normal Store snapshot APIs. Never point it at the user's Hull data directory.
+The `undo.scn` flow selects a seat, captures the available toolbar action, then invokes it from the keyboard palette and captures the inline confirmation. Use `undo-result.scn` with the conflict fixture for the per-path result, and `undo-running.scn` with a real active-run fixture to verify the idle-only action is disabled while the transcript remains read-only. Use a fresh fixture directory for each run because confirming Undo changes its Store data. The capture seed writes only to its requested scratch directory and uses the normal Store snapshot APIs. Never point it at the user's Hull data directory.
 
 Limits:
 

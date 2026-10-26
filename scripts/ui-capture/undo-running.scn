@@ -1,7 +1,5 @@
-# Select the seeded active seat to show why file Undo is unavailable while it runs.
+# Open the active Builder via keyboard navigation and capture its read-only transcript.
 shot base
-down
-down
 enter
-sleep:800
+sleep:1200
 shot undo-running-disabled

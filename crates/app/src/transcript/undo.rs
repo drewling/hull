@@ -1,17 +1,21 @@
-use gpui::{Context, div, prelude::*, px};
+use gpui::{Context, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable, IconName, Sizable,
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
 };
 
 use super::UndoPhase;
 use crate::{
-    theme::{CONTROL_RADIUS, Theme},
+    theme::{CONTROL_RADIUS, META_SIZE, Theme, focus_ring},
     transcript::TranscriptView,
 };
 
 impl TranscriptView {
-    pub(crate) fn request_undo_file_changes(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn request_undo_file_changes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.undo_phase == UndoPhase::Disabled {
             self.undo_result = Some(Err("Available when the seat is idle".to_owned()));
         } else if self.undo_phase == UndoPhase::Checking {
@@ -23,6 +27,8 @@ impl TranscriptView {
         } else if self.undo_file_count.is_some_and(|count| count > 0) {
             self.undo_phase = UndoPhase::Confirming;
             self.undo_result = None;
+            let focus = self.undo_confirmation_focus.clone();
+            cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
         } else {
             self.undo_result = Some(Err("No file changes to undo".to_owned()));
         }
@@ -100,7 +106,12 @@ impl TranscriptView {
         cx.notify();
     }
 
-    pub(super) fn render_undo_button(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_undo_button(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let undo_available = self.undo_phase == UndoPhase::Ready
             && self.undo_file_count.is_some_and(|count| count > 0);
         let undo_label = if self.undo_phase == UndoPhase::Checking {
@@ -123,23 +134,18 @@ impl TranscriptView {
             .icon(IconName::Undo2)
             .label(undo_label)
             .small()
-            .ghost()
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(theme.text_muted.into())
+                    .hover(theme.hover.into())
+                    .active(theme.selected.into()),
+            )
             .tooltip(undo_reason)
             .h(px(28.))
             .rounded(px(CONTROL_RADIUS))
-            .border_1()
-            .border_color(if undo_available {
-                theme.border_strong
-            } else {
-                theme.disabled_border
-            })
-            .bg(if undo_available {
-                theme.surface
-            } else {
-                theme.disabled_surface
-            })
-            .text_color(if undo_available {
-                theme.text
+            .text_size(px(META_SIZE))
+            .text_color(if undo_available || self.undo_check_error.is_some() {
+                theme.text_muted
             } else {
                 theme.disabled_text
             })
@@ -149,20 +155,38 @@ impl TranscriptView {
                 .icon(IconName::Undo2)
                 .label("Undo file changes")
                 .small()
-                .ghost()
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .foreground(theme.text_muted.into())
+                        .hover(theme.hover.into())
+                        .active(theme.selected.into()),
+                )
                 .tooltip("Couldn't check for file changes. Retry.")
                 .h(px(28.))
                 .rounded(px(CONTROL_RADIUS))
-                .border_1()
-                .border_color(theme.border_strong)
-                .bg(theme.surface)
-                .text_color(theme.text)
-                .on_click(cx.listener(|this, _, _, cx| this.request_undo_file_changes(cx)));
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.request_undo_file_changes(window, cx);
+                }));
         } else {
-            undo_button = undo_button
-                .on_click(cx.listener(|this, _, _, cx| this.request_undo_file_changes(cx)));
+            undo_button = undo_button.on_click(cx.listener(|this, _, window, cx| {
+                this.request_undo_file_changes(window, cx);
+            }));
         }
-        div().child(undo_button)
+        focus_ring(
+            div()
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.request_undo_file_changes(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(undo_button.tab_stop(false)),
+            &self.undo_button_focus,
+            window,
+            theme,
+        )
     }
 
     pub(super) fn render_undo_feedback(
@@ -239,6 +263,21 @@ impl TranscriptView {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.surface)
+            .track_focus(&self.undo_confirmation_focus)
+            .tab_stop(true)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" | "space" => this.confirm_undo_file_changes(cx),
+                    "escape" => {
+                        this.undo_phase = UndoPhase::Ready;
+                        let focus = this.undo_button_focus.clone();
+                        cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+                        cx.notify();
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
             .child(div().flex_1().text_color(theme.text).child(format!(
                 "Restore {count} {}?",
                 plural(count, "file", "files")
@@ -255,8 +294,10 @@ impl TranscriptView {
                     .label("Cancel")
                     .small()
                     .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.undo_phase = UndoPhase::Ready;
+                        let focus = this.undo_button_focus.clone();
+                        cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
                         cx.notify();
                     })),
             )
@@ -291,9 +332,9 @@ impl TranscriptView {
                             .label("Retry")
                             .small()
                             .ghost()
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.undo_result = None;
-                                this.request_undo_file_changes(cx);
+                                this.request_undo_file_changes(window, cx);
                             })),
                     ),
                 );

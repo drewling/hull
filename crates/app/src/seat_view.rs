@@ -80,9 +80,13 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
-    pub(crate) fn request_undo_file_changes(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn request_undo_file_changes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.transcript.update(cx, |transcript, cx| {
-            transcript.request_undo_file_changes(cx);
+            transcript.request_undo_file_changes(window, cx);
         });
     }
 
@@ -90,12 +94,13 @@ impl SeatView {
         &mut self,
         project: hull_core::ProjectId,
         seat: hull_core::SeatId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.target.project != project || self.target.seat != seat {
             return false;
         }
-        self.request_undo_file_changes(cx);
+        self.request_undo_file_changes(window, cx);
         true
     }
 
