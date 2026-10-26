@@ -82,7 +82,7 @@ async fn prepare_fixture() -> Fixture {
     let data_dir = scratch.path().join("hull-data");
     let project_root = data_dir.join("project");
     fs::create_dir_all(&project_root).expect("create isolated project root");
-    live_auth::copy_saved_oauth_metadata(&auth_dir, data_dir)
+    live_auth::copy_saved_oauth_metadata(&auth_dir, &data_dir)
         .unwrap_or_else(|error| panic!("copy approved saved OAuth metadata: {error}"));
     fs::write(project_root.join("seed.md"), "ORIGINAL_MARKER\n")
         .expect("seed isolated project file");
@@ -216,7 +216,7 @@ async fn signed_cli_seat_finishes_saved_todo_plan_through_project_tools_and_mcp(
     let fixture = prepare_fixture().await;
     let seat = fixture.seat.to_string();
     let prompt = r#"Use these three todo IDs/titles exactly: {"id":"10000000-0000-4000-8000-000000000001","title":"Inspect seed","status":"in_progress"}, {"id":"10000000-0000-4000-8000-000000000002","title":"Update seed","status":"pending"}, {"id":"10000000-0000-4000-8000-000000000003","title":"Verify project tools and command","status":"pending"}. Replace todo revision 0 with them. Read seed.md, then in a later tool round edit ORIGINAL_MARKER to EDITED_MARKER. Grep EDITED_MARKER, glob *.md, list the project root without a path, run shell command printf SHELL_MARKER, and call configured MCP echo with text fixture slice12 flow. If all succeed, replace the latest todo revision with the same IDs/titles, all completed. Do not invent results. Final answer exactly SEAT_FLOW_OK."#;
-    let sent = cli_output(
+    let send_output = cli_output(
         &cli,
         &fixture.data_dir,
         &[
@@ -234,10 +234,10 @@ async fn signed_cli_seat_finishes_saved_todo_plan_through_project_tools_and_mcp(
         ],
     );
     assert!(
-        sent.status.success(),
+        send_output.status.success(),
         "signed CLI send failed; stdout={} stderr={}",
-        String::from_utf8_lossy(&sent.stdout),
-        String::from_utf8_lossy(&sent.stderr)
+        String::from_utf8_lossy(&send_output.stdout),
+        String::from_utf8_lossy(&send_output.stderr)
     );
 
     let transcript_output = cli_output(
@@ -254,7 +254,7 @@ async fn signed_cli_seat_finishes_saved_todo_plan_through_project_tools_and_mcp(
         serde_json::from_slice(&transcript_output.stdout).expect("CLI returns transcript JSON");
     let rendered = assert_flow_transcript(&transcript);
     assert!(
-        String::from_utf8_lossy(&sent.stdout).contains("SEAT_FLOW_OK")
+        String::from_utf8_lossy(&send_output.stdout).contains("SEAT_FLOW_OK")
             || rendered.contains("SEAT_FLOW_OK"),
         "seat did not return the requested completion marker: {rendered}"
     );
@@ -306,6 +306,6 @@ async fn signed_cli_seat_finishes_saved_todo_plan_through_project_tools_and_mcp(
     );
     println!(
         "Live signed CLI output: {}",
-        String::from_utf8_lossy(&sent.stdout).trim()
+        String::from_utf8_lossy(&send_output.stdout).trim()
     );
 }
