@@ -12,6 +12,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Filesystem intents and undo | [staged_write.rs](src/staged_write.rs), [project_mutation.rs](src/project_mutation.rs) |
 | Project schema migrations | [migration.rs](src/migration.rs), with subsystem migrations in their owning modules |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
+| Return briefing query and event projection | [briefing.rs](src/briefing.rs), [briefing/projection.rs](src/briefing/projection.rs) |
 | Immutable routine occurrence inputs and replay hashes | [routine/occurrence_input.rs](src/routine/occurrence_input.rs) |
 
 ## Mutation and recovery

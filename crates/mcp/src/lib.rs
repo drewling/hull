@@ -7,6 +7,7 @@
 
 use std::{
     collections::HashMap,
+    error::Error as StdError,
     ffi::{OsStr, OsString},
     fmt,
     path::{Path, PathBuf},
@@ -272,6 +273,49 @@ pub enum McpError {
     Closed,
     #[error("MCP session key does not match the configured endpoint and transport")]
     EndpointMismatch,
+    #[error("{context}")]
+    Caused {
+        context: Box<Self>,
+        #[source]
+        source: McpErrorSource,
+    },
+}
+
+/// Retains an underlying MCP failure without exposing it through ordinary formatting.
+#[doc(hidden)]
+pub struct McpErrorSource(Box<dyn StdError + Send + Sync + 'static>);
+
+impl McpErrorSource {
+    fn new(source: impl StdError + Send + Sync + 'static) -> Self {
+        Self(Box::new(source))
+    }
+}
+
+impl fmt::Debug for McpErrorSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("McpErrorSource([REDACTED])")
+    }
+}
+
+impl fmt::Display for McpErrorSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("MCP error source ([REDACTED])")
+    }
+}
+
+impl StdError for McpErrorSource {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+impl McpError {
+    fn caused(context: Self, source: impl StdError + Send + Sync + 'static) -> Self {
+        Self::Caused {
+            context: Box::new(context),
+            source: McpErrorSource::new(source),
+        }
+    }
 }
 
 /// A response may have been acted on by the server. Callers must not replay it.
@@ -280,7 +324,12 @@ pub enum InvocationError {
     #[error(transparent)]
     BeforeDispatch(#[from] McpError),
     #[error("MCP call outcome is uncertain after dispatch: {reason}")]
-    Uncertain { effect_id: EffectId, reason: String },
+    Uncertain {
+        effect_id: EffectId,
+        reason: String,
+        #[source]
+        source: Option<McpErrorSource>,
+    },
 }
 
 /// A mandatory policy callback, owned by the runtime, that persists and
@@ -311,12 +360,21 @@ impl McpSession {
             .args(server.arguments)
             .current_dir(server.working_directory)
             .envs(server.environment);
-        let transport = TokioChildProcess::new(command)
-            .map_err(|_| McpError::Connection("MCP stdio server failed to start".into()))?;
+        let transport = TokioChildProcess::new(command).map_err(|source| {
+            McpError::caused(
+                McpError::Connection("MCP stdio server failed to start".into()),
+                source,
+            )
+        })?;
         let cancellation = cancellation.child_token();
         let service = initialize(transport, cancellation.clone())
             .await
-            .map_err(|_| McpError::Connection("MCP stdio initialization failed".into()))?;
+            .map_err(|source| {
+                McpError::caused(
+                    McpError::Connection("MCP stdio initialization failed".into()),
+                    source,
+                )
+            })?;
         let negotiated_protocol_version = service
             .peer_info()
             .map(|info| info.protocol_version.as_str().to_owned())
@@ -360,7 +418,12 @@ impl McpSession {
         let cancellation = cancellation.child_token();
         let service = initialize(transport, cancellation.clone())
             .await
-            .map_err(|_| McpError::Connection("Streamable HTTP initialization failed".into()))?;
+            .map_err(|source| {
+                McpError::caused(
+                    McpError::Connection("Streamable HTTP initialization failed".into()),
+                    source,
+                )
+            })?;
         let negotiated_protocol_version = service
             .peer_info()
             .map(|info| info.protocol_version.as_str().to_owned())
@@ -397,13 +460,13 @@ impl McpSession {
             let service = self.service.lock().await;
             tokio::select! {
                 () = self.cancellation.cancelled() => return Err(McpError::Closed),
-                result = service.peer().list_all_tools() => result.map_err(|_| {
+                result = service.peer().list_all_tools() => result.map_err(|source| {
                     let message = if self.key.endpoint.kind == TransportKind::StreamableHttp {
                         "Streamable HTTP tool discovery failed".to_owned()
                     } else {
                         "MCP stdio tool discovery failed".to_owned()
                     };
-                    McpError::Discovery(message)
+                    McpError::caused(McpError::Discovery(message), source)
                 })?,
             }
         };
@@ -415,8 +478,12 @@ impl McpSession {
         if let Some(duplicate) = schemas.windows(2).find(|pair| pair[0].name == pair[1].name) {
             return Err(McpError::DuplicateTool(duplicate[0].name.clone()));
         }
-        let serialized = serde_json::to_vec(&schemas)
-            .map_err(|_| McpError::Discovery("MCP tool catalog serialization failed".into()))?;
+        let serialized = serde_json::to_vec(&schemas).map_err(|source| {
+            McpError::caused(
+                McpError::Discovery("MCP tool catalog serialization failed".into()),
+                source,
+            )
+        })?;
         let revision = ContentHash::sha256(&serialized);
         let tool_hashes = schemas
             .iter()
@@ -452,7 +519,7 @@ impl McpSession {
         let remaining = call.deadline.as_utc() - chrono::Utc::now();
         let timeout = remaining
             .to_std()
-            .map_err(|_| McpError::DeadlineBeforeDispatch)?;
+            .map_err(|source| McpError::caused(McpError::DeadlineBeforeDispatch, source))?;
         let deadline = tokio::time::Instant::now() + timeout;
         if call.context.scope.project() != self.key.project {
             return Err(McpError::ScopeMismatch.into());
@@ -486,22 +553,24 @@ impl McpSession {
             CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);
         let response = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return Err(InvocationError::Uncertain { effect_id, reason: "cancelled after dispatch".into() }),
-            () = self.cancellation.cancelled() => return Err(InvocationError::Uncertain { effect_id, reason: "session closed after dispatch".into() }),
-            () = tokio::time::sleep_until(deadline) => return Err(InvocationError::Uncertain { effect_id, reason: "deadline elapsed after dispatch".into() }),
-            result = service.call_tool_once(request) => result.map_err(|_| InvocationError::Uncertain {
+            () = cancellation.cancelled() => return Err(InvocationError::Uncertain { effect_id, reason: "cancelled after dispatch".into(), source: None }),
+            () = self.cancellation.cancelled() => return Err(InvocationError::Uncertain { effect_id, reason: "session closed after dispatch".into(), source: None }),
+            () = tokio::time::sleep_until(deadline) => return Err(InvocationError::Uncertain { effect_id, reason: "deadline elapsed after dispatch".into(), source: None }),
+            result = service.call_tool_once(request) => result.map_err(|source| InvocationError::Uncertain {
                 effect_id,
                 reason: if self.key.endpoint.kind == TransportKind::StreamableHttp {
                     "Streamable HTTP tool call failed".to_owned()
                 } else {
                     "MCP stdio tool call failed".to_owned()
                 },
+                source: Some(McpErrorSource::new(source)),
             })?,
         };
         let rmcp::model::CallToolResponse::Complete(response) = response else {
             return Err(InvocationError::Uncertain {
                 effect_id,
                 reason: "server returned a non-final tool response".into(),
+                source: None,
             });
         };
         let content = response
@@ -552,6 +621,7 @@ impl McpSession {
             return Err(InvocationError::Uncertain {
                 effect_id,
                 reason: reason.into(),
+                source: None,
             });
         }
         Ok(())
@@ -590,11 +660,17 @@ impl McpSession {
             .close_with_timeout(Duration::from_secs(2))
             .await
             .map(|_| ())
-            .map_err(|_| {
+            .map_err(|source| {
                 if self.key.endpoint.kind == TransportKind::StreamableHttp {
-                    McpError::Connection("Streamable HTTP close failed".into())
+                    McpError::caused(
+                        McpError::Connection("Streamable HTTP close failed".into()),
+                        source,
+                    )
                 } else {
-                    McpError::Connection("MCP stdio close failed".into())
+                    McpError::caused(
+                        McpError::Connection("MCP stdio close failed".into()),
+                        source,
+                    )
                 }
             })
     }
@@ -615,18 +691,29 @@ where
     tokio::select! {
         () = cancellation.cancelled() => Err(McpError::Closed),
         result = ().serve_with_lifecycle(transport, lifecycle) => {
-            result.map_err(|_| {
-                McpError::Connection("MCP transport initialization failed".into())
+            result.map_err(|source| {
+                McpError::caused(
+                    McpError::Connection("MCP transport initialization failed".into()),
+                    source,
+                )
             })
         }
     }
 }
 
 fn to_tool_schema(tool: RemoteTool) -> Result<ToolSchema, McpError> {
-    let schema = serde_json::to_value(tool.input_schema)
-        .map_err(|_| McpError::Discovery("MCP tool schema serialization failed".into()))?;
-    let bytes = serde_json::to_vec(&schema)
-        .map_err(|_| McpError::Discovery("MCP tool schema serialization failed".into()))?;
+    let schema = serde_json::to_value(tool.input_schema).map_err(|source| {
+        McpError::caused(
+            McpError::Discovery("MCP tool schema serialization failed".into()),
+            source,
+        )
+    })?;
+    let bytes = serde_json::to_vec(&schema).map_err(|source| {
+        McpError::caused(
+            McpError::Discovery("MCP tool schema serialization failed".into()),
+            source,
+        )
+    })?;
     Ok(ToolSchema {
         name: tool.name.into_owned(),
         version: 1,
@@ -649,7 +736,7 @@ mod tests {
 
     use hull_core::{ContentHash, ProjectId};
 
-    use super::{SessionKey, StdioServer, TransportIdentity};
+    use super::{McpSession, SessionKey, StdioServer, TransportIdentity};
 
     fn hash(label: &str) -> ContentHash {
         ContentHash::sha256(label.as_bytes())
@@ -799,6 +886,50 @@ mod tests {
         assert!(!debug.contains(marker));
         assert!(!debug.contains("credential-revision-secret"));
         assert!(!debug.contains("authorization-context-secret"));
+    }
+
+    #[tokio::test]
+    async fn stdio_start_failure_keeps_its_source_without_exposing_process_details() {
+        use std::error::Error as _;
+
+        let root = std::env::temp_dir();
+        let project = ProjectId::new();
+        let server = StdioServer {
+            program: root.join(format!("missing-mcp-server-{}", ProjectId::new())),
+            arguments: Vec::new(),
+            working_directory: root.clone(),
+            environment: Vec::new(),
+        };
+        let key = make_key(
+            project,
+            &root,
+            TransportIdentity::stdio(&server),
+            "credential-ref",
+            "credential-revision",
+            "authorization-context",
+        );
+
+        let Err(error) =
+            McpSession::connect_stdio(key, server, tokio_util::sync::CancellationToken::new())
+                .await
+        else {
+            panic!("the fixture executable does not exist");
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "MCP connection failed: MCP stdio server failed to start"
+        );
+        let source = error.source().expect("the typed source is retained");
+        assert!(
+            source
+                .source()
+                .and_then(|source| source.downcast_ref::<std::io::Error>())
+                .is_some()
+        );
+        let diagnostic = format!("{error:?}");
+        assert!(diagnostic.contains("[REDACTED]"));
+        assert!(!diagnostic.contains("missing-mcp-server-"));
     }
 
     #[test]
