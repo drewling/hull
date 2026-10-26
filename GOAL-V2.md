@@ -8,7 +8,7 @@ Hull V2 lets a team reuse the user's existing skill and command files, run autho
 
 V1 still owns ordinary shell/MCP work, durable todos and their nudge, editing/search, turn limits, compaction, caching and headless use. The preserved `design-architect/slice10-contract` branch has been merged as planning input. Its turn cap and visible Schedule-mode prompt layers already landed in V1, so they are not new V2 deliverables. Routine creation and Schedule remain the existing V1 follow-ups. Further composer modes need their own user job before entering scope.
 
-The [one-switch autonomy contract](docs/architecture/autonomy.md) applies unchanged: ordinary project and machine work needs no approval prompt. Ask only for spending money, client-facing sends or irreversible harm outside the project. Skills, commands and hooks cannot grant more authority, undo root checks or bypass cancellation, human control and harness limits. No project-hook approval or reapproval system is introduced.
+The [one-switch autonomy contract](docs/architecture/autonomy.md) applies unchanged: ordinary project and machine work needs no approval prompt. There is no ask-first list or per-action approval gate. Skills, commands and hooks cannot grant more authority, undo root checks or bypass cancellation, human control and harness limits. No project-hook approval or reapproval system is introduced.
 
 ## 01: Skills and slash commands
 
@@ -34,7 +34,7 @@ Read user and project `hooks.json` and the supported hooks section of `.claude/s
 | `PreToolUse` | tool-name pattern | Continue, deny, or supply validated replacement input before any dispatch. |
 | `PostToolUse` | tool-name pattern | Give the seat feedback about the recorded result, never claim to undo the effect. |
 | `PreCompact` | manual or automatic | Add keep-context or save authored resume context before compaction. |
-| `Stop` | normal model completion | Ask the seat to continue with an explicit reason, subject to the same remaining turn/cost limits. |
+| `Stop` | normal model completion | Ask the seat to continue with an explicit reason, respecting any limit explicitly configured through the headless CLI, with no default turn or cost cap. |
 
 Hooks receive JSON on stdin with `session_id`, `cwd`, `hook_event_name` and the applicable prompt/tool/result fields. Exit 0 continues and accepts supported JSON context/output. Exit 2 stops only a preventable action for that event or requests bounded continuation on Stop. Other exits and malformed output are visible hook errors, not a successful veto. PostToolUse failures cannot roll back an external action. Keep the authored 60-second default timeout configurable and cancellable, with bounded output. A failed hook must not masquerade as a passed check.
 
@@ -59,7 +59,7 @@ The existing provider/model picker records a pending seat selection while a turn
 
 ## 04: Agent-run team
 
-Seats are system prompts, and the lead decides what new seats say. Lead-only tools wrap existing Runtime team/work commands for pods, seats, missions, slices, assignment, delegation, asking a lead and seat definitions. Agents communicate through queue create/claim/handoff/block, including atomic close-and-successor creation on Hull's existing QueueItem events, borrowing the OpenRig idea rather than code. There is no seat-count cap. Include a proactive default lead prompt, an explicit per-seat cost cap without an invented default, live sidebar/briefing changes and safe agent-mediated undo. Only provider/model is a manual team-setting UI control. Depends on the Pod entity and mission/slice projections. See [slice 04](missions/hull-v2/slices/04-agent-run-team/SPEC.md).
+Seats are system prompts, and the lead decides what new seats say. Lead-only tools wrap existing Runtime team/work commands for pods, seats, missions, slices, assignment, delegation, asking a lead and seat definitions. Agents communicate through queue create/claim/handoff/block, including atomic close-and-successor creation on Hull's existing QueueItem events, borrowing the OpenRig idea rather than code. There is no seat-count or seat spend cap, including agent-created seats. Include a proactive default lead prompt, live sidebar/briefing changes and safe agent-mediated undo. Only provider/model is a manual team-setting UI control. Depends on the Pod entity and mission/slice projections. See [slice 04](missions/hull-v2/slices/04-agent-run-team/SPEC.md).
 
 ## 05: The operator
 

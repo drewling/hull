@@ -12,7 +12,7 @@ The briefing must link to actual decisions and events so the user can see what h
 
 - One app-wide autonomy switch controls ordinary automatic answers. No second self-answer switch or evaluation unlock.
 - Ordinary project and machine work, shell and configured MCP tools proceed without approval prompts. Keep existing project-root checks, run ownership, human takeover and recovery.
-- Ask only for spending money, client-facing sends and irreversible harm outside the project. Apply that limit to the actual consequence, not an entire tool transport.
+- There is no ask-first list or per-action approval gate. Consequence categories do not create inbox holds.
 - Store records automatic answer, basis, event, receipt and continuation through the normal path. The transcript and return briefing show the result and anything still waiting.
 
 Presence/briefing storage is not proof that these paths are complete. Follow [PROGRESS](PROGRESS.md) in the existing numeric slice order. This docs change adds no tests or gates and does not stop current implementation PRs.
