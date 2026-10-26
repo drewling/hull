@@ -31,7 +31,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if authorization, replay, revision, interval, or journal validation fails.
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "The owned presence command is the Store's immutable input and is consumed by its receipt and persistence path."
+    )]
     pub fn set_presence(&self, input: SetPresenceInput) -> Result<CommitReceipt, StoreError> {
         let hash = payload_hash(
             "set_presence",
@@ -141,7 +144,10 @@ impl Store {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This bounded read assembles the authorized presence snapshot and its intervals from one consistent transaction."
+)]
 pub(super) fn load_presence(
     transaction: &Transaction<'_>,
 ) -> Result<(AwayPolicy, Vec<AwayInterval>), StoreError> {
