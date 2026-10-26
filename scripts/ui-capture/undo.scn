@@ -3,6 +3,11 @@ shot base
 enter
 sleep:1200
 shot undo-enabled
+click:1290,140
+sleep:400
+shot seat-header-overflow
+esc
+sleep:200
 cmd+k
 text:Undo_file_changes
 enter

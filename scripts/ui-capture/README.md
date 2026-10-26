@@ -57,7 +57,7 @@ HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-ap
 HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-running-dark" dark 1280x900 scripts/ui-capture/undo-running.scn -- --data-dir "$UNDO_RUNNING"
 ```
 
-The `undo.scn` flow selects a seat, captures the available toolbar action, then invokes it from the keyboard palette and captures the inline confirmation. Use `undo-result.scn` with the conflict fixture for the per-path result, and `undo-running.scn` with a real active-run fixture to verify the idle-only action is disabled while the transcript remains read-only. Use a fresh fixture directory for each run because confirming Undo changes its Store data. The capture seed writes only to its requested scratch directory and uses the normal Store snapshot APIs. Never point it at the user's Hull data directory.
+The `undo.scn` flow selects a seat, captures the available action in the seat header overflow, then invokes it from the keyboard palette and captures the confirmation. Use `undo-result.scn` with the conflict fixture for the per-path result, and `undo-running.scn` with a real active-run fixture to verify the idle-only menu action is disabled while the transcript remains read-only. Use a fresh fixture directory for each run because confirming Undo changes its Store data. The capture seed writes only to its requested scratch directory and uses the normal Store snapshot APIs. Never point it at the user's Hull data directory.
 
 Limits:
 
