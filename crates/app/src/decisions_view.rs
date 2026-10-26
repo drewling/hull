@@ -430,6 +430,7 @@ impl DecisionsView {
         if self.state.select(Some(id)) {
             self.detail_open = true;
             self.editor_decision = Some(id);
+            focus_inbox_after_selection(window.bounds().size.width, &self.focus_handle, window, cx);
             self.confirmation = None;
             let draft = self.state.draft.clone();
             self.editor
@@ -1584,6 +1585,17 @@ fn continuation_wake(payload: &DecisionResponsePayload) -> Option<WakeId> {
     matches!(payload, DecisionResponsePayload::ResolveBlock { .. }).then(WakeId::new)
 }
 
+fn focus_inbox_after_selection(
+    width: gpui::Pixels,
+    focus_handle: &FocusHandle,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    if width < px(1100.) {
+        focus_handle.focus(window, cx);
+    }
+}
+
 fn first_visible_decision_id(state: &InboxState) -> Option<DecisionId> {
     state.visible_rows().next().map(|row| row.request.id)
 }
@@ -1806,6 +1818,61 @@ mod tests {
         window.update(|window, cx| stops[0].1.focus(window, cx));
 
         crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+    }
+
+    struct InboxRootFocusHarness {
+        focus: FocusHandle,
+    }
+
+    impl Render for InboxRootFocusHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().track_focus(&self.focus).child("Inbox detail")
+        }
+    }
+
+    #[gpui::test]
+    fn narrow_inbox_keeps_root_focus_for_j_then_k_in_detail(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let focus_for_window = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let focus_for_setup = focus_for_window.clone();
+        let (_root, window) = test_cx.add_window_view(move |window, cx| {
+            let focus = cx.focus_handle();
+            *focus_for_setup.borrow_mut() = Some(focus.clone());
+            let content = cx.new(|_| InboxRootFocusHarness { focus });
+            gpui_kit::base::Root::new(content, window, cx)
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+
+        let focus = focus_for_window
+            .borrow()
+            .clone()
+            .expect("Inbox root focus handle is created");
+        window.update(|window, cx| {
+            focus_inbox_after_selection(px(900.), &focus, window, cx);
+            assert!(focus.is_focused(window));
+        });
+
+        let (first, _) = crate::decisions::tests::fixture();
+        let (mut second, _) = crate::decisions::tests::fixture();
+        second.request.scope = first.request.scope.clone();
+        let first_id = first.request.id;
+        let second_id = second.request.id;
+        let mut state = InboxState::default();
+        state.rows = vec![first, second];
+        state.select(Some(first_id));
+        let detail_context = InboxKeyContext {
+            detail_open: true,
+            ..InboxKeyContext::default()
+        };
+
+        let InboxKeyAction::MoveSelection(1) = inbox_key_action("j", detail_context) else {
+            panic!("J should move selection while narrow detail is open");
+        };
+        assert_eq!(state.move_selection(1), Some(second_id));
+        let InboxKeyAction::MoveSelection(-1) = inbox_key_action("k", detail_context) else {
+            panic!("K should move selection while narrow detail is open");
+        };
+        assert_eq!(state.move_selection(-1), Some(first_id));
     }
 
     #[test]
