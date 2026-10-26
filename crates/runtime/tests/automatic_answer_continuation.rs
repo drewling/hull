@@ -755,7 +755,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
 
 #[tokio::test]
 async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation() {
-    let h = harness().await;
+    let h = Box::pin(harness()).await;
     let answer = automatic_answer(&h);
     let receipt = h
         .runtime

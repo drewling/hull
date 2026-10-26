@@ -328,7 +328,7 @@ async fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
-    match run(&options).await {
+    match Box::pin(run(&options)).await {
         Ok(summary) => {
             println!(
                 "provider={} model={} status=success stage=complete tool_result_ok={}",

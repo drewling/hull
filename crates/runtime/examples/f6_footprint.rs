@@ -91,7 +91,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args().any(|arg| arg == "--smoke") {
         for state in ["idle", "active"] {
             for sample in 1..=SAMPLES {
-                let observation = measure_cell(1, state, sample).await?;
+                let observation = Box::pin(measure_cell(1, state, sample)).await?;
                 println!(
                     "smoke,1,{state},{sample},startup_ms={:.3},rss_start_kib={},rss_end_kib={},cpu_percent={:.3}",
                     observation.startup_ms,
@@ -117,7 +117,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     for seats in [0, 1, 5, 20] {
         for state in ["idle", "active"] {
             for sample in 1..=SAMPLES {
-                let observation = measure_cell(seats, state, sample).await?;
+                let observation = Box::pin(measure_cell(seats, state, sample)).await?;
                 println!(
                     "{seats},{state},{sample},{:.3},{},{},{:.3},{:.3}",
                     observation.startup_ms,

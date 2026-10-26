@@ -6184,7 +6184,7 @@ async fn pre_tool_use_transform_reaches_file_write_after_schema_and_path_checks(
     .replace('\'', "'\\''");
     let command = format!("cat >/dev/null; printf '%s' '{transformed}'");
     let (runtime, _project, run, project_root, submission) =
-        run_hooked_project_write(root.path(), initial, &command).await;
+        Box::pin(run_hooked_project_write(root.path(), initial, &command)).await;
     assert!(
         submission.is_ok(),
         "safe transformed input should dispatch: {submission:?}"
@@ -6221,8 +6221,12 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
     .to_string()
     .replace('\'', "'\\''");
     let command = format!("cat >/dev/null; printf '%s' '{invalid}'");
-    let (runtime, _project, run, project_root, submission) =
-        run_hooked_project_write(root.path(), initial.clone(), &command).await;
+    let (runtime, _project, run, project_root, submission) = Box::pin(run_hooked_project_write(
+        root.path(),
+        initial.clone(),
+        &command,
+    ))
+    .await;
     assert!(
         submission.is_ok(),
         "schema rejection should be returned as a tool result: {submission:?}"
@@ -6238,8 +6242,12 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let root = tempfile::tempdir().unwrap();
-    let (runtime, _project, run, project_root, submission) =
-        run_hooked_project_write(root.path(), initial.clone(), "cat >/dev/null; exit 2").await;
+    let (runtime, _project, run, project_root, submission) = Box::pin(run_hooked_project_write(
+        root.path(),
+        initial.clone(),
+        "cat >/dev/null; exit 2",
+    ))
+    .await;
     assert!(
         submission.is_ok(),
         "veto should be returned as a tool result: {submission:?}"
@@ -6269,7 +6277,7 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
     .replace('\'', "'\\''");
     let command = format!("cat >/dev/null; printf '%s' '{traversal}'");
     let (runtime, _project, _run, project_root, submission) =
-        run_hooked_project_write(root.path(), initial, &command).await;
+        Box::pin(run_hooked_project_write(root.path(), initial, &command)).await;
     assert!(matches!(
         submission,
         Err(RuntimeError::InvalidToolArguments)
