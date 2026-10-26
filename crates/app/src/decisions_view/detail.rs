@@ -525,9 +525,8 @@ impl DecisionsView {
 
     fn render_answer_footer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let can_answer = self.state.selected().is_some_and(|snapshot| {
-            !snapshot.request.response_options.is_empty()
-                && (snapshot.request.response_options.len() == 1
-                    || self.current_proposal_is_actionable())
+            let choices = answer_choices(&snapshot.request, &self.state.draft);
+            !choices.is_empty() && (choices.len() == 1 || self.current_proposal_is_actionable())
         });
         div()
             .w_full()
@@ -557,7 +556,19 @@ impl DecisionsView {
                     .small()
                     .primary()
                     .disabled(!can_answer || self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.accept_selected(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.current_proposal_is_actionable() {
+                            this.accept_selected(cx);
+                            return;
+                        }
+                        let Some(snapshot) = this.state.selected() else {
+                            return;
+                        };
+                        let choices = answer_choices(&snapshot.request, &this.state.draft);
+                        if let [(option, payload, _)] = choices.as_slice() {
+                            this.choose(*option, payload.clone(), true, cx);
+                        }
+                    })),
             )
     }
 
