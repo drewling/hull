@@ -26,13 +26,14 @@ use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 const WINDOW: Duration = Duration::from_secs(20);
@@ -73,7 +74,18 @@ impl Provider for FixtureProvider {
 
 struct McpFixtureProvider {
     calls: AtomicUsize,
-    started: Arc<AtomicUsize>,
+    gate: Arc<McpProviderGate>,
+}
+
+struct McpProviderGate {
+    active: AtomicUsize,
+    held: watch::Sender<bool>,
+}
+
+impl McpProviderGate {
+    fn set_held(&self, held: bool) {
+        self.held.send_replace(held);
+    }
 }
 
 impl Provider for McpFixtureProvider {
@@ -95,10 +107,16 @@ impl Provider for McpFixtureProvider {
                 .any(|block| matches!(block, ContentBlock::ToolResult(_)))
         });
         let call_number = self.calls.fetch_add(1, Ordering::SeqCst);
-        if !has_tool_result {
-            self.started.fetch_add(1, Ordering::SeqCst);
-        }
+        let gate = self.gate.clone();
+        let mut held = gate.held.subscribe();
         Box::pin(async move {
+            if has_tool_result {
+                gate.active.fetch_add(1, Ordering::SeqCst);
+                while *held.borrow() {
+                    held.changed().await.map_err(|_| ProviderError::Transient)?;
+                }
+                gate.active.fetch_sub(1, Ordering::SeqCst);
+            }
             tokio::time::sleep(Duration::from_millis(300)).await;
             let events = if has_tool_result {
                 vec![
@@ -447,7 +465,11 @@ async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
             ]),
         },
     );
-    let provider_started = Arc::new(AtomicUsize::new(0));
+    let (held, _) = watch::channel(false);
+    let provider_gate = Arc::new(McpProviderGate {
+        active: AtomicUsize::new(0),
+        held,
+    });
     let runtime = Runtime::new_with_mcp_servers(
         Store::open(root.join("mcp-cycle.sqlite"))?,
         root.join("mcp-cycle-artifacts"),
@@ -457,7 +479,7 @@ async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
             name: "F6 local MCP fixture provider".into(),
             adapter: Arc::new(McpFixtureProvider {
                 calls: AtomicUsize::new(0),
-                started: provider_started.clone(),
+                gate: provider_gate.clone(),
             }),
         }],
         Vec::new(),
@@ -471,7 +493,7 @@ async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
         runtime.clone(),
         project_a,
         route_id.clone(),
-        provider_started,
+        provider_gate,
         call_log_a.clone(),
         start_marker_a.clone(),
     )
@@ -529,22 +551,30 @@ async fn run_project_a_cycle(
     runtime: Runtime,
     project: ProjectId,
     route: RouteId,
-    provider_started: Arc<AtomicUsize>,
+    provider_gate: Arc<McpProviderGate>,
     call_log: PathBuf,
     start_marker: PathBuf,
 ) -> Result<(), Box<dyn Error>> {
+    provider_gate.set_held(true);
     let first_work = run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route.clone());
     tokio::pin!(first_work);
     tokio::select! {
-        result = &mut first_work => result?,
-        result = wait_for_provider_calls(&provider_started, 1) => {
+        result = &mut first_work => {
             result?;
-            print_mcp_stage("grow-1", 1, &process_tree_usage(std::process::id())?);
-            first_work.await?;
+            return Err("single MCP work item finished before the held-response barrier".into());
         }
+        result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
     }
+    print_mcp_stage(
+        "grow-1",
+        &provider_gate,
+        &process_tree_usage(std::process::id())?,
+    );
+    provider_gate.set_held(false);
+    first_work.await?;
 
     let seats: Vec<_> = (0..20).map(|_| SeatId::new()).collect();
+    provider_gate.set_held(true);
     let growth = seats
         .iter()
         .copied()
@@ -554,26 +584,38 @@ async fn run_project_a_cycle(
     tokio::select! {
         results = &mut growth => {
             for result in results { result?; }
+            return Err("20-work-item MCP stage finished before the held-response barrier".into());
         }
-        result = wait_for_provider_calls(&provider_started, 21) => {
-            result?;
-            print_mcp_stage("grow-20", 20, &process_tree_usage(std::process::id())?);
-            for result in growth.await { result?; }
-        }
+        result = wait_for_active_provider_responses(&provider_gate, 20) => result?,
+    }
+    print_mcp_stage(
+        "grow-20",
+        &provider_gate,
+        &process_tree_usage(std::process::id())?,
+    );
+    provider_gate.set_held(false);
+    for result in growth.await {
+        result?;
     }
     verify_mcp_stage(&call_log, &start_marker, 21)?;
 
     let shrink_work = run_fixture_mcp_work(runtime, project, seats[0], route);
+    provider_gate.set_held(true);
     tokio::pin!(shrink_work);
-    let shrink_target = provider_started.load(Ordering::SeqCst) + 1;
     tokio::select! {
-        result = &mut shrink_work => result?,
-        result = wait_for_provider_calls(&provider_started, shrink_target) => {
+        result = &mut shrink_work => {
             result?;
-            print_mcp_stage("shrink-1", 1, &process_tree_usage(std::process::id())?);
-            shrink_work.await?;
+            return Err("shrink MCP work item finished before the held-response barrier".into());
         }
+        result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
     }
+    print_mcp_stage(
+        "shrink-1",
+        &provider_gate,
+        &process_tree_usage(std::process::id())?,
+    );
+    provider_gate.set_held(false);
+    shrink_work.await?;
     verify_mcp_stage(&call_log, &start_marker, 22)?;
     Ok(())
 }
@@ -708,9 +750,10 @@ fn call_log_lines(path: &Path) -> usize {
     })
 }
 
-fn print_mcp_stage(stage: &str, active_work_items: usize, usage: &ProcessTreeUsage) {
+fn print_mcp_stage(stage: &str, gate: &McpProviderGate, usage: &ProcessTreeUsage) {
+    let active_work_items = gate.active.load(Ordering::SeqCst);
     println!(
-        "mcp_cycle,stage={stage},active_work_items={active_work_items},runner_rss_kib={},tree_rss_kib={},child_rss_kib={},process_count={},pids={},fd_count={}",
+        "mcp_cycle,stage={stage},barrier=held_provider_responses,active_work_items={active_work_items},runner_rss_kib={},tree_rss_kib={},child_rss_kib={},process_count={},pids={},fd_count={}",
         usage.runner_rss_kib,
         usage.tree_rss_kib,
         usage.child_rss_kib,
@@ -735,12 +778,12 @@ async fn wait_for_marker(path: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-async fn wait_for_provider_calls(
-    started: &AtomicUsize,
+async fn wait_for_active_provider_responses(
+    gate: &McpProviderGate,
     target: usize,
 ) -> Result<(), Box<dyn Error>> {
     tokio::time::timeout(Duration::from_secs(10), async {
-        while started.load(Ordering::SeqCst) < target {
+        while gate.active.load(Ordering::SeqCst) != target {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
     })
@@ -748,7 +791,7 @@ async fn wait_for_provider_calls(
     .map_err(|_| {
         std::io::Error::new(
             std::io::ErrorKind::TimedOut,
-            "fixture provider did not reach the requested active-work count",
+            "fixture provider did not reach the exact held-response work count",
         )
     })?;
     Ok(())
@@ -881,11 +924,15 @@ impl DescriptorSnapshot {
 }
 
 fn process_tree_usage(root_pid: u32) -> Result<ProcessTreeUsage, Box<dyn Error>> {
-    let output = Command::new("ps")
+    let sampler = Command::new("ps")
         .args([
             "-ax", "-o", "pid=", "-o", "ppid=", "-o", "rss=", "-o", "cputime=",
         ])
-        .output()?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let sampler_pid = sampler.id();
+    let output = sampler.wait_with_output()?;
     if !output.status.success() {
         return Err("ps could not read process-tree metrics".into());
     }
@@ -915,9 +962,14 @@ fn process_tree_usage(root_pid: u32) -> Result<ProcessTreeUsage, Box<dyn Error>>
         rss_by_pid.insert(pid, rss);
         cpu_by_pid.insert(pid, cpu);
     }
+    // The process listing includes the `ps` subprocess launched to collect it. Exclude it so
+    // instrumentation is not reported as workload RSS/process count or passed to `lsof`.
+    parents.remove(&sampler_pid);
+    rss_by_pid.remove(&sampler_pid);
+    cpu_by_pid.remove(&sampler_pid);
     let runner_rss_kib = *rss_by_pid
         .get(&root_pid)
-        .ok_or("ps omitted the benchmark process")?;
+        .ok_or_else(|| format!("ps omitted benchmark process {root_pid}"))?;
     let runner_cpu_seconds = *cpu_by_pid
         .get(&root_pid)
         .ok_or("ps omitted benchmark CPU time")?;
