@@ -449,40 +449,16 @@ async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
             "project-b",
         )?,
     ];
-    let provider_id = ProviderId::from("f6-mcp-fixture-provider");
     let route_id = RouteId::from(MCP_ROUTE);
-    let route = Route::new(
-        route_id.clone(),
-        provider_id.clone(),
-        "https://fixture.invalid",
-        "fixture-mcp-model",
-        None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
-    );
     let (held, _) = watch::channel(false);
     let provider_gate = Arc::new(McpProviderGate {
         active: AtomicUsize::new(0),
         held,
     });
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(root.join("mcp-cycle.sqlite"))?,
-        root.join("mcp-cycle-artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "F6 local MCP fixture provider".into(),
-            adapter: Arc::new(McpFixtureProvider {
-                calls: AtomicUsize::new(0),
-                gate: provider_gate.clone(),
-            }),
-        }],
-        Vec::new(),
+    let runtime = make_mcp_runtime(
+        &root,
+        route_id.clone(),
+        provider_gate.clone(),
         registrations,
     )
     .await?;
@@ -521,6 +497,45 @@ async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
     );
     fs::remove_dir_all(root)?;
     Ok(())
+}
+
+async fn make_mcp_runtime(
+    root: &Path,
+    route_id: RouteId,
+    gate: Arc<McpProviderGate>,
+    registrations: Vec<McpServerRegistration>,
+) -> Result<Runtime, Box<dyn Error>> {
+    let provider_id = ProviderId::from("f6-mcp-fixture-provider");
+    let route = Route::new(
+        route_id,
+        provider_id.clone(),
+        "https://fixture.invalid",
+        "fixture-mcp-model",
+        None,
+        RouteCapabilities {
+            required: CapabilityRequirements::from_iter([Capability::Streaming]),
+            available: CapabilityAvailability::from_iter([
+                Capability::Streaming,
+                Capability::ToolCalls,
+            ]),
+        },
+    );
+    Ok(Runtime::new_with_mcp_servers(
+        Store::open(root.join("mcp-cycle.sqlite"))?,
+        root.join("mcp-cycle-artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "F6 local MCP fixture provider".into(),
+            adapter: Arc::new(McpFixtureProvider {
+                calls: AtomicUsize::new(0),
+                gate,
+            }),
+        }],
+        Vec::new(),
+        registrations,
+    )
+    .await?)
 }
 
 async fn run_project_b_isolation(
