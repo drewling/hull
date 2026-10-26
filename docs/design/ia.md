@@ -26,7 +26,7 @@ Use `CONTROL_RADIUS` (6 px) for controls and `SURFACE_RADIUS` (8 px) for grouped
 | Away briefing | "What happened while I was gone?" | When you're back: a short summary, decisions made for you and why (each one reviewable), what's still waiting, and what failed | Review a decision, undo where possible, open an item | The Linear Pulse digest. Codex's daily work brief. |
 | Routines | "Run this every morning, or once on Friday" | A list for each project: name, schedule, the seats, last run, next run, and where the result lands (the Inbox or the briefing) | New routine, Run now, Pause, Edit | The Codex automations list. Cursor's /loop. |
 | Settings | "Set providers, models, away rules" | Sections: Providers and fallback, Models per seat type, Away mode never-list, Idle shutdown, Appearance, Shortcuts | Edit in place, with no Save button | The Zed settings editor. |
-| Onboarding | "Get from nothing to a running team" | Add a project (folder picker), then pick or generate seats, then connect a provider, then first work. Each step can be skipped. | Add project, Skip | The Conductor add-repository flow. The Zed welcome screen. |
+| Onboarding | "Get from nothing to a running team" | Add a project (folder picker), then connect a provider, then first work. Agents set up the seats the work needs. Each step can be skipped. | Add project, Skip | The Conductor add-repository flow. The Zed welcome screen. |
 | Palette and menus | "Do anything from the keyboard" | Cmd-K palette with every action, each with a reason when it can't run. Native menus mirror it: File (New project, New work), View (Inbox, sidebar), Seat (Take control, Hand back). | Cmd-K, the menu bar | Zed's command palette. The Linear Cmd-K. |
 
 ## Project home layout
@@ -62,7 +62,7 @@ Keyboard: J and K move across all rows in page order, Enter opens, Cmd-N opens N
 
 All are in-app screenshots, not docs pages. Mobbin shots are public curated captures.
 
-- [sidebar.png](ia/sidebar.png): Linear. Teams expand like a dropdown into their contents. Hull projects copy this, with Needs you, Active work and Seats as the children.
+- [sidebar.png](ia/sidebar.png): Linear. Teams expand like a dropdown into their contents. Hull projects copy this, with Needs you, Missions and Pods as the children.
 - [inbox.png](ia/inbox.png): Linear Inbox. Count in the sidebar, list and detail side by side, title plus a one-line reason plus age on each row.
 - [project-home.png](ia/project-home.png): Linear project overview. Header properties, latest update, progress and activity.
 - [seat-view-zed.webp](ia/seat-view-zed.webp): Zed agent panel, from zed.dev/agentic. A full-width thread, your message in a card, the reply as plain text, a compact edits bar and the composer at the bottom.
