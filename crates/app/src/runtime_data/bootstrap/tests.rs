@@ -9,8 +9,8 @@ use hull_core::{
     ModelStateRevision, ProjectId, ProjectRelativePath, SourcePermissions, SourceRevision,
     SourceStatus, TaskId, Timestamp, UserModelId, ViewAvailability,
 };
+use hull_runtime::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
 use hull_runtime::{RuntimeCommand, ShutdownMode};
-use hull_store::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
 use std::{fs, sync::Arc, thread, time::Duration};
 use uuid::Uuid;
 
