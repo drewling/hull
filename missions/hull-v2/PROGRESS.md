@@ -2,7 +2,7 @@
 
 ## Current state
 
-2026-10-26 quality pass: finish and land existing open PRs, but start no new features until the pass is complete. The queued V2 builds below, including 03b, team/Pods work and the operator, are paused rather than cancelled. The remove-work-blocking-limits slice draft remains preserved in design-architect's local scratch, not published or accepted. The [quality-pass plan](QUALITY-PASS.md) records owners, strict A1-to-A5 order and done checks, followed by a final code-aligned docs sweep. Existing branches and sessions stay intact.
+2026-10-26 15:43 authorization supersedes the blanket feature pause: assigned nonoverlapping work may proceed before B11 and the final documentation sweep. Current queue: compaction design, unlimited-default verification, then [06 Remove work-blocking limits](slices/06-remove-work-blocking-limits/SPEC.md). Main-lead coordinates build owners and overlapping files. Publishing this contract does not prove limits removed or activate every queued feature. The [quality-pass plan](QUALITY-PASS.md) retains unfinished quality work and the final code-aligned docs sweep last. Existing branches and sessions stay intact.
 
 Build specifications reconciled on 2026-10-25 against current main and the one-switch autonomy. Implementation is queued after V1 slice 12, slice 04 acceptance and Open nits, in that order, not parked at specification. All slice proof boxes remain unchecked. The preserved slice10-contract branch is merged as input. The only V1 document change is the approved build queue.
 
@@ -16,7 +16,8 @@ First after the quality pass: **[Claude CLI provider adapter](CLAUDE-CLI-SPEC.md
 4. **03b Model change at turn end.** [SPEC](slices/03b-model-change/SPEC.md), [steps](slices/03b-model-change/PROGRESS.md): the model picker records a pending provider/model and applies it after the current admitted turn, without interrupting work.
 5. **04 Agent-run team.** [SPEC](slices/04-agent-run-team/SPEC.md), [steps](slices/04-agent-run-team/PROGRESS.md): lead-only tools reuse existing team/work commands, default lead prompt and live reversible sidebar changes. Depends on the Pod entity and mission/slice projection PRs. No seat-count or seat spend cap, including agent-created seats, and no separate HR agent.
 6. **05 The operator.** [SPEC](slices/05-operator/SPEC.md), [steps](slices/05-operator/PROGRESS.md): one operator handles staffing, repairs and app restart from a second headless `hull` process on the same store and harness. After 04 and 05 are built, design-architect reports the diff against architecture docs as a review, not a gate.
-7. **Documentation pass.** Complete the checklist below against shipped behavior and current captures after polish. Include pending model changes, agent-managed teams and the one same-store operator. No implementation or screenshot claim is made by this specification.
+7. **06 Remove work-blocking limits.** [SPEC](slices/06-remove-work-blocking-limits/SPEC.md), [steps](slices/06-remove-work-blocking-limits/PROGRESS.md): four batches remove work ceilings and silent cutoffs while retaining disclosed protocol/resource bounds. The current authorization above permits coordinated nonoverlapping work without waiting for B11/final docs.
+8. **Documentation pass.** Complete the checklist below against shipped behavior and current captures after polish. Include pending model changes, agent-managed teams and the one same-store operator. No implementation or screenshot claim is made by this specification.
 
 ## Documentation pass
 
