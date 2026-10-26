@@ -113,9 +113,13 @@ async fn run() -> Result<(), (String, bool)> {
         tokio::select! {
             result = &mut execution => result,
             signal = tokio::signal::ctrl_c() => {
-                signal.map_err(|error| (format!("wait for interrupt: {error}"), json_output))?;
-                cancellation.cancel();
-                execution.await
+                match signal {
+                    Ok(()) => {
+                        cancellation.cancel();
+                        execution.await
+                    }
+                    Err(error) => Err(cli::CliError(format!("wait for interrupt: {error}"))),
+                }
             }
         }
     } else {
