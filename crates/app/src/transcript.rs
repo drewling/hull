@@ -16,10 +16,15 @@ use tokio::sync::broadcast;
 use crate::{
     seat_view::SeatViewTarget,
     shell::runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
-    theme::Theme,
+    theme::{CHAT_COLUMN_MAX_WIDTH, Theme},
 };
 
 const LIST_OVERDRAW: f32 = 180.0;
+
+/// The centred chat column every transcript renders into.
+fn chat_column() -> gpui::Div {
+    div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().h_full()
+}
 
 pub(crate) struct TranscriptView {
     data: RuntimeProjectData,
@@ -458,7 +463,7 @@ impl TranscriptView {
             .flex()
             .justify_center()
             .child(
-                div().w_full().max_w(px(720.)).h_full().child(
+                chat_column().child(
                     list(self.list.clone(), move |index, _, _| {
                         blocks.get(index).map_or_else(
                             || div().into_any(),

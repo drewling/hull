@@ -25,7 +25,7 @@ use crate::{
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
-const CONTROL_CHIP_WIDTH: f32 = 132.;
+const CONTROL_CHIP_WIDTH: f32 = 156.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
@@ -212,36 +212,47 @@ impl SeatView {
     }
 
     fn control_status(&self, label: &'static str) -> gpui::AnyElement {
-        let mark_color = self.theme.status_mark_color(
-            if self.control == ControlPresentation::YouHaveControl {
-                crate::fixtures::AppSeatStatus::Human
-            } else if matches!(self.control, ControlPresentation::Blocked) {
-                crate::fixtures::AppSeatStatus::Waiting
-            } else {
-                crate::fixtures::AppSeatStatus::Unknown
-            },
-            self.theme.increase_contrast,
-        );
-        div()
-            .w(px(CONTROL_CHIP_WIDTH))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(spacing::XS))
-            .h(px(20.))
-            .px(px(spacing::SM))
-            .rounded_full()
-            .bg(self.theme.surface)
-            .text_size(px(META_SIZE))
-            .text_color(if self.control == ControlPresentation::YouHaveControl {
-                self.theme.accent
-            } else {
-                self.theme.text_muted
-            })
-            .child(div().size(px(6.)).flex_none().rounded_full().bg(mark_color))
-            .child(label)
-            .into_any_element()
+        let (status, label, description, accent) = match self.control {
+            ControlPresentation::TakingControl => (
+                crate::fixtures::AppSeatStatus::Unknown,
+                "Taking control",
+                "Control request is in progress.",
+                false,
+            ),
+            ControlPresentation::YouHaveControl => (
+                crate::fixtures::AppSeatStatus::Human,
+                "You have control",
+                "You have control of this seat.",
+                true,
+            ),
+            ControlPresentation::HandingBack => (
+                crate::fixtures::AppSeatStatus::Human,
+                "Handing back",
+                "Control is being handed back to the seat.",
+                false,
+            ),
+            ControlPresentation::Blocked => (
+                crate::fixtures::AppSeatStatus::Waiting,
+                "Control protected",
+                "Control could not be acquired. Protected input is unavailable.",
+                false,
+            ),
+            ControlPresentation::Observing | ControlPresentation::ControlReady => (
+                crate::fixtures::AppSeatStatus::Unknown,
+                label,
+                "Seat status is unavailable.",
+                false,
+            ),
+        };
+        crate::components::status_chip_with_label(
+            status,
+            label,
+            description,
+            format!("seat-view-status-{}", self.target.seat),
+            &self.theme,
+            accent,
+        )
+        .into_any_element()
     }
 
     pub(crate) fn control_action_state(&self) -> ControlActionState {

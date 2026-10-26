@@ -8,13 +8,18 @@ use gpui_component::{
     input::{Textarea, TextareaState},
 };
 
-use crate::theme::{COMPOSER_ACTION_SIZE, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, Theme};
+use crate::theme::{
+    COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM,
+    META_SIZE, SURFACE_RADIUS, Theme, spacing,
+};
 
 const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
 const LINE_HEIGHT: f32 = 20.0;
 const APPROX_CHARS_PER_LINE: usize = 72;
 const CHIP_LABEL_MAX_CHARS: usize = 28;
+const CHIP_MAX_WIDTH: f32 = 240.0;
+const CHIP_LABEL_MAX_WIDTH: f32 = 184.0;
 
 fn truncate_chip_label(label: &str) -> String {
     let mut chars = label.chars();
@@ -33,8 +38,8 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .text_size(px(12.))
+        .gap(px(spacing::ICON_GAP))
+        .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
         .child(Spinner::new().small().color(theme.text_muted.into()))
         .child(progress)
@@ -173,11 +178,11 @@ impl ComposerPill {
                 .small()
                 .ghost()
                 .rounded(px(CONTROL_RADIUS))
-                .h(px(24.))
-                .max_w(px(240.))
-                .px(px(6.))
-                .gap(px(5.))
-                .text_size(px(12.))
+                .h(px(CONTROL_HEIGHT_SM))
+                .max_w(px(CHIP_MAX_WIDTH))
+                .px(px(spacing::ICON_GAP))
+                .gap(px(spacing::ICON_GAP))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .border_1()
                 .border_color(theme.border)
@@ -187,20 +192,20 @@ impl ComposerPill {
         } else {
             div()
                 .id(id)
-                .h(px(24.))
-                .px(px(6.))
+                .h(px(CONTROL_HEIGHT_SM))
+                .px(px(spacing::ICON_GAP))
                 .flex()
                 .items_center()
-                .gap(px(5.))
+                .gap(px(spacing::ICON_GAP))
                 .rounded(px(CONTROL_RADIUS))
                 .border_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child(Icon::new(icon).size(px(12.)))
+                .child(Icon::new(icon).size(px(ICON_SIZE_SM)))
                 .child(
                     div()
-                        .max_w(px(184.))
+                        .max_w(px(CHIP_LABEL_MAX_WIDTH))
                         .overflow_hidden()
                         .text_ellipsis()
                         .child(label),
@@ -266,7 +271,7 @@ impl ComposerPill {
         div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(spacing::ICON_GAP))
             .child(Self::chip(
                 id("project"),
                 self.props.project.clone(),
@@ -386,8 +391,8 @@ impl RenderOnce for ComposerPill {
             .max_w(px(self.props.max_width))
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .p(px(12.))
+            .gap(px(spacing::XS))
+            .p(px(spacing::SM))
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
@@ -399,10 +404,10 @@ impl RenderOnce for ComposerPill {
                     .appearance(false)
                     .bordered(false)
                     .disabled(self.props.sending)
-                    .bg(gpui::rgba(0x0000_0000))
+                    .bg(gpui::transparent_black())
                     .h(editor_height)
                     .w_full()
-                    .text_size(px(14.))
+                    .text_size(px(COMPOSER_INPUT_SIZE))
                     .text_color(theme.text)
                     .accessibility_id(id("input"))
                     .aria_label(self.props.input_label),
@@ -424,8 +429,8 @@ impl RenderOnce for ComposerPill {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.))
+                    .gap(px(spacing::XS))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.status_error)
                     .child(error)
                     .when_some(self.handlers.retry, |this, handler| {

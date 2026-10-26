@@ -6,7 +6,7 @@ use gpui_component::tooltip::Tooltip;
 
 use crate::{
     fixtures::AppSeatStatus,
-    theme::{META_SIZE, Theme, spacing},
+    theme::{CHIP_HEIGHT, META_SIZE, STATUS_DOT_SIZE, Theme, spacing},
 };
 
 /// Compact, non-interactive seat status for project and seat overview rows.
@@ -15,7 +15,6 @@ pub(crate) fn status_chip(
     id: impl Into<ElementId>,
     theme: &Theme,
 ) -> impl IntoElement {
-    let mark_color = theme.status_mark_color(status, theme.increase_contrast);
     let description = match status {
         AppSeatStatus::Running => "Seat is working.",
         AppSeatStatus::Waiting => "Seat is waiting.",
@@ -25,9 +24,21 @@ pub(crate) fn status_chip(
         AppSeatStatus::Human => "You have control of this seat.",
         AppSeatStatus::Unknown => "Seat status is unavailable.",
     };
+    status_chip_with_label(status, status.label(), description, id, theme, false)
+}
+
+pub(crate) fn status_chip_with_label(
+    status: AppSeatStatus,
+    label: &'static str,
+    description: &'static str,
+    id: impl Into<ElementId>,
+    theme: &Theme,
+    accent: bool,
+) -> impl IntoElement {
+    let mark_color = theme.status_mark_color(status, theme.increase_contrast);
     div()
         .id(id)
-        .h(px(20.))
+        .h(px(CHIP_HEIGHT))
         .px(px(spacing::SM))
         .flex()
         .flex_none()
@@ -36,8 +47,18 @@ pub(crate) fn status_chip(
         .rounded_full()
         .bg(theme.surface)
         .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
-        .child(div().size(px(6.)).flex_none().rounded_full().bg(mark_color))
-        .child(status.label())
+        .text_color(if accent {
+            theme.accent
+        } else {
+            theme.text_muted
+        })
+        .child(
+            div()
+                .size(px(STATUS_DOT_SIZE))
+                .flex_none()
+                .rounded_full()
+                .bg(mark_color),
+        )
+        .child(label)
         .tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
 }

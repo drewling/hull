@@ -21,7 +21,7 @@ use crate::{
         AppShell,
         runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
     },
-    theme::Theme,
+    theme::{COMPOSER_MAX_WIDTH, Theme},
 };
 
 const PROJECT_PAGE_SIZE: usize = 500;
@@ -1150,7 +1150,7 @@ impl Render for NewWorkComposer {
             send_label: "Send work".to_owned(),
             empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
             project: presentation.project_name,
-            max_width: 640.,
+            max_width: COMPOSER_MAX_WIDTH,
             show_schedule: true,
             seat: presentation.seat_label,
             model: presentation.model_label,
