@@ -133,7 +133,11 @@ impl Store {
     /// stale, or if the database cannot persist the outcome and receipt atomically.
     // Keep the established owned command-input API.
     // The quiescence check, revision CAS, event, and receipt form one atomic transition.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_lines,
+        reason = "This replay-first transition hashes its owned input and keeps lease/quiescence validation, revision CAS, event, and receipt atomic."
+    )]
     pub fn acquire_seat_control(
         &self,
         command_id: CommandId,
@@ -280,7 +284,11 @@ impl Store {
     /// request, lease, or control revision is stale, or the database cannot commit the handback.
     // Keep the established owned command-input API.
     // Lease revocation, admission reopening, event, and receipt form one atomic transition.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_lines,
+        reason = "The owned release command feeds replay hashing and combines lease revocation, admission reopening, event, and receipt in one atomic transition."
+    )]
     pub fn release_seat_control(
         &self,
         command_id: CommandId,
