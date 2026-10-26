@@ -1410,6 +1410,9 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[path = "tests/stop_human_takeover.rs"]
+mod stop_human_takeover;
+
 #[tokio::test]
 async fn reconcile_idle_rejects_a_released_owner_without_mutating_lifecycle() {
     let root = tempfile::tempdir().unwrap();
