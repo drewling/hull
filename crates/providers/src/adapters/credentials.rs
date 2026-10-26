@@ -30,7 +30,7 @@ pub struct AuthError {
 }
 
 impl AuthError {
-    /// Create a redacted error for an unavailable credential.
+    /// Create a credential lookup error when no underlying error is available.
     #[must_use]
     pub const fn unavailable() -> Self {
         Self { source: None }
