@@ -23,6 +23,7 @@ pub(crate) struct SeatTodoView {
     plan_scroll: ScrollHandle,
     theme: Theme,
     load_task: Option<Task<()>>,
+    load_generation: u64,
     header_focus: FocusHandle,
     refresh_focus: FocusHandle,
     cue_measure_scheduled: bool,
@@ -43,6 +44,7 @@ impl SeatTodoView {
             plan_scroll: ScrollHandle::new(),
             theme: *theme,
             load_task: None,
+            load_generation: 0,
             header_focus: cx.focus_handle().tab_stop(true),
             refresh_focus: cx.focus_handle().tab_stop(true),
             cue_measure_scheduled: false,
@@ -74,32 +76,58 @@ impl SeatTodoView {
         cx.notify();
     }
 
+    pub(crate) fn apply_projection(
+        &mut self,
+        target: SeatViewTarget,
+        result: Result<TodoPlan, ProjectLoadError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target {
+            return;
+        }
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.load_task.take();
+        let preserve_expansion = !matches!(self.state, TodoPlanLoadState::Loading);
+        let expanded = self.expanded;
+        self.apply_result(result);
+        if preserve_expansion {
+            self.expanded = expanded;
+        }
+        cx.notify();
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         let data = self.data.clone();
         let target = self.target;
+        self.load_generation = self.load_generation.wrapping_add(1);
+        let generation = self.load_generation;
         self.state = TodoPlanLoadState::Loading;
         self.cue_measure_scheduled = false;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_todo_plan(target.seat).await;
             let _ = this.update(cx, |this, cx| {
-                if this.target != target {
+                if this.target != target || this.load_generation != generation {
                     return;
                 }
-                this.state = match result {
-                    Ok(plan) => {
-                        this.expanded = !plan.items.is_empty();
-                        TodoPlanLoadState::Ready(plan)
-                    }
-                    Err(error) => {
-                        this.expanded = true;
-                        TodoPlanLoadState::Failed(error)
-                    }
-                };
+                this.apply_result(result);
                 this.load_task.take();
                 cx.notify();
             });
         }));
         cx.notify();
+    }
+
+    fn apply_result(&mut self, result: Result<TodoPlan, ProjectLoadError>) {
+        self.state = match result {
+            Ok(plan) => {
+                self.expanded = !plan.items.is_empty();
+                TodoPlanLoadState::Ready(plan)
+            }
+            Err(error) => {
+                self.expanded = true;
+                TodoPlanLoadState::Failed(error)
+            }
+        };
     }
 
     fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -436,6 +464,91 @@ fn should_show_more_steps(offset: gpui::Pixels, max_offset: gpui::Pixels) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn old_seat_plan_projection_is_ignored_after_target_switch(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test executor starts");
+        let project = hull_core::ProjectId::new();
+        let runtime = hull_runtime::Runtime::new(
+            hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test Store opens"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test Runtime starts");
+        let data = RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            "Plan target test",
+        );
+        let old_target = SeatViewTarget {
+            project,
+            seat: hull_core::SeatId::new(),
+            epoch: 1,
+        };
+        let current_target = SeatViewTarget {
+            project,
+            seat: hull_core::SeatId::new(),
+            epoch: 2,
+        };
+        let theme = crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (view, window) = test_cx
+            .add_window_view(|_, cx| SeatTodoView::new(data.clone(), old_target, &theme, cx));
+
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.set_target(data.clone(), current_target, cx);
+                view.apply_projection(
+                    old_target,
+                    Ok(TodoPlan {
+                        project,
+                        seat: old_target.seat,
+                        revision: 99,
+                        items: Vec::new(),
+                    }),
+                    cx,
+                );
+                assert!(matches!(view.state, TodoPlanLoadState::Loading));
+
+                let mut plan = TodoPlan {
+                    project,
+                    seat: current_target.seat,
+                    revision: 1,
+                    items: vec![TodoItem {
+                        id: hull_core::TodoItemId::new(),
+                        title: "Step".into(),
+                        status: TodoStatus::Pending,
+                        blocked_reason: None,
+                    }],
+                };
+                view.state = TodoPlanLoadState::Ready(plan.clone());
+                view.expanded = false;
+                view.apply_projection(current_target, Ok(plan.clone()), cx);
+                assert!(
+                    !view.expanded,
+                    "an unrelated event keeps the plan collapsed"
+                );
+
+                plan.revision += 1;
+                plan.items[0].title = "Updated step".into();
+                view.apply_projection(current_target, Ok(plan), cx);
+                assert!(
+                    !view.expanded,
+                    "a changed plan keeps the user's expansion state"
+                );
+            });
+        });
+
+        drop(view);
+        drop(runtime);
+        drop(executor);
+    }
 
     #[test]
     fn plan_summary_keeps_progress_label_compact() {
