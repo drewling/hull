@@ -126,10 +126,17 @@ pub(crate) fn home_seat_snapshot_is_current(
     latest_applied_cursor: Option<hull_core::EventCursor>,
 ) -> bool {
     match (snapshot_cursor, latest_applied_cursor) {
-        (Some(snapshot), Some(applied)) => snapshot >= applied,
+        (Some(snapshot), applied) => projection_cursor_is_current(snapshot, applied),
         (None, Some(_)) => false,
         _ => true,
     }
+}
+
+pub(crate) fn projection_cursor_is_current(
+    candidate: hull_core::EventCursor,
+    latest_applied: Option<hull_core::EventCursor>,
+) -> bool {
+    latest_applied.is_none_or(|latest| candidate >= latest)
 }
 
 impl ProjectHomeModel {
@@ -445,6 +452,10 @@ mod tests {
             ],
         );
         let snapshot_b_cursor = snapshot_b.cursor;
+        assert!(!projection_cursor_is_current(
+            snapshot_a.cursor,
+            Some(snapshot_b_cursor),
+        ));
         assert!(home.apply_sections(
             home_outcome(selection, snapshot_b, Err(ProjectLoadError::Busy)),
             true,

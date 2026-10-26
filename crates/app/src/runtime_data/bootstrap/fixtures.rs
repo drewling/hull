@@ -150,6 +150,7 @@ impl ComposerStartFixture {
                 }),
                 changed: tokio::sync::Notify::new(),
             }),
+            event_page_wait_started: Arc::new(std::sync::Mutex::new(None)),
             route_settings: HostProviderRouteSettings {
                 default_route: Some(route_id.clone()),
                 route_source: Some(source),

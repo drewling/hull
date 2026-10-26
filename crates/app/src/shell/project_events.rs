@@ -203,30 +203,13 @@ impl AppShell {
         {
             return false;
         }
-        self.project_event_applied_cursor = Some(snapshot.cursor);
-
-        let previously_selected = self
-            .selected_index
-            .and_then(|index| self.snapshot.seats.get(index))
-            .map(|seat| seat.id.clone());
-        let project_name = self
-            .runtime_data
-            .as_ref()
-            .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned());
-        self.runtime_seats.clone_from(&snapshot.seats);
-        self.snapshot = AppSnapshot::from_runtime(project_name, (*snapshot).clone());
-        self.selected_index = selected_seat_position(
-            &self.snapshot.seats,
-            &mut self.started_seat_to_select,
-            previously_selected.as_deref(),
+        let projection_is_current = crate::project_home::projection_cursor_is_current(
+            snapshot.cursor,
+            self.project_event_applied_cursor,
         );
-        self.rail_index = self
-            .selected_index
-            .unwrap_or(0)
-            .min(self.snapshot.seats.len().saturating_sub(1));
-
-        if let Some(home) = self.project_home.as_mut() {
-            home.apply_seat_snapshot(snapshot);
+        if projection_is_current {
+            self.project_event_applied_cursor = Some(snapshot.cursor);
+            self.apply_project_event_seat_snapshot(snapshot);
         }
 
         let selected_seat = self.selected_index.and_then(|index| {
@@ -289,5 +272,31 @@ impl AppShell {
         }
         cx.notify();
         true
+    }
+
+    fn apply_project_event_seat_snapshot(&mut self, snapshot: &hull_core::SeatViewSnapshot) {
+        let previously_selected = self
+            .selected_index
+            .and_then(|index| self.snapshot.seats.get(index))
+            .map(|seat| seat.id.clone());
+        let project_name = self
+            .runtime_data
+            .as_ref()
+            .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned());
+        self.runtime_seats.clone_from(&snapshot.seats);
+        self.snapshot = AppSnapshot::from_runtime(project_name, snapshot.clone());
+        self.selected_index = selected_seat_position(
+            &self.snapshot.seats,
+            &mut self.started_seat_to_select,
+            previously_selected.as_deref(),
+        );
+        self.rail_index = self
+            .selected_index
+            .unwrap_or(0)
+            .min(self.snapshot.seats.len().saturating_sub(1));
+
+        if let Some(home) = self.project_home.as_mut() {
+            home.apply_seat_snapshot(snapshot);
+        }
     }
 }

@@ -101,14 +101,25 @@ fn dropping_project_event_wait_releases_runtime_read_admission() {
 
 #[test]
 fn idle_project_event_wait_leaves_foreground_read_capacity_available() {
-    let fixture = ComposerStartFixture::new();
-    let subscription = fixture
-        .data
-        .subscribe_project_events(EventCursor::ZERO)
-        .unwrap();
+    let mut fixture = ComposerStartFixture::new();
+    let cursor = fixture
+        .executor
+        .block_on(
+            fixture
+                .runtime
+                .events_after(fixture.project, EventCursor::ZERO),
+        )
+        .unwrap()
+        .next_cursor;
+    let subscription = fixture.data.subscribe_project_events(cursor).unwrap();
+    let (wait_started, waiting) = std::sync::mpsc::channel();
+    fixture.data.signal_event_page_wait_for_test(wait_started);
     let mut wait = Box::pin(fixture.data.next_project_event_page(subscription));
     let mut context = Context::from_waker(Waker::noop());
     assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
+    waiting
+        .recv_timeout(Duration::from_secs(2))
+        .expect("Runtime worker is parked in next_page at the caught-up cursor");
 
     let selection = ProjectSelection::new(fixture.project, CommandId::new());
     let outcome = block_on_without_tokio(fixture.data.load_project_home(selection));

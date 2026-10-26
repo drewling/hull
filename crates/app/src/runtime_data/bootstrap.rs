@@ -329,6 +329,8 @@ pub struct RuntimeProjectData {
     runtime: Runtime,
     executor: Handle,
     tracker: Arc<ReadTracker>,
+    #[cfg(test)]
+    event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     route_settings: HostProviderRouteSettings,
     project: ProjectId,
     project_name: String,
@@ -361,6 +363,8 @@ impl RuntimeProjectData {
             runtime,
             executor,
             route_settings: HostProviderRouteSettings::default(),
+            #[cfg(test)]
+            event_page_wait_started: Arc::new(Mutex::new(None)),
             tracker: Arc::new(ReadTracker {
                 reads: Mutex::new(Reads {
                     accepting: true,
@@ -394,15 +398,42 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
+    #[cfg(test)]
+    pub(crate) fn signal_event_page_wait_for_test(&mut self, sender: mpsc::Sender<()>) {
+        *self
+            .event_page_wait_started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
     pub(crate) async fn next_project_event_page(
         &self,
         mut subscription: ProjectEventSubscription,
     ) -> Result<(ProjectEventSubscription, hull_runtime::EventPage), ProjectLoadError> {
+        #[cfg(test)]
+        let wait_started = self.event_page_wait_started.clone();
         self.run_on_executor(async move {
-            let page = subscription
-                .next_page()
+            let page = {
+                let page_future = subscription.next_page();
+                tokio::pin!(page_future);
+                #[cfg(test)]
+                let mut wait_signal = wait_started
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                std::future::poll_fn(|cx| {
+                    let result = page_future.as_mut().poll(cx);
+                    #[cfg(test)]
+                    if result.is_pending()
+                        && let Some(sender) = wait_signal.take()
+                    {
+                        let _ = sender.send(());
+                    }
+                    result
+                })
                 .await
-                .map_err(ProjectLoadError::from)?;
+                .map_err(ProjectLoadError::from)?
+            };
             Ok((subscription, page))
         })
         .await
@@ -660,6 +691,8 @@ impl RuntimeProjectData {
             runtime: self.runtime.clone(),
             executor: self.executor.clone(),
             tracker: self.tracker.clone(),
+            #[cfg(test)]
+            event_page_wait_started: self.event_page_wait_started.clone(),
             route_settings: self.route_settings.clone(),
             project,
             project_name: project_name.into(),
@@ -1169,6 +1202,8 @@ impl RuntimeHost {
                     runtime: runtime.clone(),
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
+                    #[cfg(test)]
+                    event_page_wait_started: Arc::new(Mutex::new(None)),
                     route_settings,
                     project,
                     project_name,
