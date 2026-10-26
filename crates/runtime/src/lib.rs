@@ -153,7 +153,6 @@ const STORE_CONCURRENCY: usize = 4;
 const OWNER_LEASE_SECONDS: i64 = 300;
 const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
-const MAX_ROUTE_ATTEMPTS: usize = 4;
 const DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 10 * 60;
 const MAX_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
@@ -338,7 +337,6 @@ mod fallback_shutdown_regression {
     }
 }
 
-const ROUTE_SET_DEADLINE_SECONDS: u64 = 120;
 const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 /// Stable public receipt returned by accepted commands.
@@ -2886,7 +2884,6 @@ impl Runtime {
             provider,
             has_tools,
             candidate_routes,
-            route_deadline,
             admission_holder,
             ..
         } = prepared_routes;
@@ -3214,7 +3211,6 @@ impl Runtime {
                             call_tools,
                             call_output_tokens,
                             effort,
-                            route_deadline,
                             cancellation.clone(),
                         )
                         .await;
@@ -3445,7 +3441,6 @@ impl Runtime {
                 && !cancellation_committed
                 && !effect_uncertain
                 && !committed_turn
-                && route_deadline.is_some_and(|deadline| tokio::time::Instant::now() < deadline)
                 && provider_error.as_ref().is_some_and(|error| {
                     matches!(
                         error,
@@ -3793,7 +3788,6 @@ impl Runtime {
         tools: Vec<hull_core::ToolSchema>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
-        route_deadline: Option<tokio::time::Instant>,
         cancellation: CancellationToken,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let route_id = route.id.clone();
@@ -3801,7 +3795,6 @@ impl Runtime {
             .with_effort(effort);
         let stream: ProviderStream = tokio::select! {
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
-            () = wait_for_route_deadline(route_deadline) => return Err((RuntimeError::Provider(ProviderError::Transient), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
                 Err(error) => {
@@ -3818,7 +3811,6 @@ impl Runtime {
         loop {
             let next = tokio::select! {
                 () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
-                () = wait_for_route_deadline(route_deadline) => return Err((RuntimeError::Provider(ProviderError::Transient), Box::new(turn))),
                 item = stream.next() => item,
             };
             match next {
@@ -5495,14 +5487,6 @@ fn empty_turn() -> ProviderTurn {
         text: String::new(),
         tokens: None,
         tool_calls: Vec::new(),
-    }
-}
-
-async fn wait_for_route_deadline(deadline: Option<tokio::time::Instant>) {
-    if let Some(deadline) = deadline {
-        tokio::time::sleep_until(deadline).await;
-    } else {
-        std::future::pending::<()>().await;
     }
 }
 
