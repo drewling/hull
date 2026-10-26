@@ -2,6 +2,19 @@
 
 Native screenshots of the built app, taken any time. The app launches in the background, its window is parked off screen, keys go to the process directly, and `screencapture -l` reads the window. It does not take focus, move the owner's windows, or wait for idle time.
 
+## Offscreen mode (preferred)
+
+`HULL_CAPTURE_OFFSCREEN=1` runs the scenario inside the app against a window that is never shown, and reads each `shot` back from the renderer. Nothing depends on window placement, Spaces, focus, Accessibility permission or an unlocked screen, so the limits below do not apply. Build the app with the capture feature first:
+
+```sh
+cargo build -p hull-app --features offscreen-capture
+HULL_CAPTURE_OFFSCREEN=1 scripts/ui-capture/capture.sh target/shots/light light 1280x800 scripts/ui-capture/workbench.scn -- --data-dir "$CAPTURE_DATA"
+```
+
+Same scenario files and tokens. Frames are 2x PNGs named after the shot. `move:x,y` and `click:x,y` take window points here, and the pointer starts outside the window, so hover appears only where a scenario puts it. A binary built without the feature ignores the scenario and keeps running. `capture.sh` stops it after `HULL_CAPTURE_TIMEOUT` seconds (default 120) and exits 6. The feature only takes effect on capture runs (`--capture-fixture` or a scratch `--data-dir`) and is never part of a shipped build.
+
+## Window mode
+
 For pointer-hover evidence, set `HULL_CAPTURE_ORIGIN=x,y` before `capture.sh` to keep that run's window visible at the requested screen-point origin. Add `move:x,y` steps to its scenario, using screen-point coordinates. The helper still captures only the Hull window with `screencapture -l`. Omitting the variable keeps the default off-screen behavior.
 
 ```sh

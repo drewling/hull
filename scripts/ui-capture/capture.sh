@@ -11,6 +11,9 @@
 #   scenario-file: one step per line. `shot <name>` captures, any other line is passed to `keys`
 #   (cmd+k, down, tab, shift+tab, enter, esc, text:<s>, sleep:<ms>, move:x,y). Lines starting with # are ignored.
 # Env: HULL_APP_BIN (default target/debug/hull-app under the repo root).
+#   HULL_CAPTURE_OFFSCREEN=1 plays the scenario inside the app against a hidden window and reads
+#   frames back from the renderer. Needs a binary built with `--features offscreen-capture`.
+#   No window, Space, focus or Accessibility involved. Pointer coordinates are window points.
 #   HULL_CAPTURE_ORIGIN=x,y keeps the window visible for pointer-hover evidence. Without it,
 #   the existing off-screen behavior is unchanged.
 #
@@ -34,6 +37,39 @@ while (($#)); do
 done
 W=${SIZE%x*} H=${SIZE#*x}
 BIN=${HULL_APP_BIN:-/Users/light/.hull-target/debug/hull-app}
+
+if [ "${HULL_CAPTURE_OFFSCREEN:-}" = 1 ]; then
+  mkdir -p "$OUT"
+  LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
+    "HULL_OFFSCREEN_SIZE=$SIZE")
+  if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
+    LAUNCH_ARGS+=("${ENV_ARGS[@]}")
+  fi
+  LAUNCH_ARGS+=("$BIN")
+  if [ "${#APP_ARGS[@]}" -gt 0 ]; then
+    LAUNCH_ARGS+=("${APP_ARGS[@]}")
+  fi
+  env "${LAUNCH_ARGS[@]}" </dev/null 2>"$OUT/app.log" &
+  PID=$!
+  trap 'kill $PID 2>/dev/null || true' EXIT
+  # The app quits after the last step. A binary built without the feature ignores the
+  # scenario and keeps running, so give up after HULL_CAPTURE_TIMEOUT seconds (default 120).
+  for _ in $(seq $((${HULL_CAPTURE_TIMEOUT:-120} * 5))); do
+    kill -0 $PID 2>/dev/null || break
+    sleep 0.2
+  done
+  if kill -0 $PID 2>/dev/null; then
+    echo "app still running: is hull-app built with --features offscreen-capture?" >&2
+    exit 6
+  fi
+  STATUS=0
+  wait $PID || STATUS=$?
+  if [ "$STATUS" -ne 0 ]; then
+    tail -n 5 "$OUT/app.log" >&2
+  fi
+  exit "$STATUS"
+fi
+
 TOOLS=${HULL_CAPTURE_TOOLS:-$ROOT/target/ui-capture}
 mkdir -p "$OUT" "$TOOLS"
 for t in keys wid park; do
