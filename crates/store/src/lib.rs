@@ -34,6 +34,8 @@ mod seat_view;
 mod staged_write;
 mod todo;
 mod user_model;
+mod wake_claim;
+mod work_snapshot;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
@@ -95,16 +97,6 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
-type WorkSnapshotHeaderRow = (
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    String,
-    String,
-    i64,
-);
 type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 
 #[derive(Debug, Error)]
@@ -1464,7 +1456,6 @@ impl Store {
     /// # Errors
     ///
     /// Returns `LimitExceeded` instead of a partial snapshot, or a typed missing-work error.
-    #[allow(clippy::too_many_lines)]
     pub fn work_snapshot(
         &self,
         project: ProjectId,
@@ -1475,124 +1466,11 @@ impl Store {
             return Err(StoreError::LimitExceeded);
         }
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let row: Option<WorkSnapshotHeaderRow> = transaction
-                .query_row(
-                    "SELECT t.project_id,t.title,w.mission_id,w.slice_id,w.source_revision_json,w.outcome,w.done_condition,w.revision FROM work_intents w JOIN tasks t ON t.id=w.task_id WHERE w.task_id=?1",
-                    [task.to_string()],
-                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
-                )
-                .optional()?;
-            let Some((project_text, title, mission_text, slice_text, _source_revision, outcome, done_condition, revision)) = row else {
-                return Err(StoreError::WorkNotFound);
-            };
-            if parse_id::<ProjectId>(&project_text)? != project {
-                return Err(StoreError::ProjectNotFound);
-            }
-            let mission = mission_text.map(|value| parse_id::<MissionId>(&value)).transpose()?;
-            let slice = slice_text.map(|value| parse_id::<SliceId>(&value)).transpose()?;
-            let scope = Scope::new(project, mission, slice).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let mut statement = transaction.prepare(
-                "SELECT id,owner,state,version,predecessor,successor,blocked_reason FROM queue_items WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
-            )?;
-            let obligations = statement
-                .query_map(params![task.to_string(), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
-                    let state: String = row.get(2)?;
-                    let version: i64 = row.get(3)?;
-                    Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,state,version,row.get::<_,Option<String>>(4)?,row.get::<_,Option<String>>(5)?,row.get::<_,Option<String>>(6)?))
-                })?
-                .map(|row| {
-                    let (id, owner, state, version, predecessor, successor, blocked_reason) = row?;
-                    Ok(WorkObligationRecord {
-                        id: parse_id(&id).map_err(to_sql_conversion_error)?,
-                        owner: parse_id(&owner).map_err(to_sql_conversion_error)?,
-                        state: parse_queue_item_state(&state).map_err(to_sql_conversion_error)?,
-                        queue_version: u64::try_from(version).map_err(|source| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Integer,
-                                Box::new(source),
-                            )
-                        })?,
-                        predecessor: predecessor.map(|value| parse_id(&value).map_err(to_sql_conversion_error)).transpose()?,
-                        successor: successor.map(|value| parse_id(&value).map_err(to_sql_conversion_error)).transpose()?,
-                        blocked_reason,
-                    })
-                })
-                .collect::<Result<Vec<_>, rusqlite::Error>>()?;
-            if obligations.len() > limit {
-                return Err(StoreError::LimitExceeded);
-            }
-            drop(statement);
-            let mut evidence_statement = transaction.prepare(
-                "SELECT item_id,artifact_json,actor_json,attached_at FROM work_evidence WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
-            )?;
-            let evidence = evidence_statement
-                .query_map(params![task.to_string(), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
-                    Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?))
-                })?
-                .map(|row| {
-                    let (item, artifact, actor, attached_at) = row?;
-                    Ok(WorkEvidenceRecord {
-                        task,
-                        item: parse_id(&item).map_err(to_sql_conversion_error)?,
-                        artifact: serde_json::from_str(&artifact).map_err(|error| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(error)))?,
-                        actor: serde_json::from_str(&actor).map_err(|error| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error)))?,
-                        attached_at: parse_timestamp(&attached_at).map_err(to_sql_conversion_error)?,
-                    })
-                })
-                .collect::<Result<Vec<_>, rusqlite::Error>>()?;
-            drop(evidence_statement);
-            if obligations.len() + evidence.len() > limit {
-                return Err(StoreError::LimitExceeded);
-            }
-            let acceptance: Option<(i64, String, String, String)> = transaction
-                .query_row(
-                    "SELECT revision,actor_json,accepted_at,evidence_json FROM work_acceptances WHERE task_id=?1",
-                    [task.to_string()],
-                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
-                )
-                .optional()?;
-            let acceptance = acceptance
-                .map(|(revision, actor, accepted_at, evidence)| -> Result<_, StoreError> {
-                    Ok(WorkAcceptanceRecord {
-                        revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                        actor: serde_json::from_str(&actor)?,
-                        accepted_at: parse_timestamp(&accepted_at)?,
-                        evidence: serde_json::from_str(&evidence)?,
-                    })
-                })
-                .transpose()?;
-            let execution_input: Option<(i64, String)> = transaction
-                .query_row(
-                    "SELECT revision,artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
-                    params![task.to_string(), project.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let execution_input = execution_input
-                .map(|(revision, artifact)| -> Result<_, StoreError> {
-                    Ok(hull_core::WorkExecutionInputPin {
-                        revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                        artifact: serde_json::from_str(&artifact)?,
-                    })
-                })
-                .transpose()?;
-            let cursor = current_cursor(&transaction)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let snapshot = work_snapshot::load(&transaction, project, task, limit)?;
             transaction.commit()?;
-            Ok(WorkSnapshot {
-                task,
-                scope,
-                title,
-                outcome,
-                done_condition,
-                revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                execution_input,
-                obligations,
-                evidence,
-                acceptance,
-                cursor,
-            })
+            Ok(snapshot)
         })
     }
 
@@ -2658,7 +2536,6 @@ impl Store {
     ///
     /// Returns [`StoreError::WakeNotEligible`] for an unavailable wake,
     /// [`StoreError::WakeAlreadyClaimed`] for an active claim, or a database/serialization error.
-    #[allow(clippy::too_many_lines)]
     pub fn claim_wake(
         &self,
         command_id: CommandId,
@@ -2670,158 +2547,25 @@ impl Store {
     ) -> Result<WakeClaim, StoreError> {
         let payload_hash = payload_hash("claim_wake", &(project, wake, holder, now, expires_at))?;
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) =
                 replay_receipt::<WakeClaimCommandReceipt>(&transaction, command_id, &payload_hash)?
             {
                 return Ok(receipt.claim);
             }
-            if expires_at.as_utc() <= now.as_utc() || holder.is_empty() {
-                return Err(StoreError::StaleFence);
-            }
-            let intent: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT task_id,target_seat FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL
-                     AND (next_attempt_at IS NULL OR next_attempt_at<=?3)",
-                    params![
-                        wake.to_string(),
-                        project.to_string(),
-                        now.as_utc().to_rfc3339(),
-                    ],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((task_text, seat_text)) = intent else {
-                return Err(StoreError::WakeNotEligible);
-            };
-            let task = parse_id::<TaskId>(&task_text)?;
-            let seat = parse_id::<SeatId>(&seat_text)?;
-            seat_view::ensure_automatic_admission(&transaction, project, seat, now)?;
-            let assigned_owner: Option<(String, Option<String>)> = transaction
-                .query_row(
-                    "SELECT owner,blocked_reason FROM queue_items WHERE task_id=?1 AND state='pending'",
-                    [task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((assigned_owner, blocked_reason)) = assigned_owner else {
-                return Err(StoreError::WakeNotEligible);
-            };
-            if assigned_owner != seat.to_string() {
-                return Err(StoreError::WakeNotEligible);
-            }
-            if blocked_reason.is_some() {
-                return Err(StoreError::WorkBlocked);
-            }
-            let prior_claim: Option<(String, String, i64, String)> = transaction
-                .query_row(
-                    "SELECT holder,seat_id,generation,expires_at FROM wake_claims WHERE project_id=?1 AND wake_id=?2",
-                    params![project.to_string(), wake.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            if let Some((_claim_holder, claim_seat, generation, expiry)) = &prior_claim {
-                if is_unexpired(expiry, now.as_utc()) {
-                    return Err(StoreError::WakeAlreadyClaimed);
-                }
-                if parse_id::<SeatId>(claim_seat)? != seat {
-                    return Err(StoreError::MalformedRecord);
-                }
-                let current: Option<(i64, String, String)> = transaction
-                    .query_row(
-                        "SELECT generation,holder,expires_at FROM owner_leases WHERE seat_id=?1",
-                        [seat.to_string()],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                    )
-                    .optional()?;
-                let next = match current {
-                    Some((_, _, expiry)) if is_unexpired(&expiry, now.as_utc()) => {
-                        return Err(StoreError::WakeAlreadyClaimed);
-                    }
-                    Some((current_generation, _, _)) => current_generation.checked_add(1).ok_or(StoreError::StaleFence)?,
-                    None => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
-                };
-                set_owner_lease(&transaction, seat, holder, expires_at, next)?;
-                let generation = Generation::new(u64::try_from(next).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-                let lease = OwnerLease { fence: OwnerFence::new(seat, generation), expires_at };
-                transaction.execute(
-                    "UPDATE wake_claims SET command_id=?3,holder=?4,generation=?5,expires_at=?6 WHERE project_id=?1 AND wake_id=?2",
-                    params![project.to_string(), wake.to_string(), command_id.to_string(), holder, next, expires_at.as_utc().to_rfc3339()],
-                )?;
-                let claim = WakeClaim { lease, wake, newly_claimed: false };
-                let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-                let cursor = append_event(
-                    &transaction,
-                    &scope,
-                    AggregateId::Seat(seat),
-                    next_aggregate_version(&transaction, "seat", &seat.to_string())?,
-                    command_id,
-                    Actor::System,
-                    DomainEvent::OwnershipGenerationChanged { seat, generation },
-                )?;
-                let commit_receipt = CommitReceipt {
-                    command_id,
-                    first_cursor: Some(cursor),
-                    last_cursor: Some(cursor),
-                    task: Some(task),
-                    queue_item: None,
-                };
-                let receipt = WakeClaimCommandReceipt {
-                    command_id,
-                    claim: claim.clone(),
-                    commit: commit_receipt,
-                };
-                save_receipt(&transaction, &payload_hash, &receipt)?;
-                transaction.commit()?;
-                return Ok(claim);
-            }
-            let current: Option<(i64, String, String)> = transaction
-                .query_row(
-                    "SELECT generation,holder,expires_at FROM owner_leases WHERE seat_id=?1",
-                    [seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            let next = match current {
-                Some((_, _, expiry)) if is_unexpired(&expiry, now.as_utc()) => {
-                    return Err(StoreError::WakeAlreadyClaimed);
-                }
-                Some((generation, _, _)) => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
-                None => 1,
-            };
-            set_owner_lease(&transaction, seat, holder, expires_at, next)?;
-            let generation = Generation::new(u64::try_from(next).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let lease = OwnerLease { fence: OwnerFence::new(seat, generation), expires_at };
-            transaction.execute(
-                "INSERT INTO wake_claims(project_id,wake_id,command_id,seat_id,holder,generation,expires_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-                params![project.to_string(), wake.to_string(), command_id.to_string(), seat.to_string(), holder, next, expires_at.as_utc().to_rfc3339()],
-            )?;
-            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
+            let claim = wake_claim::claim_in_transaction(
                 &transaction,
-                &scope,
-                AggregateId::Seat(seat),
-                next_aggregate_version(&transaction, "seat", &seat.to_string())?,
-                command_id,
-                Actor::System,
-                DomainEvent::OwnershipGenerationChanged { seat, generation },
+                &wake_claim::ClaimRequest {
+                    command_id,
+                    project,
+                    wake,
+                    holder,
+                    now,
+                    expires_at,
+                    payload_hash: &payload_hash,
+                },
             )?;
-            let claim = WakeClaim { lease, wake, newly_claimed: true };
-            let commit_receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: Some(task),
-                queue_item: None,
-            };
-            let receipt = WakeClaimCommandReceipt {
-                command_id,
-                claim: claim.clone(),
-                commit: commit_receipt,
-            };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(claim)
         })

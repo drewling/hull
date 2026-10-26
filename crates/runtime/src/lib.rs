@@ -11,6 +11,7 @@ pub mod cli;
 pub mod commands;
 pub mod diagnostics;
 mod generation_payload;
+mod generation_setup;
 mod hooks;
 pub mod host_config;
 pub mod lifecycle;
@@ -33,6 +34,7 @@ pub mod skills;
 pub mod terminal;
 mod todo;
 mod tool_schema;
+mod transcript_artifacts;
 mod turn_loop;
 mod user_model;
 mod web_fetch;
@@ -121,9 +123,9 @@ use skills::SkillRegistry;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     future::Future,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
@@ -391,10 +393,16 @@ pub enum RuntimeError {
     EffectOutcomeUncertain,
     #[error("provider stream output could not be durably written")]
     ArtifactWrite,
+    #[error("provider stream output could not be durably written")]
+    ArtifactWriteCause(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("committed transcript history could not be read or verified")]
     TranscriptRead,
+    #[error("committed transcript history could not be read or verified")]
+    TranscriptReadCause(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("blocking Store worker failed")]
     StoreWorkerFailed,
+    #[error("blocking Store worker failed")]
+    StoreWorkerFailedCause(#[source] tokio::task::JoinError),
     #[error("Generate command payload could not be encoded")]
     CommandPayloadEncoding,
     #[error("provisional event subscribers lagged behind the bounded stream")]
@@ -2774,28 +2782,27 @@ impl Runtime {
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<UserModelRewriteDispatchPin>,
     ) -> Result<CommandReceipt, RuntimeError> {
-        let result = self
-            .generate_inner(
-                command_id,
-                run,
-                attempt,
-                task,
-                scope,
-                owner,
-                route_id,
-                route_source,
-                messages,
-                max_output_tokens,
-                effort,
-                retry_interrupted,
-                route_plan,
-                held_submission,
-                wake_admission,
-                tool_dispatch,
-                rewrite_pin,
-                None,
-            )
-            .await;
+        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route_id,
+            route_source,
+            messages,
+            max_output_tokens,
+            effort,
+            retry_interrupted,
+            route_plan,
+            held_submission,
+            wake_admission,
+            tool_dispatch,
+            rewrite_pin,
+            seat_message: None,
+        }))
+        .await;
         self.inner.shell_tasks.finish_run(run).await;
         match result? {
             GenerateOutcome::Submitted(receipt) => Ok(receipt),
@@ -2810,183 +2817,72 @@ impl Runtime {
     ) -> Result<GenerateOutcome, RuntimeError> {
         let execution = input.execution;
         let run = execution.run;
-        let result = self
-            .generate_inner(
-                input.command_id,
-                execution.run,
-                execution.attempt,
-                execution.task,
-                execution.scope,
-                input.seat,
-                execution.route,
-                execution.route_source,
-                vec![input.message],
-                execution.max_output_tokens,
-                None,
-                false,
-                None,
-                None,
-                None,
-                ToolDispatchMode::Enabled,
-                None,
-                Some(seat_message),
-            )
-            .await;
+        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
+            command_id: input.command_id,
+            run: execution.run,
+            attempt: execution.attempt,
+            task: execution.task,
+            scope: execution.scope,
+            owner: input.seat,
+            route_id: execution.route,
+            route_source: execution.route_source,
+            messages: vec![input.message],
+            max_output_tokens: execution.max_output_tokens,
+            effort: None,
+            retry_interrupted: false,
+            route_plan: None,
+            held_submission: None,
+            wake_admission: None,
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            seat_message: Some(seat_message),
+        }))
+        .await;
         self.inner.shell_tasks.finish_run(run).await;
         result
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Generation lifecycle ordering remains centralized while route preparation is extracted as a phase."
+    )]
     #[tracing::instrument(
         name = "runtime.run",
         skip_all,
         fields(
-            run_id = %run,
-            attempt_id = %attempt,
-            task_id = %task,
-            project_id = %scope.project(),
-            seat_id = %owner,
-            route_id = %route_id.as_str(),
+            run_id = %input.run,
+            attempt_id = %input.attempt,
+            task_id = %input.task,
+            project_id = %input.scope.project(),
+            seat_id = %input.owner,
+            route_id = %input.route_id.as_str(),
         )
     )]
     async fn generate_inner(
         &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: Scope,
-        owner: SeatId,
-        route_id: RouteId,
-        route_source: SourceRevision,
-        mut messages: Vec<Message>,
-        max_output_tokens: Option<u32>,
-        effort: Option<ProviderEffort>,
-        retry_interrupted: bool,
-        route_plan: Option<Vec<(AttemptId, RouteId)>>,
-        held_submission: Option<hull_store::HeldGenerateAdmission>,
-        wake_admission: Option<hull_store::WakeGenerateAdmission>,
-        tool_dispatch: ToolDispatchMode,
-        rewrite_pin: Option<UserModelRewriteDispatchPin>,
-        seat_message: Option<hull_store::SeatMessageAdmissionInput>,
+        input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let route_plan_hash = route_plan
-            .as_deref()
-            .map(generation_payload::route_plan_hash);
-        if seat_message.is_some()
-            && (retry_interrupted
-                || held_submission.is_some()
-                || wake_admission.is_some()
-                || route_plan.is_some()
-                || tool_dispatch == ToolDispatchMode::Disabled)
-        {
-            return Err(RuntimeError::InvalidRouteSet);
-        }
-        let payload_bytes = if let Some(seat_message) = seat_message.as_ref() {
-            serde_json::to_vec(&(
-                "deliver_seat_message_v1",
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-                seat_message,
-            ))
-        } else if tool_dispatch == ToolDispatchMode::Disabled {
-            if wake_admission.is_some() || held_submission.is_some() || route_plan.is_some() {
-                return Err(RuntimeError::InvalidRouteSet);
-            }
-            serde_json::to_vec(&(
-                "generate_text_only_v1",
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-                effort.map(ProviderEffort::as_str),
-            ))
-        } else if let Some(wake) = wake_admission.as_ref() {
-            serde_json::to_vec(&(
-                "dispatch_wake_v1",
-                wake,
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-            ))
-        } else if let Some(held) = held_submission.as_ref() {
-            if route_plan.is_some() {
-                return Err(RuntimeError::InvalidRouteSet);
-            }
-            serde_json::to_vec(&(
-                "submit_held_delivery_v1",
-                held,
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-            ))
-        } else if route_plan.is_some() {
-            serde_json::to_vec(&(
-                "generate_routes_v1",
-                route_plan_hash
-                    .as_ref()
-                    .ok_or(RuntimeError::InvalidRouteSet)?,
-                run,
-                task,
-                &scope,
-                owner,
-                &route_source,
-                &messages,
-                max_output_tokens,
-            ))
-        } else if let Some(effort) = effort {
-            serde_json::to_vec(&(
-                "generate_with_effort_v1",
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-                effort.as_str(),
-            ))
-        } else {
-            // Keep the legacy Generate payload tuple byte-for-byte stable for replay compatibility.
-            serde_json::to_vec(&(
-                run,
-                attempt,
-                task,
-                &scope,
-                owner,
-                route_id.as_str(),
-                &route_source,
-                &messages,
-                max_output_tokens,
-            ))
-        }
-        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let payload_bytes = generation_payload::encode(&input)?;
+        let generation_payload::GenerateInnerInput {
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route_id,
+            route_source,
+            mut messages,
+            max_output_tokens,
+            effort,
+            retry_interrupted,
+            route_plan,
+            held_submission,
+            wake_admission,
+            tool_dispatch,
+            rewrite_pin,
+            seat_message,
+        } = input;
         let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
         let hash_for_replay = external_payload_hash.clone();
         if seat_message.is_none()
@@ -3057,109 +2953,26 @@ impl Runtime {
             );
         }
 
-        if let Some(routes) = &route_plan {
-            let mut route_ids = HashSet::new();
-            let mut attempt_ids = HashSet::new();
-            if routes.is_empty()
-                || routes.len() > MAX_ROUTE_ATTEMPTS
-                || routes.first() != Some(&(attempt, route_id.clone()))
-                || routes.iter().any(|(candidate_attempt, candidate_route)| {
-                    !route_ids.insert(candidate_route.clone())
-                        || !attempt_ids.insert(*candidate_attempt)
-                })
-            {
-                return Err(RuntimeError::InvalidRouteSet);
-            }
-        }
-        self.reconcile_project_startup(scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
+        let prepared_routes = self
+            .prepare_generation_routes(generation_setup::RoutePreparationInput {
+                run,
+                attempt,
+                scope: &scope,
+                route_id: &route_id,
+                route_plan: route_plan.as_deref(),
+                wake_admission: wake_admission.as_ref(),
+                tool_dispatch,
+            })
             .await?;
-
-        let route = self
-            .inner
-            .routes
-            .get(&route_id)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let has_tools = tool_dispatch == ToolDispatchMode::Enabled
-            && route.available_capabilities.contains(Capability::ToolCalls)
-            && self
-                .inner
-                .tools
-                .keys()
-                .any(|(project, _)| project.is_none() || *project == Some(scope.project()));
-        if !route
-            .available_capabilities
-            .supports(&route.required_capabilities)
-            || !route.available_capabilities.contains(Capability::Streaming)
-            || (route.required_capabilities.contains(Capability::ToolCalls) && !has_tools)
-            || (has_tools && !route.available_capabilities.contains(Capability::ToolCalls))
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
-        let provider = self
-            .inner
-            .providers
-            .get(&route.provider)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let adapter_capabilities = provider.adapter.capabilities(&route);
-        if !adapter_capabilities.supports(&route.required_capabilities)
-            || !adapter_capabilities.contains(Capability::Streaming)
-            || (has_tools && !adapter_capabilities.contains(Capability::ToolCalls))
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
-        let mut candidate_routes = vec![(attempt, route.clone(), provider.clone())];
-        if let Some(routes) = &route_plan {
-            for (candidate_attempt, candidate_id) in routes.iter().skip(1) {
-                let candidate_route = self
-                    .inner
-                    .routes
-                    .get(candidate_id)
-                    .cloned()
-                    .ok_or(RuntimeError::UnknownRoute)?;
-                if !candidate_route
-                    .available_capabilities
-                    .supports(&candidate_route.required_capabilities)
-                    || !candidate_route
-                        .available_capabilities
-                        .contains(Capability::Streaming)
-                    || (candidate_route
-                        .required_capabilities
-                        .contains(Capability::ToolCalls)
-                        && !has_tools)
-                    || (has_tools
-                        && !candidate_route
-                            .available_capabilities
-                            .contains(Capability::ToolCalls))
-                {
-                    return Err(RuntimeError::UnsupportedCapability);
-                }
-                let candidate_provider = self
-                    .inner
-                    .providers
-                    .get(&candidate_route.provider)
-                    .cloned()
-                    .ok_or(RuntimeError::UnknownRoute)?;
-                let capabilities = candidate_provider.adapter.capabilities(&candidate_route);
-                if !capabilities.supports(&candidate_route.required_capabilities)
-                    || !capabilities.contains(Capability::Streaming)
-                    || (has_tools && !capabilities.contains(Capability::ToolCalls))
-                {
-                    return Err(RuntimeError::UnsupportedCapability);
-                }
-                candidate_routes.push((*candidate_attempt, candidate_route, candidate_provider));
-            }
-        }
-        let route_deadline = route_plan.as_ref().map(|_| {
-            tokio::time::Instant::now() + std::time::Duration::from_secs(ROUTE_SET_DEADLINE_SECONDS)
-        });
-        let expiry = Timestamp::from_utc(
-            chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-        );
-        let admission_holder = wake_admission
-            .as_ref()
-            .map_or_else(|| format!("hull-runtime:{run}"), |wake| wake.holder.clone());
+        let generation_setup::PreparedGenerationRoutes {
+            route,
+            provider,
+            has_tools,
+            candidate_routes,
+            route_deadline,
+            expiry,
+            admission_holder,
+        } = prepared_routes;
         let hash_for_admission = external_payload_hash.clone();
         let (admission, lease, mut transcript_history, mut prior_transcript_sequence) =
             if retry_interrupted {
@@ -5206,37 +5019,6 @@ impl Runtime {
         Ok(())
     }
 
-    async fn persist_transcript(
-        &self,
-        project: ProjectId,
-        run: RunId,
-        attempt: AttemptId,
-        sequence: u64,
-        message: Message,
-        fence: OwnerFence,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        let bytes = serde_json::to_vec(&message).map_err(|_| RuntimeError::ArtifactWrite)?;
-        let path = ProjectRelativePath::new(format!(
-            "{project}/transcripts/{run}-{attempt}-{sequence}.json"
-        ))
-        .map_err(|_| RuntimeError::ArtifactWrite)?;
-        let full_path = self.inner.artifact_root.join(path.as_str());
-        let hash = ContentHash::sha256(&bytes);
-        tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        let artifact = ArtifactRef {
-            path,
-            content_hash: hash,
-            media_type: Some("application/json".to_owned()),
-        };
-        self.store_call(move |store| {
-            store.commit_transcript(CommandId::new(), run, artifact.clone(), sequence, fence)?;
-            Ok(artifact)
-        })
-        .await
-    }
-
     async fn run_pre_tool_use_hooks(
         &self,
         spec: PreToolUseSpec<'_>,
@@ -6072,28 +5854,6 @@ impl Runtime {
         Ok((transcript, sequence))
     }
 
-    async fn load_transcript_history(&self, run: RunId) -> Result<Vec<Message>, RuntimeError> {
-        let transcripts = self
-            .store_call(move |store| store.transcripts_for_run(run))
-            .await?;
-        let artifact_root = self.inner.artifact_root.clone();
-        tokio::task::spawn_blocking(move || {
-            transcripts
-                .into_iter()
-                .map(|transcript| {
-                    let bytes = fs::read(artifact_root.join(transcript.artifact.path.as_str()))
-                        .map_err(|_| RuntimeError::TranscriptRead)?;
-                    if ContentHash::sha256(&bytes) != transcript.artifact.content_hash {
-                        return Err(RuntimeError::TranscriptRead);
-                    }
-                    serde_json::from_slice(&bytes).map_err(|_| RuntimeError::TranscriptRead)
-                })
-                .collect()
-        })
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
-    }
-
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
     where
         T: Send + 'static,
@@ -6279,38 +6039,7 @@ impl Runtime {
     }
 }
 
-fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
-    let parent = final_path.parent().ok_or(RuntimeError::ArtifactWrite)?;
-    fs::create_dir_all(parent).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if final_path.exists() {
-        let existing = fs::read(final_path).map_err(|_| RuntimeError::ArtifactWrite)?;
-        if ContentHash::sha256(&existing) == ContentHash::sha256(bytes) {
-            return Ok(());
-        }
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let temporary = parent.join(format!(".{}.tmp", RunId::new()));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)
-            .map_err(|_| RuntimeError::ArtifactWrite)?;
-        file.write_all(bytes)
-            .map_err(|_| RuntimeError::ArtifactWrite)?;
-        file.sync_all().map_err(|_| RuntimeError::ArtifactWrite)?;
-        drop(file);
-        fs::rename(&temporary, final_path).map_err(|_| RuntimeError::ArtifactWrite)?;
-        File::open(parent)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|_| RuntimeError::ArtifactWrite)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
-}
+pub(crate) use transcript_artifacts::write_artifact;
 
 fn empty_turn() -> ProviderTurn {
     ProviderTurn {
