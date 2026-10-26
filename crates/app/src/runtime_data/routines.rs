@@ -4,7 +4,7 @@ use super::ProjectCommandError;
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
 use hull_core::{CommandId, RoutineDefinition, RoutineId};
 use hull_runtime::{AuthoredRoutineInput, RoutineNextRunPreview};
-use hull_store::{
+use hull_runtime::{
     CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListPage,
     RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
 };
@@ -345,7 +345,7 @@ async fn ensure_routine_project(
     {
         Some(_) => Ok(()),
         None => Err(ProjectCommandError::Runtime(
-            hull_runtime::RuntimeError::Store(hull_store::StoreError::RoutineNotFound),
+            hull_runtime::RuntimeError::Store(hull_runtime::StoreError::RoutineNotFound),
         )),
     }
 }
@@ -357,7 +357,7 @@ pub(crate) struct RoutinesViewState {
     selection: Option<ProjectSelection>,
     request: Option<CommandId>,
     pub rows: Vec<RoutineDefinition>,
-    pub last_runs: HashMap<RoutineId, Option<hull_store::RoutineLastRun>>,
+    pub last_runs: HashMap<RoutineId, Option<hull_runtime::RoutineLastRun>>,
     pub next_offset: Option<usize>,
     pub previews: HashMap<RoutineId, Result<RoutineNextRunPreview, ProjectLoadError>>,
     preview_requests: HashMap<RoutineId, CommandId>,
@@ -445,7 +445,7 @@ impl RoutinesViewState {
 mod tests {
     use super::*;
     use hull_core::ProjectId;
-    use hull_store::RoutineListItem;
+    use hull_runtime::RoutineListItem;
 
     #[test]
     fn project_switch_discards_a_late_routine_page() {
@@ -483,8 +483,8 @@ mod tests {
         }));
 
         let mut second = routine_item(RoutineId::new(), "Second");
-        let last_run = hull_store::RoutineLastRun {
-            state: hull_store::RoutineLastRunState::Ok,
+        let last_run = hull_runtime::RoutineLastRun {
+            state: hull_runtime::RoutineLastRunState::Ok,
             at: hull_core::Timestamp::now(),
         };
         second.last_run = Some(last_run);

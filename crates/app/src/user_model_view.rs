@@ -13,7 +13,7 @@ use hull_core::{
     Actor, CommandId, EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust, LearningControls,
     ModelDimension, ModelScope,
 };
-use hull_store::CorrectUserModelEvidenceInput;
+use hull_runtime::CorrectUserModelEvidenceInput;
 use std::fmt::Write as _;
 use std::time::Duration;
 
