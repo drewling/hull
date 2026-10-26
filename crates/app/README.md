@@ -1,6 +1,6 @@
 # hull-app
 
-The macOS GPUI viewport. Start at [src/main.rs](src/main.rs) and [shell.rs](src/shell.rs). Views render Runtime projections and submit commands, not their own operational queue.
+The macOS GPUI viewport. Start at [src/main.rs](src/main.rs) and [shell.rs](src/shell.rs), which wires the app shell. Focused shell modules live in [shell/](src/shell): key handling, rendering, widgets, navigation, palette and project events. Views render Runtime projections and submit commands, not their own operational queue.
 
 - [runtime_data](src/runtime_data): host bootstrap and view adapters.
 - [seat_view.rs](src/seat_view.rs) and [transcript.rs](src/transcript.rs): seat presentation and input controls.
