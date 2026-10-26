@@ -3950,7 +3950,6 @@ impl Store {
         self.install_staged_write_internal(project_root.as_ref(), command_id, fence, false)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn install_staged_write_internal(
         &self,
         project_root: &Path,

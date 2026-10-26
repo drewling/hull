@@ -113,6 +113,8 @@ pub enum AuthError {
     Provider,
     #[error("could not open the system browser")]
     Browser,
+    #[error("could not open the system browser")]
+    BrowserWorker(#[source] tokio::task::JoinError),
     #[error("provider route profile is not configured")]
     ProfileNotConfigured,
     #[error("provider authentication metadata is invalid")]
@@ -125,6 +127,8 @@ pub enum AuthError {
     MetadataIo,
     #[error("could not update provider authentication metadata")]
     MetadataIoCause(#[source] std::io::Error),
+    #[error("could not update provider authentication metadata")]
+    MetadataWorker(#[source] tokio::task::JoinError),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -191,6 +195,26 @@ fn credential_for(
     Ok(Some(CredentialRef::from(profile.credential_ref.as_str())))
 }
 
+async fn metadata_worker<T, F>(operation: F) -> Result<T, AuthError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, AuthError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(AuthError::MetadataWorker)?
+}
+
+async fn credential_for_async(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+) -> Result<Option<CredentialRef>, AuthError> {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    metadata_worker(move || credential_for(&data_dir, provider, &route_profile)).await
+}
+
 /// Resolve only the opaque Hull profile reference for a configured OAuth route.
 ///
 /// This is crate-private so host route loading can select the provider adapter without exposing
@@ -248,6 +272,22 @@ fn set_credential(
     write_result
 }
 
+async fn set_credential_async(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    credential_ref: &CredentialRef,
+) -> Result<(), AuthError> {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    let credential_ref = credential_ref.as_str().to_owned();
+    metadata_worker(move || {
+        let credential_ref = CredentialRef::from(credential_ref.as_str());
+        set_credential(&data_dir, provider, &route_profile, &credential_ref)
+    })
+    .await
+}
+
 fn remove_credential(
     data_dir: &Path,
     provider: AuthProvider,
@@ -292,6 +332,16 @@ fn remove_credential(
     result
 }
 
+async fn remove_credential_async(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+) -> Result<(), AuthError> {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    metadata_worker(move || remove_credential(&data_dir, provider, &route_profile)).await
+}
+
 /// Run the provider-owned OAuth browser flow, then atomically bind the resulting reference to a
 /// route profile. The authorization URL and all tokens are intentionally never printed.
 ///
@@ -302,7 +352,7 @@ pub async fn login(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
-    let existing = credential_for(data_dir, provider, route_profile)?;
+    let existing = credential_for_async(data_dir, provider, route_profile).await?;
     let credential = match provider {
         AuthProvider::OpenAi => {
             let sessions = Arc::new(
@@ -313,7 +363,7 @@ pub async fn login(
                 .begin_sign_in(existing)
                 .await
                 .map_err(|_| AuthError::Provider)?;
-            open_browser(attempt.authorization_url().as_str())?;
+            open_browser(attempt.authorization_url().as_str()).await?;
             sessions
                 .complete_sign_in(attempt)
                 .await
@@ -331,7 +381,7 @@ pub async fn login(
                 .begin_sign_in(reference.clone())
                 .await
                 .map_err(|_| AuthError::Provider)?;
-            open_browser(attempt.authorization_url().as_str())?;
+            open_browser(attempt.authorization_url().as_str()).await?;
             sessions
                 .complete_sign_in(attempt)
                 .await
@@ -339,7 +389,7 @@ pub async fn login(
             reference
         }
     };
-    set_credential(data_dir, provider, route_profile, &credential)
+    set_credential_async(data_dir, provider, route_profile, &credential).await
 }
 
 /// Read local session expiry without refreshing or printing account/token data.
@@ -351,7 +401,7 @@ pub async fn status(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<AuthStatus, AuthError> {
-    let credential = credential_for(data_dir, provider, route_profile)?;
+    let credential = credential_for_async(data_dir, provider, route_profile).await?;
     let expires_at_unix_seconds = match (provider, credential.as_ref()) {
         (AuthProvider::OpenAi, Some(reference)) => Some(
             OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
@@ -387,7 +437,7 @@ pub async fn logout(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
-    let Some(reference) = credential_for(data_dir, provider, route_profile)? else {
+    let Some(reference) = credential_for_async(data_dir, provider, route_profile).await? else {
         return Ok(());
     };
     match provider {
@@ -406,10 +456,26 @@ pub async fn logout(
                 .map_err(|_| AuthError::Provider)?;
         }
     }
-    remove_credential(data_dir, provider, route_profile)
+    remove_credential_async(data_dir, provider, route_profile).await
 }
 
-fn open_browser(url: &str) -> Result<(), AuthError> {
+async fn open_browser(url: &str) -> Result<(), AuthError> {
+    open_browser_with(url.to_owned(), launch_browser).await
+}
+
+async fn open_browser_with<F>(url: String, launch: F) -> Result<(), AuthError>
+where
+    F: FnOnce(&str) -> Result<bool, std::io::Error> + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || launch(&url))
+        .await
+        .map_err(AuthError::BrowserWorker)?
+        .map_err(|_| AuthError::Browser)?
+        .then_some(())
+        .ok_or(AuthError::Browser)
+}
+
+fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
     #[cfg(target_os = "macos")]
     let mut command = Command::new("open");
     #[cfg(target_os = "windows")]
@@ -425,20 +491,16 @@ fn open_browser(url: &str) -> Result<(), AuthError> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .map_err(|_| AuthError::Browser)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(AuthError::Browser)
-    }
+        .status()?;
+    Ok(status.success())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        AuthCommand, AuthError, AuthProvider, credential_for, parse_args, read_metadata,
-        set_credential,
+        AuthCommand, AuthError, AuthProvider, credential_for, credential_for_async,
+        metadata_worker, open_browser_with, parse_args, read_metadata, remove_credential_async,
+        set_credential, set_credential_async,
     };
     use hull_providers::CredentialRef;
 
@@ -572,5 +634,72 @@ mod tests {
                 .source()
                 .is_some_and(|source| source.downcast_ref::<std::io::Error>().is_some())
         );
+    }
+
+    #[tokio::test]
+    async fn async_auth_metadata_round_trips_local_opaque_reference() {
+        let directory = tempfile::tempdir().unwrap();
+        let reference = CredentialRef::from("local-opaque-ref");
+
+        set_credential_async(
+            directory.path(),
+            AuthProvider::OpenAi,
+            "route-local",
+            &reference,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            credential_for_async(directory.path(), AuthProvider::OpenAi, "route-local")
+                .await
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "local-opaque-ref"
+        );
+        remove_credential_async(directory.path(), AuthProvider::OpenAi, "route-local")
+            .await
+            .unwrap();
+        assert!(
+            credential_for_async(directory.path(), AuthProvider::OpenAi, "route-local")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn auth_worker_panic_retains_join_source_and_sanitized_text() {
+        use std::error::Error as _;
+
+        let error = metadata_worker::<(), _>(|| panic!("worker detail must remain internal"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "could not update provider authentication metadata"
+        );
+        assert!(
+            error
+                .source()
+                .is_some_and(|source| source.downcast_ref::<tokio::task::JoinError>().is_some())
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_worker_uses_injected_local_launcher_and_sanitizes_failure() {
+        open_browser_with("https://example.invalid".to_owned(), |url| {
+            assert_eq!(url, "https://example.invalid");
+            Ok(true)
+        })
+        .await
+        .unwrap();
+
+        let error = open_browser_with("ignored".to_owned(), |_| {
+            Err(std::io::Error::other("local launcher detail"))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "could not open the system browser");
     }
 }
