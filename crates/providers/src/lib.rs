@@ -553,6 +553,17 @@ mod tests {
     }
 
     #[test]
+    fn sse_decoder_retains_the_invalid_utf8_source() {
+        use std::error::Error;
+
+        let mut decoder = super::SseDecoder::default();
+        let error = decoder.push(b"data: \xff\n\n").unwrap_err();
+
+        assert_eq!(error.to_string(), "SSE field is not valid UTF-8");
+        assert!(Error::source(&error).is_some());
+    }
+
+    #[test]
     fn sse_decoder_handles_many_short_events_in_one_chunk_within_a_time_bound() {
         use std::time::{Duration, Instant};
 
