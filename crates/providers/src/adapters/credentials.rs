@@ -30,7 +30,9 @@ pub struct AuthError {
 }
 
 impl AuthError {
-    pub(crate) const fn unavailable() -> Self {
+    /// Create a credential lookup error when no underlying error is available.
+    #[must_use]
+    pub const fn unavailable() -> Self {
         Self { source: None }
     }
 

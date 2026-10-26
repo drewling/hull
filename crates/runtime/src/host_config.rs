@@ -34,7 +34,7 @@ struct UnavailableCredentials;
 
 impl CredentialSource for UnavailableCredentials {
     fn resolve(&self, _reference: &CredentialRef) -> Result<Secret, AuthError> {
-        Err(AuthError)
+        Err(AuthError::unavailable())
     }
 }
 
