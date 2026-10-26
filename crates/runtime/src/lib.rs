@@ -19,6 +19,7 @@ mod presence;
 mod project_apply_patch;
 mod project_edit;
 mod project_events;
+mod project_file_read;
 mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
@@ -124,9 +125,8 @@ use skills::SkillRegistry;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
-    fs::{self, File},
+    fs,
     future::Future,
-    io::Read,
     path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
@@ -4317,14 +4317,23 @@ impl Runtime {
                 None | Some("run" | "start")
             ) {
             let roster = self.project_roster(project, 1).await?;
-            let root = match roster.project.root {
-                Some(root) => root,
-                None => std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?,
-            };
-            let root = fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-            if !root.is_dir() {
-                return Err(RuntimeError::InvalidProjectRoot);
-            }
+            let root = roster.project.root;
+            let root = self
+                .blocking_call(move || {
+                    let root = match root {
+                        Some(root) => root,
+                        None => {
+                            std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?
+                        }
+                    };
+                    let root =
+                        fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                    if !root.is_dir() {
+                        return Err(RuntimeError::InvalidProjectRoot);
+                    }
+                    Ok(root)
+                })
+                .await?;
             Some(root)
         } else {
             None
@@ -5019,6 +5028,22 @@ impl Runtime {
         Ok(())
     }
 
+    async fn load_hook_config(
+        &self,
+        paths: &hooks::HookConfigPaths,
+        cancellation: CancellationToken,
+    ) -> Result<hooks::HookConfig, RuntimeError> {
+        let user_data_dir = paths.user_data_dir.clone();
+        let project_root = paths.project_root.clone();
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            config = self.blocking_call(move || {
+                Ok(hooks::load_hook_config(&user_data_dir, &project_root))
+            }) => config,
+        }
+    }
+
     async fn run_pre_tool_use_hooks(
         &self,
         spec: PreToolUseSpec<'_>,
@@ -5032,7 +5057,7 @@ impl Runtime {
             sequence,
             cancellation,
         } = spec;
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(paths, cancellation.clone()).await?;
         for diagnostic in config.diagnostics {
             let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
             *sequence = sequence.saturating_add(1);
@@ -5120,7 +5145,7 @@ impl Runtime {
         prompt: String,
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision, u64), RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
             let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
@@ -5219,7 +5244,7 @@ impl Runtime {
         let Some(paths) = self.inner.hook_config_paths.clone() else {
             return Ok(Vec::new());
         };
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
         for diagnostic in config.diagnostics {
             self.persist_hook_diagnostic(
@@ -5311,7 +5336,7 @@ impl Runtime {
         sequence: &mut u64,
         cancellation: CancellationToken,
     ) -> Result<Option<String>, RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
         for diagnostic in config.diagnostics {
             self.persist_hook_diagnostic(
@@ -5627,7 +5652,7 @@ impl Runtime {
         mut sequence: u64,
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, u64), RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
             sequence = sequence.saturating_add(1);
@@ -6767,81 +6792,6 @@ fn process_group_exists(process_group: u32) -> bool {
         return true;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-impl Runtime {
-    async fn project_file_read(
-        &self,
-        project: ProjectId,
-        root: PathBuf,
-        context: &RunContext,
-        tool_round: u64,
-        call: &ToolCall,
-        cancellation: CancellationToken,
-    ) -> Result<ToolOutcome, RuntimeError> {
-        if context.scope.project() != project || cancellation.is_cancelled() {
-            return Ok(ToolOutcome::Denied {
-                reason: "project file read is outside the authorized project".into(),
-            });
-        }
-        let relative = ProjectRelativePath::new(
-            call.arguments()["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-        .map_err(|_| RuntimeError::InvalidToolArguments)?;
-        let read_path = relative.clone();
-        let text = tokio::task::spawn_blocking(move || read_project_text(&root, &read_path))
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        project_edit::record_read(
-            self,
-            project,
-            context.owner.seat,
-            context.run,
-            tool_round,
-            &relative,
-            ContentHash::sha256(text.as_bytes()),
-        );
-        Ok(ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        })
-    }
-}
-
-fn read_project_text(root: &Path, relative: &ProjectRelativePath) -> Result<String, RuntimeError> {
-    let root = fs::canonicalize(root).map_err(|_| RuntimeError::ArtifactWrite)?;
-    let mut candidate = root.clone();
-    for component in relative.as_str().split('/') {
-        candidate.push(component);
-        let metadata = fs::symlink_metadata(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
-        if metadata.file_type().is_symlink() {
-            return Err(RuntimeError::ArtifactWrite);
-        }
-    }
-    let resolved = fs::canonicalize(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !resolved.starts_with(&root) {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let metadata = fs::metadata(&resolved).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !metadata.is_file() || metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let Ok(capacity) = usize::try_from(metadata.len()) else {
-        return Err(RuntimeError::ArtifactWrite);
-    };
-    let mut bytes = Vec::with_capacity(capacity);
-    File::open(resolved)
-        .and_then(|file| {
-            file.take((MAX_PROJECT_FILE_BYTES + 1) as u64)
-                .read_to_end(&mut bytes)
-        })
-        .map_err(|_| RuntimeError::ArtifactWrite)?;
-    if bytes.len() > MAX_PROJECT_FILE_BYTES {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    String::from_utf8(bytes).map_err(|_| RuntimeError::ArtifactWrite)
 }
 
 fn merge_usage(current: Option<TokenUsage>, next: Option<TokenUsage>) -> Option<TokenUsage> {

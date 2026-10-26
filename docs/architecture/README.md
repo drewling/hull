@@ -20,8 +20,6 @@ A separate headless `hull` process may run the one operator for staffing, repair
 
 Source guides: [core](../../crates/core/README.md), [store](../../crates/store/README.md), [providers](../../crates/providers/README.md), [mcp](../../crates/mcp/README.md), [runtime](../../crates/runtime/README.md), [app](../../crates/app/README.md), [voice](../../crates/voice/README.md).
 
-The app dependency boundary now matches this table: app flows use the Runtime facade, and the app has no direct Store or provider dependency.
-
 ## Contracts
 
 - [Domain](domain.md): projects required, missions and slices optional, task vs obligation, seat ownership.

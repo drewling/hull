@@ -141,247 +141,8 @@ pub enum CliCommand {
     },
 }
 
-/// Parses the small, stable command grammar without adding an argument-parsing dependency.
-///
-/// # Errors
-/// Returns an error when arguments do not match the command grammar.
-pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
-    let mut args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let json_output = args.contains(&"--json");
-    args.retain(|arg| *arg != "--json");
-    let command = if args.first() == Some(&"-p") {
-        if json_output {
-            return Err(CliError(
-                "pipe mode uses --output-format stream-json instead of --json".into(),
-            ));
-        }
-        parse_pipe_args(&args[1..])?
-    } else {
-        match args.as_slice() {
-            ["run"] => CliCommand::Run {
-                idle_after_seconds: None,
-            },
-            ["run", "--idle-after-seconds", seconds] => CliCommand::Run {
-                idle_after_seconds: Some(parse_u64(seconds, "idle-after-seconds")?),
-            },
-            ["status"] => CliCommand::Status,
-            ["seats"] => CliCommand::Seats,
-            ["projects"] => CliCommand::Projects,
-            ["mission", "create", name] => CliCommand::MissionCreate {
-                name: (*name).to_owned(),
-            },
-            ["mission", "list"] => CliCommand::MissionList,
-            ["mission", "slice", mission, name] => CliCommand::MissionSlice {
-                mission: (*mission).to_owned(),
-                name: (*name).to_owned(),
-            },
-            ["work", "create", rest @ ..] => parse_work_create(rest)?,
-            ["work", "list", rest @ ..] => parse_work_list(rest)?,
-            ["work", "status", rest @ ..] => parse_work_status(rest)?,
-            ["routine", "create", definition] => CliCommand::RoutineCreate {
-                definition: PathBuf::from(definition),
-            },
-            ["routine", "list"] => CliCommand::RoutineList,
-            ["routine", "pause", routine] => CliCommand::RoutinePause {
-                routine: (*routine).to_owned(),
-            },
-            ["routine", "run-now", routine] => CliCommand::RoutineRunNow {
-                routine: (*routine).to_owned(),
-            },
-            ["inbox"] => CliCommand::Inbox,
-            ["inbox", "answer", decision, option] => CliCommand::InboxAnswer {
-                decision: (*decision).to_owned(),
-                option: (*option).to_owned(),
-                response: None,
-            },
-            ["inbox", "answer", decision, option, response] => CliCommand::InboxAnswer {
-                decision: (*decision).to_owned(),
-                option: (*option).to_owned(),
-                response: Some((*response).to_owned()),
-            },
-            ["seat", seat, "transcript"] => CliCommand::SeatTranscript {
-                seat: (*seat).to_owned(),
-            },
-            ["seat", seat, "stop"] => CliCommand::SeatStop {
-                seat: (*seat).to_owned(),
-            },
-            ["seat", seat, "undo"] => CliCommand::SeatUndo {
-                seat: (*seat).to_owned(),
-            },
-            ["seat", seat, "turn-limit", "unlimited"] => CliCommand::SeatTurnLimit {
-                seat: (*seat).to_owned(),
-                limit: Some(SeatTurnLimit::Unlimited),
-            },
-            ["seat", seat, "turn-limit", "default"] => CliCommand::SeatTurnLimit {
-                seat: (*seat).to_owned(),
-                limit: None,
-            },
-            ["seat", seat, "turn-limit", rounds] => {
-                let rounds = rounds
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|rounds| *rounds > 0)
-                    .ok_or_else(|| {
-                        CliError(
-                            "turn-limit must be a positive integer, `unlimited`, or `default`"
-                                .into(),
-                        )
-                    })?;
-                CliCommand::SeatTurnLimit {
-                    seat: (*seat).to_owned(),
-                    limit: Some(SeatTurnLimit::Limited(rounds)),
-                }
-            }
-            ["seat", seat, "send", rest @ ..] => parse_seat_send(seat, rest)?,
-            _ => return Err(CliError(usage().to_owned())),
-        }
-    };
-    Ok(CliRequest {
-        json: json_output,
-        command,
-    })
-}
-
-fn parse_work_create(args: &[&str]) -> Result<CliCommand, CliError> {
-    let (mut seat, mut project, mut prompt) = (None, None, None);
-    let mut index = 0;
-    while index < args.len() {
-        let option = args[index];
-        if option.starts_with("--") {
-            let value = args
-                .get(index + 1)
-                .ok_or_else(|| CliError(usage().to_owned()))?;
-            let target = match option {
-                "--seat" => &mut seat,
-                "--project" => &mut project,
-                _ => return Err(CliError(usage().to_owned())),
-            };
-            if target.replace((*value).to_owned()).is_some() {
-                return Err(CliError(usage().to_owned()));
-            }
-            index += 2;
-        } else if prompt.replace(option.to_owned()).is_none() {
-            index += 1;
-        } else {
-            return Err(CliError(usage().to_owned()));
-        }
-    }
-    let prompt = prompt
-        .filter(|prompt| !prompt.trim().is_empty())
-        .ok_or_else(|| CliError("work prompt must not be empty".into()))?;
-    Ok(CliCommand::WorkCreate {
-        seat,
-        project,
-        prompt,
-    })
-}
-
-fn parse_work_list(args: &[&str]) -> Result<CliCommand, CliError> {
-    let project = match args {
-        [] => None,
-        ["--project", project] => Some((*project).to_owned()),
-        _ => return Err(CliError(usage().to_owned())),
-    };
-    Ok(CliCommand::WorkList { project })
-}
-
-fn parse_work_status(args: &[&str]) -> Result<CliCommand, CliError> {
-    let (task, project) = match args {
-        [task] => ((*task).to_owned(), None),
-        [task, "--project", project] => ((*task).to_owned(), Some((*project).to_owned())),
-        _ => return Err(CliError(usage().to_owned())),
-    };
-    Ok(CliCommand::WorkStatus { task, project })
-}
-
-fn parse_pipe_args(args: &[&str]) -> Result<CliCommand, CliError> {
-    let mut prompt = None;
-    let mut output_format = PipeOutputFormat::Text;
-    let mut index = 0;
-    while index < args.len() {
-        match args[index] {
-            "--output-format" if index + 1 < args.len() => {
-                if output_format != PipeOutputFormat::Text || args[index + 1] != "stream-json" {
-                    return Err(CliError("output format must be stream-json".into()));
-                }
-                output_format = PipeOutputFormat::StreamJson;
-                index += 2;
-            }
-            value if value.starts_with('-') => return Err(CliError(usage().to_owned())),
-            value if prompt.is_none() => {
-                prompt = Some(value.to_owned());
-                index += 1;
-            }
-            _ => return Err(CliError(usage().to_owned())),
-        }
-    }
-    Ok(CliCommand::Pipe {
-        prompt,
-        output_format,
-    })
-}
-
-fn parse_seat_send(seat: &str, args: &[&str]) -> Result<CliCommand, CliError> {
-    let (mut route, mut source, mut effort, mut max_output_tokens) = (None, None, None, None);
-    let mut text = None;
-    let mut index = 0;
-    while index < args.len() {
-        let option = args[index];
-        if !option.starts_with("--") {
-            if text.replace(option).is_some() {
-                return Err(CliError(usage().to_owned()));
-            }
-            index += 1;
-            continue;
-        }
-        let value = args
-            .get(index + 1)
-            .ok_or_else(|| CliError(usage().to_owned()))?;
-        match option {
-            "--route" if route.is_none() => route = Some((*value).to_owned()),
-            "--source" if source.is_none() => source = Some(PathBuf::from(value)),
-            "--effort" if effort.is_none() => {
-                effort =
-                    Some(value.parse().map_err(|()| {
-                        CliError("effort must be one of low, medium, or high".into())
-                    })?);
-            }
-            "--max-output-tokens" if max_output_tokens.is_none() => {
-                let parsed = value
-                    .parse::<u32>()
-                    .map_err(|_| CliError("max-output-tokens must be a positive integer".into()))?;
-                if parsed == 0 {
-                    return Err(CliError(
-                        "max-output-tokens must be a positive integer".into(),
-                    ));
-                }
-                max_output_tokens = Some(parsed);
-            }
-            _ => return Err(CliError(usage().to_owned())),
-        }
-        index += 2;
-    }
-    let text = text.ok_or_else(|| CliError(usage().to_owned()))?;
-    Ok(CliCommand::SeatSend {
-        seat: seat.to_owned(),
-        text: text.to_owned(),
-        route,
-        source,
-        effort,
-        max_output_tokens,
-    })
-}
-
-fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
-    value
-        .parse()
-        .map_err(|_| CliError(format!("{label} must be a non-negative integer")))
-}
-
-#[must_use]
-pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | seat ID undo | seat ID turn-limit N|unlimited|default | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]]"
-}
+mod args;
+pub use args::{parse_args, usage};
 
 /// Resolves the same per-user data directory used by the app host.
 ///
@@ -1204,10 +965,18 @@ async fn send(
         let parent = destination
             .parent()
             .ok_or_else(|| CliError("held message path has no parent".into()))?;
-        fs::create_dir_all(parent)
+        let parent = parent.to_path_buf();
+        runtime
+            .blocking_call(move || Ok(fs::create_dir_all(parent)))
+            .await?
             .map_err(|error| CliError(format!("create held message directory: {error}")))?;
-        fs::write(&destination, &bytes)
-            .map_err(|error| CliError(format!("persist held message: {error}")))?;
+        let (bytes, write_result) = runtime
+            .blocking_call(move || {
+                let result = fs::write(destination, &bytes);
+                Ok((bytes, result))
+            })
+            .await?;
+        write_result.map_err(|error| CliError(format!("persist held message: {error}")))?;
         let payload = ArtifactRef {
             path: relative,
             content_hash: ContentHash::sha256(&bytes),
@@ -1235,12 +1004,14 @@ async fn send(
             json!({ "seat": seat_id, "held": true, "delivery": delivery, "reason": reason }),
         );
     }
-    let route_config = crate::load_host_provider_routes(
-        artifact_root
-            .parent()
-            .ok_or_else(|| CliError("artifact directory has no data directory".into()))?,
-    )
-    .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let data_dir = artifact_root
+        .parent()
+        .ok_or_else(|| CliError("artifact directory has no data directory".into()))?
+        .to_path_buf();
+    let route_config = runtime
+        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+        .await?
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     let route_id = route_id
         .map(str::to_owned)
         .or_else(|| {
@@ -1261,12 +1032,12 @@ async fn send(
     let effort = effort_override.or(defaults.effort);
     let max_output_tokens = max_output_tokens_override.or(defaults.max_output_tokens);
     let source_revision = if let Some(source_path) = source_path {
-        let source = fs::read(source_path).map_err(|error| {
-            CliError(format!(
-                "read route source {}: {error}",
-                source_path.display()
-            ))
-        })?;
+        let source_display = source_path.display().to_string();
+        let source_path_buf = source_path.to_path_buf();
+        let source = runtime
+            .blocking_call(move || Ok(fs::read(source_path_buf)))
+            .await?
+            .map_err(|error| CliError(format!("read route source {source_display}: {error}")))?;
         let source_relative = source_path
             .to_str()
             .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
@@ -1368,12 +1139,16 @@ async fn execute_routine(
 ) -> Result<Value, CliError> {
     match command {
         CliCommand::RoutineCreate { definition } => {
-            let bytes = fs::read(definition).map_err(|error| {
-                CliError(format!(
-                    "read routine definition {}: {error}",
-                    definition.display()
-                ))
-            })?;
+            let definition_display = definition.display().to_string();
+            let definition_path = definition.clone();
+            let bytes = runtime
+                .blocking_call(move || Ok(fs::read(definition_path)))
+                .await?
+                .map_err(|error| {
+                    CliError(format!(
+                        "read routine definition {definition_display}: {error}"
+                    ))
+                })?;
             let definition: RoutineDefinition = serde_json::from_slice(&bytes)
                 .map_err(|error| CliError(format!("parse routine definition: {error}")))?;
             if definition.scope.project() != project {
@@ -1581,7 +1356,10 @@ pub async fn run_pipe_prompt(
     artifact_root: &Path,
     prompt: &str,
 ) -> Result<Value, CliError> {
-    let route_config = crate::load_host_provider_routes(data_dir)
+    let data_dir = data_dir.to_path_buf();
+    let route_config = runtime
+        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+        .await?
         .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     let default_route = route_config.default_route.as_ref().ok_or_else(|| {
         CliError("send needs a default route in provider-routes.json or --route ID".into())
@@ -2063,109 +1841,64 @@ mod tests {
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
-    #[test]
-    fn parser_accepts_seat_turn_limit_modes_and_rejects_zero() {
-        let parse = |limit: &str| {
-            parse_args(&[
-                "seat".into(),
-                "seat-id".into(),
-                "turn-limit".into(),
-                limit.into(),
-            ])
-            .unwrap()
-            .command
-        };
-        assert_eq!(
-            parse("7"),
-            CliCommand::SeatTurnLimit {
-                seat: "seat-id".into(),
-                limit: Some(SeatTurnLimit::Limited(7)),
-            }
-        );
-        assert_eq!(
-            parse("unlimited"),
-            CliCommand::SeatTurnLimit {
-                seat: "seat-id".into(),
-                limit: Some(SeatTurnLimit::Unlimited),
-            }
-        );
-        assert_eq!(
-            parse("default"),
-            CliCommand::SeatTurnLimit {
-                seat: "seat-id".into(),
-                limit: None,
-            }
-        );
-        let zero = ["seat", "seat-id", "turn-limit", "0"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        assert!(parse_args(&zero).is_err());
-    }
+    #[tokio::test]
+    async fn cli_held_send_persists_the_message_artifact_before_returning() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
+                store.set_seat_delivery_policy(
+                    CommandId::new(),
+                    project,
+                    seat,
+                    None,
+                    0,
+                    DeliveryPolicy::Paused,
+                )
+            })
+            .await
+            .unwrap();
 
-    #[test]
-    fn parser_accepts_json_in_any_position_and_parses_send_configuration() {
-        let request = parse_args(&[
-            "seat".into(),
-            "seat-id".into(),
-            "send".into(),
-            "--route".into(),
-            "provider-route".into(),
-            "--source".into(),
-            "routes.toml".into(),
-            "--effort".into(),
-            "low".into(),
-            "--max-output-tokens".into(),
-            "64".into(),
-            "hello".into(),
-            "--json".into(),
-        ])
+        let artifact_root = data_dir.path().join("artifacts");
+        let result = send(
+            &runtime,
+            project,
+            &artifact_root,
+            &seat.to_string(),
+            "Keep this request until delivery resumes",
+            None,
+            None,
+            None,
+            None,
+            true,
+        )
+        .await
         .unwrap();
-        assert!(request.json);
-        assert_eq!(
-            request.command,
-            CliCommand::SeatSend {
-                seat: "seat-id".into(),
-                text: "hello".into(),
-                route: Some("provider-route".into()),
-                source: Some(PathBuf::from("routes.toml")),
-                effort: Some(ProviderEffort::Low),
-                max_output_tokens: Some(64),
-            }
-        );
-    }
 
-    #[test]
-    fn parser_leaves_send_route_selection_to_host_configuration() {
-        let request = parse_args(&[
-            "seat".into(),
-            "seat-id".into(),
-            "send".into(),
-            "hello".into(),
-        ])
-        .unwrap();
-        assert_eq!(
-            request.command,
-            CliCommand::SeatSend {
-                seat: "seat-id".into(),
-                text: "hello".into(),
-                route: None,
-                source: None,
-                effort: None,
-                max_output_tokens: None,
-            }
-        );
-    }
+        assert_eq!(result["held"], true);
+        let delivery = result["delivery"].as_str().unwrap();
+        let path = artifact_root
+            .join("cli/held")
+            .join(format!("{delivery}.json"));
+        let bytes = fs::read(path).unwrap();
+        let message: Message = serde_json::from_slice(&bytes).unwrap();
+        assert!(matches!(
+            message.content().first(),
+            Some(ContentBlock::Text { text }) if text == "Keep this request until delivery resumes"
+        ));
 
-    #[test]
-    fn parser_rejects_zero_output_cap_and_unknown_effort() {
-        for args in [
-            vec!["seat", "seat-id", "send", "--max-output-tokens", "0", "hi"],
-            vec!["seat", "seat-id", "send", "--effort", "extreme", "hi"],
-        ] {
-            let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
-            assert!(parse_args(&args).is_err());
-        }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
@@ -2228,43 +1961,6 @@ mod tests {
     }
 
     #[test]
-    fn parser_accepts_seat_undo_command() {
-        assert_eq!(
-            parse_args(&["seat".into(), "seat-id".into(), "undo".into()])
-                .unwrap()
-                .command,
-            CliCommand::SeatUndo {
-                seat: "seat-id".into()
-            }
-        );
-    }
-
-    #[test]
-    fn parser_rejects_unknown_commands_with_usage() {
-        let error = parse_args(&["unknown".into()]).unwrap_err();
-        assert!(error.0.contains("Usage: hull"));
-    }
-
-    #[test]
-    fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
-        let parsed = parse_args(&[
-            "-p".into(),
-            "summarize".into(),
-            "--output-format".into(),
-            "stream-json".into(),
-        ])
-        .unwrap();
-        assert_eq!(
-            parsed.command,
-            CliCommand::Pipe {
-                prompt: Some("summarize".into()),
-                output_format: PipeOutputFormat::StreamJson,
-            }
-        );
-        assert!(parse_args(&["-p".into(), "--output-format".into(), "text".into(),]).is_err());
-    }
-
-    #[test]
     fn pipe_input_combines_piped_context_and_prompt_without_accepting_empty_input() {
         assert_eq!(
             resolve_pipe_input(Some("review this"), " diff ").unwrap(),
@@ -2300,105 +1996,6 @@ mod tests {
         assert_eq!(delta["tokens"]["input"], 3);
         assert_eq!(delta["tokens"]["output"], 5);
         assert_eq!(delta["costs"][0]["micros"], 15);
-    }
-
-    #[test]
-    fn parser_accepts_mission_create_list_and_slice_commands() {
-        assert_eq!(
-            parse_args(&["mission".into(), "create".into(), "Slice 05".into()])
-                .unwrap()
-                .command,
-            CliCommand::MissionCreate {
-                name: "Slice 05".into()
-            }
-        );
-        assert_eq!(
-            parse_args(&["mission".into(), "list".into()])
-                .unwrap()
-                .command,
-            CliCommand::MissionList
-        );
-        assert_eq!(
-            parse_args(&[
-                "mission".into(),
-                "slice".into(),
-                "mission-id".into(),
-                "Build CLI".into()
-            ])
-            .unwrap()
-            .command,
-            CliCommand::MissionSlice {
-                mission: "mission-id".into(),
-                name: "Build CLI".into()
-            }
-        );
-    }
-
-    #[test]
-    fn parser_accepts_work_commands_with_auto_or_explicit_assignment() {
-        let auto = parse_args(&[
-            "work".into(),
-            "create".into(),
-            "--project".into(),
-            "project-id".into(),
-            "A queued task".into(),
-        ])
-        .unwrap();
-        assert_eq!(
-            auto.command,
-            CliCommand::WorkCreate {
-                seat: None,
-                project: Some("project-id".into()),
-                prompt: "A queued task".into(),
-            }
-        );
-        let explicit = parse_args(&[
-            "work".into(),
-            "create".into(),
-            "--seat".into(),
-            "seat-id".into(),
-            "A queued task".into(),
-        ])
-        .unwrap();
-        assert_eq!(
-            explicit.command,
-            CliCommand::WorkCreate {
-                seat: Some("seat-id".into()),
-                project: None,
-                prompt: "A queued task".into(),
-            }
-        );
-        assert!(parse_args(&["work".into(), "list".into()]).is_ok());
-        assert!(parse_args(&["work".into(), "status".into(), "task-id".into()]).is_ok());
-    }
-
-    #[test]
-    fn parser_accepts_routine_create_list_pause_and_run_now_commands() {
-        let cases = [
-            (
-                vec!["routine", "create", "routine.json"],
-                CliCommand::RoutineCreate {
-                    definition: PathBuf::from("routine.json"),
-                },
-            ),
-            (vec!["routine", "list"], CliCommand::RoutineList),
-            (
-                vec!["routine", "pause", "routine-id"],
-                CliCommand::RoutinePause {
-                    routine: "routine-id".into(),
-                },
-            ),
-            (
-                vec!["routine", "run-now", "routine-id"],
-                CliCommand::RoutineRunNow {
-                    routine: "routine-id".into(),
-                },
-            ),
-        ];
-        for (args, expected) in cases {
-            let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
-            assert_eq!(parse_args(&args).unwrap().command, expected);
-        }
     }
 
     #[tokio::test]
@@ -2545,6 +2142,31 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(paused["paused"], true);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn routine_create_preserves_definition_read_error_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let artifact_root = directory.path().join("artifacts");
+        let missing_definition = directory.path().join("missing-routine.json");
+
+        let error = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutineCreate {
+                definition: missing_definition.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.0.starts_with(&format!(
+            "read routine definition {}:",
+            missing_definition.display()
+        )));
+
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }

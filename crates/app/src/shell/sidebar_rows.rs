@@ -430,11 +430,7 @@ pub(super) fn keyboard_row_is_focused(
 }
 
 pub(super) fn step_roster_index(index: usize, count: usize, forward: bool) -> usize {
-    if forward {
-        index.saturating_add(1).min(count.saturating_sub(1))
-    } else {
-        index.saturating_sub(1)
-    }
+    crate::list_nav::step_clamped(Some(index), count, if forward { 1 } else { -1 }).unwrap_or(0)
 }
 
 pub(super) fn project_switcher_only(

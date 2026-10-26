@@ -10,9 +10,9 @@
 use std::{path::PathBuf, time::Duration};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyDownEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Size,
-    Window, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, Size, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -36,6 +36,9 @@ enum Step {
     Sleep(Duration),
     Move(Point<Pixels>),
     Click(Point<Pixels>),
+    /// Mouse down without the up, so a shot can show a row's pressed state.
+    Press(Point<Pixels>),
+    Release(Point<Pixels>),
     Shot(String),
 }
 
@@ -131,6 +134,14 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
     match step {
         Step::Key(keystroke) => {
             window.dispatch_keystroke(keystroke.clone(), cx);
+            // A real key press ends with a release, and gpui fires a focused element's
+            // keyboard click (Enter or Space on a button) on that release.
+            window.dispatch_event(
+                PlatformInput::KeyUp(KeyUpEvent {
+                    keystroke: keystroke.clone(),
+                }),
+                cx,
+            );
         }
         Step::EnterHold => {
             for is_held in [false, true, true, true, true, true, true] {
@@ -163,27 +174,37 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
             );
         }
         Step::Click(position) => {
-            window.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position: *position,
-                    click_count: 1,
-                    ..Default::default()
-                }),
-                cx,
-            );
-            window.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    button: MouseButton::Left,
-                    position: *position,
-                    click_count: 1,
-                    ..Default::default()
-                }),
-                cx,
-            );
+            mouse_down(window, *position, cx);
+            mouse_up(window, *position, cx);
         }
+        Step::Press(position) => mouse_down(window, *position, cx),
+        Step::Release(position) => mouse_up(window, *position, cx),
         Step::Sleep(_) | Step::Shot(_) => {}
     }
+}
+
+fn mouse_down(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+}
+
+fn mouse_up(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
 }
 
 fn char_keystroke(ch: char) -> Keystroke {
@@ -237,6 +258,8 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
     Ok(steps)
 }
 
+type PointerStep = fn(Point<Pixels>) -> Step;
+
 fn parse_token(token: &str) -> Result<Step, String> {
     if let Some(text) = token.strip_prefix("text:") {
         return Ok(Step::Text(text.replace('_', " ")));
@@ -250,17 +273,19 @@ fn parse_token(token: &str) -> Result<Step, String> {
     if token == "enterhold" {
         return Ok(Step::EnterHold);
     }
-    for (prefix, pointer) in [("move:", false), ("click:", true)] {
+    let pointer_steps: [(&str, PointerStep); 4] = [
+        ("move:", Step::Move),
+        ("click:", Step::Click),
+        ("press:", Step::Press),
+        ("release:", Step::Release),
+    ];
+    for (prefix, step) in pointer_steps {
         if let Some(coords) = token.strip_prefix(prefix) {
             let position = coords
                 .split_once(',')
                 .and_then(|(x, y)| Some(point(px(x.parse().ok()?), px(y.parse().ok()?))))
                 .ok_or_else(|| format!("invalid pointer token {token}"))?;
-            return Ok(if pointer {
-                Step::Click(position)
-            } else {
-                Step::Move(position)
-            });
+            return Ok(step(position));
         }
     }
     let (modifiers, key) = if let Some(key) = token.strip_prefix("cmdshift+") {
