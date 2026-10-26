@@ -9,6 +9,7 @@ pub mod auth;
 mod auto_seat;
 pub mod cli;
 pub mod commands;
+mod generation_payload;
 mod hooks;
 pub mod host_config;
 pub mod lifecycle;
@@ -20,6 +21,7 @@ mod project_mcp_config;
 mod project_mutation;
 mod project_search;
 mod project_undo;
+mod provider_tool_call;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -2834,12 +2836,9 @@ impl Runtime {
         rewrite_pin: Option<UserModelRewriteDispatchPin>,
         seat_message: Option<hull_store::SeatMessageAdmissionInput>,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let route_plan_hash = route_plan.as_ref().map(|routes| {
-            routes
-                .iter()
-                .map(|(attempt, route)| (attempt.to_string(), route.as_str().to_owned()))
-                .collect::<Vec<_>>()
-        });
+        let route_plan_hash = route_plan
+            .as_deref()
+            .map(generation_payload::route_plan_hash);
         if seat_message.is_some()
             && (retry_interrupted
                 || held_submission.is_some()
@@ -2916,7 +2915,7 @@ impl Runtime {
                 "generate_routes_v1",
                 route_plan_hash
                     .as_ref()
-                    .expect("route plan hash is present"),
+                    .ok_or(RuntimeError::InvalidRouteSet)?,
                 run,
                 task,
                 &scope,
@@ -4289,9 +4288,20 @@ impl Runtime {
                             ));
                         }
                     }
-                    let call = ToolCall::new(ToolCallId::new(), name, arguments)
-                        .expect("provider tool names were checked above")
-                        .with_provider_call_id(provider_call_id);
+                    let call = match provider_tool_call::from_provider_event(
+                        ToolCallId::new(),
+                        name,
+                        arguments,
+                        provider_call_id,
+                    ) {
+                        Ok(call) => call,
+                        Err(_invalid_name) => {
+                            return Err((
+                                RuntimeError::Provider(ProviderError::Protocol),
+                                Box::new(turn),
+                            ));
+                        }
+                    };
                     started.complete = Some(call);
                 }
                 Some(Ok(ProviderEvent::Completed)) => {
