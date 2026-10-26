@@ -8,8 +8,6 @@ mod project_home;
 pub(crate) mod routines;
 #[path = "seat_control.rs"]
 mod seat_control;
-#[path = "terminal.rs"]
-pub(crate) mod terminal;
 #[path = "todo.rs"]
 pub(crate) mod todo;
 #[path = "transcript.rs"]

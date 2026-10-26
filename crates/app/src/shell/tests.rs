@@ -1,16 +1,16 @@
 use super::palette_rows::palette_row_child_index;
 use super::project_home_rendering::project_home_activity_label;
 use super::{
-    PaletteFocusTarget, RosterUiState, SeatViewTab, WideFocusTarget, WideSidebarVisibility,
-    consume_palette_enter_key_up, detail_focus_is_visible, detail_tab_shortcut,
-    disconnected_banner_visible, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-    increase_contrast_override, is_schedule_shortcut, is_seat_control_shortcut,
-    keyboard_row_is_focused, move_narrow_focus_for_tab, roster_handles_vertical_navigation,
-    seat_accessibility_label, seat_name_has_id_suffix, selected_seat_position,
-    selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
-    status_mark_path, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
-    titlebar_leading_inset, toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
-    visible_inbox_count, wide_focus_target_is_visible,
+    PaletteFocusTarget, RosterUiState, WideFocusTarget, WideSidebarVisibility,
+    consume_palette_enter_key_up, detail_focus_is_visible, disconnected_banner_visible,
+    focus_narrow_detail, focus_ring_visibility, focus_roster_seat, increase_contrast_override,
+    is_schedule_shortcut, is_seat_control_shortcut, keyboard_row_is_focused,
+    move_narrow_focus_for_tab, roster_handles_vertical_navigation, seat_accessibility_label,
+    seat_name_has_id_suffix, selected_seat_position, selected_seat_unavailability,
+    set_keyboard_navigation_active, sidebar_is_visible, status_mark_path, step_roster_index,
+    step_wide_focus_target, swallow_held_palette_enter, titlebar_leading_inset,
+    toggle_sidebar_state, truncate_palette_query, truncate_seat_name, visible_inbox_count,
+    wide_focus_target_is_visible,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::{PaletteState, app_palette_results};
@@ -698,33 +698,6 @@ fn narrow_roster_tab_focuses_detail_and_shift_tab_returns_to_roster() {
         roster.narrow_detail_focus_active,
         roster.wide_focus_target,
     ));
-    assert_eq!(
-        detail_tab_shortcut(
-            "1",
-            true,
-            true,
-            detail_focus_is_visible(
-                true,
-                roster.narrow_detail_focus_active,
-                roster.wide_focus_target,
-            ),
-        ),
-        Some(SeatViewTab::Transcript)
-    );
-    assert_eq!(
-        detail_tab_shortcut(
-            "2",
-            true,
-            true,
-            detail_focus_is_visible(
-                true,
-                roster.narrow_detail_focus_active,
-                roster.wide_focus_target,
-            ),
-        ),
-        Some(SeatViewTab::Terminal)
-    );
-
     assert!(move_narrow_focus_for_tab(&mut roster, true, true));
 
     assert!(roster.keyboard_navigation_active);
@@ -746,52 +719,11 @@ fn narrow_return_focus_enables_detail_shortcuts_without_revealing_stale_wide_rin
         roster.narrow_detail_focus_active,
         roster.wide_focus_target,
     ));
-    assert_eq!(
-        detail_tab_shortcut(
-            "1",
-            true,
-            true,
-            detail_focus_is_visible(
-                true,
-                roster.narrow_detail_focus_active,
-                roster.wide_focus_target,
-            ),
-        ),
-        Some(SeatViewTab::Transcript)
-    );
-    assert_eq!(
-        detail_tab_shortcut(
-            "2",
-            true,
-            true,
-            detail_focus_is_visible(
-                true,
-                roster.narrow_detail_focus_active,
-                roster.wide_focus_target,
-            ),
-        ),
-        Some(SeatViewTab::Terminal)
-    );
     assert!(!detail_focus_is_visible(
         true,
         false,
         roster.wide_focus_target,
     ));
-}
-
-#[test]
-fn detail_tab_shortcuts_require_selected_focused_seat() {
-    assert_eq!(
-        detail_tab_shortcut("1", true, true, true),
-        Some(SeatViewTab::Transcript)
-    );
-    assert_eq!(
-        detail_tab_shortcut("2", true, true, true),
-        Some(SeatViewTab::Terminal)
-    );
-    assert_eq!(detail_tab_shortcut("2", false, true, true), None);
-    assert_eq!(detail_tab_shortcut("2", true, false, true), None);
-    assert_eq!(detail_tab_shortcut("2", true, true, false), None);
 }
 
 #[test]

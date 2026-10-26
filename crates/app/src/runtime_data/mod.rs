@@ -5,7 +5,6 @@ pub(crate) use bootstrap::ProjectHomeTodo;
 pub(crate) use bootstrap::ProposalTransitionError;
 pub(crate) use bootstrap::TodoPlanLoadState;
 pub(crate) use bootstrap::new_work;
-pub(crate) use bootstrap::terminal::TerminalViewLoadOutcome;
 #[expect(
     unused_imports,
     reason = "Project and Routines screens consume these adapters in their UI steps"

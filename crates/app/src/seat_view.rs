@@ -2,16 +2,20 @@
 
 use std::time::Duration;
 
-use gpui::{Context, Entity, FocusHandle, Render, Task, Window, div, prelude::*, px};
+use gpui::{Context, Entity, Render, Task, Window, div, prelude::*, px};
+use gpui_component::{
+    Disableable, Sizable,
+    button::{Button, ButtonVariants},
+};
 use hull_core::{
-    CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
-    SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
+    CommandId, ControlHolderId, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
+    ViewAvailability,
 };
 use hull_runtime::ControlLease;
 
 use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
-    theme::{CONTROL_RADIUS, Theme, focus_ring},
+    theme::{META_SIZE, TITLE_SIZE, Theme, spacing},
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -21,13 +25,6 @@ pub(crate) struct SeatViewTarget {
     pub project: hull_core::ProjectId,
     pub seat: hull_core::SeatId,
     pub epoch: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum SeatViewTab {
-    #[default]
-    Transcript,
-    Terminal,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -60,9 +57,6 @@ pub(crate) struct SeatView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     seat: RuntimeSeatView,
-    tab: SeatViewTab,
-    transcript_tab_focus: FocusHandle,
-    terminal_tab_focus: FocusHandle,
     control: ControlPresentation,
     control_request: Option<PendingControlRequest>,
     control_lease: Option<ControlLease>,
@@ -70,16 +64,131 @@ pub(crate) struct SeatView {
     control_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
-    terminal: crate::terminal::TerminalPanel,
-    terminal_task: Option<Task<()>>,
-    terminal_start_task: Option<Task<()>>,
-    terminal_request_target: Option<SeatViewTarget>,
-    terminal_cursor: Option<hull_runtime::TerminalCursor>,
-    terminal_starting: bool,
     theme: Theme,
 }
 
 impl SeatView {
+    fn render_header(&self, cx: &Context<Self>) -> impl IntoElement {
+        let title = self.task_title().to_owned();
+        let metadata = [
+            Some(self.data.project_name().to_owned()),
+            self.model_label().map(str::to_owned),
+            self.cost_label(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let status = match self.control {
+            ControlPresentation::Observing => crate::components::status_chip(
+                crate::fixtures::app_seat_status_for_view(&self.seat),
+                format!("seat-view-status-{}", self.target.seat),
+                &self.theme,
+            )
+            .into_any_element(),
+            ControlPresentation::TakingControl => self.control_status("Taking control"),
+            ControlPresentation::ControlReady => self.control_status("Ready to take control"),
+            ControlPresentation::YouHaveControl => self.control_status("You have control"),
+            ControlPresentation::HandingBack => self.control_status("Handing back"),
+            ControlPresentation::Blocked => self.control_status("Control protected"),
+        };
+        let action = match self.control {
+            ControlPresentation::YouHaveControl => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Hand back")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| this.hand_back(cx))),
+            ),
+            ControlPresentation::ControlReady => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Take control")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
+            ),
+            ControlPresentation::Blocked => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Retry")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
+            ),
+            ControlPresentation::HandingBack => Some(
+                Button::new("seat-control-action")
+                    .accessibility_id("seat-control-action")
+                    .debug_selector(|| "seat-control-action".into())
+                    .label("Hand back")
+                    .small()
+                    .primary()
+                    .disabled(true),
+            ),
+            ControlPresentation::Observing | ControlPresentation::TakingControl => None,
+        };
+
+        div()
+            .w_full()
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .border_b_1()
+            .border_color(self.theme.border)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(TITLE_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(self.theme.text)
+                            .child(title),
+                    )
+                    .child(status)
+                    .when_some(action, gpui::ParentElement::child),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.text_muted)
+                    .child(metadata),
+            )
+    }
+
+    fn control_status(&self, label: &'static str) -> gpui::AnyElement {
+        div()
+            .flex_none()
+            .px(px(spacing::SM))
+            .py(px(spacing::XS))
+            .rounded_full()
+            .bg(self.theme.surface)
+            .text_size(px(META_SIZE))
+            .text_color(if self.control == ControlPresentation::YouHaveControl {
+                self.theme.accent
+            } else {
+                self.theme.text_muted
+            })
+            .child(label)
+            .into_any_element()
+    }
+
     pub(crate) fn control_action_state(&self) -> ControlActionState {
         ControlActionState {
             presentation: self.control,
@@ -131,9 +240,6 @@ impl SeatView {
             data,
             target,
             seat,
-            tab: SeatViewTab::Transcript,
-            transcript_tab_focus: cx.focus_handle().tab_stop(true),
-            terminal_tab_focus: cx.focus_handle().tab_stop(true),
             control: ControlPresentation::Observing,
             control_request: None,
             control_lease: None,
@@ -141,12 +247,6 @@ impl SeatView {
             control_task: None,
             transcript,
             todo_view,
-            terminal: crate::terminal::TerminalPanel::default(),
-            terminal_task: None,
-            terminal_start_task: None,
-            terminal_request_target: None,
-            terminal_cursor: None,
-            terminal_starting: false,
             theme: *theme,
         }
     }
@@ -174,19 +274,10 @@ impl SeatView {
             self.control_lease = None;
             self.handback_command = None;
             self.control_task = None;
-            self.terminal = crate::terminal::TerminalPanel::default();
-            self.terminal_task = None;
-            self.terminal_start_task = None;
-            self.terminal_request_target = None;
-            self.terminal_cursor = None;
-            self.terminal_starting = false;
         }
         self.data = data;
         self.seat = seat;
         self.refresh_control_presentation();
-        if self.tab == SeatViewTab::Terminal && self.terminal_request_target != Some(self.target) {
-            self.load_terminal(cx);
-        }
         cx.notify();
     }
 
@@ -219,7 +310,6 @@ impl SeatView {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
-        self.tab = SeatViewTab::Transcript;
         self.transcript.update(cx, |transcript, cx| {
             transcript.attach_started_run(started, cx);
         });
@@ -361,155 +451,6 @@ impl SeatView {
         }));
     }
 
-    pub(crate) fn set_tab(&mut self, tab: SeatViewTab, cx: &mut Context<Self>) {
-        let changed = self.tab != tab;
-        self.tab = tab;
-        if changed && tab == SeatViewTab::Terminal {
-            self.load_terminal(cx);
-        } else if changed {
-            self.terminal_task = None;
-        }
-        cx.notify();
-    }
-
-    fn load_terminal(&mut self, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let target = self.target;
-        self.terminal = crate::terminal::TerminalPanel::default();
-        self.terminal_cursor = None;
-        self.terminal_request_target = Some(target);
-        self.terminal_task = Some(cx.spawn(async move |this, cx| {
-            let mut cursor = None;
-            loop {
-                let outcome = data.load_terminal_view(target, cursor).await;
-                let keep_polling = this
-                    .update(cx, |this, cx| {
-                        if this.target != target
-                            || this.tab != SeatViewTab::Terminal
-                            || outcome.target != target
-                        {
-                            return false;
-                        }
-                        let (next_cursor, keep_polling) = this.apply_terminal_outcome(outcome);
-                        cursor = next_cursor;
-                        cx.notify();
-                        keep_polling
-                    })
-                    .unwrap_or(false);
-                if !keep_polling {
-                    break;
-                }
-
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                if !this
-                    .update(cx, |this, _| {
-                        this.target == target && this.tab == SeatViewTab::Terminal
-                    })
-                    .unwrap_or(false)
-                {
-                    break;
-                }
-            }
-        }));
-    }
-
-    fn apply_terminal_outcome(
-        &mut self,
-        outcome: crate::shell::runtime_data::TerminalViewLoadOutcome,
-    ) -> (Option<hull_runtime::TerminalCursor>, bool) {
-        use crate::terminal::TerminalAvailability as Availability;
-
-        let Ok(session) = outcome.session else {
-            self.terminal.availability = Availability::Failed;
-            return (self.terminal_cursor, true);
-        };
-        let Some(session) = session else {
-            self.terminal = crate::terminal::TerminalPanel {
-                availability: Availability::NoSession,
-                ..crate::terminal::TerminalPanel::default()
-            };
-            self.terminal_cursor = None;
-            return (None, false);
-        };
-        let keep_polling = session.live && !session.ended;
-
-        let session_changed = self
-            .terminal_cursor
-            .is_some_and(|cursor| cursor.session != session.session);
-        let had_retention_gap =
-            !session_changed && self.terminal.availability == Availability::RetentionGap;
-        if session_changed {
-            self.terminal.output.clear();
-        }
-        self.terminal.cleanup_uncertain = session.cleanup_uncertain;
-        self.terminal.availability = if had_retention_gap {
-            Availability::RetentionGap
-        } else if session.ended {
-            Availability::Ended
-        } else if session.live {
-            Availability::Live
-        } else {
-            Availability::Failed
-        };
-
-        match outcome.output {
-            Ok(Some(page)) if page.session == session.session => {
-                if page.gap {
-                    self.terminal.output.clear();
-                }
-                let next = crate::terminal::visible_output(
-                    page.chunks.into_iter().map(|chunk| chunk.bytes),
-                );
-                crate::terminal::append_output(&mut self.terminal.output, &next);
-                self.terminal_cursor = Some(page.next);
-                if page.gap {
-                    self.terminal.availability = Availability::RetentionGap;
-                } else if page.ended {
-                    self.terminal.availability = Availability::Ended;
-                }
-            }
-            Ok(None) => {}
-            Ok(Some(_)) | Err(_) => self.terminal.availability = Availability::Failed,
-        }
-        (self.terminal_cursor, keep_polling)
-    }
-
-    fn start_terminal(&mut self, cx: &mut Context<Self>) {
-        if self.control_lease.is_none() || self.terminal_starting {
-            return;
-        }
-        let ViewAvailability::Available(generation) = self.seat.generation else {
-            return;
-        };
-        let ViewAvailability::Available(control_revision) = self.seat.delivery.control_revision
-        else {
-            return;
-        };
-        let data = self.data.clone();
-        let target = self.target;
-        self.terminal_starting = true;
-        self.terminal_start_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .start_terminal(target, generation, control_revision)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
-                this.terminal_starting = false;
-                this.terminal_start_task = None;
-                if result.is_ok() {
-                    if this.tab == SeatViewTab::Terminal {
-                        this.load_terminal(cx);
-                    }
-                } else {
-                    this.terminal.availability = crate::terminal::TerminalAvailability::Failed;
-                }
-                cx.notify();
-            });
-        }));
-    }
-
     fn control_request_input(&self) -> Option<crate::shell::runtime_data::SeatControlRequest> {
         let generation = match (&self.seat.current_run, &self.seat.generation) {
             (ViewAvailability::Available(Some(_)), ViewAvailability::Available(generation)) => {
@@ -576,10 +517,6 @@ impl SeatView {
         }
     }
 
-    fn status_label(&self) -> Option<&'static str> {
-        status_label(&self.seat)
-    }
-
     fn model_label(&self) -> Option<&str> {
         model_label(&self.seat)
     }
@@ -587,58 +524,30 @@ impl SeatView {
     fn cost_label(&self) -> Option<String> {
         cost_label(&self.seat.usage)
     }
-
-    fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .h(px(36.))
-            .px(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .border_b_1()
-            .border_color(self.theme.border)
-            .child(tab_button(
-                "Transcript",
-                SeatViewTab::Transcript,
-                self.tab,
-                &self.theme,
-                &self.transcript_tab_focus,
-                window,
-                cx.listener(|this, _, _, cx| {
-                    this.set_tab(SeatViewTab::Transcript, cx);
-                }),
-            ))
-            .child(tab_button(
-                "Terminal",
-                SeatViewTab::Terminal,
-                self.tab,
-                &self.theme,
-                &self.terminal_tab_focus,
-                window,
-                cx.listener(|this, _, _, cx| {
-                    this.set_tab(SeatViewTab::Terminal, cx);
-                }),
-            ))
-    }
 }
 
+#[cfg(test)]
 fn status_label(seat: &RuntimeSeatView) -> Option<&'static str> {
     match seat.attention {
-        SeatAttention::NeedsAttention { reason } => match reason {
+        hull_core::SeatAttention::NeedsAttention { reason } => match reason {
             hull_core::AttentionReason::Waiting => Some("Waiting"),
             hull_core::AttentionReason::Failed => Some("Failed"),
             hull_core::AttentionReason::Stale => Some("Stale"),
             hull_core::AttentionReason::Blocked => Some("Blocked"),
         },
-        SeatAttention::Unknown => None,
-        SeatAttention::None => match seat.current_run {
+        hull_core::SeatAttention::Unknown => None,
+        hull_core::SeatAttention::None => match seat.current_run {
             ViewAvailability::Available(Some(_)) => Some("Running"),
             _ => match &seat.lifecycle {
-                ViewAvailability::Available(SeatLifecycleState::Awake) => Some("Running"),
-                ViewAvailability::Available(SeatLifecycleState::IdlePending) => {
+                ViewAvailability::Available(hull_core::SeatLifecycleState::Awake) => {
+                    Some("Running")
+                }
+                ViewAvailability::Available(hull_core::SeatLifecycleState::IdlePending) => {
                     Some("Idle pending")
                 }
-                ViewAvailability::Available(SeatLifecycleState::Dormant) => Some("Dormant"),
+                ViewAvailability::Available(hull_core::SeatLifecycleState::Dormant) => {
+                    Some("Dormant")
+                }
                 _ => None,
             },
         },
@@ -680,105 +589,16 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 }
 
 impl Render for SeatView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut properties = vec![
-            self.seat.display_name.clone(),
-            self.data.project_name().to_owned(),
-        ];
-        if let Some(status) = self.status_label() {
-            properties.push(status.to_owned());
-        }
-        let mut header = div()
-            .w_full()
-            .px(px(18.))
-            .py(px(14.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(div().text_size(px(16.)).child(self.task_title().to_owned()))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(self.theme.text_muted)
-                    .child(properties.join(" · ")),
-            );
-        if let Some(model) = self.model_label() {
-            header = header.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(self.theme.text_muted)
-                    .child(model.to_owned()),
-            );
-        }
-        if let Some(cost) = self.cost_label() {
-            header = header.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(self.theme.text_muted)
-                    .child(cost),
-            );
-        }
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(self.theme.bg)
-            .child(header)
+            .child(self.render_header(cx))
             .child(self.todo_view.clone())
-            .child(self.render_tabs(window, cx))
-            .child(if self.tab == SeatViewTab::Terminal {
-                crate::terminal::render(
-                    &self.terminal,
-                    &self.theme,
-                    self.control_lease.is_some(),
-                    self.terminal_starting,
-                    cx.listener(|this, _, _, cx| this.start_terminal(cx)),
-                )
-                .into_any_element()
-            } else {
-                self.transcript.clone().into_any_element()
-            })
-            .child(crate::control_bar::render(
-                self.control,
-                &self.theme,
-                cx.listener(|this, _, _, cx| match this.control {
-                    ControlPresentation::YouHaveControl => this.hand_back(cx),
-                    _ => this.take_control(cx),
-                }),
-            ))
+            .child(self.transcript.clone())
     }
-}
-
-fn tab_button(
-    label: &'static str,
-    tab: SeatViewTab,
-    active: SeatViewTab,
-    theme: &Theme,
-    focus: &FocusHandle,
-    window: &Window,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    focus_ring(
-        div()
-            .id(label)
-            .h(px(28.))
-            .px(px(11.))
-            .flex()
-            .items_center()
-            .rounded(px(CONTROL_RADIUS))
-            .text_size(px(12.))
-            .text_color(if tab == active {
-                theme.text
-            } else {
-                theme.text_muted
-            })
-            .when(tab == active, |element| element.bg(theme.selected))
-            .on_click(on_click)
-            .child(label),
-        focus,
-        window,
-        theme,
-    )
 }
 
 #[cfg(test)]
@@ -1187,12 +1007,6 @@ mod tests {
         drop(view);
         drop(runtime);
         drop(store);
-    }
-
-    #[test]
-    fn selected_tab_is_explicit_and_defaults_to_transcript() {
-        assert_eq!(SeatViewTab::default(), SeatViewTab::Transcript);
-        assert_ne!(SeatViewTab::Transcript, SeatViewTab::Terminal);
     }
 
     #[test]
