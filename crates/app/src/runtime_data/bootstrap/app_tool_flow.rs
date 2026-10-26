@@ -1,0 +1,373 @@
+use super::{RuntimeProjectData, WorkStartPlan};
+use futures_util::stream;
+use hull_core::{
+    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
+    ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
+    TaskId, TodoItem, TodoItemId, TodoStatus,
+};
+use hull_providers::{
+    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
+    Route, RouteCapabilities, RouteId,
+};
+use hull_runtime::{
+    ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
+    RuntimeCommand, ShutdownMode, host_config::host_tool_registrations,
+};
+use hull_store::{CreateWorkInput, Store};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use tokio_util::sync::CancellationToken;
+
+struct AppToolFlowProvider {
+    calls: AtomicUsize,
+    items: Vec<TodoItem>,
+    requested_tools: Arc<Mutex<Vec<String>>>,
+    observed_nudges: Arc<Mutex<Vec<String>>>,
+}
+
+impl Provider for AppToolFlowProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let turn = self.calls.fetch_add(1, Ordering::SeqCst);
+        if turn == 0 {
+            *self.requested_tools.lock().unwrap() = request
+                .tools()
+                .iter()
+                .map(|tool| tool.name.clone())
+                .collect();
+        }
+        let system_text = request
+            .messages()
+            .iter()
+            .filter(|message| message.role() == Role::System)
+            .flat_map(Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if turn > 0 && system_text.contains("saved work plan has unfinished items") {
+            self.observed_nudges.lock().unwrap().push(system_text);
+        }
+
+        let items = self.items.clone();
+        Box::pin(async move {
+            let events = match turn {
+                0 => tool_events(
+                    turn,
+                    vec![
+                        (
+                            "todo",
+                            json!({
+                                "action": "replace",
+                                "expected_revision": 0,
+                                "items": items
+                            }),
+                        ),
+                        ("project.read_file", json!({"path": "src/main.rs"})),
+                    ],
+                ),
+                1 => tool_events(
+                    turn,
+                    vec![(
+                        "project.edit",
+                        json!({
+                            "path": "src/main.rs",
+                            "old_string": "BEFORE",
+                            "new_string": "AFTER"
+                        }),
+                    )],
+                ),
+                2 => tool_events(
+                    turn,
+                    vec![
+                        (
+                            "project.grep",
+                            json!({"pattern": "AFTER", "output_mode": "content"}),
+                        ),
+                        ("project.glob", json!({"pattern": "**/*.rs"})),
+                        ("project.list_dir", json!({"path": "src", "depth": 2})),
+                        (
+                            "shell",
+                            json!({"action": "run", "command": "printf APP_FLOW_COMMAND_OK"}),
+                        ),
+                    ],
+                ),
+                3 => tool_events(
+                    turn,
+                    vec![(
+                        "todo",
+                        json!({
+                            "action": "replace",
+                            "expected_revision": 1,
+                            "items": items
+                                .into_iter()
+                                .map(|mut item| {
+                                    item.status = TodoStatus::Completed;
+                                    item.blocked_reason = None;
+                                    item
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )],
+                ),
+                _ => vec![
+                    Ok(ProviderEvent::TextDelta(
+                        "App tool flow completed with saved progress.".into(),
+                    )),
+                    Ok(ProviderEvent::Completed),
+                ],
+            };
+            Ok(Box::pin(stream::iter(events)) as ProviderStream)
+        })
+    }
+}
+
+fn tool_events(
+    turn: usize,
+    calls: Vec<(&str, Value)>,
+) -> Vec<Result<ProviderEvent, ProviderError>> {
+    let mut events = Vec::with_capacity(calls.len() * 3 + 1);
+    for (index, (name, arguments)) in calls.into_iter().enumerate() {
+        let provider_index = u32::try_from(index).expect("fixture has a bounded tool-call list");
+        let call_id = ProviderCallId::new(format!("app-flow-call-{turn}-{index}")).unwrap();
+        events.push(Ok(ProviderEvent::ToolCallStarted {
+            index: provider_index,
+            provider_call_id: call_id.clone(),
+            name: name.to_owned(),
+        }));
+        events.push(Ok(ProviderEvent::ToolCallArgumentsDelta {
+            index: provider_index,
+            fragment: serde_json::to_string(&arguments).unwrap(),
+        }));
+        events.push(Ok(ProviderEvent::ToolCallComplete {
+            index: provider_index,
+            provider_call_id: call_id,
+            name: name.to_owned(),
+            arguments,
+        }));
+    }
+    events.push(Ok(ProviderEvent::Completed));
+    events
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One acceptance scenario connects app dispatch, shared tool execution, transcript, and saved projection."
+)]
+async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_todos() {
+    let temp = tempfile::tempdir().unwrap();
+    let project_root = temp.path().join("project");
+    let data_dir = temp.path().join("data");
+    fs::create_dir_all(project_root.join("src")).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(project_root.join("src/main.rs"), "fn main() { BEFORE }\n").unwrap();
+
+    let project = ProjectId::new();
+    let candidate_seat = SeatId::new();
+    let route_id = RouteId::from("app-tool-flow-route");
+    let provider_id = ProviderId::from("app-tool-flow-provider");
+    let route = Route::new(
+        route_id.clone(),
+        provider_id.clone(),
+        "https://example.invalid",
+        "fixture-model",
+        Some(CredentialRef::from("fixture-credential")),
+        RouteCapabilities {
+            required: CapabilityRequirements::from_iter([Capability::Streaming]),
+            available: CapabilityAvailability::from_iter([
+                Capability::Streaming,
+                Capability::ToolCalls,
+            ]),
+        },
+    );
+    let items = vec![
+        TodoItem {
+            id: TodoItemId::new(),
+            title: "Inspect and update the source file".into(),
+            status: TodoStatus::InProgress,
+            blocked_reason: None,
+        },
+        TodoItem {
+            id: TodoItemId::new(),
+            title: "Verify the app-dispatched result".into(),
+            status: TodoStatus::Pending,
+            blocked_reason: None,
+        },
+    ];
+    let requested_tools = Arc::new(Mutex::new(Vec::new()));
+    let observed_nudges = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AppToolFlowProvider {
+        calls: AtomicUsize::new(0),
+        items: items.clone(),
+        requested_tools: requested_tools.clone(),
+        observed_nudges: observed_nudges.clone(),
+    });
+    let store = Store::open(temp.path().join("store.sqlite")).unwrap();
+    let runtime = Runtime::new_with_tools(
+        store.clone(),
+        temp.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "App tool-flow fake provider".into(),
+            adapter: provider,
+        }],
+        host_tool_registrations(project, &project_root, &data_dir),
+    )
+    .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "App tool flow".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+
+    let mut data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        tokio::runtime::Handle::current(),
+        project,
+        "App tool flow",
+    );
+    data.route_settings = HostProviderRouteSettings {
+        default_route: Some(route_id.clone()),
+        route_source: Some(SourceRevision::new(
+            ProjectRelativePath::new("routes/app-tool-flow.toml").unwrap(),
+            ContentHash::sha256(b"app tool flow route"),
+        )),
+        request_defaults: Vec::new(),
+        configured_routes: vec![route_id.clone()],
+        route_summaries: vec![ConfiguredRouteSummary {
+            id: route_id,
+            model: "fixture-model".into(),
+            provider_name: "OpenAI",
+            has_credential_metadata: true,
+        }],
+    };
+    let task = TaskId::new();
+    let run = RunId::new();
+    let started = data
+        .start_work(WorkStartPlan {
+            create: CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Use the app tool flow".into(),
+                outcome: "Read, update, search, list, run, and finish the plan".into(),
+                done_condition: "The file is updated and both plan items are complete".into(),
+                first_obligation: QueueItemId::new(),
+                owner: candidate_seat,
+                source_revision: None,
+            },
+            seat_request_id: CommandId::new(),
+            explicit_seat: None,
+            authored_message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Complete the saved plan using the project tools.".into(),
+                }],
+            ),
+            pin_command: CommandId::new(),
+            run,
+            attempt: AttemptId::new(),
+            generate_command: CommandId::new(),
+        })
+        .await
+        .unwrap();
+    started.completion.await.unwrap().unwrap();
+
+    let offered = requested_tools.lock().unwrap().clone();
+    for required in [
+        "todo",
+        "project.read_file",
+        "project.edit",
+        "project.grep",
+        "project.glob",
+        "project.list_dir",
+        "shell",
+    ] {
+        assert!(
+            offered.iter().any(|name| name == required),
+            "missing {required}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(project_root.join("src/main.rs")).unwrap(),
+        "fn main() { AFTER }\n"
+    );
+    let nudges = observed_nudges.lock().unwrap().clone();
+    assert!(
+        nudges.len() >= 2,
+        "unfinished plan is reintroduced as system context"
+    );
+    assert!(nudges[0].contains("Inspect and update the source file"));
+    assert!(nudges[0].contains("Verify the app-dispatched result"));
+
+    let projected_plan = data.load_seat_todo_plan(started.owner).await.unwrap();
+    let stored_plan = store
+        .get_seat_todo_plan(
+            hull_core::Actor::Seat(started.owner),
+            &[],
+            project,
+            started.owner,
+        )
+        .unwrap();
+    assert_eq!(projected_plan, stored_plan);
+    assert_eq!(projected_plan.items.len(), 2);
+    assert!(
+        projected_plan
+            .items
+            .iter()
+            .all(|item| item.status == TodoStatus::Completed)
+    );
+
+    let transcript = runtime
+        .transcript_content_page(project, started.run, None, 50, 64 * 1024)
+        .await
+        .unwrap();
+    let transcript_dump = format!("{:?}", transcript.blocks);
+    for expected in [
+        "todo",
+        "project.read_file",
+        "project.edit",
+        "project.grep",
+        "project.glob",
+        "project.list_dir",
+        "shell",
+        "APP_FLOW_COMMAND_OK",
+        "BEFORE",
+        "AFTER",
+        "main.rs",
+        "Inspect and update the source file",
+        "App tool flow completed with saved progress.",
+    ] {
+        assert!(
+            transcript_dump.contains(expected),
+            "transcript missing {expected}"
+        );
+    }
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

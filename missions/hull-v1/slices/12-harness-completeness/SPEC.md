@@ -36,8 +36,10 @@ Primary implementation references, inspected on 2026-10-25: Jcode's [todo tool](
 
 These are observable acceptance outcomes under the existing build, review and designer workflow, not new gates or a request for new test files.
 
-- [ ] A real seat creates and updates a plan, keeps one active item, and the user and lead see the same saved progress. Restart and compaction retain it; a repeated update does not duplicate or overwrite newer work.
-- [ ] An unfinished plan causes the open-todos nudge from saved state; finishing the plan removes it. A blocker is reported honestly, and cancellation, held control and harness stops are not bypassed.
+- [x] A real seat creates and updates a plan, keeps one active item, and the user and lead see the same saved progress. Restart and compacted-history replacement retain it; a repeated update does not duplicate or overwrite newer work.
+- [x] An unfinished plan causes the open-todos nudge from saved state; finishing the plan removes it. A blocker is reported honestly, and cancellation, held control and harness stops are not bypassed.
 - [x] An ordinary command completes with visible output and exit status. A long command can be observed and cancelled without duplicate execution, and restart shows an honest interrupted result where applicable.
 - [x] App and CLI demonstrate the essential built-ins and one configured MCP tool through the real Runtime, including an explicit failure result. Existing slice 10 evidence is reused where it already covers the path. Model paths use one tiny real cheap-model run per AGENTS.md.
 - [x] The designer views the todo surface and its empty/error states in the running app. One review approved, fmt green and merged; normal local checks apply to future code changes.
+
+For box 1, Hull does not currently implement context compaction. The todo plan is durable Store state outside conversation history and is re-read into harness context for a fresh tool-enabled generation. The retention proof replaces the prior conversation history and verifies the same saved item IDs and statuses are re-injected. Any future compaction path must keep this authoritative plan out of the summary and rehydrate it from Store.
