@@ -523,7 +523,10 @@ fn store_quiescence_blocker(
     Ok(staged_write.then_some(SeatControlReason::UncancellableOperation))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep each seat-control event field explicit at the transaction boundary."
+)]
 fn append_control_event(
     transaction: &Transaction<'_>,
     command_id: CommandId,

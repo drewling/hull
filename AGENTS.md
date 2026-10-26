@@ -55,6 +55,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 - CI is fmt only.
 - Update the slice's `PROGRESS.md` in the same PR. A slice is not done until every box in its SPEC proof contract is ticked and its `Acceptance gaps` list is empty. The PR that closes a gap ticks the box or removes the line, with evidence. Main-lead checks both.
 - Review is real: the reviewer reads the diff and "Show it", and runs or views the feature before approving. A rubber stamp is a miss. The reviewer rejects a PR that adds a slice-named test file or leaves obvious dead code in the area it touched.
+- Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR; the reviewer checks that the old path is removed.
 - Record parked follow-ups under Open nits in missions/hull-v1/NOTES.md in the same PR, not only in PR text.
 
