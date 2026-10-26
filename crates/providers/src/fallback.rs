@@ -186,6 +186,7 @@ pub enum FailureKind {
     RateLimited,
     Transient,
     InvalidRequest,
+    ContextWindowExceeded,
     UnsupportedCapability,
     Cancelled,
     Other,
@@ -242,7 +243,10 @@ impl FallbackPolicy {
 
         if matches!(
             latest.failure,
-            FailureKind::InvalidRequest | FailureKind::Cancelled | FailureKind::Other
+            FailureKind::InvalidRequest
+                | FailureKind::ContextWindowExceeded
+                | FailureKind::Cancelled
+                | FailureKind::Other
         ) {
             return None;
         }
