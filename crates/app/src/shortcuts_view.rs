@@ -10,7 +10,10 @@ use gpui_component::{
 
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, PAGE_TITLE_SIZE, Theme},
+    theme::{
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, LABEL_SIZE, META_SIZE, PAGE_TITLE_SIZE,
+        SHORTCUT_ROW_HEIGHT, Theme, spacing,
+    },
 };
 use std::process::Command;
 
@@ -348,32 +351,208 @@ impl Render for ShortcutsView {
         let filter = self.filter.clone();
         let recording = self.recording;
         let filter_box = Input::new(&self.filter).w_full();
-        div().id("settings-shortcuts-page").track_focus(&self.focus).flex_1().h_full().overflow_y_scroll().bg(theme.bg).text_color(theme.text)
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| this.key_down(event, window, cx)))
-                .child(div().max_w(px(720.)).mx_auto().w_full().px(px(24.)).py(px(32.)).flex().flex_col().gap(px(20.))
-                .child(div().flex().items_start().justify_between().gap(px(16.)).child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(PAGE_TITLE_SIZE)).font_weight(gpui::FontWeight::BOLD).child("Shortcuts")).child(div().text_size(px(BODY_SIZE)).text_color(theme.text_muted).child("Click a shortcut, then press the new keys."))).child(Button::new("open-keymap-file").label("Open keymap file").ghost().on_click(cx.listener(|this, _, _, cx| {
-                    let path = cx.global::<KeymapState>().file_path.clone();
-                    this.notice = reveal_keymap_file(&path).err().map(|error| (ActionId::OpenCommandPalette, format!("Could not open keymap file: {error}")));
-                    cx.notify();
-                }))))
-                .when_some(keymap.file_error_line, |page, line| page.child(div().px(px(12.)).py(px(10.)).bg(theme.raised).text_color(theme.text).child(format!("Your keymap file has an error on line {line}. Hull is using the default shortcuts."))))
-                .child(div().flex().items_center().gap(px(8.)).child(filter_box).when(conflict_count > 0, |row| {
-                    let button = Button::new("filter-conflicts").label(format!("{conflict_count} conflicts"));
-                    let button = if self.conflicts_only { button.primary() } else { button.ghost() };
-                    row.child(button.on_click(cx.listener(|this, _, _, cx| { this.conflicts_only = !this.conflicts_only; cx.notify(); })))
-                }))
-                .when(no_results, |page| page.child(div().text_color(theme.text_muted).child(format!("No shortcuts match {}.", self.filter.read(cx).value()))).child(Button::new("clear-shortcut-filter").label("Clear filter").ghost().on_click(cx.listener(move |_, _, window, cx| { filter.update(cx, |input, cx| input.set_value("", window, cx)); }))))
-                .child(div().id("settings-shortcuts-list").track_focus(&self.list_focus).tab_stop(true).children(groups))
-                .when(recording.is_some(), |page| page.child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child("Press Escape to cancel.")))
-                .when(keymap.customized(), |page| page.child(Button::new("restore-default-shortcuts").label("Restore defaults").ghost().on_click(cx.listener(move |this, _, _, cx| { this.undo_state = Some(cx.global::<KeymapState>().clone()); let result = cx.global_mut::<KeymapState>().restore_defaults(); this.notice = result.err().map(|error| (ActionId::OpenCommandPalette, format!("Could not save keymap: {error}"))); cx.notify(); }))))
-                .when(self.undo_state.is_some(), |page| page.child(Button::new("undo-shortcut-change").label("Undo").ghost().on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(previous) = this.undo_state.take() {
-                        let result = cx.global_mut::<KeymapState>().restore_from(&previous);
-                        this.notice = result.err().map(|error| (ActionId::OpenCommandPalette, format!("Could not save keymap: {error}")));
-                    }
-                    cx.notify();
-                }))))
-                .when_some(self.notice.clone(), |page, (id, text)| page.child(div().text_color(theme.text).child(text).id(format!("shortcut-notice-{}", binding_label(id))))))
+        div()
+            .id("settings-shortcuts-page")
+            .track_focus(&self.focus)
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .bg(theme.bg)
+            .text_color(theme.text)
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                this.key_down(event, window, cx)
+            }))
+            .child(
+                div()
+                    .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                    .mx_auto()
+                    .w_full()
+                    .px(px(spacing::LG))
+                    .py(px(spacing::XL))
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::MD))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .justify_between()
+                            .gap(px(spacing::MD))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(spacing::ICON_GAP))
+                                    .child(
+                                        div()
+                                            .text_size(px(PAGE_TITLE_SIZE))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .child("Shortcuts"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(BODY_SIZE))
+                                            .text_color(theme.text_muted)
+                                            .child("Click a shortcut, then press the new keys."),
+                                    ),
+                            )
+                            .child(
+                                Button::new("open-keymap-file")
+                                    .label("Open keymap file")
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let path = cx.global::<KeymapState>().file_path.clone();
+                                        this.notice = reveal_keymap_file(&path).err().map(|error| {
+                                            (
+                                                ActionId::OpenCommandPalette,
+                                                format!("Could not open keymap file: {error}"),
+                                            )
+                                        });
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .when_some(keymap.file_error_line, |page, line| {
+                        page.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(spacing::SM))
+                                .px(px(spacing::SM))
+                                .py(px(spacing::XS))
+                                .bg(theme.raised)
+                                .text_color(theme.text)
+                                .child(format!(
+                                    "Your keymap file has an error on line {line}. Hull is using the default shortcuts."
+                                ))
+                                .child(
+                                    Button::new("open-keymap-file-error")
+                                        .label("Open keymap file")
+                                        .ghost()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let path = cx.global::<KeymapState>().file_path.clone();
+                                            this.notice = reveal_keymap_file(&path).err().map(
+                                                |error| {
+                                                    (
+                                                        ActionId::OpenCommandPalette,
+                                                        format!("Could not open keymap file: {error}"),
+                                                    )
+                                                },
+                                            );
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(spacing::XS))
+                            .child(filter_box)
+                            .when(conflict_count > 0, |row| {
+                                let noun = if conflict_count == 1 {
+                                    "conflict"
+                                } else {
+                                    "conflicts"
+                                };
+                                let button = Button::new("filter-conflicts")
+                                    .label(format!("{conflict_count} {noun}"));
+                                let button = if self.conflicts_only {
+                                    button.primary()
+                                } else {
+                                    button.ghost()
+                                };
+                                row.child(button.on_click(cx.listener(|this, _, _, cx| {
+                                    this.conflicts_only = !this.conflicts_only;
+                                    cx.notify();
+                                })))
+                            }),
+                    )
+                    .when(no_results, |page| {
+                        page.child(
+                            div()
+                                .text_color(theme.text_muted)
+                                .child(format!(
+                                    "No shortcuts match {}.",
+                                    self.filter.read(cx).value()
+                                )),
+                        )
+                        .child(
+                            Button::new("clear-shortcut-filter")
+                                .label("Clear filter")
+                                .ghost()
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    filter.update(cx, |input, cx| input.set_value("", window, cx));
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("settings-shortcuts-list")
+                            .track_focus(&self.list_focus)
+                            .tab_stop(true)
+                            .flex()
+                            .flex_col()
+                            .gap(px(spacing::MD))
+                            .children(groups),
+                    )
+                    .when(recording.is_some(), |page| {
+                        page.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Press Escape to cancel."),
+                        )
+                    })
+                    .when(keymap.customized(), |page| {
+                        page.child(
+                            Button::new("restore-default-shortcuts")
+                                .label("Restore defaults")
+                                .ghost()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.undo_state = Some(cx.global::<KeymapState>().clone());
+                                    let result = cx.global_mut::<KeymapState>().restore_defaults();
+                                    this.notice = result.err().map(|error| {
+                                        (
+                                            ActionId::OpenCommandPalette,
+                                            format!("Could not save keymap: {error}"),
+                                        )
+                                    });
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(self.undo_state.is_some(), |page| {
+                        page.child(
+                            Button::new("undo-shortcut-change")
+                                .label("Undo")
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(previous) = this.undo_state.take() {
+                                        let result =
+                                            cx.global_mut::<KeymapState>().restore_from(&previous);
+                                        this.notice = result.err().map(|error| {
+                                            (
+                                                ActionId::OpenCommandPalette,
+                                                format!("Could not save keymap: {error}"),
+                                            )
+                                        });
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when_some(self.notice.clone(), |page, (id, text)| {
+                        page.child(
+                            div()
+                                .text_color(theme.text)
+                                .child(text)
+                                .id(format!("shortcut-notice-{}", binding_label(id))),
+                        )
+                    }),
+            )
     }
 }
 
@@ -385,7 +564,7 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap(px(spacing::MD))
         .child(
             div()
                 .text_size(px(LABEL_SIZE))
@@ -424,12 +603,12 @@ fn render_row(
     let row = theme.list_row(
         div()
             .id(format!("shortcut-row-{}", binding.id.key()))
-            .min_h(px(56.))
-            .px(px(12.))
-            .py(px(8.))
+            .min_h(px(SHORTCUT_ROW_HEIGHT))
+            .px(px(spacing::SM))
+            .py(px(spacing::XS))
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(spacing::SM))
             .border_b_1()
             .border_color(theme.border)
             .when(selected, |style| style.bg(theme.selected))
@@ -453,7 +632,7 @@ fn render_row(
         .flex_1()
         .flex()
         .flex_col()
-        .gap(px(3.))
+        .gap(px(spacing::XXXS))
         .child(div().text_size(px(BODY_SIZE)).child(binding.label))
         .when(binding.context != "Anywhere", |this| {
             this.child(

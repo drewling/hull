@@ -40,6 +40,7 @@ use theme::TITLEBAR_LIGHT_POSITION;
 actions!(hull_app, [ShowAbout, Quit]);
 
 fn main() {
+    hull_runtime::diagnostics::init();
     let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
         Err(error) if error == usage() => {
@@ -73,6 +74,7 @@ fn main() {
             gpui_kit::init(cx);
             cx.set_global(keymap::KeymapState::load());
             cx.bind_keys(routines_view::editor_tab_bindings());
+            cx.bind_keys(transcript::undo_confirmation_tab_bindings());
             cx.on_action(show_about);
             cx.on_action(quit);
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);

@@ -312,14 +312,14 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
             max_output_bytes: 1024,
         },
     );
-    let h = harness(
+    let h = Box::pin(harness(
         root,
         project,
         "qa.process",
         serde_json::json!({"input":"plain stdin; not a command"}),
         registration,
         None,
-    )
+    ))
     .await;
     let receipt = h
         .runtime
@@ -354,14 +354,14 @@ async fn public_runtime_process_output_limit_is_a_recorded_error() {
             max_output_bytes: 8,
         },
     );
-    let h = harness(
+    let h = Box::pin(harness(
         root,
         project,
         "qa.process",
         serde_json::json!({"input":""}),
         registration,
         None,
-    )
+    ))
     .await;
     let result = h
         .runtime
@@ -396,14 +396,14 @@ async fn public_runtime_process_input_limit_rejects_before_launch() {
             max_output_bytes: 1024,
         },
     );
-    let h = harness(
+    let h = Box::pin(harness(
         root,
         project,
         "qa.process",
         serde_json::json!({"input":"too long"}),
         registration,
         None,
-    )
+    ))
     .await;
     let result = h
         .runtime
@@ -448,14 +448,14 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
             max_output_bytes: 1024,
         },
     );
-    let h = harness(
+    let h = Box::pin(harness(
         root,
         project,
         "qa.process",
         serde_json::json!({"input":""}),
         registration,
         None,
-    )
+    ))
     .await;
     let started = Instant::now();
     let result = h
@@ -507,14 +507,14 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_persists_unknown
             max_output_bytes: 1024,
         },
     );
-    let h = harness(
+    let h = Box::pin(harness(
         root,
         project,
         "qa.process",
         serde_json::json!({"input":""}),
         registration,
         None,
-    )
+    ))
     .await;
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let started = Instant::now();
@@ -592,14 +592,14 @@ async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown
             max_output_bytes: 1024,
         },
     );
-    let h = harness(
+    let h = Box::pin(harness(
         root,
         project,
         "qa.process",
         serde_json::json!({"input":""}),
         registration,
         None,
-    )
+    ))
     .await;
     let cleanup = DetachedChildCleanup(child_pid_path.clone());
     let run = RunId::new();
@@ -662,14 +662,14 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
             max_output_bytes: 1024,
         },
     );
-    let h = harness(
+    let h = Box::pin(harness(
         root,
         project,
         "qa.process",
         serde_json::json!({"input":""}),
         registration,
         None,
-    )
+    ))
     .await;
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let run = RunId::new();
@@ -777,14 +777,14 @@ async fn public_cancel_before_provider_tool_proposal_prevents_effect_intent_and_
         },
     );
     let gate = Arc::new(ProviderGate::new());
-    let h = harness(
+    let h = Box::pin(harness(
         root,
         project,
         "qa.process",
         serde_json::json!({"input":""}),
         registration,
         Some(gate.clone()),
-    )
+    ))
     .await;
     let run = RunId::new();
     let generation_command = generate_command(&h, run, AttemptId::new());

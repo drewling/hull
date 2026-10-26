@@ -197,13 +197,13 @@ async fn runtime_decision_command_replay_precedes_fresh_state_validation() {
     let requester = SeatId::new();
     create_project_and_seat(&runtime, project, requester).await;
 
-    let (request, _) = create_and_route_to_user(
+    let (request, _) = Box::pin(create_and_route_to_user(
         &runtime,
         &store,
         project,
         requester,
         Timestamp::from_utc(chrono::Utc::now()),
-    )
+    ))
     .await;
     let command = CommandId::new();
     let answer = manual_answer(&request, command);
@@ -245,15 +245,28 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
     create_project_and_seat(&runtime, other_project, other_requester).await;
 
     let first_time = Timestamp::from_utc(chrono::Utc::now());
-    let (first, _) =
-        create_and_route_to_user(&runtime, &store, project, requester, first_time).await;
+    let (first, _) = Box::pin(create_and_route_to_user(
+        &runtime, &store, project, requester, first_time,
+    ))
+    .await;
     let second_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(1));
-    let (second, _) =
-        create_and_route_to_user(&runtime, &store, project, requester, second_time).await;
+    let (second, _) = Box::pin(create_and_route_to_user(
+        &runtime,
+        &store,
+        project,
+        requester,
+        second_time,
+    ))
+    .await;
     let other_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(2));
-    let (foreign, _) =
-        create_and_route_to_user(&runtime, &store, other_project, other_requester, other_time)
-            .await;
+    let (foreign, _) = Box::pin(create_and_route_to_user(
+        &runtime,
+        &store,
+        other_project,
+        other_requester,
+        other_time,
+    ))
+    .await;
 
     let context = DecisionReadContext::for_local_user(vec![project, project]).unwrap();
     let first_page = runtime
@@ -273,8 +286,10 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
 
     // A new decision after page one must not enter this existing cursor chain.
     let third_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(3));
-    let (third, _) =
-        create_and_route_to_user(&runtime, &store, project, requester, third_time).await;
+    let (third, _) = Box::pin(create_and_route_to_user(
+        &runtime, &store, project, requester, third_time,
+    ))
+    .await;
     let second_page = runtime
         .decision_inbox_page(
             &context,

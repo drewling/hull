@@ -12,8 +12,8 @@ use hull_core::{
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
     LearningControls, Message, MessageId, ModelProposalReplayKey, ModelScope, ModelSource,
-    ModelSourceId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope,
-    SeatId, SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem,
+    ModelSourceId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
+    Scope, SeatId, SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem,
     TodoItemId, TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
@@ -25,7 +25,7 @@ use hull_runtime::{
     RewriteUserModelInput, Runtime, RuntimeCommand, ShutdownMode, TransitionDecisionProposalInput,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, ProjectMutationAfterImage,
     ProposalTerminalTransition, ReplaceSeatTodoPlanInput, Store,
 };
 use std::{
@@ -45,6 +45,12 @@ const PROPOSAL_OUTPUT: &str = r#"{"selected_option":0,"payload":{"kind":"choose"
 const LONG_PROPOSAL_OUTPUT: &str = r#"{"selected_option":0,"payload":{"kind":"choose","value":{"value":{"kind":"text","value":"keep the established direction while making the rollout reversible"}}},"basis":"The cited choice supports keeping the established direction for this release, but the decision should remain reversible. Preserve the existing interface while the missing cost data is collected, document the assumption in the project summary, and set a clear review point before expanding the rollout. This avoids delaying the current work while ensuring new evidence can change the decision without requiring a broad rewrite.","evidence":[0,1,2]}"#;
 const ABSTAIN_OUTPUT: &str =
     r#"{"abstain":true,"reason":"The available examples do not settle this choice yet."}"#;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UndoFixtureMode {
+    Success,
+    Conflict,
+}
 
 struct CaptureProvider(AtomicUsize);
 
@@ -179,28 +185,42 @@ const QUESTIONS: &[(&str, &str, &[&str])] = &[
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
-    let (proposal_fixture, todo_fixture, todo_stress_fixture, root) = match first {
+    let (proposal_fixture, todo_fixture, todo_stress_fixture, undo_fixture, root) = match first {
         Some(arg) if arg == "--proposal-fixture" => {
-            (true, false, false, args.next().map(PathBuf::from))
+            (true, false, false, None, args.next().map(PathBuf::from))
         }
         Some(arg) if arg == "--todo-fixture" => {
-            (false, true, false, args.next().map(PathBuf::from))
+            (false, true, false, None, args.next().map(PathBuf::from))
         }
         Some(arg) if arg == "--todo-stress-fixture" => {
-            (false, true, true, args.next().map(PathBuf::from))
+            (false, true, true, None, args.next().map(PathBuf::from))
         }
-        Some(arg) => (false, false, false, Some(PathBuf::from(arg))),
-        None => (false, false, false, None),
+        Some(arg) if arg == "--undo-success-fixture" => (
+            false,
+            false,
+            false,
+            Some(UndoFixtureMode::Success),
+            args.next().map(PathBuf::from),
+        ),
+        Some(arg) if arg == "--undo-conflict-fixture" => (
+            false,
+            false,
+            false,
+            Some(UndoFixtureMode::Conflict),
+            args.next().map(PathBuf::from),
+        ),
+        Some(arg) => (false, false, false, None, Some(PathBuf::from(arg))),
+        None => (false, false, false, None, None),
     };
     if args.next().is_some() {
         eprintln!(
-            "usage: capture_seed [--proposal-fixture|--todo-fixture|--todo-stress-fixture] <empty-scratch-dir>"
+            "usage: capture_seed [--proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture] <empty-scratch-dir>"
         );
         return ExitCode::from(2);
     }
     let Some(root) = root else {
         eprintln!(
-            "usage: capture_seed [--proposal-fixture|--todo-fixture|--todo-stress-fixture] <empty-scratch-dir>"
+            "usage: capture_seed [--proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture] <empty-scratch-dir>"
         );
         return ExitCode::from(2);
     };
@@ -214,6 +234,7 @@ fn main() -> ExitCode {
         proposal_fixture,
         todo_fixture,
         todo_stress_fixture,
+        undo_fixture,
     )) {
         Ok(summary) => {
             println!("{summary}");
@@ -231,6 +252,7 @@ async fn seed(
     proposal_fixture: bool,
     todo_fixture: bool,
     todo_stress_fixture: bool,
+    undo_fixture: Option<UndoFixtureMode>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
@@ -252,7 +274,16 @@ async fn seed(
 
     if !proposal_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(&store, &artifacts, project, seat, task, todo_stress_fixture)?;
+        seed_transcript(
+            &store,
+            &artifacts,
+            root,
+            project,
+            seat,
+            task,
+            todo_stress_fixture,
+            undo_fixture,
+        )?;
     }
     let questions = if todo_fixture {
         Vec::new()
@@ -361,15 +392,18 @@ async fn create_capture_seats(
 
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "The capture seed creates one coherent transcript fixture through the public Store API."
 )]
 fn seed_transcript(
     store: &Store,
     artifacts: &std::path::Path,
+    root: &std::path::Path,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
     stress_fixture: bool,
+    undo_fixture: Option<UndoFixtureMode>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
@@ -428,6 +462,65 @@ fn seed_transcript(
         expected_revision: 0,
         content: TodoPlanContent { items },
     })?;
+    if let Some(mode) = undo_fixture {
+        seed_undo_mutation_round(store, root, project, seat, run, fence, mode)?;
+        store.transition_run(CommandId::new(), run, RunState::Completed, fence)?;
+    }
+    Ok(())
+}
+
+fn seed_undo_mutation_round(
+    store: &Store,
+    root: &std::path::Path,
+    project: ProjectId,
+    seat: SeatId,
+    run: RunId,
+    fence: hull_core::OwnerFence,
+    mode: UndoFixtureMode,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let long_path = ProjectRelativePath::new(
+        "docs/release/notes/this-is-a-deliberately-long-path-for-the-undo-conflict-list.md",
+    )?;
+    let mut files = vec![(
+        ProjectRelativePath::new("src/worker.rs")?,
+        b"before: worker\n".as_slice(),
+        b"after: worker\n".as_slice(),
+    )];
+    if mode == UndoFixtureMode::Conflict {
+        files.push((
+            long_path.clone(),
+            b"before: release notes\n".as_slice(),
+            b"after: release notes\n".as_slice(),
+        ));
+    }
+
+    for (path, before, _) in &files {
+        let full_path = root.join(path.as_str());
+        fs::create_dir_all(
+            full_path
+                .parent()
+                .ok_or("undo fixture path has no parent")?,
+        )?;
+        fs::write(&full_path, before)?;
+        store.capture_project_mutation_before(root, project, run, seat, 1, path, fence)?;
+    }
+
+    let mut after_images = Vec::with_capacity(files.len());
+    for (path, _, after) in &files {
+        fs::write(root.join(path.as_str()), after)?;
+        after_images.push(ProjectMutationAfterImage {
+            path: path.clone(),
+            after_hash: Some(ContentHash::sha256(after)),
+        });
+    }
+    store.complete_project_mutation_snapshots(project, run, seat, 1, &after_images, fence)?;
+
+    if mode == UndoFixtureMode::Conflict {
+        fs::write(
+            root.join(long_path.as_str()),
+            b"changed by a person after the seat finished\n",
+        )?;
+    }
     Ok(())
 }
 
@@ -495,7 +588,7 @@ async fn seed_proposals(
     if questions.len() < 11 {
         return Err("proposal fixture needs eleven seeded questions".into());
     }
-    let setup = prepare_proposal_fixture(runtime, project, questions).await?;
+    let setup = Box::pin(prepare_proposal_fixture(runtime, project, questions)).await?;
     let proposals = Box::pin(create_fixture_proposals(
         runtime,
         project,

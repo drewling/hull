@@ -33,6 +33,7 @@ pub enum PaletteCommandId {
     NewWork,
     ScheduleWork,
     StartWork,
+    UndoFileChanges,
     PreviewSampleVoiceDraft,
 }
 
@@ -366,7 +367,42 @@ fn control_actions(
             None,
             runtime_unavailable.clone(),
         ),
+        undo_file_changes_action(selected_seat, no_seat, disconnected),
     ]
+}
+
+fn undo_file_changes_action(
+    selected_seat: Option<&AppSeat>,
+    no_seat: &Availability,
+    disconnected: bool,
+) -> PaletteResult {
+    PaletteResult::new(
+        PaletteResultId::Command(PaletteCommandId::UndoFileChanges),
+        "Actions",
+        "Undo file changes".to_owned(),
+        selected_seat.map_or_else(
+            || "Select a seat first".to_owned(),
+            |seat| format!("Restore files from {}'s last change", seat.name),
+        ),
+        &["undo", "restore", "revert", "files"],
+        None,
+        undo_file_changes_availability(selected_seat, no_seat, disconnected),
+    )
+}
+
+fn undo_file_changes_availability(
+    selected_seat: Option<&AppSeat>,
+    no_seat: &Availability,
+    disconnected: bool,
+) -> Availability {
+    match selected_seat {
+        None => no_seat.to_owned(),
+        Some(_) if disconnected => Availability::Unavailable("Runtime disconnected".to_owned()),
+        Some(seat) if seat.status == crate::fixtures::AppSeatStatus::Running => {
+            Availability::Unavailable("Available when the seat is idle".to_owned())
+        }
+        Some(_) => Availability::Available,
+    }
 }
 
 fn take_control_availability(
@@ -1388,6 +1424,31 @@ mod tests {
                     )
                 )
         }));
+    }
+
+    #[test]
+    fn undo_file_changes_palette_action_requires_an_idle_selected_seat() {
+        let mut snapshot = fixture_snapshot(AppScreen::Populated);
+        let selected_id = snapshot.seats[0].id.clone();
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Idle;
+        let idle = app_palette_results(&snapshot, Some(&selected_id), None);
+        let undo = idle
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::UndoFileChanges))
+            .expect("Undo stays searchable for the selected seat");
+        assert_eq!(undo.label, "Undo file changes");
+        assert_eq!(undo.availability, Availability::Available);
+
+        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
+        let running = app_palette_results(&snapshot, Some(&selected_id), None);
+        let undo = running
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::UndoFileChanges))
+            .expect("Undo remains discoverable while unavailable");
+        assert_eq!(
+            undo.availability,
+            Availability::Unavailable("Available when the seat is idle".to_owned())
+        );
     }
 
     #[test]

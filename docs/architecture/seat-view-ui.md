@@ -17,4 +17,6 @@ Handback and target changes close local input admission immediately. Runtime val
 
 View attachment observes existing work. It does not start a process, wake a seat, clear a hold or resurrect an old lease. Detach cancels view tasks and forgets local capability without pretending Runtime handback succeeded. The [terminal transport](terminal.md) remains a Runtime API, not a requirement for a second seat view.
 
+Seat Undo is available from the header overflow and selected-seat palette when idle. After confirmation it asks Runtime to restore the newest retained file-mutation round, leaves externally changed paths untouched and shows per-path conflicts. It never claims to undo shell side effects.
+
 Concrete module registrations and signatures live in [the App source](../../crates/app/README.md). Feature proof remains in slice 04, not this integration note.
