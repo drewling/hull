@@ -281,6 +281,7 @@ pub enum ProviderErrorClass {
     CredentialStateUnavailable,
     InvalidRequest,
     Protocol,
+    Transient,
 }
 
 impl fmt::Display for ProviderErrorClass {
@@ -290,6 +291,7 @@ impl fmt::Display for ProviderErrorClass {
             Self::CredentialStateUnavailable => "provider credential state is unavailable",
             Self::InvalidRequest => "provider rejected the request",
             Self::Protocol => "provider returned an invalid response",
+            Self::Transient => "provider request failed temporarily",
         })
     }
 }
@@ -365,6 +367,7 @@ impl ProviderErrorClass {
             Self::Authentication => FailureKind::Authentication,
             Self::CredentialStateUnavailable | Self::Protocol => FailureKind::Other,
             Self::InvalidRequest => FailureKind::InvalidRequest,
+            Self::Transient => FailureKind::Transient,
         }
     }
 
@@ -378,6 +381,7 @@ impl ProviderErrorClass {
                 )
                 | (Self::InvalidRequest, ProviderError::InvalidRequest)
                 | (Self::Protocol, ProviderError::Protocol)
+                | (Self::Transient, ProviderError::Transient)
         )
     }
 }
