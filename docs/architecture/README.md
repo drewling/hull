@@ -2,6 +2,8 @@
 
 One Rust app: a headless runtime plus a GPUI viewport, in process. Six crates.
 
+A separate headless `hull` process may run the one operator for staffing, repairs and app restart on the same SQLite store, using the same harness, commands, events and ownership fences, not a second harness or service.
+
 | Crate | Owns | Depends on | Must not own |
 | --- | --- | --- | --- |
 | `hull-core` | Typed IDs, project/seat/run context, messages, lifecycle values, events | none | GPUI, SQL, network |
