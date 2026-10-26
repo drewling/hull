@@ -1,4 +1,7 @@
-use gpui::{ElementId, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{
+    ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, px,
+};
 use gpui_component::tooltip::Tooltip;
 
 use crate::{
