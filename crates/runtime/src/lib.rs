@@ -2851,7 +2851,7 @@ impl Runtime {
     ) -> Result<GenerateOutcome, RuntimeError> {
         let activation = match generation_activation::activate(self, input).await? {
             generation_activation::ActivationResult::Handled(outcome) => return Ok(outcome),
-            generation_activation::ActivationResult::Started(activation) => activation,
+            generation_activation::ActivationResult::Started(activation) => *activation,
         };
         let generation_activation::GenerationActivation {
             run,
