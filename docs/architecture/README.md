@@ -14,6 +14,10 @@ A separate headless `hull` process may run the one operator for staffing, repair
 | `hull-app` | macOS app, GPUI views, palette, projections, OS integration | core, runtime | SQL writes, provider sessions, its own queue |
 | `hull-voice` | Local speech engine and microphone capture behind core's `Transcriber` seam | core | Agent execution, model downloads |
 
+`hull-app` must use `hull-runtime` for Store- or provider-backed operations and their request/result types. Its direct dependencies remain `hull-core` and `hull-runtime`; it must not depend on `hull-store`, `hull-providers`, or `hull-mcp`, including for test fixtures when an equivalent Runtime-owned type is available. Runtime public exports are the app boundary, not permission for views to own persistence or provider sessions.
+
+`crates/voice` holds the local speech engine adapter behind the core `Transcriber` seam.
+
 Source guides: [core](../../crates/core/README.md), [store](../../crates/store/README.md), [providers](../../crates/providers/README.md), [mcp](../../crates/mcp/README.md), [runtime](../../crates/runtime/README.md), [app](../../crates/app/README.md), [voice](../../crates/voice/README.md).
 
 The dependency table describes intended boundaries. App's direct Store and provider test dependencies remain an explicit A1 cleanup in the [quality pass](../../missions/hull-v2/QUALITY-PASS.md), not a completed refactor.
