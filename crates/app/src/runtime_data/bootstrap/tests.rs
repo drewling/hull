@@ -11,7 +11,14 @@ use hull_core::{
 };
 use hull_runtime::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
 use hull_runtime::{RuntimeCommand, ShutdownMode};
-use std::{fs, sync::Arc, thread, time::Duration};
+use std::{
+    fs,
+    future::Future,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+    thread,
+    time::Duration,
+};
 use uuid::Uuid;
 
 #[path = "fixtures.rs"]
@@ -57,6 +64,35 @@ fn project_event_executor_bridge_waits_and_retries_without_tokio_context() {
     block_on_without_tokio(data.wait_for_project_event_retry())
         .expect("retry delay completes without a Tokio context on the caller");
 
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[test]
+fn dropping_project_event_wait_releases_runtime_read_admission() {
+    let fixture = ComposerStartFixture::new();
+    let subscription = fixture
+        .data
+        .subscribe_project_events(EventCursor::ZERO)
+        .unwrap();
+    {
+        let mut wait = Box::pin(fixture.data.next_project_event_page(subscription));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
+    }
+
+    fixture
+        .executor
+        .block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                fixture.data.tracker.close_and_drain(),
+            )
+            .await
+        })
+        .expect("dropping the GPUI-side wait cancels its Runtime worker and releases admission");
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
