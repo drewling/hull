@@ -641,7 +641,7 @@ mod tests {
         initialize_host_provider_routes, load_host_provider_routes,
     };
     use hull_core::ProjectId;
-    use hull_providers::ProviderEffort;
+    use hull_providers::{ProviderEffort, model_capabilities};
     use std::fs;
 
     #[test]
@@ -693,6 +693,13 @@ mod tests {
         assert_eq!(config["routes"][1]["auth"], "anthropic_subscription_oauth");
         assert_eq!(config["routes"][1]["effort"], "low");
         assert_eq!(config["routes"][1]["max_output_tokens"], 256);
+        for route in config["routes"].as_array().unwrap() {
+            let model_id = route["model"].as_str().unwrap();
+            assert!(
+                model_capabilities(model_id).is_some(),
+                "default provider route model lacks published capabilities: {model_id}"
+            );
+        }
         let profiles = configured_oauth_profiles(&data_dir).unwrap();
         assert_eq!(profiles.len(), 2);
 
