@@ -899,7 +899,7 @@ impl SeatView {
             None if self.turn_limit_error.is_some() => "Unavailable".to_owned(),
             None => "20 rounds by default".to_owned(),
         };
-        let mut row = div()
+        let row = div()
             .w_full()
             .flex()
             .items_center()
@@ -1150,6 +1150,7 @@ fn tab_button(
         .child(label)
 }
 
+#[derive(Clone, Copy)]
 struct SeatTabButton {
     label: &'static str,
     tab: SeatViewTab,
