@@ -5019,6 +5019,22 @@ impl Runtime {
         Ok(())
     }
 
+    async fn load_hook_config(
+        &self,
+        paths: &hooks::HookConfigPaths,
+        cancellation: CancellationToken,
+    ) -> Result<hooks::HookConfig, RuntimeError> {
+        let user_data_dir = paths.user_data_dir.clone();
+        let project_root = paths.project_root.clone();
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            config = self.blocking_call(move || {
+                Ok(hooks::load_hook_config(&user_data_dir, &project_root))
+            }) => config,
+        }
+    }
+
     async fn run_pre_tool_use_hooks(
         &self,
         spec: PreToolUseSpec<'_>,
@@ -5032,7 +5048,7 @@ impl Runtime {
             sequence,
             cancellation,
         } = spec;
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(paths, cancellation.clone()).await?;
         for diagnostic in config.diagnostics {
             let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
             *sequence = sequence.saturating_add(1);
@@ -5120,7 +5136,7 @@ impl Runtime {
         prompt: String,
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision, u64), RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
             let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
@@ -5219,7 +5235,7 @@ impl Runtime {
         let Some(paths) = self.inner.hook_config_paths.clone() else {
             return Ok(Vec::new());
         };
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
         for diagnostic in config.diagnostics {
             self.persist_hook_diagnostic(
@@ -5311,7 +5327,7 @@ impl Runtime {
         sequence: &mut u64,
         cancellation: CancellationToken,
     ) -> Result<Option<String>, RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
         for diagnostic in config.diagnostics {
             self.persist_hook_diagnostic(
@@ -5627,7 +5643,7 @@ impl Runtime {
         mut sequence: u64,
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, u64), RuntimeError> {
-        let config = hooks::load_hook_config(&paths.user_data_dir, &paths.project_root);
+        let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
             sequence = sequence.saturating_add(1);
