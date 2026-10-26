@@ -3,19 +3,19 @@ use super::*;
 pub(super) fn palette_search_header(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
     let query = palette.query();
     div()
-        .h(px(44.0))
+        .h(px(PALETTE_SEARCH_HEIGHT))
         .w_full()
-        .px(px(11.0))
+        .px(px(spacing::SM))
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(spacing::XS))
         .border_b_1()
         .border_color(theme.border)
         .text_size(px(BODY_SIZE))
         .text_color(theme.text_faint)
         .child(
             Icon::new(IconName::Search)
-                .size(px(16.0))
+                .size(px(ICON_SIZE))
                 .text_color(theme.text_faint),
         )
         .child(
@@ -72,9 +72,9 @@ pub(super) fn palette_results_rows(
             previous_group = Some(result.group.as_str());
             rows = rows.child(
                 div()
-                    .h(px(24.0))
+                    .h(px(CONTROL_HEIGHT_SM))
                     .flex_shrink_0()
-                    .px(px(8.0))
+                    .px(px(spacing::XS))
                     .flex()
                     .items_center()
                     .text_size(px(LABEL_SIZE))
@@ -105,10 +105,10 @@ pub(super) fn palette_results_rows(
 
 fn palette_seat_overflow_row(message: &str, theme: &Theme) -> impl IntoElement {
     div()
-        .h(px(32.0))
+        .h(px(LIST_ROW_HEIGHT))
         .flex_shrink_0()
         .w_full()
-        .px(px(8.0))
+        .px(px(spacing::XS))
         .flex()
         .items_center()
         .text_size(px(META_SIZE))
@@ -151,15 +151,15 @@ fn palette_result_row(
     let click_shell = (*shell).clone();
     let mut row = crate::hull_row::HullRow::new(("palette-row", index), theme)
         .selected(selected)
-        .h(px(32.0))
+        .h(px(LIST_ROW_HEIGHT))
         .w_full()
         .flex_shrink_0()
-        .px(px(8.0))
+        .px(px(spacing::XS))
         .relative()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(spacing::XS))
         .text_size(px(BODY_SIZE))
         .on_mouse_move(move |_, _, cx| {
             let _ = hover_shell.update(cx, |shell, cx| {
@@ -184,9 +184,9 @@ fn palette_result_row(
             div()
                 .absolute()
                 .left(px(0.0))
-                .top(px(8.0))
-                .w(px(2.0))
-                .h(px(16.0))
+                .top(px(spacing::XS))
+                .w(px(spacing::XXXS))
+                .h(px(ICON_SIZE))
                 .rounded(px(1.0))
                 .bg(theme.accent),
         );
