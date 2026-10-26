@@ -2,11 +2,11 @@
 
 **Job:** "See which key does what, and change one in a few seconds."
 
-**Primary action:** click a shortcut (or press Enter on its row), then press the new keys. Changes apply immediately. There is no Save button (ia.md, Settings row).
+**Primary action:** click a shortcut (or focus its row and press Enter), then press the new keys. A valid chord saves immediately. Conflicts wait in the row for Swap or Cancel, and Escape cancels without changing the binding. There is no Save button (ia.md, Settings row).
 
 ## Closest references
 
-- Zeron Settings > Shortcuts (MIT, `zeron/crates/ui/src/settings/shortcuts.rs`, adapt freely): grouped rows, click-to-record chip, "Press keys…", Escape cancels, a conflicting combo is refused at record time, per-row Reset, Restore defaults. Annotated crop: [shortcuts-ref.webp](../ia/shortcuts-ref.webp).
+- Zeron Settings > Shortcuts (MIT, `zeron/crates/ui/src/settings/shortcuts.rs`, adapt freely): grouped rows, click-to-record chip, Escape cancels, per-row Reset, Restore defaults. Hull keeps its existing visual system and adds inline conflict Swap/Cancel. Annotated crop: [shortcuts-ref.webp](../ia/shortcuts-ref.webp).
 - Zed keymap editor (GPL, learn only, `zed/crates/keymap_editor`): action-name filter, a Conflicts filter, unbound actions listed, edits written back to a keymap file the user can open.
 
 Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-column table. Take only Zed's filter field and conflict marking.
@@ -22,13 +22,13 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 1. **Header.** Title "Shortcuts". Muted line: "Click a shortcut, then press the new keys." On the right, the ghost button "Open keymap file" (reveals the file Hull reads). It hides while the file error banner shows, so the action appears once, beside the problem.
 2. **Filter field.** Placeholder "Filter by action or key". It matches the action name and the displayed keys (typing "⌘K" or "cmd k" finds Command palette). `⌘F` focuses it. Next to it, a "N conflicts" toggle chip, shown only when N > 0, that filters to conflicting rows.
 3. **Groups**, in this order, each with a small section label like project home's: General (Command palette, Toggle sidebar, Settings), Work (New work, Start work, Schedule), Seat (Take control / Hand back), Inbox (Accept, Next, Previous, Snooze, Open Inbox), Navigation. The groups and labels come from the shared action table, never hand-listed in the view.
-4. **Footer.** The ghost button "Restore defaults", shown only when anything is customized. It applies at once, with an Undo toast and no confirm dialog.
+4. **Footer.** The ghost button "Restore defaults", shown only when anything is customized. It applies immediately, with Undo beside the footer action and no confirm dialog.
 
 ## Row
 
 - Square, full width, `ROW_HEIGHT`. Full-row hover, selected and focus states from `theme.rs`, same as sidebar rows.
 - Left: the action name (body size). Under it, an optional muted scope ("In the Inbox", "In a seat") when the binding only works there.
-- Right: the key chip, using the same kbd component the palette uses (one component, one look). Customized rows show a ghost "Reset" before the chip. Unbound actions show a muted "Add shortcut" chip instead.
+- Right: the key chip, using the same kbd component the palette uses (one component, one look). Customized rows show a ghost "Reset" before the chip. A changed row shows "Undo" beside its key chip. Unbound actions show a muted "Add shortcut" chip instead.
 - Tooltip on the chip: "Change shortcut for <action>".
 
 ## States
@@ -36,17 +36,17 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 | State | What shows |
 |---|---|
 | Default | Groups with chips. |
-| Recording | The chip inverts (text color on text-colored bg, like Zeron) and reads "Press keys…". A muted line under the list: "Press Escape to cancel." While recording, bound actions must not fire (intercept keystrokes first, as Zeron's `intercept_keystrokes` does). |
-| Refused | Recording ends and the old key stays. An inline notice under the row: "⌘K is already used by Command palette." Bare modifiers are ignored, and recording continues. |
+| Recording | The chip reads "Type shortcut" and shows the cancel/clear keys in the same row. Bound actions do not fire while a chord is being recorded. Escape cancels and keeps the old binding. Backspace or Delete clears and saves the binding as unbound. Clicking elsewhere or moving focus away cancels. |
+| Conflict | The attempted chord stays visible, the row names the action already using it, and offers Swap and Cancel. No file or binding changes until Swap is chosen. Escape and focus loss cancel. Swap moves the current binding to the conflicting action and saves both together. |
 | Conflict from file | When a hand-edited keymap file has two actions on one key, both rows show a warning mark and the tooltip "Also bound to <other action>". The conflicts chip counts them. Dispatch follows the documented winner, and the row says which one wins. |
-| Customized | "Reset" visible. Restore defaults visible in the footer. |
+| Customized | "Reset" appears only when a row differs from its default. A row change shows Undo next to that row. Restore defaults appears in the footer when anything is customized and has a global Undo. |
 | No filter match | One muted line, "No shortcuts match <text>." plus a "Clear filter" link. |
 | File error | A banner above the list: "Your keymap file has an error on line N. Hull is using the default shortcuts." plus "Open keymap file". No silent fallback. |
 
 ## Keyboard
 
 - Tab moves to Filter, then the list. Up and Down move between rows (shared list pattern from A4). Home and End go to the first and last row.
-- Enter or Space on a row starts recording. Escape cancels. Backspace or Delete on a row removes its binding (Undo toast).
+- Enter or Space on a row starts recording. Escape cancels. Backspace or Delete while recording clears that binding; on a focused row, they also clear its binding. Tab leaves recording without saving. Clicking elsewhere or moving focus away cancels the in-progress edit.
 - `⌘,` opens the page from anywhere. Escape in the empty filter returns focus to the list.
 
 ## One table, one display format
@@ -57,4 +57,4 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 
 ## Evidence for the PR
 
-Window-only captures, light and dark, at 900 and 1600: default, recording, refused notice, a file conflict, no filter match, and file error. Include an AE-diffed before and after for a rebind made by keyboard only.
+Window-only captures, light and dark, at 900 and 1600: default, recording with its inline hint, pending conflict with Swap/Cancel, a file conflict, no filter match, and file error. Include an AE-diffed before and after for a rebind made by keyboard only.
