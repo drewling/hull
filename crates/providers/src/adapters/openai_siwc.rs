@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
+    error::Error as StdError,
     fmt,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
@@ -41,15 +42,29 @@ const KEYCHAIN_SERVICE: &str = "com.hull.desktop.openai-siwc";
 const HOST_ID_ACCOUNT: &str = "ext-agent-host-id";
 
 /// A redacted failure from Hull's Sign in with `ChatGPT` flow.
-#[derive(Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Clone, Error)]
 pub enum OpenAiSiwcError {
     /// The Keychain reported that its secure storage could not be accessed.
     #[error("OpenAI sign-in failed")]
     KeychainDenied,
+    /// A keychain access failure with its original diagnostic retained as a source.
+    #[error("OpenAI sign-in failed")]
+    KeychainDeniedCause(#[source] Arc<dyn StdError + Send + Sync>),
     /// An OAuth, validation, or unclassified Keychain operation failed.
     #[error("OpenAI sign-in failed")]
     Other,
+    /// An operation failure with its original diagnostic retained as a source.
+    #[error("OpenAI sign-in failed")]
+    OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
 }
+
+impl PartialEq for OpenAiSiwcError {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_keychain_denied() == other.is_keychain_denied()
+    }
+}
+
+impl Eq for OpenAiSiwcError {}
 
 impl fmt::Debug for OpenAiSiwcError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -61,14 +76,24 @@ impl OpenAiSiwcError {
     /// Whether the failure came from the Keychain's explicit no-storage-access category.
     #[must_use]
     pub const fn is_keychain_denied(&self) -> bool {
-        matches!(self, Self::KeychainDenied)
+        matches!(self, Self::KeychainDenied | Self::KeychainDeniedCause(_))
     }
 
-    fn from_keyring_error(error: &keyring_core::error::Error) -> Self {
-        match error {
-            keyring_core::error::Error::NoStorageAccess(_) => Self::KeychainDenied,
-            _ => Self::Other,
+    fn from_keyring_error(error: keyring_core::error::Error) -> Self {
+        let denied = matches!(&error, keyring_core::error::Error::NoStorageAccess(_));
+        let source: Arc<dyn StdError + Send + Sync> = Arc::new(error);
+        if denied {
+            Self::KeychainDeniedCause(source)
+        } else {
+            Self::OtherCause(source)
         }
+    }
+
+    fn with_source<E>(error: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self::OtherCause(Arc::new(error))
     }
 }
 
@@ -99,7 +124,7 @@ impl KeychainOpenAiSiwcStore {
         {
             let store: Arc<keyring_core::api::CredentialStore> =
                 apple_native_keyring_store::keychain::Store::new()
-                    .map_err(|error| OpenAiSiwcError::from_keyring_error(&error))?;
+                    .map_err(OpenAiSiwcError::from_keyring_error)?;
             Ok(Self { store })
         }
         #[cfg(not(target_os = "macos"))]
@@ -119,21 +144,21 @@ impl KeychainOpenAiSiwcStore {
         }
         self.store
             .build(KEYCHAIN_SERVICE, account, None)
-            .map_err(|error| OpenAiSiwcError::from_keyring_error(&error))
+            .map_err(OpenAiSiwcError::from_keyring_error)
     }
 
     fn load_host_id(&self) -> Result<Option<String>, OpenAiSiwcError> {
         match self.entry(HOST_ID_ACCOUNT)?.get_password() {
             Ok(value) if !value.trim().is_empty() => Ok(Some(value)),
             Ok(_) | Err(keyring_core::error::Error::NoEntry) => Ok(None),
-            Err(error) => Err(OpenAiSiwcError::from_keyring_error(&error)),
+            Err(error) => Err(OpenAiSiwcError::from_keyring_error(error)),
         }
     }
 
     fn save_host_id(&self, host_id: &str) -> Result<(), OpenAiSiwcError> {
         self.entry(HOST_ID_ACCOUNT)?
             .set_password(host_id)
-            .map_err(|error| OpenAiSiwcError::from_keyring_error(&error))
+            .map_err(OpenAiSiwcError::from_keyring_error)
     }
 
     fn load_profile(
@@ -144,9 +169,9 @@ impl KeychainOpenAiSiwcStore {
         match self.entry(&account)?.get_password() {
             Ok(value) => serde_json::from_str(&value)
                 .map(Some)
-                .map_err(|_| OpenAiSiwcError::Other),
+                .map_err(OpenAiSiwcError::with_source),
             Err(keyring_core::error::Error::NoEntry) => Ok(None),
-            Err(error) => Err(OpenAiSiwcError::from_keyring_error(&error)),
+            Err(error) => Err(OpenAiSiwcError::from_keyring_error(error)),
         }
     }
 
@@ -155,10 +180,10 @@ impl KeychainOpenAiSiwcStore {
         reference: &CredentialRef,
         profile: &StoredProfile,
     ) -> Result<(), OpenAiSiwcError> {
-        let serialized = serde_json::to_string(profile).map_err(|_| OpenAiSiwcError::Other)?;
+        let serialized = serde_json::to_string(profile).map_err(OpenAiSiwcError::with_source)?;
         self.entry(&profile_account(reference))?
             .set_password(&serialized)
-            .map_err(|error| OpenAiSiwcError::from_keyring_error(&error))
+            .map_err(OpenAiSiwcError::from_keyring_error)
     }
 }
 
@@ -228,7 +253,7 @@ impl OpenAiSiwcSessionManager {
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
     pub fn new() -> Result<Self, OpenAiSiwcError> {
-        let lock_root = default_lock_root().map_err(|_| OpenAiSiwcError::Other)?;
+        let lock_root = default_lock_root().map_err(OpenAiSiwcError::with_source)?;
         Self::new_with_lock_root(lock_root)
     }
 
@@ -243,7 +268,7 @@ impl OpenAiSiwcSessionManager {
             .connect_timeout(Duration::from_secs(10))
             .timeout(TOKEN_TIMEOUT)
             .build()
-            .map_err(|_| OpenAiSiwcError::Other)?;
+            .map_err(OpenAiSiwcError::with_source)?;
         Ok(Self {
             inner: Arc::new(ManagerInner {
                 client,
@@ -278,8 +303,10 @@ impl OpenAiSiwcSessionManager {
         let host_id = self.host_id().await?;
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?;
-        let address = listener.local_addr().map_err(|_| OpenAiSiwcError::Other)?;
+            .map_err(OpenAiSiwcError::with_source)?;
+        let address = listener
+            .local_addr()
+            .map_err(OpenAiSiwcError::with_source)?;
         if !address.ip().is_loopback() {
             return Err(OpenAiSiwcError::Other);
         }
@@ -467,7 +494,7 @@ impl OpenAiSiwcSessionManager {
         }
         let file_lock = OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?;
+            .map_err(OpenAiSiwcError::with_source)?;
         let profile = self
             .load_profile(reference)
             .await?
@@ -484,7 +511,7 @@ impl OpenAiSiwcSessionManager {
                 .await
         })
         .await
-        .map_err(|_| OpenAiSiwcError::Other)?
+        .map_err(OpenAiSiwcError::with_source)?
     }
 
     async fn refresh_access_token(
@@ -537,7 +564,7 @@ impl OpenAiSiwcSessionManager {
         let _file_lock =
             OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
                 .await
-                .map_err(|_| OpenAiSiwcError::Other)?;
+                .map_err(OpenAiSiwcError::with_source)?;
         let Some(mut profile) = self.load_profile(reference).await? else {
             return Ok(RevocationOutcome::Confirmed);
         };
@@ -601,12 +628,12 @@ impl OpenAiSiwcSessionManager {
             ])
             .send()
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
             .error_for_status()
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
             .json()
             .await
-            .map_err(|_| OpenAiSiwcError::Other)
+            .map_err(OpenAiSiwcError::with_source)
     }
 
     async fn refresh(
@@ -625,12 +652,12 @@ impl OpenAiSiwcSessionManager {
             ])
             .send()
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
             .error_for_status()
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
             .json()
             .await
-            .map_err(|_| OpenAiSiwcError::Other)
+            .map_err(OpenAiSiwcError::with_source)
     }
 
     async fn validate_id_token(
@@ -645,11 +672,14 @@ impl OpenAiSiwcSessionManager {
             .get(self.inner.endpoints.jwks.clone())
             .send()
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
             .error_for_status()
-            .map_err(|_| OpenAiSiwcError::Other)?;
-        let jwks: JwkSet = response.json().await.map_err(|_| OpenAiSiwcError::Other)?;
-        let header = decode_header(token).map_err(|_| OpenAiSiwcError::Other)?;
+            .map_err(OpenAiSiwcError::with_source)?;
+        let jwks: JwkSet = response
+            .json()
+            .await
+            .map_err(OpenAiSiwcError::with_source)?;
+        let header = decode_header(token).map_err(OpenAiSiwcError::with_source)?;
         if header.alg != Algorithm::RS256 {
             return Err(OpenAiSiwcError::Other);
         }
@@ -659,7 +689,7 @@ impl OpenAiSiwcSessionManager {
             .iter()
             .find(|key| key.common.key_id.as_deref() == Some(kid.as_str()))
             .ok_or(OpenAiSiwcError::Other)?;
-        let key = DecodingKey::from_jwk(jwk).map_err(|_| OpenAiSiwcError::Other)?;
+        let key = DecodingKey::from_jwk(jwk).map_err(OpenAiSiwcError::with_source)?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[ISSUER]);
         validation.set_audience(&[client_id]);
@@ -668,7 +698,7 @@ impl OpenAiSiwcSessionManager {
         validation.validate_nbf = true;
         validation.leeway = 0;
         let data = decode::<IdTokenClaims>(token, &key, &validation)
-            .map_err(|_| OpenAiSiwcError::Other)?;
+            .map_err(OpenAiSiwcError::with_source)?;
         if data.claims.nonce != nonce || data.claims.subject.trim().is_empty() {
             return Err(OpenAiSiwcError::Other);
         }
@@ -689,14 +719,14 @@ impl OpenAiSiwcSessionManager {
             .get(self.inner.endpoints.discovery.clone())
             .send()
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
             .error_for_status()
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
             .json::<Discovery>()
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?;
+            .map_err(OpenAiSiwcError::with_source)?;
         let endpoint =
-            Url::parse(&discovery.revocation_endpoint).map_err(|_| OpenAiSiwcError::Other)?;
+            Url::parse(&discovery.revocation_endpoint).map_err(OpenAiSiwcError::with_source)?;
         if endpoint.scheme() != "https" || endpoint.host_str() != Some("auth.openai.com") {
             return Err(OpenAiSiwcError::Other);
         }
@@ -707,14 +737,14 @@ impl OpenAiSiwcSessionManager {
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || store.load_host_id())
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
     }
 
     async fn save_host_id(&self, host_id: String) -> Result<(), OpenAiSiwcError> {
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || store.save_host_id(&host_id))
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
     }
 
     async fn load_profile(
@@ -725,7 +755,7 @@ impl OpenAiSiwcSessionManager {
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || store.load_profile(&reference))
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?
+            .map_err(OpenAiSiwcError::with_source)?
     }
 
     async fn save_profile_locked(
@@ -741,7 +771,7 @@ impl OpenAiSiwcSessionManager {
             result
         })
         .await
-        .map_err(|_| OpenAiSiwcError::Other)?
+        .map_err(OpenAiSiwcError::with_source)?
     }
 }
 
@@ -905,7 +935,7 @@ async fn wait_for_callback(
             let (stream, address) = listener
                 .accept()
                 .await
-                .map_err(|_| OpenAiSiwcError::Other)?;
+                .map_err(OpenAiSiwcError::with_source)?;
             if !address.ip().is_loopback() {
                 continue;
             }
@@ -916,7 +946,7 @@ async fn wait_for_callback(
         Err(OpenAiSiwcError::Other)
     })
     .await
-    .map_err(|_| OpenAiSiwcError::Other)?
+    .map_err(OpenAiSiwcError::with_source)?
 }
 
 async fn parse_callback(
@@ -936,7 +966,7 @@ async fn parse_callback(
     stream
         .write_all(response.as_bytes())
         .await
-        .map_err(|_| OpenAiSiwcError::Other)?;
+        .map_err(OpenAiSiwcError::with_source)?;
     result
 }
 
@@ -955,7 +985,7 @@ async fn parse_callback_request(
         let count = stream
             .read(&mut chunk[..read_limit])
             .await
-            .map_err(|_| OpenAiSiwcError::Other)?;
+            .map_err(OpenAiSiwcError::with_source)?;
         if count == 0 || headers.len().saturating_add(count) > CALLBACK_LIMIT {
             return Err(OpenAiSiwcError::Other);
         }
@@ -969,7 +999,7 @@ async fn parse_callback_request(
         return Err(OpenAiSiwcError::Other);
     }
     let request =
-        std::str::from_utf8(&headers[..header_end]).map_err(|_| OpenAiSiwcError::Other)?;
+        std::str::from_utf8(&headers[..header_end]).map_err(OpenAiSiwcError::with_source)?;
     let mut lines = request.split("\r\n");
     let parts: Vec<_> = lines
         .next()
@@ -979,7 +1009,7 @@ async fn parse_callback_request(
     if parts.len() != 3 || parts[0] != "GET" || parts[2] != "HTTP/1.1" {
         return Err(OpenAiSiwcError::Other);
     }
-    let redirect = Url::parse(redirect_uri).map_err(|_| OpenAiSiwcError::Other)?;
+    let redirect = Url::parse(redirect_uri).map_err(OpenAiSiwcError::with_source)?;
     let expected_host = format!(
         "{}:{}",
         redirect.host_str().ok_or(OpenAiSiwcError::Other)?,
@@ -1008,7 +1038,7 @@ async fn parse_callback_request(
     }
     let callback_url = redirect
         .join(parts[1])
-        .map_err(|_| OpenAiSiwcError::Other)?;
+        .map_err(OpenAiSiwcError::with_source)?;
     if callback_url.scheme() != redirect.scheme()
         || callback_url.host_str() != redirect.host_str()
         || callback_url.port() != redirect.port()
@@ -1041,13 +1071,13 @@ async fn parse_callback_request(
 
 fn random_value() -> Result<String, OpenAiSiwcError> {
     let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| OpenAiSiwcError::Other)?;
+    getrandom::fill(&mut bytes).map_err(OpenAiSiwcError::with_source)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 fn random_host_id() -> Result<String, OpenAiSiwcError> {
     let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| OpenAiSiwcError::Other)?;
+    getrandom::fill(&mut bytes).map_err(OpenAiSiwcError::with_source)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(format!(

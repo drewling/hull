@@ -463,6 +463,7 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
             open_tool_blocks: 0,
             stop_reason: None,
             stop_seen: false,
+            ..
         }
             if event_types.as_ref() == ["message_start", "content_block_delta"]
     ));
@@ -803,6 +804,7 @@ async fn malformed_open_tool_input_at_message_stop_reports_bounded_context() {
             "ping",
         ]
     ));
+    assert!(std::error::Error::source(&error).is_some());
     assert!(!error.to_string().contains(untrusted_stop_reason));
 }
 
@@ -1613,7 +1615,7 @@ async fn credential_error_is_redacted_and_does_not_send_request() {
     struct Missing;
     impl CredentialSource for Missing {
         fn resolve(&self, _reference: &crate::CredentialRef) -> Result<Secret, AuthError> {
-            Err(AuthError)
+            Err(AuthError::unavailable())
         }
     }
     let adapter = AnthropicAdapter::new(
@@ -1635,5 +1637,24 @@ async fn credential_error_is_redacted_and_does_not_send_request() {
         panic!("expected provider error");
     };
     assert_eq!(error, ProviderError::Authentication);
-    assert!(AuthError.to_string().contains("key_REDACTED"));
+    assert!(
+        AuthError::unavailable()
+            .to_string()
+            .contains("key_REDACTED")
+    );
+}
+
+#[test]
+fn credential_lookup_error_keeps_its_source_without_leaking_it_to_debug_or_display() {
+    let marker = "private credential source";
+    let error = AuthError::with_source(std::io::Error::other(marker));
+
+    assert_eq!(error.to_string(), "credential unavailable (key_REDACTED)");
+    assert!(!format!("{error:?}").contains(marker));
+    assert_eq!(
+        std::error::Error::source(&error)
+            .expect("original source")
+            .to_string(),
+        marker
+    );
 }

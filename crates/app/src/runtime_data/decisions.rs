@@ -5,12 +5,12 @@ use hull_core::{
     CommandId, DecisionId, EvidenceEpisode, EvidenceEpisodeId, ModelScope, ProjectId, UserModelId,
 };
 use hull_runtime::{
-    DecisionReadContext, RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
-};
-use hull_store::{
     AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
     DecisionOutboxPage,
+};
+use hull_runtime::{
+    DecisionReadContext, RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
 };
 
 #[derive(Debug)]
@@ -23,19 +23,19 @@ impl From<RuntimeError> for AnswerSubmissionError {
         // These answer_decision errors exit before transaction commit. Replay is checked first.
         // Everything else, including future Runtime errors, retains the original command.
         let rejection = match error {
-            RuntimeError::Store(hull_store::StoreError::RevisionConflict) => {
+            RuntimeError::Store(hull_runtime::StoreError::RevisionConflict) => {
                 AnswerRejection::QuestionChanged
             }
-            RuntimeError::Store(hull_store::StoreError::DecisionNotFound) => {
+            RuntimeError::Store(hull_runtime::StoreError::DecisionNotFound) => {
                 AnswerRejection::QuestionUnavailable
             }
-            RuntimeError::Store(hull_store::StoreError::DecisionNotAuthorized) => {
+            RuntimeError::Store(hull_runtime::StoreError::DecisionNotAuthorized) => {
                 AnswerRejection::NotAuthorized
             }
-            RuntimeError::Store(hull_store::StoreError::DecisionBlockerChanged) => {
+            RuntimeError::Store(hull_runtime::StoreError::DecisionBlockerChanged) => {
                 AnswerRejection::BlockerChanged
             }
-            RuntimeError::Store(hull_store::StoreError::InvalidDecision) => {
+            RuntimeError::Store(hull_runtime::StoreError::InvalidDecision) => {
                 AnswerRejection::InvalidAnswer
             }
             _ => return Self::RetrySameCommand(ProjectLoadError::Runtime),
@@ -120,8 +120,8 @@ impl RuntimeProjectData {
             .map_err(|error| ProposalTransitionError::Retry(super::map_join_error(error)))?
             .map_err(|error| match error {
                 RuntimeError::Store(
-                    hull_store::StoreError::RevisionConflict
-                    | hull_store::StoreError::DecisionNotFound,
+                    hull_runtime::StoreError::RevisionConflict
+                    | hull_runtime::StoreError::DecisionNotFound,
                 ) => ProposalTransitionError::Stale,
                 _ => ProposalTransitionError::Retry(ProjectLoadError::from(error)),
             })
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn answer_errors_only_release_command_on_definitive_store_rejection() {
         use hull_runtime::RuntimeError;
-        use hull_store::StoreError;
+        use hull_runtime::StoreError;
         for (error, expected) in [
             (
                 StoreError::RevisionConflict,
@@ -335,7 +335,7 @@ mod tests {
 
     fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
         use hull_core::*;
-        use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
+        use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
         let runtime = data.runtime.clone();
         let project = data.project();
         let seat = SeatId::new();

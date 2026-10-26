@@ -161,7 +161,7 @@ fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
         .build()
         .expect("test runtime executor");
     let runtime = hull_runtime::Runtime::new(
-        hull_store::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+        hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
         root.path().join("artifacts"),
         vec![],
         vec![],

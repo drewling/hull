@@ -1,18 +1,56 @@
 use super::{AuthError, CredentialSource, Secret};
 use crate::CredentialRef;
 use keyring_core::{Entry, api::CredentialStore};
-use std::{fmt, sync::Arc};
+use std::{error::Error as StdError, fmt, sync::Arc};
 
 const HULL_KEYCHAIN_SERVICE: &str = "com.hull.desktop.provider-api-keys";
 
 /// A safe, non-specific failure from saving or deleting a provider API key.
-#[derive(Clone, Copy, Eq, PartialEq, thiserror::Error)]
-#[error("provider credential operation failed (key_REDACTED)")]
-pub struct CredentialStoreError;
+#[derive(Clone)]
+pub struct CredentialStoreError {
+    source: Option<Arc<dyn StdError + Send + Sync>>,
+}
+
+impl CredentialStoreError {
+    fn unavailable() -> Self {
+        Self { source: None }
+    }
+
+    fn with_source<E>(source: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self {
+            source: Some(Arc::new(source)),
+        }
+    }
+}
+
+impl PartialEq for CredentialStoreError {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for CredentialStoreError {}
 
 impl fmt::Debug for CredentialStoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("CredentialStoreError([REDACTED])")
+    }
+}
+
+impl fmt::Display for CredentialStoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("provider credential operation failed (key_REDACTED)")
+    }
+}
+
+impl StdError for CredentialStoreError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn StdError + 'static))
     }
 }
 
@@ -36,13 +74,13 @@ impl KeychainCredentialStore {
         #[cfg(target_os = "macos")]
         {
             let store: Arc<CredentialStore> = apple_native_keyring_store::keychain::Store::new()
-                .map_err(|_| CredentialStoreError)?;
+                .map_err(CredentialStoreError::with_source)?;
             Ok(Self { store })
         }
 
         #[cfg(not(target_os = "macos"))]
         {
-            Err(CredentialStoreError)
+            Err(CredentialStoreError::unavailable())
         }
     }
 
@@ -57,12 +95,12 @@ impl KeychainCredentialStore {
         api_key: &Secret,
     ) -> Result<(), CredentialStoreError> {
         if reference.as_str().is_empty() || api_key.expose().trim().is_empty() {
-            return Err(CredentialStoreError);
+            return Err(CredentialStoreError::unavailable());
         }
 
         self.entry(reference)?
             .set_password(api_key.expose())
-            .map_err(|_| CredentialStoreError)
+            .map_err(CredentialStoreError::with_source)
     }
 
     /// Remove the API key for a route credential reference.
@@ -74,23 +112,23 @@ impl KeychainCredentialStore {
     /// Returns a redacted error if the Keychain operation fails.
     pub fn remove_api_key(&self, reference: &CredentialRef) -> Result<(), CredentialStoreError> {
         if reference.as_str().is_empty() {
-            return Err(CredentialStoreError);
+            return Err(CredentialStoreError::unavailable());
         }
 
         match self.entry(reference)?.delete_credential() {
             Ok(()) | Err(keyring_core::error::Error::NoEntry) => Ok(()),
-            Err(_) => Err(CredentialStoreError),
+            Err(error) => Err(CredentialStoreError::with_source(error)),
         }
     }
 
     fn entry(&self, reference: &CredentialRef) -> Result<Entry, CredentialStoreError> {
         if reference.as_str().is_empty() {
-            return Err(CredentialStoreError);
+            return Err(CredentialStoreError::unavailable());
         }
 
         self.store
             .build(HULL_KEYCHAIN_SERVICE, reference.as_str(), None)
-            .map_err(|_| CredentialStoreError)
+            .map_err(CredentialStoreError::with_source)
     }
 
     #[cfg(test)]
@@ -106,9 +144,9 @@ impl CredentialSource for KeychainCredentialStore {
                 entry
                     .get_password()
                     .map(Secret::new)
-                    .map_err(|_| CredentialStoreError)
+                    .map_err(CredentialStoreError::with_source)
             })
-            .map_err(|_| AuthError)
+            .map_err(AuthError::with_source)
     }
 }
 
