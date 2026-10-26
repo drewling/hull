@@ -305,12 +305,7 @@ impl Provider for OpenAiAdapter {
             let value: Value = serde_json::from_slice(&bytes).map_err(|source| {
                 ProviderError::with_source(ProviderErrorClass::Protocol, source)
             })?;
-            let count = value
-                .get("input_tokens")
-                .and_then(Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok())
-                .ok_or(ProviderError::Protocol)?;
-            Ok(count)
+            parse_input_token_count(&value)
         })
     }
 
@@ -385,6 +380,19 @@ impl Provider for OpenAiAdapter {
             Ok(Box::pin(stream) as ProviderStream)
         })
     }
+}
+
+fn parse_input_token_count(value: &Value) -> Result<u32, ProviderError> {
+    let count = value
+        .get("input_tokens")
+        .and_then(Value::as_u64)
+        .ok_or(ProviderError::Protocol)?;
+    response_u32(count)
+}
+
+fn response_u32(value: u64) -> Result<u32, ProviderError> {
+    u32::try_from(value)
+        .map_err(|source| ProviderError::with_source(ProviderErrorClass::Protocol, source))
 }
 
 fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
@@ -811,11 +819,11 @@ impl OpenAiStreamState {
 }
 
 fn output_index(event: &Value) -> Result<u32, ProviderError> {
-    event
+    let value = event
         .get("output_index")
         .and_then(Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or(ProviderError::Protocol)
+        .ok_or(ProviderError::Protocol)?;
+    response_u32(value)
 }
 
 fn map_api_error(event: &Value) -> ProviderError {
