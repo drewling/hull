@@ -55,6 +55,14 @@ impl ShortcutsView {
         cx.notify();
     }
 
+    pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window_focus_filter(&self.filter, window, cx);
+    }
+
+    pub(crate) fn filter_has_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.filter.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     fn key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -145,7 +153,7 @@ impl ShortcutsView {
             cx.stop_propagation();
             return;
         }
-        let filter_focused = self.filter.read(cx).focus_handle(cx).is_focused(window);
+        let filter_focused = self.filter_has_focus(window, cx);
         let list_navigation = matches!(key.as_str(), "up" | "down" | "home" | "end");
         if filter_focused && list_navigation {
             window.focus(&self.list_focus, cx);

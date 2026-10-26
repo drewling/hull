@@ -293,6 +293,41 @@ fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpu
 }
 
 #[gpui::test]
+fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        assert!(shell.destination == super::AppDestination::Settings);
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings creates the Shortcuts view")
+            .clone();
+        assert!(shortcuts.update(cx, |view, cx| view.filter_has_focus(window, cx)));
+    });
+}
+
+#[gpui::test]
 fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {

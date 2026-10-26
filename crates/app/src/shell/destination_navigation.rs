@@ -35,6 +35,9 @@ impl AppShell {
         self.destination = AppDestination::Settings;
         self.selected_index = None;
         self.seat_view_target = None;
+        if let Some(view) = &self.shortcuts_view {
+            view.update(cx, |view, cx| view.focus_filter(window, cx));
+        }
         cx.notify();
     }
 
