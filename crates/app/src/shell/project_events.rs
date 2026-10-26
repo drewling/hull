@@ -9,6 +9,55 @@ struct ProjectEventProjection<'a> {
     page: &'a hull_runtime::EventPage,
 }
 
+#[derive(Default)]
+pub(super) struct ProjectEventProgress {
+    acknowledged_cursor: Option<EventCursor>,
+    applied_cursor: Option<EventCursor>,
+}
+
+impl ProjectEventProgress {
+    pub(super) fn seed(&mut self, cursor: EventCursor) {
+        self.acknowledged_cursor = Some(cursor);
+        if self.applied_cursor.is_none() {
+            self.applied_cursor = Some(cursor);
+        }
+    }
+
+    pub(super) fn applied_cursor(&self) -> Option<EventCursor> {
+        self.applied_cursor
+    }
+
+    pub(super) fn resume_cursor(&self, fallback: EventCursor) -> EventCursor {
+        self.acknowledged_cursor.unwrap_or(fallback)
+    }
+
+    pub(super) fn try_apply_projection(&mut self, cursor: EventCursor) -> bool {
+        if !crate::project_home::projection_cursor_is_current(cursor, self.applied_cursor) {
+            return false;
+        }
+        self.applied_cursor = Some(cursor);
+        true
+    }
+
+    pub(super) fn acknowledge(&mut self, cursor: EventCursor) {
+        if self
+            .acknowledged_cursor
+            .is_none_or(|acknowledged| cursor >= acknowledged)
+        {
+            self.acknowledged_cursor = Some(cursor);
+        }
+    }
+}
+
+fn project_event_selection_is_current(
+    current_project: Option<ProjectId>,
+    current_generation: u64,
+    event_project: ProjectId,
+    event_generation: u64,
+) -> bool {
+    current_project == Some(event_project) && current_generation == event_generation
+}
+
 impl AppShell {
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
@@ -40,7 +89,7 @@ impl AppShell {
                         .is_some_and(|data| data.project() == selection.project());
                 let apply_seat_snapshot = crate::project_home::home_seat_snapshot_is_current(
                     snapshot_cursor,
-                    shell.project_event_applied_cursor,
+                    shell.project_event_progress.applied_cursor(),
                 );
                 if selection_is_current
                     && let Some(model) = shell.project_home.as_mut()
@@ -54,7 +103,7 @@ impl AppShell {
                         shell.snapshot = if let Some(snapshot) = seat_snapshot {
                             shell.runtime_seats.clone_from(&snapshot.seats);
                             if let Some(cursor) = snapshot_cursor {
-                                shell.project_event_applied_cursor = Some(cursor);
+                                shell.project_event_progress.try_apply_projection(cursor);
                             }
                             AppSnapshot::from_runtime(project_name, snapshot)
                         } else {
@@ -77,7 +126,7 @@ impl AppShell {
                     && shell.project_event_generation == event_generation
                     && shell.project_event_task.is_none()
                 {
-                    let cursor = shell.project_event_cursor.unwrap_or(cursor);
+                    let cursor = shell.project_event_progress.resume_cursor(cursor);
                     shell.start_project_event_consumer(data, cursor, event_generation, cx);
                 }
             });
@@ -95,10 +144,7 @@ impl AppShell {
     ) {
         let project = data.project();
         let window_handle = self.window_handle;
-        self.project_event_cursor = Some(cursor);
-        if self.project_event_applied_cursor.is_none() {
-            self.project_event_applied_cursor = Some(cursor);
-        }
+        self.project_event_progress.seed(cursor);
         self.project_event_task = Some(cx.spawn(async move |this, cx| {
             let mut cursor = cursor;
             'consumer: loop {
@@ -164,7 +210,7 @@ impl AppShell {
                     {
                         return false;
                     }
-                    shell.project_event_cursor = Some(cursor);
+                    shell.project_event_progress.acknowledge(cursor);
                     true
                 });
                 if !matches!(cursor_saved, Ok(true)) {
@@ -192,23 +238,22 @@ impl AppShell {
             snapshot,
             page,
         } = projection;
-        if self.project_event_generation != *generation
-            || self
-                .runtime_data
-                .as_ref()
-                .is_none_or(|data| data.project() != *project)
-            || snapshot.project != *project
+        let current_project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
+        if !project_event_selection_is_current(
+            current_project,
+            self.project_event_generation,
+            *project,
+            *generation,
+        ) || snapshot.project != *project
             || snapshot.cursor < page.next_cursor
             || snapshot.seats.iter().any(|seat| seat.project != *project)
         {
             return false;
         }
-        let projection_is_current = crate::project_home::projection_cursor_is_current(
-            snapshot.cursor,
-            self.project_event_applied_cursor,
-        );
+        let projection_is_current = self
+            .project_event_progress
+            .try_apply_projection(snapshot.cursor);
         if projection_is_current {
-            self.project_event_applied_cursor = Some(snapshot.cursor);
             self.apply_project_event_seat_snapshot(snapshot);
         }
 
@@ -298,5 +343,67 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_seat_snapshot(snapshot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProjectEventProgress, project_event_selection_is_current};
+    use hull_core::EventCursor;
+
+    #[test]
+    fn reconnect_uses_last_ack_while_applied_projection_can_be_ahead() {
+        let acknowledged = EventCursor::new(10);
+        let page = EventCursor::new(11);
+        let projection = EventCursor::new(12);
+        let mut progress = ProjectEventProgress::default();
+        progress.seed(acknowledged);
+
+        assert!(progress.try_apply_projection(projection));
+        assert_eq!(progress.applied_cursor(), Some(projection));
+        assert_eq!(progress.resume_cursor(EventCursor::ZERO), acknowledged);
+
+        progress.acknowledge(page);
+        assert_eq!(progress.resume_cursor(EventCursor::ZERO), page);
+        assert_eq!(progress.applied_cursor(), Some(projection));
+    }
+
+    #[test]
+    fn stale_event_projection_is_skipped_without_blocking_page_ack() {
+        let acknowledged = EventCursor::new(10);
+        let page = EventCursor::new(11);
+        let newer_projection = EventCursor::new(12);
+        let mut progress = ProjectEventProgress::default();
+        progress.seed(acknowledged);
+        assert!(progress.try_apply_projection(newer_projection));
+
+        assert!(!progress.try_apply_projection(page));
+        progress.acknowledge(page);
+        assert_eq!(progress.applied_cursor(), Some(newer_projection));
+        assert_eq!(progress.resume_cursor(EventCursor::ZERO), page);
+    }
+
+    #[test]
+    fn project_event_completion_from_old_selection_is_rejected() {
+        let old_project = hull_core::ProjectId::new();
+        let selected_project = hull_core::ProjectId::new();
+        assert!(!project_event_selection_is_current(
+            Some(selected_project),
+            8,
+            old_project,
+            7,
+        ));
+        assert!(!project_event_selection_is_current(
+            Some(selected_project),
+            8,
+            selected_project,
+            7,
+        ));
+        assert!(project_event_selection_is_current(
+            Some(selected_project),
+            8,
+            selected_project,
+            8,
+        ));
     }
 }

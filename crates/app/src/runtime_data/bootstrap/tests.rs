@@ -71,6 +71,51 @@ fn project_event_executor_bridge_waits_and_retries_without_tokio_context() {
 }
 
 #[test]
+fn unacknowledged_project_event_replays_from_last_ack_after_reconnect() {
+    let fixture = ComposerStartFixture::new();
+    let last_ack = fixture
+        .executor
+        .block_on(
+            fixture
+                .runtime
+                .events_after(fixture.project, EventCursor::ZERO),
+        )
+        .unwrap()
+        .next_cursor;
+    let subscription = fixture.data.subscribe_project_events(last_ack).unwrap();
+    fixture
+        .executor
+        .block_on(fixture.runtime.submit(RuntimeCommand::RenameProject {
+            command_id: CommandId::new(),
+            project: fixture.project,
+            name: "Changed while consumer is disconnected".into(),
+        }))
+        .unwrap();
+
+    let (unacked_subscription, first_page) =
+        block_on_without_tokio(fixture.data.next_project_event_page(subscription))
+            .expect("event page arrives through the Runtime executor bridge");
+    assert_eq!(first_page.events.len(), 1);
+    let delivered_cursor = first_page.next_cursor;
+    drop(unacked_subscription);
+
+    // The consumer saves its reconnect cursor only after apply and acknowledge. Simulate a
+    // disconnect after delivery but before ack, then resume from that exact prior cursor.
+    let subscription = fixture.data.subscribe_project_events(last_ack).unwrap();
+    let (mut reconnected, replayed_page) =
+        block_on_without_tokio(fixture.data.next_project_event_page(subscription))
+            .expect("the unacknowledged page replays from the last saved cursor");
+    assert_eq!(replayed_page.next_cursor, delivered_cursor);
+    assert_eq!(replayed_page.events.len(), 1);
+    assert!(reconnected.acknowledge(replayed_page.next_cursor));
+
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[test]
 fn dropping_project_event_wait_releases_runtime_read_admission() {
     let fixture = ComposerStartFixture::new();
     let subscription = fixture
