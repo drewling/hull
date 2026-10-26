@@ -16,7 +16,10 @@ use hull_runtime::eligible_seat_ids;
 use hull_runtime::{CreateWorkInput, ProjectListItem};
 
 use crate::{
-    composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
+    composer_pill::{
+        ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
+        ComposerPillProps,
+    },
     keymap::{self, ActionId, KeymapState},
     shell::{
         AppShell,
@@ -257,6 +260,7 @@ pub(crate) struct NewWorkComposer {
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
     schedule_focus: FocusHandle,
+    focus_handles: ComposerPillFocusHandles,
     _editor_subscription: Subscription,
     status: ComposerStatus,
     open: bool,
@@ -510,6 +514,12 @@ impl NewWorkComposer {
             editor,
             window_handle: window.window_handle(),
             schedule_focus: cx.focus_handle(),
+            focus_handles: ComposerPillFocusHandles {
+                project: cx.focus_handle(),
+                seat: cx.focus_handle(),
+                voice: cx.focus_handle(),
+                send: cx.focus_handle(),
+            },
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
             open: false,
@@ -1042,14 +1052,6 @@ impl NewWorkComposer {
             self.close(window, cx);
             window.prevent_default();
             cx.stop_propagation();
-        } else if key.eq_ignore_ascii_case("tab") {
-            if event.keystroke.modifiers.shift {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
-            window.prevent_default();
-            cx.stop_propagation();
         }
     }
 
@@ -1170,18 +1172,6 @@ impl NewWorkComposer {
             key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))),
-            tab: Some(Rc::new(cx.listener(|_, _, window, cx| {
-                window.focus_next(cx);
-                cx.stop_propagation();
-            }))),
-            reverse_tab: Some(Rc::new(cx.listener(|_, _, window, cx| {
-                window.focus_prev(cx);
-                cx.stop_propagation();
-            }))),
-            escape: Some(Rc::new(cx.listener(|this, _, window, cx| {
-                this.close(window, cx);
-                cx.stop_propagation();
-            }))),
         }
     }
 
@@ -1235,6 +1225,8 @@ impl Render for NewWorkComposer {
             model_picker_enabled: false,
             theme,
             schedule_focus: self.schedule_focus.clone(),
+            focus_handles: self.focus_handles.clone(),
+            focus_mode: ComposerFocusMode::Modal,
         })
         .handlers(handlers)
         .voice_preview(
@@ -1382,36 +1374,51 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let editor_focus = window.update(|_, cx| {
-            harness
-                .read(cx)
-                .composer
-                .read(cx)
-                .editor
-                .read(cx)
-                .focus_handle(cx)
-        });
+        let (editor_focus, schedule_focus, project_focus, seat_focus, voice_focus) =
+            window.update(|_, cx| {
+                let composer = harness.read(cx).composer.clone();
+                let composer = composer.read(cx);
+                (
+                    composer.editor.read(cx).focus_handle(cx),
+                    composer.schedule_focus.clone(),
+                    composer.focus_handles.project.clone(),
+                    composer.focus_handles.seat.clone(),
+                    composer.focus_handles.voice.clone(),
+                )
+            });
 
         window.simulate_input("hi");
         window.simulate_keystrokes("tab");
-        let project_focus =
-            window.update(|window, cx| window.focused(cx).expect("Tab focuses the project picker"));
-        assert_ne!(project_focus, editor_focus);
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+        });
 
         window.simulate_keystrokes("tab");
-        let seat_focus = window.update(|window, cx| {
-            window
-                .focused(cx)
-                .expect("the next Tab focuses the seat picker")
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&project_focus));
         });
-        assert_ne!(seat_focus, project_focus);
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&seat_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&voice_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&editor_focus));
+        });
 
         window.simulate_keystrokes("shift-tab");
         window.update(|window, cx| {
             assert_eq!(
                 window.focused(cx).as_ref(),
-                Some(&project_focus),
-                "Shift+Tab returns to the previous visible control"
+                Some(&voice_focus),
+                "Shift+Tab from the textarea wraps to the last enabled control"
             );
         });
 
@@ -1430,27 +1437,52 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shift_tab_from_the_textarea_leaves_the_composer(test_cx: &mut gpui::TestAppContext) {
+    fn tab_on_an_empty_draft_moves_to_schedule_without_inserting_indentation(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         test_cx.update(gpui_kit::init);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let editor_focus = window.update(|_, cx| {
-            harness
-                .read(cx)
-                .composer
-                .read(cx)
-                .editor
-                .read(cx)
-                .focus_handle(cx)
+        let (editor, schedule_focus) = window.update(|_, cx| {
+            let composer = harness.read(cx).composer.clone();
+            let composer = composer.read(cx);
+            (composer.editor.clone(), composer.schedule_focus.clone())
         });
 
-        window.simulate_keystrokes("shift-tab");
+        window.simulate_keystrokes("tab");
 
         window.update(|window, cx| {
-            let focused = window.focused(cx).expect("reverse Tab leaves the textarea");
-            assert_ne!(focused, editor_focus);
+            assert!(
+                editor.read(cx).value().is_empty(),
+                "Tab must not indent the draft"
+            );
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+        });
+    }
+
+    #[gpui::test]
+    fn shift_tab_from_the_textarea_wraps_to_the_last_enabled_control(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let (editor_focus, voice_focus) = window.update(|_, cx| {
+            let composer = harness.read(cx).composer.clone();
+            let composer = composer.read(cx);
+            (
+                composer.editor.read(cx).focus_handle(cx),
+                composer.focus_handles.voice.clone(),
+            )
+        });
+        window.simulate_input("hi");
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&voice_focus));
             assert!(!editor_focus.contains_focused(window, cx));
         });
     }

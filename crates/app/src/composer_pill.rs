@@ -1,11 +1,14 @@
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Entity, FocusHandle, RenderOnce, Styled, Window, div, prelude::*, px};
+use gpui::{
+    App, ClickEvent, Entity, FocusHandle, Focusable, RenderOnce, Styled, Window, div, prelude::*,
+    px,
+};
 use gpui_component::spinner::Spinner;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
-    input::{Escape, IndentInline, OutdentInline, Textarea, TextareaState},
+    input::{IndentInline, OutdentInline, Textarea, TextareaState},
 };
 
 use crate::keymap::{self, ActionId, KeymapState};
@@ -48,7 +51,47 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
 
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
-pub(crate) type ActionListener<A> = Rc<dyn Fn(&A, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct ComposerPillFocusHandles {
+    pub project: FocusHandle,
+    pub seat: FocusHandle,
+    pub voice: FocusHandle,
+    pub send: FocusHandle,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ComposerFocusMode {
+    Modal,
+    Inline,
+}
+
+fn move_composer_focus(
+    order: &[FocusHandle],
+    traps_focus: bool,
+    backwards: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if traps_focus {
+        if let Some(current) = order.iter().position(|focus| focus.is_focused(window)) {
+            let next = if backwards {
+                if current == 0 {
+                    order.len() - 1
+                } else {
+                    current - 1
+                }
+            } else {
+                (current + 1) % order.len()
+            };
+            order[next].focus(window, cx);
+        }
+    } else if backwards {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
+}
 
 /// Data and stable IDs for one reusable composer pill instance.
 #[derive(Clone)]
@@ -70,6 +113,8 @@ pub(crate) struct ComposerPillProps {
     pub model_picker_enabled: bool,
     pub theme: Theme,
     pub schedule_focus: FocusHandle,
+    pub focus_handles: ComposerPillFocusHandles,
+    pub focus_mode: ComposerFocusMode,
 }
 
 /// Parent-owned actions keep runtime and store access outside this presentation component.
@@ -85,9 +130,6 @@ pub(crate) struct ComposerPillHandlers {
     pub voice_action: Option<Listener>,
     pub capture_key_down: Option<KeyListener>,
     pub key_down: Option<KeyListener>,
-    pub tab: Option<ActionListener<IndentInline>>,
-    pub reverse_tab: Option<ActionListener<OutdentInline>>,
-    pub escape: Option<ActionListener<Escape>>,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.
@@ -172,11 +214,14 @@ impl ComposerPill {
         label: String,
         icon: IconName,
         handler: Option<Listener>,
+        focus: &FocusHandle,
+        window: &Window,
         theme: &Theme,
     ) -> impl IntoElement {
         if let Some(handler) = handler {
             let visible_label = truncate_chip_label(&label);
-            Button::new(id.clone())
+            let key_handler = handler.clone();
+            let button = Button::new(id.clone())
                 .accessibility_id(id)
                 .accessibility_label(format!("Choose {label}"))
                 .icon(icon)
@@ -193,7 +238,18 @@ impl ComposerPill {
                 .border_1()
                 .border_color(theme.border)
                 .dropdown_caret(true)
+                .tab_stop(false)
                 .on_click(move |event, window, cx| handler(event, window, cx))
+                .into_any_element();
+            div()
+                .on_key_down(move |event, window, cx| {
+                    if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        key_handler(&ClickEvent::default(), window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+                .child(crate::theme::focus_ring(button, focus, window, theme))
                 .into_any_element()
         } else {
             div()
@@ -260,8 +316,31 @@ impl ComposerPill {
             .child(button)
     }
 
+    fn focusable_control(
+        child: gpui::AnyElement,
+        focus: &FocusHandle,
+        window: &Window,
+        theme: &Theme,
+        handler: Option<Listener>,
+    ) -> gpui::AnyElement {
+        let mut wrapper = div();
+        if let Some(handler) = handler {
+            wrapper = wrapper.on_key_down(move |event, window, cx| {
+                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    handler(&ClickEvent::default(), window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            });
+        }
+        wrapper
+            .child(crate::theme::focus_ring(child, focus, window, theme))
+            .into_any_element()
+    }
+
     fn toolbar(
         &self,
+        window: &Window,
         theme: &Theme,
         presentation: &ComposerPillPresentation,
         schedule_shortcut: Option<String>,
@@ -272,16 +351,8 @@ impl ComposerPill {
             .model_picker_enabled
             .then(|| self.handlers.model.clone())
             .flatten();
-        let send_fill = if presentation.send_disabled {
-            theme.selected
-        } else {
-            theme.accent
-        };
-        let send_text = if presentation.send_disabled {
-            theme.text_muted
-        } else {
-            theme.on_accent
-        };
+        let focus_handles = &self.props.focus_handles;
+        let send_button = self.send_control(window, theme, presentation);
 
         div()
             .flex()
@@ -292,6 +363,8 @@ impl ComposerPill {
                 self.props.project.clone(),
                 IconName::Folder,
                 self.handlers.project.clone(),
+                &focus_handles.project,
+                window,
                 theme,
             ))
             .child(Self::chip(
@@ -299,6 +372,8 @@ impl ComposerPill {
                 self.props.seat.clone(),
                 IconName::User,
                 self.handlers.seat.clone(),
+                &focus_handles.seat,
+                window,
                 theme,
             ))
             .child(Self::chip(
@@ -306,6 +381,8 @@ impl ComposerPill {
                 self.props.model.clone(),
                 IconName::Cpu,
                 model_handler,
+                &focus_handles.seat,
+                window,
                 theme,
             ))
             .child(div().flex_1())
@@ -323,34 +400,68 @@ impl ComposerPill {
                 ))
             })
             .when_some(
-                self.voice_preview_button(id("voice-preview")),
+                self.voice_preview_button(id("voice-preview"), window, theme),
                 gpui::ParentElement::child,
             )
-            .child(
-                Button::new(id("send"))
-                    .accessibility_id(id("send"))
-                    .accessibility_label(presentation.send_accessibility_label.clone())
-                    .tooltip(
-                        self.props
-                            .send_disabled_reason
-                            .clone()
-                            .unwrap_or_else(|| presentation.send_accessibility_label.clone()),
-                    )
-                    .icon(if self.props.sending {
-                        IconName::LoaderCircle
-                    } else {
-                        IconName::ArrowUp
-                    })
-                    .size(px(COMPOSER_ACTION_SIZE))
-                    .rounded_full()
-                    .bg(send_fill)
-                    .text_color(send_text)
-                    .disabled(presentation.send_disabled || self.handlers.send.is_none())
-                    .when_some(self.handlers.send.clone(), |this, handler| {
-                        this.on_click(move |event, window, cx| handler(event, window, cx))
-                    }),
-            )
+            .child(send_button)
             .into_any_element()
+    }
+
+    fn send_control(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        presentation: &ComposerPillPresentation,
+    ) -> gpui::AnyElement {
+        let id = format!("{}.send", self.props.id_prefix);
+        let send_fill = if presentation.send_disabled {
+            theme.selected
+        } else {
+            theme.accent
+        };
+        let send_text = if presentation.send_disabled {
+            theme.text_muted
+        } else {
+            theme.on_accent
+        };
+        let send_handler = (!presentation.send_disabled)
+            .then(|| self.handlers.send.clone())
+            .flatten();
+        let send_button = Button::new(id.clone())
+            .accessibility_id(id)
+            .accessibility_label(presentation.send_accessibility_label.clone())
+            .tooltip(
+                self.props
+                    .send_disabled_reason
+                    .clone()
+                    .unwrap_or_else(|| presentation.send_accessibility_label.clone()),
+            )
+            .icon(if self.props.sending {
+                IconName::LoaderCircle
+            } else {
+                IconName::ArrowUp
+            })
+            .size(px(COMPOSER_ACTION_SIZE))
+            .rounded_full()
+            .bg(send_fill)
+            .text_color(send_text)
+            .disabled(presentation.send_disabled || self.handlers.send.is_none())
+            .tab_stop(false)
+            .when_some(self.handlers.send.clone(), |this, handler| {
+                this.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .into_any_element();
+        if let Some(handler) = send_handler {
+            Self::focusable_control(
+                send_button,
+                &self.props.focus_handles.send,
+                window,
+                theme,
+                Some(handler),
+            )
+        } else {
+            send_button
+        }
     }
 
     fn configure_send_accessibility_label(
@@ -374,7 +485,12 @@ impl ComposerPill {
         };
     }
 
-    fn voice_preview_button(&self, id: String) -> Option<gpui::AnyElement> {
+    fn voice_preview_button(
+        &self,
+        id: String,
+        window: &Window,
+        theme: &Theme,
+    ) -> Option<gpui::AnyElement> {
         if !self.voice_enabled {
             return None;
         }
@@ -386,26 +502,98 @@ impl ComposerPill {
                 "Preview sample voice draft (sample, not speech)",
             )
         };
-        Some(
-            Button::new(id.clone())
-                .accessibility_id(id)
-                .accessibility_label(label)
-                .icon(icon)
-                .size(px(COMPOSER_ACTION_SIZE))
-                .ghost()
-                .rounded_full()
-                .tooltip(label)
-                .disabled(self.handlers.voice_action.is_none())
-                .when_some(self.handlers.voice_action.clone(), |button, handler| {
-                    button.on_click(move |event, window, cx| handler(event, window, cx))
-                })
-                .into_any_element(),
-        )
+        let handler = self.handlers.voice_action.clone();
+        let button = Button::new(id.clone())
+            .accessibility_id(id)
+            .accessibility_label(label)
+            .icon(icon)
+            .size(px(COMPOSER_ACTION_SIZE))
+            .ghost()
+            .rounded_full()
+            .tooltip(label)
+            .disabled(self.handlers.voice_action.is_none())
+            .tab_stop(false)
+            .when_some(self.handlers.voice_action.clone(), |button, handler| {
+                button.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .into_any_element();
+        Some(if let Some(handler) = handler {
+            Self::focusable_control(
+                button,
+                &self.props.focus_handles.voice,
+                window,
+                theme,
+                Some(handler),
+            )
+        } else {
+            button
+        })
+    }
+
+    fn focus_order(
+        &self,
+        presentation: &ComposerPillPresentation,
+        cx: &mut App,
+    ) -> Vec<FocusHandle> {
+        let mut order = vec![self.props.editor.read(cx).focus_handle(cx)];
+        if self.props.show_schedule && self.handlers.schedule.is_some() {
+            order.push(self.props.schedule_focus.clone());
+        }
+        if self.handlers.project.is_some() {
+            order.push(self.props.focus_handles.project.clone());
+        }
+        if self.handlers.seat.is_some() {
+            order.push(self.props.focus_handles.seat.clone());
+        }
+        if self.voice_enabled && self.handlers.voice_action.is_some() {
+            order.push(self.props.focus_handles.voice.clone());
+        }
+        if !presentation.send_disabled && self.handlers.send.is_some() {
+            order.push(self.props.focus_handles.send.clone());
+        }
+        order
+    }
+
+    fn attach_focus_handlers(
+        mut pill: gpui::Stateful<gpui::Div>,
+        focus_order: Vec<FocusHandle>,
+        focus_mode: ComposerFocusMode,
+        capture_handler: Option<KeyListener>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let traps_focus = focus_mode == ComposerFocusMode::Modal;
+        let focus_order = Rc::new(focus_order);
+        let forward_order = focus_order.clone();
+        pill = pill.capture_action(move |_: &IndentInline, window, cx| {
+            window.prevent_default();
+            move_composer_focus(&forward_order, traps_focus, false, window, cx);
+            cx.stop_propagation();
+        });
+        let reverse_order = focus_order.clone();
+        pill = pill.capture_action(move |_: &OutdentInline, window, cx| {
+            window.prevent_default();
+            move_composer_focus(&reverse_order, traps_focus, true, window, cx);
+            cx.stop_propagation();
+        });
+        pill.capture_key_down(move |event, window, cx| {
+            if event.keystroke.key.eq_ignore_ascii_case("tab") {
+                window.prevent_default();
+                move_composer_focus(
+                    &focus_order,
+                    traps_focus,
+                    event.keystroke.modifiers.shift,
+                    window,
+                    cx,
+                );
+                cx.stop_propagation();
+            } else if let Some(handler) = &capture_handler {
+                handler(event, window, cx);
+            }
+        })
     }
 }
 
 impl RenderOnce for ComposerPill {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
         let mut presentation = presentation(
@@ -421,7 +609,8 @@ impl RenderOnce for ComposerPill {
         let schedule_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
-        let toolbar = self.toolbar(&theme, &presentation, schedule_shortcut);
+        let toolbar = self.toolbar(window, &theme, &presentation, schedule_shortcut);
+        let focus_order = self.focus_order(&presentation, cx);
 
         let mut pill = div()
             .id(id("surface"))
@@ -486,24 +675,12 @@ impl RenderOnce for ComposerPill {
             );
         }
 
-        if let Some(handler) = self.handlers.capture_key_down {
-            pill = pill.capture_key_down(move |event, window, cx| handler(event, window, cx));
-        }
-        if let Some(handler) = self.handlers.tab {
-            pill = pill.capture_action(move |action: &IndentInline, window, cx| {
-                handler(action, window, cx);
-            });
-        }
-        if let Some(handler) = self.handlers.reverse_tab {
-            pill = pill.capture_action(move |action: &OutdentInline, window, cx| {
-                handler(action, window, cx);
-            });
-        }
-        if let Some(handler) = self.handlers.escape {
-            pill = pill.capture_action(move |action: &Escape, window, cx| {
-                handler(action, window, cx);
-            });
-        }
+        pill = Self::attach_focus_handlers(
+            pill,
+            focus_order,
+            self.props.focus_mode,
+            self.handlers.capture_key_down,
+        );
         if let Some(handler) = self.handlers.key_down {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
         }

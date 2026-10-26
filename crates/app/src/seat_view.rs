@@ -19,7 +19,10 @@ use hull_core::{
 use hull_runtime::ControlLease;
 
 use crate::{
-    composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
+    composer_pill::{
+        ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
+        ComposerPillProps,
+    },
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
     theme::{META_SIZE, TITLE_SIZE, Theme, spacing},
 };
@@ -105,6 +108,7 @@ pub(crate) struct SeatView {
     editor: Entity<TextareaState>,
     _editor_subscription: Subscription,
     schedule_focus: FocusHandle,
+    composer_focus_handles: ComposerPillFocusHandles,
     window_handle: gpui::AnyWindowHandle,
     composer_sending: bool,
     composer_error: Option<String>,
@@ -426,6 +430,12 @@ impl SeatView {
             editor,
             _editor_subscription: editor_subscription,
             schedule_focus: composer_focus,
+            composer_focus_handles: ComposerPillFocusHandles {
+                project: cx.focus_handle(),
+                seat: cx.focus_handle(),
+                voice: cx.focus_handle(),
+                send: cx.focus_handle(),
+            },
             window_handle,
             composer_sending: false,
             composer_error: None,
@@ -827,6 +837,8 @@ impl Render for SeatView {
             model_picker_enabled: false,
             theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
+            focus_handles: self.composer_focus_handles.clone(),
+            focus_mode: ComposerFocusMode::Inline,
         })
         .handlers(ComposerPillHandlers {
             send: Some(std::rc::Rc::new(cx.listener(|this, _, window, cx| {
@@ -896,9 +908,43 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    use std::{cell::RefCell, rc::Rc};
     use tempfile::TempDir;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
+
+    struct SeatViewFocusHarness {
+        view: Entity<SeatView>,
+        after: FocusHandle,
+    }
+
+    impl Render for SeatViewFocusHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .capture_key_down(|event, window, cx| {
+                    if event.keystroke.key.eq_ignore_ascii_case("tab") {
+                        window.prevent_default();
+                        if event.keystroke.modifiers.shift {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                })
+                .child(self.view.clone())
+                .child(
+                    div()
+                        .id("after-seat-chat")
+                        .track_focus(&self.after)
+                        .tab_stop(true)
+                        .child("Next page control"),
+                )
+        }
+    }
 
     #[test]
     fn pending_control_feedback_shows_the_same_message_inline_and_on_send() {
@@ -1098,9 +1144,21 @@ mod tests {
             "Control proof",
         );
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let (view, test_cx) = test_cx.add_window_view(|window, cx| {
-            SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)
+        let seat_view_slot = Rc::new(RefCell::new(None));
+        let slot = seat_view_slot.clone();
+        let (_root, test_cx) = test_cx.add_window_view(|window, cx| {
+            let view =
+                cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx));
+            *slot.borrow_mut() = Some(view.clone());
+            SeatViewFocusHarness {
+                view,
+                after: cx.focus_handle().tab_stop(true),
+            }
         });
+        let view = seat_view_slot
+            .borrow()
+            .clone()
+            .expect("seat view was created with the focus harness");
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update_in(test_cx, |view, _, cx| view.take_control(cx));
         test_cx
@@ -1130,6 +1188,28 @@ mod tests {
                 provider_calls.load(Ordering::SeqCst),
                 1,
                 "pending-control Enter does not submit another message"
+            );
+        });
+        let editor_focus = test_cx.update(|_, cx| view.read(cx).editor.read(cx).focus_handle(cx));
+        test_cx.simulate_keystrokes("tab");
+        let first_tab_focus = test_cx.update(|window, cx| {
+            window
+                .focused(cx)
+                .expect("inline Tab advances from the seat message field")
+        });
+        assert_ne!(first_tab_focus, editor_focus);
+        test_cx.simulate_keystrokes("tab");
+        let second_tab_focus = test_cx.update(|window, cx| {
+            window
+                .focused(cx)
+                .expect("the next page control has a visible focus target")
+        });
+        assert_ne!(second_tab_focus, first_tab_focus);
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).editor.read(cx).value().trim(),
+                "Keep this draft",
+                "Tab navigation never inserts indentation into the inline draft"
             );
         });
 
