@@ -55,6 +55,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 - CI is fmt only.
 - Update the slice's `PROGRESS.md` in the same PR. A slice is not done until every box in its SPEC proof contract is ticked and its `Acceptance gaps` list is empty. The PR that closes a gap ticks the box or removes the line, with evidence. Main-lead checks both.
 - Review is real: the reviewer reads the diff and "Show it", and runs or views the feature before approving. A rubber stamp is a miss. The reviewer rejects a PR that adds a slice-named test file or leaves obvious dead code in the area it touched.
+- Replacement designs delete the old code, UI, tests and docs in the same PR; the reviewer checks that the old path is removed.
 - Record parked follow-ups under Open nits in missions/hull-v1/NOTES.md in the same PR, not only in PR text.
 
 ## UI work
@@ -67,6 +68,7 @@ Screenshots are window-only (scripts/ui-capture or screencapture -l <window id>)
 
 UI quality, kept light (no extra gates, tests or lints):
 
+- Before introducing a new interaction pattern, the designer names the standard macOS, VS Code, Slack or Linear convention it follows; the reviewer rejects nonstandard alternatives.
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
 - Before building a row, list, sidebar, form or any widget, look through the ten references in `~/.openrig/workspace/reference` (its README says what each is good for) and start from the closest. MIT and Apache ones (zeron, gpui-component, runner, arbor, tty7, zedis, hummingbird) may be adapted. GPL ones (zed, waku, sonora) are learn only. Say in the PR what you started from. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
