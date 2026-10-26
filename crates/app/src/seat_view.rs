@@ -506,6 +506,20 @@ impl SeatView {
         });
     }
 
+    pub(crate) fn apply_todo_plan(
+        &mut self,
+        target: SeatViewTarget,
+        plan: Result<hull_core::TodoPlan, crate::shell::runtime_data::ProjectLoadError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target {
+            return;
+        }
+        self.todo_view.update(cx, |todo_view, cx| {
+            todo_view.apply_projection(target, plan, cx);
+        });
+    }
+
     fn refresh_control_presentation(&mut self) {
         if self.control_lease.is_some() {
             self.control = ControlPresentation::YouHaveControl;
