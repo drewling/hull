@@ -215,14 +215,17 @@ impl KeymapState {
 
     pub(crate) fn set(&mut self, id: ActionId, chord: Option<String>) -> Result<(), String> {
         if let Some(ref chord) = chord {
-            if let Some(conflict) = ACTION_BINDINGS
-                .iter()
-                .find(|item| item.id != id && self.chord(item.id) == Some(chord))
-            {
+            let parsed_chord = Keystroke::parse(chord)
+                .map_err(|_| "That key combination cannot be used".to_owned())?;
+            if let Some(conflict) = ACTION_BINDINGS.iter().find(|item| {
+                item.id != id
+                    && self
+                        .chord(item.id)
+                        .and_then(|existing| Keystroke::parse(existing).ok())
+                        .as_ref()
+                        == Some(&parsed_chord)
+            }) {
                 return Err(conflict.label.to_owned());
-            }
-            if Keystroke::parse(chord).is_err() {
-                return Err("That key combination cannot be used".to_owned());
             }
         }
         let previous = self.overrides.clone();
@@ -274,7 +277,10 @@ impl KeymapState {
                 continue;
             };
             for second in ACTION_BINDINGS.iter().skip(index + 1) {
-                if self.chord(second.id) == Some(first_chord) {
+                if self
+                    .chord(second.id)
+                    .is_some_and(|second_chord| chords_match(first_chord, second_chord))
+                {
                     conflicts.push((first.id, second.id));
                 }
             }
@@ -292,6 +298,13 @@ impl KeymapState {
         self.file_error_line = None;
         Ok(())
     }
+}
+
+fn chords_match(left: &str, right: &str) -> bool {
+    Keystroke::parse(left)
+        .ok()
+        .zip(Keystroke::parse(right).ok())
+        .is_some_and(|(left, right)| left == right)
 }
 
 fn keymap_path() -> PathBuf {
@@ -390,5 +403,53 @@ mod tests {
         assert_eq!(state.chord(ActionId::ToggleSidebar), None);
         let loaded = KeymapState::load_from_path(path);
         assert_eq!(loaded.chord(ActionId::ToggleSidebar), None);
+    }
+
+    #[test]
+    fn parsed_aliases_are_conflicts_when_recording_and_listing_bindings() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        assert!(
+            state
+                .set(ActionId::OpenCommandPalette, Some("super-k".to_owned()))
+                .is_ok()
+        );
+        assert_eq!(
+            state.set(ActionId::OpenSettings, Some("cmd-k".to_owned())),
+            Err("Command palette".to_owned())
+        );
+
+        state.overrides.insert(
+            ActionId::OpenSettings.key().to_owned(),
+            Some("cmd-k".to_owned()),
+        );
+        assert!(
+            state
+                .conflicts()
+                .contains(&(ActionId::OpenCommandPalette, ActionId::OpenSettings))
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_and_secondary_chord_spellings_conflict() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        assert_eq!(
+            state.set(ActionId::OpenSettings, Some("cmd-k".to_owned())),
+            Err("Command palette".to_owned())
+        );
+
+        state.overrides.insert(
+            ActionId::OpenSettings.key().to_owned(),
+            Some("cmd-k".to_owned()),
+        );
+        assert!(
+            state
+                .conflicts()
+                .contains(&(ActionId::OpenCommandPalette, ActionId::OpenSettings))
+        );
     }
 }
