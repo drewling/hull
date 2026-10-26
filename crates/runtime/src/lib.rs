@@ -79,10 +79,10 @@ pub use hull_store::{
     DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EnsureNativeSeatReceipt,
     EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
     HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
-    ProposalTerminalTransition, RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineLastRun,
-    RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SeatTurnLimit, SetRoutinePausedInput,
-    UserModelSnapshot, WakeIntent, WorkSnapshot,
+    ProjectMissionSnapshot, ProposalTerminalTransition, RemoveModelSourceInput,
+    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatTurnLimit,
+    SetRoutinePausedInput, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -1842,6 +1842,21 @@ impl Runtime {
     pub async fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.snapshot(project)).await
+    }
+
+    /// Returns the coherent mission and slice tree used by the project sidebar.
+    /// Counts include only open decisions routed to the user at the returned project cursor.
+    ///
+    /// # Errors
+    ///
+    /// Returns a runtime error if the project is missing or its persisted snapshot cannot be read.
+    pub async fn project_mission_snapshot(
+        &self,
+        project: ProjectId,
+    ) -> Result<ProjectMissionSnapshot, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.project_mission_snapshot(project))
+            .await
     }
 
     /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
