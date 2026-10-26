@@ -25,7 +25,7 @@ A1 through A5 are strictly sequential, before any additional screen. For split o
 
 ## Documentation follows code
 
-Every refactor updates the one document that describes changed behavior in the same PR: GOAL, AGENTS, architecture, usage, IA or the relevant SPEC. Delete or merge stale text instead of appending a second account. Keep planned features distinct from working behavior and leave unsupported proof boxes unchecked. After the code pass, design-architect sweeps architecture and user-facing docs for outdated limits, ask-first and transcript/terminal descriptions, reports discrepancies and document size before/after, and sends the result to main-lead. This is a review, not another gate.
+Every refactor updates the one document that describes changed behavior in the same PR: GOAL, AGENTS, architecture, usage, IA or the relevant SPEC. Delete or merge stale text instead of appending a second account. Keep planned features distinct from working behavior and leave unsupported proof boxes unchecked. As refactor PRs merge, design-architect compares their diffs with the owning docs and removes outdated limits, ask-first and transcript/terminal descriptions in small batches. The final pass reports remaining discrepancies and document size before/after to main-lead. Queued feature specs remain parked until the pass says go. This is a review, not another gate.
 
 ## State
 
