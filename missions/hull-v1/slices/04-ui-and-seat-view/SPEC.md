@@ -5,7 +5,7 @@ mission: hull-v1
 status: active
 stage: wip
 created: 2026-10-21
-intent: "App shell to the Zed and Zeron standard, keyboard-first with a command palette, and a seat view of every seat in a project: live activity, transcript and terminal, take over and hand back with a typing guard. Screenshot-reviewed against references."
+intent: "App shell to the Zed and Zeron standard, keyboard-first with a command palette, and a seat view of every seat in a project: live activity, one chat per seat, take over by typing and hand back with a typing guard. Screenshot-reviewed against references."
 depends_on: []
 ---
 
@@ -18,7 +18,7 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 ## Mini-requirements
 
 1. App shell to the Zed/Zeron standard, keyboard-first, command palette from day one. Mobbin and Zed/Zeron references cited.
-2. Seat view: every seat in a project, live status, open transcript or terminal, take over and hand back.
+2. Seat view: every seat in a project, live status, open its chat, take over by typing in it and hand back.
 3. Typing guard: automatic messages never land in a seat the user is operating.
 4. Fast: launch to usable shell under 500 ms median, no dropped frames while scrolling, measured on the release build.
 5. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
