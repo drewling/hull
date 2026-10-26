@@ -4,11 +4,11 @@ use crate::SeatTurnLimit;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
-    DecisionValue, DeliveryPolicy, DomainEvent, EventCursor, HeldDeliveryId, HeldDeliveryReason,
-    HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
-    OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId,
-    Role, RoutineDefinition, RoutineId, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SliceId,
-    SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
+    DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
+    MessageId, MissionId, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
+    OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition,
+    RoutineId, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SliceId, SourceRevision, TaskId,
+    Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
@@ -22,10 +22,7 @@ use std::{
     env,
     error::Error,
     fmt, fs,
-    fs::File,
-    os::fd::AsRawFd,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use crate::{
@@ -39,7 +36,6 @@ const PROJECT_LIST_LIMIT: usize = 500;
 const TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 const STARTUP_LIMIT: usize = 10_000;
-const MISSION_HISTORY_EVENT_LIMIT: usize = 100_000;
 
 #[derive(Debug)]
 pub struct CliError(pub String);
@@ -143,6 +139,18 @@ pub enum CliCommand {
 
 mod args;
 pub use args::{parse_args, usage};
+mod mission_history;
+mod pipe;
+mod seat_send;
+#[cfg(test)]
+use pipe::usage_delta;
+pub use pipe::{
+    PipeRunLock, render_output, render_stream_event, resolve_pipe_input, run_foreground,
+    run_pipe_prompt,
+};
+#[cfg(test)]
+use seat_send::message_for_send;
+use seat_send::send;
 mod transcript;
 
 /// Resolves the same per-user data directory used by the app host.
@@ -260,7 +268,7 @@ pub async fn execute(
     .await
 }
 
-/// Executes a CLI request while allowing transcript traversal to stop at a page boundary.
+/// Executes a CLI request with cancellation-aware transcript and mission-history reads.
 ///
 /// # Errors
 /// Returns an error when Runtime cannot load or submit the requested operation.
@@ -315,7 +323,9 @@ pub async fn execute_with_cancellation(
         }
         CliCommand::Projects => projects(runtime).await,
         CliCommand::MissionCreate { name } => mission_create(runtime, project, name).await,
-        CliCommand::MissionList => mission_list(runtime, project).await,
+        CliCommand::MissionList => {
+            mission_history::mission_list(runtime, project, cancellation).await
+        }
         CliCommand::MissionSlice { mission, name } => {
             mission_slice(runtime, project, mission, name).await
         }
@@ -423,55 +433,6 @@ async fn mission_slice(
 async fn projects(runtime: &Runtime) -> Result<Value, CliError> {
     let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
     serde_json::to_value(page).map_err(json_error)
-}
-
-async fn mission_list(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
-    let mut cursor = EventCursor::ZERO;
-    let mut missions = std::collections::BTreeMap::<String, Value>::new();
-    let mut event_count = 0;
-    loop {
-        let page = runtime.events_after(project, cursor).await?;
-        if page.events.is_empty() {
-            break;
-        }
-        event_count += page.events.len();
-        if event_count > MISSION_HISTORY_EVENT_LIMIT {
-            return Err(CliError(
-                "mission history exceeds the CLI listing limit".into(),
-            ));
-        }
-        for envelope in page.events {
-            match envelope.event {
-                DomainEvent::MissionCreated { mission, name } => {
-                    missions.insert(
-                        mission.to_string(),
-                        json!({"id": mission, "name": name, "slices": []}),
-                    );
-                }
-                DomainEvent::SliceCreated {
-                    mission,
-                    slice,
-                    name,
-                } => {
-                    let Some(mission_value) = missions.get_mut(&mission.to_string()) else {
-                        return Err(CliError(
-                            "mission history is missing a parent mission event".into(),
-                        ));
-                    };
-                    mission_value["slices"]
-                        .as_array_mut()
-                        .expect("mission slices are initialized as an array")
-                        .push(json!({"id": slice, "name": name}));
-                }
-                _ => {}
-            }
-        }
-        if page.next_cursor == cursor {
-            return Err(CliError("mission history cursor did not advance".into()));
-        }
-        cursor = page.next_cursor;
-    }
-    Ok(json!({"project": project, "missions": missions.into_values().collect::<Vec<_>>() }))
 }
 
 async fn selected_project(
@@ -872,233 +833,6 @@ async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Va
     Ok(json!({ "seat": seat_id, "run": run, "stopped": true }))
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-async fn send(
-    runtime: &Runtime,
-    project: ProjectId,
-    artifact_root: &Path,
-    seat_id: &str,
-    text: &str,
-    route_id: Option<&str>,
-    source_path: Option<&Path>,
-    effort_override: Option<ProviderEffort>,
-    max_output_tokens_override: Option<u32>,
-    persist_held_delivery: bool,
-) -> Result<Value, CliError> {
-    let message = message_for_send(runtime, project, text).await?;
-    let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
-    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let seat = snapshot
-        .seats
-        .iter()
-        .find(|seat| seat.seat == seat_id)
-        .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let ViewAvailability::Available(generation) = seat.generation else {
-        return Err(CliError(
-            "seat generation is unknown; refresh the seat projection".into(),
-        ));
-    };
-    let ViewAvailability::Available(control_revision) = seat.delivery.control_revision else {
-        return Err(CliError("seat control revision is unknown".into()));
-    };
-    let now = Timestamp::now();
-    let human_control = runtime
-        .human_control_lease(project, seat_id, now)
-        .await?
-        .is_some();
-    let held_reason = if human_control {
-        Some(HeldDeliveryReason::HumanControlActive)
-    } else {
-        match seat.delivery.desired_policy {
-            ViewAvailability::Available(DeliveryPolicy::Paused) => {
-                Some(HeldDeliveryReason::DeliveryPaused)
-            }
-            ViewAvailability::Available(DeliveryPolicy::Automatic) => None,
-            _ => Some(HeldDeliveryReason::ControlStateUnknown),
-        }
-    };
-    let command = CommandId::new();
-    if held_reason.is_some() && !persist_held_delivery {
-        return Err(CliError(
-            "pipe mode cannot continue while delivery is paused or human control is active".into(),
-        ));
-    }
-    if let Some(reason) = held_reason {
-        let delivery = HeldDeliveryId::new();
-        let relative = ProjectRelativePath::new(format!("cli/held/{delivery}.json"))
-            .map_err(|error| CliError(error.to_string()))?;
-        let bytes = serde_json::to_vec(&message).map_err(json_error)?;
-        let destination = artifact_root.join(relative.as_str());
-        let parent = destination
-            .parent()
-            .ok_or_else(|| CliError("held message path has no parent".into()))?;
-        let parent = parent.to_path_buf();
-        runtime
-            .blocking_call(move || Ok(fs::create_dir_all(parent)))
-            .await?
-            .map_err(|error| CliError(format!("create held message directory: {error}")))?;
-        let (bytes, write_result) = runtime
-            .blocking_call(move || {
-                let result = fs::write(destination, &bytes);
-                Ok((bytes, result))
-            })
-            .await?;
-        write_result.map_err(|error| CliError(format!("persist held message: {error}")))?;
-        let payload = ArtifactRef {
-            path: relative,
-            content_hash: ContentHash::sha256(&bytes),
-            media_type: Some("application/json".to_owned()),
-        };
-        runtime
-            .record_held_delivery(
-                command,
-                HeldDeliveryInput {
-                    id: delivery,
-                    project,
-                    seat: seat_id,
-                    expected_generation: generation,
-                    source: HeldDeliverySource {
-                        actor: Actor::User,
-                        command,
-                    },
-                    payload,
-                    reason,
-                    expected_control_revision: control_revision,
-                },
-            )
-            .await?;
-        return Ok(
-            json!({ "seat": seat_id, "held": true, "delivery": delivery, "reason": reason }),
-        );
-    }
-    let data_dir = artifact_root
-        .parent()
-        .ok_or_else(|| CliError("artifact directory has no data directory".into()))?
-        .to_path_buf();
-    let route_config = runtime
-        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
-        .await?
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
-    let route_id = route_id
-        .map(str::to_owned)
-        .or_else(|| {
-            route_config
-                .default_route
-                .map(|route| route.as_str().to_owned())
-        })
-        .ok_or_else(|| {
-            CliError("send needs a default route in provider-routes.json or --route ID".into())
-        })?;
-    let route = hull_providers::RouteId::from(route_id.as_str());
-    let defaults = route_config
-        .request_defaults
-        .iter()
-        .find(|(configured_route, _)| configured_route == &route)
-        .map(|(_, defaults)| *defaults)
-        .unwrap_or_default();
-    let effort = effort_override.or(defaults.effort);
-    let max_output_tokens = max_output_tokens_override.or(defaults.max_output_tokens);
-    let source_revision = if let Some(source_path) = source_path {
-        let source_display = source_path.display().to_string();
-        let source_path_buf = source_path.to_path_buf();
-        let source = runtime
-            .blocking_call(move || Ok(fs::read(source_path_buf)))
-            .await?
-            .map_err(|error| CliError(format!("read route source {source_display}: {error}")))?;
-        let source_relative = source_path
-            .to_str()
-            .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
-        SourceRevision::new(
-            ProjectRelativePath::new(source_relative)
-                .map_err(|error| CliError(error.to_string()))?,
-            ContentHash::sha256(&source),
-        )
-    } else {
-        route_config.route_source.ok_or_else(|| {
-            CliError(
-                "send needs a default route source in provider-routes.json or --source FILE".into(),
-            )
-        })?
-    };
-    let task = TaskId::new();
-    let run = RunId::new();
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: command,
-            project,
-            task,
-            title: text
-                .lines()
-                .next()
-                .unwrap_or("CLI request")
-                .chars()
-                .take(160)
-                .collect(),
-            queue_item: hull_core::QueueItemId::new(),
-            owner: seat_id,
-        })
-        .await?;
-    runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            attempt: AttemptId::new(),
-            task,
-            scope: Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?,
-            owner: seat_id,
-            route,
-            route_source: source_revision,
-            messages: vec![message],
-            max_output_tokens,
-            effort,
-        })
-        .await?;
-    Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
-}
-
-async fn message_for_send(
-    runtime: &Runtime,
-    project: ProjectId,
-    text: &str,
-) -> Result<Message, CliError> {
-    if !text.trim_start().starts_with('/') {
-        return Ok(Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: text.to_owned(),
-            }],
-        ));
-    }
-    let home = env::var_os("HOME").map(PathBuf::from);
-    let registry = runtime.command_registry(project, home.as_deref()).await?;
-    let invocation = registry
-        .parse(text)
-        .map_err(|error| CliError(error.to_string()))?
-        .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
-    if invocation.entry.kind == crate::commands::CommandKind::BuiltIn {
-        return Err(CliError(format!(
-            "built-in command /{} is available from the app command palette, not seat send",
-            invocation.entry.name
-        )));
-    }
-    let expanded = registry
-        .expand(&invocation, registry.project_root())
-        .map_err(|error| CliError(error.to_string()))?;
-    Ok(Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![
-            ContentBlock::Text {
-                text: expanded.instruction_layer,
-            },
-            ContentBlock::Text {
-                text: expanded.original_message,
-            },
-        ],
-    ))
-}
-
 async fn execute_routine(
     runtime: &Runtime,
     project: ProjectId,
@@ -1310,350 +1044,6 @@ fn provider_usage_events(snapshots: Vec<crate::ProviderUsageSnapshot>) -> Vec<Va
             })
         })
         .collect()
-}
-
-/// Runs one prompt to completion on the dedicated CLI seat and returns only transcript content.
-///
-/// # Errors
-/// Returns an error when the seat, provider route, generation, or transcript cannot be read.
-pub async fn run_pipe_prompt(
-    runtime: &Runtime,
-    project: ProjectId,
-    data_dir: &Path,
-    artifact_root: &Path,
-    prompt: &str,
-) -> Result<Value, CliError> {
-    let data_dir = data_dir.to_path_buf();
-    let route_config = runtime
-        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
-        .await?
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
-    let default_route = route_config.default_route.as_ref().ok_or_else(|| {
-        CliError("send needs a default route in provider-routes.json or --route ID".into())
-    })?;
-    let summary = route_config
-        .route_summaries
-        .iter()
-        .find(|summary| &summary.id == default_route)
-        .ok_or_else(|| CliError("the default provider route is not available".into()))?;
-    if !summary.has_credential_metadata {
-        return Err(CliError(format!(
-            "Sign in to {} to start work.",
-            summary.provider_name
-        )));
-    }
-    if route_config.route_source.is_none() {
-        return Err(CliError(
-            "send needs a default route source in provider-routes.json or --source FILE".into(),
-        ));
-    }
-    let receipt = runtime
-        .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
-            request_id: CommandId::new(),
-            project,
-            candidate_seat: SeatId::new(),
-            explicitly_selected_seat: None,
-        })
-        .await?;
-    let seat = receipt.seat;
-    let before_usage = pipe_seat_usage(runtime, project, seat).await?;
-    let submitted = Box::pin(send(
-        runtime,
-        project,
-        artifact_root,
-        &seat.to_string(),
-        prompt,
-        None,
-        None,
-        None,
-        None,
-        false,
-    ))
-    .await?;
-    if submitted["held"] == true {
-        return Err(CliError(
-            "the Hull CLI seat is under human control; hand it back before using pipe mode".into(),
-        ));
-    }
-    let run = parse_id::<RunId>(
-        submitted["run"]
-            .as_str()
-            .ok_or_else(|| CliError("pipe run did not return a run ID".into()))?,
-        "run",
-    )?;
-    let (answer, assistant_messages) =
-        transcript::pipe_assistant_transcript(runtime, project, run).await?;
-    let after_usage = pipe_seat_usage(runtime, project, seat).await?;
-    let usage = usage_delta(&before_usage, &after_usage);
-    let provider_usage = provider_usage_events(runtime.provider_usage_snapshot()?);
-    let mut events = vec![json!({"type": "turn.started", "run": run})];
-    events.extend(assistant_messages);
-    events.push(json!({
-        "type": "turn.completed",
-        "run": run,
-        "usage": usage["tokens"],
-        "cost": usage["costs"],
-        "provider_usage": provider_usage,
-    }));
-    Ok(json!({"run": run, "answer": answer, "usage": usage, "events": events}))
-}
-
-/// Process-wide guard for the one-shot `hull -p` command.
-pub struct PipeRunLock(File);
-
-impl PipeRunLock {
-    /// Acquires the lock before the Store is opened.
-    ///
-    /// # Errors
-    /// Returns a friendly contention error when another `hull -p` process owns the lock.
-    pub fn acquire(data_dir: &Path) -> Result<Self, CliError> {
-        fs::create_dir_all(data_dir)
-            .map_err(|error| CliError(format!("create data directory: {error}")))?;
-        let path = data_dir.join("pipe-run.lock");
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|error| CliError(format!("open pipe-mode lock: {error}")))?;
-        // flock is released by the kernel if the process exits or is killed.
-        // Keeping the lock file avoids stale lock files after SIGKILL.
-        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if result == -1 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::WouldBlock {
-                return Err(CliError(
-                    "another hull -p command is already running".into(),
-                ));
-            }
-            return Err(CliError(format!("lock pipe-mode run: {error}")));
-        }
-        Ok(Self(file))
-    }
-}
-
-impl Drop for PipeRunLock {
-    fn drop(&mut self) {
-        let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
-    }
-}
-
-async fn pipe_seat_usage(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<Value, CliError> {
-    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let row = snapshot
-        .seats
-        .iter()
-        .find(|row| row.seat == seat)
-        .ok_or_else(|| CliError("pipe seat is missing from the project roster".into()))?;
-    serde_json::to_value(&row.usage).map_err(json_error)
-}
-
-fn usage_delta(before: &Value, after: &Value) -> Value {
-    let before_usage = &before["value"];
-    let after_usage = &after["value"];
-    if before["availability"] != "available" || after["availability"] != "available" {
-        return json!({
-            "status": null,
-            "token_coverage": null,
-            "tokens": null,
-            "cost_coverage": null,
-            "costs": [],
-        });
-    }
-    let before_tokens = &before_usage["tokens"];
-    let after_tokens = &after_usage["tokens"];
-    let token_fields = ["input", "output", "cache_read", "cache_write"];
-    let tokens = if after_tokens.is_object() {
-        let mut delta = serde_json::Map::new();
-        for field in token_fields {
-            if let Some(value) = after_tokens[field].as_u64() {
-                let previous = before_tokens[field].as_u64().unwrap_or_default();
-                delta.insert(field.into(), json!(value.saturating_sub(previous)));
-            }
-        }
-        Value::Object(delta)
-    } else {
-        Value::Null
-    };
-    let before_costs = before_usage["costs"].as_array();
-    let costs = after_usage["costs"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .map(|item| {
-                    let currency = item["currency"].clone();
-                    let previous = before_costs
-                        .and_then(|items| items.iter().find(|old| old["currency"] == currency))
-                        .and_then(|old| old["micros"].as_u64())
-                        .unwrap_or_default();
-                    json!({
-                        "currency": currency,
-                        "micros": item["micros"].as_u64().unwrap_or_default().saturating_sub(previous),
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    json!({
-        "status": after_usage["status"],
-        "token_coverage": after_usage["token_coverage"],
-        "tokens": tokens,
-        "cost_coverage": after_usage["cost_coverage"],
-        "costs": costs,
-    })
-}
-
-/// Resolves a prompt argument and optional piped context into the provider input.
-///
-/// # Errors
-/// Returns an error when both sources are empty.
-pub fn resolve_pipe_input(prompt: Option<&str>, stdin: &str) -> Result<String, CliError> {
-    let stdin = stdin.trim();
-    match (
-        prompt.map(str::trim).filter(|value| !value.is_empty()),
-        stdin.is_empty(),
-    ) {
-        (Some(prompt), false) => Ok(format!("Context from stdin:\n{stdin}\n\n{prompt}")),
-        (Some(prompt), true) => Ok(prompt.to_owned()),
-        (None, false) => Ok(stdin.to_owned()),
-        (None, true) => Err(CliError(
-            "pipe mode needs a prompt argument or stdin".into(),
-        )),
-    }
-}
-
-/// Formats one event as a JSONL stream record.
-///
-/// # Errors
-/// Returns an error when the event cannot be serialized as JSON.
-pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
-    serde_json::to_string(event).map_err(json_error)
-}
-
-/// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
-/// when interrupted. A zero idle timeout leaves shutdown disabled.
-///
-/// # Errors
-/// Returns an error when Runtime startup, lifecycle reconciliation, or shutdown fails.
-pub async fn run_foreground(
-    runtime: &Runtime,
-    project: ProjectId,
-    data_dir: &Path,
-    idle_after_seconds: Option<u64>,
-) -> Result<(), CliError> {
-    let host_routes = crate::load_host_provider_routes(data_dir)
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
-    runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
-    runtime.start_routine_scheduler()?;
-    let holder = format!("hull-cli-{}", std::process::id());
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("hull-cli/lifecycle")
-            .map_err(|error| CliError(error.to_string()))?,
-        ContentHash::sha256(b"hull-cli-lifecycle-v1"),
-    );
-    let idle_policy = crate::lifecycle::IdlePolicy {
-        enabled: idle_after_seconds.is_some_and(|seconds| seconds > 0),
-        idle_after: chrono::Duration::seconds(
-            i64::try_from(idle_after_seconds.unwrap_or_default()).unwrap_or(i64::MAX),
-        ),
-    };
-    let run_result = 'run: loop {
-        tokio::select! {
-            signal = tokio::signal::ctrl_c() => {
-                if let Err(error) = signal {
-                    break Err(CliError(format!("wait for interrupt: {error}")));
-                }
-                break Ok(());
-            }
-            () = tokio::time::sleep(Duration::from_secs(5)) => {
-                let now = runtime.scheduler_now()?;
-                let snapshot = match runtime.startup_snapshot(project, STARTUP_LIMIT).await {
-                    Ok(snapshot) => snapshot,
-                    Err(error) => break Err(error.into()),
-                };
-                let due_wakes = match runtime.pending_wakes_due(project, now, ROSTER_LIMIT).await {
-                    Ok(wakes) => wakes,
-                    Err(error) => break Err(error.into()),
-                };
-                if let (Some(route), Some(route_source)) = (
-                    host_routes.default_route.as_ref(),
-                    host_routes.route_source.as_ref(),
-                ) {
-                    for wake in due_wakes {
-                        let expires_at = Timestamp::from_utc(
-                            now.as_utc() + chrono::Duration::seconds(crate::OWNER_LEASE_SECONDS),
-                        );
-                        if let Err(error) = runtime
-                            .dispatch_wake(crate::WakeDispatchInput {
-                                project,
-                                wake,
-                                claim_command_id: CommandId::new(),
-                                generate_command_id: CommandId::new(),
-                                holder: holder.clone(),
-                                now,
-                                expires_at,
-                                route: route.clone(),
-                                route_source: route_source.clone(),
-                                effort: host_routes
-                                    .request_defaults
-                                    .iter()
-                                    .find(|(configured_route, _)| configured_route == route)
-                                    .and_then(|(_, defaults)| defaults.effort),
-                                max_output_tokens: host_routes
-                                    .request_defaults
-                                    .iter()
-                                    .find(|(configured_route, _)| configured_route == route)
-                                    .and_then(|(_, defaults)| defaults.max_output_tokens),
-                            })
-                            .await
-                        {
-                            break 'run Err(error.into());
-                        }
-                    }
-                }
-                if idle_policy.enabled {
-                    for seat in snapshot.seats {
-                        let expires = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(30));
-                        let Ok(lease) = runtime
-                            .acquire_owner(seat.seat, holder.clone(), expires)
-                            .await
-                        else {
-                            continue;
-                        };
-                        let decision = runtime.reconcile_seat_idle(
-                            CommandId::new(), project, seat.seat, lease.fence,
-                            source_revision.clone(), now, Some(seat.last_activity_utc),
-                            idle_policy, STARTUP_LIMIT,
-                        ).await;
-                        if matches!(decision, Ok(crate::lifecycle::IdleDecision::Dormant)) {
-                            let _ = runtime.release_owner(lease.fence, holder.clone()).await;
-                        }
-                    }
-                }
-            }
-        }
-    };
-    let shutdown = runtime.shutdown(ShutdownMode::Drain).await;
-    run_result?;
-    shutdown?;
-    Ok(())
-}
-
-/// Serializes command output as JSON or a readable pretty-printed value.
-///
-/// # Errors
-/// Returns an error when serialization fails.
-pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliError> {
-    if json_output {
-        serde_json::to_string(value).map_err(json_error)
-    } else {
-        serde_json::to_string_pretty(value).map_err(json_error)
-    }
 }
 
 #[cfg(test)]
@@ -1912,50 +1302,6 @@ mod tests {
         assert_eq!(delta["tokens"]["input"], 3);
         assert_eq!(delta["tokens"]["output"], 5);
         assert_eq!(delta["costs"][0]["micros"], 15);
-    }
-
-    #[tokio::test]
-    async fn mission_commands_create_slice_and_list_from_runtime_events() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            crate::host_provider_routes_path(directory.path()),
-            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
-        )
-        .unwrap();
-        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-        let artifacts = directory.path().join("artifacts");
-        let created = execute(
-            &runtime,
-            project,
-            &artifacts,
-            &CliCommand::MissionCreate {
-                name: "Slice 05".into(),
-            },
-        )
-        .await
-        .unwrap();
-        let mission = created["mission"].as_str().unwrap().to_owned();
-        let created_slice = execute(
-            &runtime,
-            project,
-            &artifacts,
-            &CliCommand::MissionSlice {
-                mission: mission.clone(),
-                name: "CLI commands".into(),
-            },
-        )
-        .await
-        .unwrap();
-        let listed = execute(&runtime, project, &artifacts, &CliCommand::MissionList)
-            .await
-            .unwrap();
-        assert_eq!(listed["missions"][0]["id"], mission);
-        assert_eq!(
-            listed["missions"][0]["slices"][0]["id"],
-            created_slice["slice"]
-        );
-        assert_eq!(listed["missions"][0]["slices"][0]["name"], "CLI commands");
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
