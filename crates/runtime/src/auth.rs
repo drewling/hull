@@ -299,8 +299,10 @@ pub async fn login(
     let existing = credential_for(data_dir, provider, route_profile)?;
     let credential = match provider {
         AuthProvider::OpenAi => {
-            let sessions =
-                Arc::new(OpenAiSiwcSessionManager::new().map_err(|_| AuthError::Provider)?);
+            let sessions = Arc::new(
+                OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
+                    .map_err(|_| AuthError::Provider)?,
+            );
             let attempt = sessions
                 .begin_sign_in(existing)
                 .await
@@ -312,8 +314,12 @@ pub async fn login(
                 .map_err(|_| AuthError::Provider)?
         }
         AuthProvider::Anthropic => {
-            let sessions =
-                Arc::new(AnthropicOAuthSessionManager::new().map_err(|_| AuthError::Provider)?);
+            let sessions = Arc::new(
+                AnthropicOAuthSessionManager::new_with_lock_root(
+                    data_dir.join("oauth-refresh-locks"),
+                )
+                .map_err(|_| AuthError::Provider)?,
+            );
             let reference = existing.unwrap_or_else(|| CredentialRef::from(route_profile));
             let attempt = sessions
                 .begin_sign_in(reference.clone())
@@ -342,7 +348,7 @@ pub async fn status(
     let credential = credential_for(data_dir, provider, route_profile)?;
     let expires_at_unix_seconds = match (provider, credential.as_ref()) {
         (AuthProvider::OpenAi, Some(reference)) => Some(
-            OpenAiSiwcSessionManager::new()
+            OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
                 .map_err(|_| AuthError::Provider)?
                 .session_expires_at(reference)
                 .await
@@ -350,7 +356,7 @@ pub async fn status(
         )
         .flatten(),
         (AuthProvider::Anthropic, Some(reference)) => Some(
-            AnthropicOAuthSessionManager::new()
+            AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
                 .map_err(|_| AuthError::Provider)?
                 .session_expires_at(reference)
                 .await
@@ -380,14 +386,14 @@ pub async fn logout(
     };
     match provider {
         AuthProvider::OpenAi => {
-            OpenAiSiwcSessionManager::new()
+            OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
                 .map_err(|_| AuthError::Provider)?
                 .sign_out(&reference)
                 .await
                 .map_err(|_| AuthError::Provider)?;
         }
         AuthProvider::Anthropic => {
-            AnthropicOAuthSessionManager::new()
+            AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
                 .map_err(|_| AuthError::Provider)?
                 .sign_out(&reference)
                 .await
