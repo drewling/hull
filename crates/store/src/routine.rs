@@ -148,7 +148,7 @@ fn persist_occurrence_transition(
 ) -> Result<(), StoreError> {
     occurrence
         .validate()
-        .map_err(|_| StoreError::MalformedRecord)?;
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     let next_label = occurrence_disposition_label(&occurrence.disposition);
     let changed = transaction.execute(
         "UPDATE routine_occurrences SET disposition=?2,occurrence_json=?3
@@ -318,7 +318,7 @@ impl Store {
                 params![
                     project.to_string(),
                     input.definition.id.to_string(),
-                    i64::try_from(input.definition.revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     encoded,
                     timestamp_text(now),
                 ],
@@ -329,7 +329,7 @@ impl Store {
                 params![
                     project.to_string(),
                     input.definition.id.to_string(),
-                    i64::try_from(input.definition.revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.definition)?,
                     timestamp_text(now),
                 ],
@@ -407,10 +407,10 @@ impl Store {
                 params![
                     input.definition.scope.project().to_string(),
                     input.routine.to_string(),
-                    i64::try_from(input.definition.revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.definition)?,
                     timestamp_text(now),
-                    i64::try_from(input.expected_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
             transaction.execute(
@@ -419,7 +419,7 @@ impl Store {
                 params![
                     input.definition.scope.project().to_string(),
                     input.routine.to_string(),
-                    i64::try_from(input.definition.revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.definition)?,
                     timestamp_text(now),
                 ],
@@ -517,7 +517,7 @@ impl Store {
                     serde_json::to_string(&record.definition)?,
                     timestamp_text(input.paused_at),
                     i64::try_from(input.expected_revision.get())
-                        .map_err(|_| StoreError::LimitExceeded)?,
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
             let event = if input.paused {
@@ -584,7 +584,7 @@ impl Store {
                     input.routine.to_string(),
                     timestamp_text(input.deleted_at),
                     i64::try_from(input.expected_revision.get())
-                        .map_err(|_| StoreError::LimitExceeded)?,
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
             let cursor = append_event(
@@ -663,8 +663,10 @@ impl Store {
         if limit == 0 || limit > MAX_ROUTINE_LIST_LIMIT {
             return Err(StoreError::LimitExceeded);
         }
-        let query_limit = i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?;
-        let query_offset = i64::try_from(offset).map_err(|_| StoreError::LimitExceeded)?;
+        let query_limit = i64::try_from(limit + 1)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let query_offset = i64::try_from(offset)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         let next_offset = offset.checked_add(limit).ok_or(StoreError::LimitExceeded)?;
         self.with_connection(|connection| {
             let transaction =
@@ -721,7 +723,8 @@ impl Store {
         if limit == 0 || limit > MAX_ROUTINE_LIST_LIMIT {
             return Err(StoreError::LimitExceeded);
         }
-        let query_limit = i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?;
+        let query_limit = i64::try_from(limit + 1)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -884,7 +887,7 @@ impl Store {
                     project.to_string(),
                     input.occurrence.id.to_string(),
                     input.routine.to_string(),
-                    i64::try_from(input.expected_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.occurrence.key)?,
                     input.command_id.to_string(),
                     occurrence_json,
@@ -1131,7 +1134,7 @@ impl Store {
                 params![
                     project.to_string(),
                     input.routine.to_string(),
-                    i64::try_from(input.expected_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&advanced)?,
                     timestamp_text(input.scheduled_at),
                 ],
@@ -1145,7 +1148,7 @@ impl Store {
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![project.to_string(), occurrence.id.to_string(), input.routine.to_string(),
-                    i64::try_from(input.expected_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     key_json, occurrence_disposition_label(&occurrence.disposition),
                     input.command_id.to_string(), serde_json::to_string(&occurrence)?,
                     timestamp_text(input.scheduled_at)],
@@ -1161,7 +1164,7 @@ impl Store {
                         historical.id.to_string(),
                         input.routine.to_string(),
                         i64::try_from(input.expected_revision.get())
-                            .map_err(|_| StoreError::LimitExceeded)?,
+                            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                         serde_json::to_string(&historical.key)?,
                         occurrence_disposition_label(&historical.disposition),
                         history.command_id.to_string(),
@@ -1404,7 +1407,7 @@ fn validate_run_now_occurrence(input: &RunRoutineNowInput) -> Result<(), StoreEr
     }
     occurrence
         .validate()
-        .map_err(|_| StoreError::InvalidRoutine)
+        .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))
 }
 
 fn validate_scheduled_history(
@@ -1447,7 +1450,7 @@ fn validate_scheduled_history(
         }
         occurrence
             .validate()
-            .map_err(|_| StoreError::InvalidRoutine)?;
+            .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))?;
     }
     Ok(())
 }
@@ -1597,7 +1600,7 @@ fn validate_scheduled_occurrence_input(
     }
     occurrence
         .validate()
-        .map_err(|_| StoreError::InvalidRoutine)?;
+        .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))?;
     validate_scheduled_history(input, key)
 }
 
@@ -1792,7 +1795,7 @@ fn routine_task_title(outcome: &str) -> String {
 fn validate_routine_definition(definition: &RoutineDefinition) -> Result<(), StoreError> {
     definition
         .validate()
-        .map_err(|_| StoreError::InvalidRoutine)
+        .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))
 }
 
 fn routine_receipt(
@@ -1909,7 +1912,7 @@ fn routine_project_optional(
 fn parse_timestamp(value: &str) -> Result<Timestamp, StoreError> {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|timestamp| Timestamp::from_utc(timestamp.with_timezone(&chrono::Utc)))
-        .map_err(|_| StoreError::MalformedRecord)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn timestamp_text(timestamp: Timestamp) -> String {

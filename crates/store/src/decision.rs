@@ -417,7 +417,7 @@ impl Store {
                 };
                 candidate
                     .validate_for(&snapshot.request, Actor::User, None)
-                    .map_err(|_| StoreError::InvalidDecision)?;
+                    .map_err(|source| StoreError::caused(StoreError::InvalidDecision, source))?;
             }
             crate::user_model::validate_proposal_pins(&transaction, proposal)?;
             let superseded = snapshot
@@ -618,7 +618,10 @@ impl Store {
             request.route[current].state = DecisionHopState::Superseded;
             request.route[next].state = DecisionHopState::Current;
             request.route[next].entered_at = Timestamp::now();
-            request.current_hop = Some(u32::try_from(next).map_err(|_| StoreError::LimitExceeded)?);
+            request.current_hop = Some(
+                u32::try_from(next)
+                    .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+            );
             request.revision = next_revision;
             let snapshot = record;
             let scope = snapshot.request.scope.clone();
@@ -703,7 +706,7 @@ impl Store {
             };
             answer
                 .validate_for(&snapshot.request, current_holder, generation)
-                .map_err(|_| StoreError::InvalidDecision)?;
+                .map_err(|source| StoreError::caused(StoreError::InvalidDecision, source))?;
             if let Some(pin) = answer.model_proposal {
                 let mut proposal = snapshot
                     .model_proposal
@@ -783,7 +786,7 @@ impl Store {
                      WHERE id=?1 AND task_id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
                     params![
                         pin.item.to_string(), pin.task.to_string(),
-                        i64::try_from(pin.queue_version).map_err(|_| StoreError::LimitExceeded)?,
+                        i64::try_from(pin.queue_version).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                         pin.owner.to_string(),
                     ],
                 )?;
@@ -1042,7 +1045,8 @@ impl Store {
                 None => crate::current_cursor(&transaction)?,
             };
             let after = cursor.as_ref().and_then(|cursor| cursor.after);
-            let query_limit = i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?;
+            let query_limit = i64::try_from(limit + 1)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             let rows = {
                 let mut statement = transaction.prepare(
                     "SELECT payload FROM events
@@ -1054,9 +1058,13 @@ impl Store {
                 let rows = statement.query_map(
                     params![
                         project.to_string(),
-                        i64::try_from(high_water.get()).map_err(|_| StoreError::LimitExceeded)?,
-                        i64::try_from(after.map_or(0, EventCursor::get))
-                            .map_err(|_| StoreError::LimitExceeded)?,
+                        i64::try_from(high_water.get()).map_err(|source| StoreError::caused(
+                            StoreError::LimitExceeded,
+                            source
+                        ))?,
+                        i64::try_from(after.map_or(0, EventCursor::get)).map_err(|source| {
+                            StoreError::caused(StoreError::LimitExceeded, source)
+                        })?,
                         decision.to_string(),
                         query_limit,
                     ],
@@ -1128,8 +1136,8 @@ impl Store {
             };
             let after = cursor.as_ref().and_then(|cursor| cursor.after);
             let mut scanned = Vec::new();
-            let per_project_limit =
-                i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?;
+            let per_project_limit = i64::try_from(limit + 1)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             for project in &projects {
                 let mut statement = transaction.prepare(
                     "SELECT payload FROM events
@@ -1140,9 +1148,13 @@ impl Store {
                 let rows = statement.query_map(
                     params![
                         project.to_string(),
-                        i64::try_from(high_water.get()).map_err(|_| StoreError::LimitExceeded)?,
-                        i64::try_from(after.map_or(0, EventCursor::get))
-                            .map_err(|_| StoreError::LimitExceeded)?,
+                        i64::try_from(high_water.get()).map_err(|source| StoreError::caused(
+                            StoreError::LimitExceeded,
+                            source
+                        ))?,
+                        i64::try_from(after.map_or(0, EventCursor::get)).map_err(|source| {
+                            StoreError::caused(StoreError::LimitExceeded, source)
+                        })?,
                         per_project_limit,
                     ],
                     |row| row.get::<_, String>(0),
@@ -1274,16 +1286,23 @@ fn load_blocker_pin(
     Ok(DecisionBlockerPin {
         task,
         item,
-        queue_version: u64::try_from(version).map_err(|_| StoreError::MalformedRecord)?,
+        queue_version: u64::try_from(version)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         owner,
         owner_generation: owner_generation
-            .map(|generation| u64::try_from(generation).map_err(|_| StoreError::MalformedRecord))
+            .map(|generation| {
+                u64::try_from(generation)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+            })
             .transpose()?
             .map(Generation::new)
             .transpose()
-            .map_err(|_| StoreError::MalformedRecord)?,
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         control_revision: control_revision
-            .map(|revision| u64::try_from(revision).map_err(|_| StoreError::MalformedRecord))
+            .map(|revision| {
+                u64::try_from(revision)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+            })
             .transpose()?,
     })
 }
@@ -1314,7 +1333,7 @@ fn save_snapshot(
         params![
             request.scope.project().to_string(),
             request.id.to_string(),
-            i64::try_from(cursor.get()).map_err(|_| StoreError::LimitExceeded)?,
+            i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             urgency,
             request.created_at.as_utc().to_rfc3339(),
             holder,
@@ -1347,10 +1366,12 @@ fn load_decision_record(
     Ok(DecisionRecord {
         snapshot: serde_json::from_str(&json)?,
         created_cursor: EventCursor::new(
-            u64::try_from(created).map_err(|_| StoreError::MalformedRecord)?,
+            u64::try_from(created)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ),
         updated_cursor: EventCursor::new(
-            u64::try_from(updated).map_err(|_| StoreError::MalformedRecord)?,
+            u64::try_from(updated)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ),
     })
 }
@@ -1430,7 +1451,8 @@ fn proposal_from_receipt(
     let cursor = receipt.first_cursor.ok_or(StoreError::MalformedRecord)?;
     let payload: String = transaction.query_row(
         "SELECT payload FROM events WHERE cursor=?1",
-        [i64::try_from(cursor.get()).map_err(|_| StoreError::MalformedRecord)?],
+        [i64::try_from(cursor.get())
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
         |row| row.get(0),
     )?;
     let envelope: EventEnvelope = serde_json::from_str(&payload)?;
@@ -1455,7 +1477,8 @@ fn proposal_at_receipt(
     let cursor = receipt.first_cursor.ok_or(StoreError::MalformedRecord)?;
     let payload: String = transaction.query_row(
         "SELECT payload FROM events WHERE cursor=?1",
-        [i64::try_from(cursor.get()).map_err(|_| StoreError::MalformedRecord)?],
+        [i64::try_from(cursor.get())
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
         |row| row.get(0),
     )?;
     let envelope: EventEnvelope = serde_json::from_str(&payload)?;
@@ -1534,7 +1557,10 @@ fn validate_pinned_blocker(
         )
         .optional()?;
     let owner_generation = owner_generation
-        .map(|value| u64::try_from(value).map_err(|_| StoreError::MalformedRecord))
+        .map(|value| {
+            u64::try_from(value)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+        })
         .transpose()?;
     if owner_generation != pin.owner_generation.map(Generation::get) {
         return Err(StoreError::DecisionBlockerChanged);
@@ -1550,7 +1576,10 @@ fn validate_pinned_blocker(
         )
         .optional()?;
     let control_revision = control_revision
-        .map(|value| u64::try_from(value).map_err(|_| StoreError::MalformedRecord))
+        .map(|value| {
+            u64::try_from(value)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+        })
         .transpose()?;
     if control_revision != pin.control_revision {
         return Err(StoreError::DecisionBlockerChanged);
@@ -1621,7 +1650,8 @@ fn validate_high_water(
     if high_water != EventCursor::ZERO {
         let exists: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM events WHERE cursor=?1)",
-            [i64::try_from(high_water.get()).map_err(|_| StoreError::InvalidDecisionCursor)?],
+            [i64::try_from(high_water.get())
+                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?],
             |row| row.get(0),
         )?;
         if !exists {
@@ -1648,8 +1678,10 @@ fn validate_inbox_after(
                 params![
                     project.to_string(),
                     after.decision.to_string(),
-                    i64::try_from(high_water.get())
-                        .map_err(|_| StoreError::InvalidDecisionCursor)?,
+                    i64::try_from(high_water.get()).map_err(|source| StoreError::caused(
+                        StoreError::InvalidDecisionCursor,
+                        source
+                    ))?,
                 ],
                 |row| row.get(0),
             )
@@ -1691,8 +1723,10 @@ fn validate_history_after(
           AND json_extract(payload,'$.aggregate.id')=?4)",
         params![
             project.to_string(),
-            i64::try_from(after.get()).map_err(|_| StoreError::InvalidDecisionCursor)?,
-            i64::try_from(high_water.get()).map_err(|_| StoreError::InvalidDecisionCursor)?,
+            i64::try_from(after.get())
+                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
+            i64::try_from(high_water.get())
+                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
             decision.to_string()
         ],
         |row| row.get(0),
@@ -1715,8 +1749,10 @@ fn validate_event_after(
           AND json_extract(payload,'$.aggregate.kind')='decision' AND project_id IN (
             SELECT value FROM json_each(?3)))",
         params![
-            i64::try_from(after.get()).map_err(|_| StoreError::InvalidDecisionCursor)?,
-            i64::try_from(high_water.get()).map_err(|_| StoreError::InvalidDecisionCursor)?,
+            i64::try_from(after.get())
+                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
+            i64::try_from(high_water.get())
+                .map_err(|source| StoreError::caused(StoreError::InvalidDecisionCursor, source))?,
             serde_json::to_string(projects)?,
         ],
         |row| row.get(0),
@@ -1750,7 +1786,8 @@ fn load_inbox_project(
             Some(after.decision.to_string()),
         )
     });
-    let query_limit = i64::try_from(limit).map_err(|_| StoreError::LimitExceeded)?;
+    let query_limit = i64::try_from(limit)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
         "SELECT snapshot_json FROM decision_snapshots d
          WHERE d.project_id=?1 AND d.cursor=(
@@ -1768,7 +1805,8 @@ fn load_inbox_project(
     let rows = statement.query_map(
         params![
             project.to_string(),
-            i64::try_from(high_water.get()).map_err(|_| StoreError::LimitExceeded)?,
+            i64::try_from(high_water.get())
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             state,
             after_rank,
             after_created,

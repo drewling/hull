@@ -66,8 +66,10 @@ impl Store {
                 [project.to_string()],
                 |row| row.get::<_, i64>(0),
             )?;
-            let cursor =
-                EventCursor::new(u64::try_from(cursor).map_err(|_| StoreError::MalformedRecord)?);
+            let cursor = EventCursor::new(
+                u64::try_from(cursor)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            );
             let mut missions = load_missions(&transaction, project)?;
             let counts = load_needs_you_counts(&transaction, project, cursor)?;
             for mission in &mut missions {
@@ -164,7 +166,8 @@ fn load_needs_you_counts(
     let rows = statement.query_map(
         params![
             project.to_string(),
-            i64::try_from(cursor.get()).map_err(|_| StoreError::LimitExceeded)?,
+            i64::try_from(cursor.get())
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             holder,
         ],
         |row| row.get::<_, String>(0),

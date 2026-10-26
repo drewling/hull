@@ -42,9 +42,9 @@ impl Store {
             )?;
             transaction.commit()?;
             let generation = Generation::new(
-                u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?,
+                u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             )
-            .map_err(|_| StoreError::MalformedRecord)?;
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             Ok(OwnerLease { fence: OwnerFence::new(seat, generation), expires_at })
         })
     }
@@ -71,7 +71,7 @@ impl Store {
                 "UPDATE owner_leases SET expires_at=?3 WHERE seat_id=?1 AND generation=?2 AND holder=?4",
                 params![
                     fence.seat.to_string(),
-                    i64::try_from(fence.generation.get()).map_err(|_| StoreError::StaleFence)?,
+                    i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::StaleFence, source))?,
                     expires_at.as_utc().to_rfc3339(),
                     holder,
                 ],
@@ -98,7 +98,7 @@ impl Store {
                 "UPDATE owner_leases SET expires_at=?4 WHERE seat_id=?1 AND generation=?2 AND holder=?3",
                 params![
                     fence.seat.to_string(),
-                    i64::try_from(fence.generation.get()).map_err(|_| StoreError::StaleFence)?,
+                    i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::StaleFence, source))?,
                     holder,
                     chrono::Utc::now().to_rfc3339(),
                 ],

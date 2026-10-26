@@ -726,6 +726,6 @@ fn public_store_briefing_cursor_pins_open_interval_high_water_across_reopen() {
     let tampered = hull_core::BriefingCursor::from_encoded("not-a-valid-cursor".to_owned());
     assert!(matches!(
         briefing(&reopened, interval, vec![project], Some(tampered), 1),
-        Err(StoreError::InvalidBriefingCursor)
+        Err(error) if error.is_kind(&StoreError::InvalidBriefingCursor)
     ));
 }

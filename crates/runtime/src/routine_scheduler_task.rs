@@ -214,10 +214,10 @@ async fn scan_and_fire(
         {
             Ok(_)
             | Err(crate::RuntimeError::Store(
-                hull_store::StoreError::RevisionConflict
-                | hull_store::StoreError::RoutineNotFound
-                | hull_store::StoreError::InvalidRoutine,
+                hull_store::StoreError::RevisionConflict | hull_store::StoreError::RoutineNotFound,
             )) => {}
+            Err(crate::RuntimeError::Store(error))
+                if error.is_kind(&hull_store::StoreError::InvalidRoutine) => {}
             Err(_) => {
                 pending.insert(key, candidate);
             }
