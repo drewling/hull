@@ -465,7 +465,10 @@ async fn real_streamable_http_initializes_discovers_and_invokes() {
         .await
         .unwrap_err();
     assert!(matches!(error, InvocationError::Uncertain { .. }));
+    let source = std::error::Error::source(&error).expect("transport cause is retained");
+    assert!(source.source().is_some());
     assert!(!error.to_string().contains("never-log-this-url-token"));
+    assert!(!format!("{error:?}").contains("never-log-this-url-token"));
 
     session.close().await.unwrap();
     fs::remove_dir_all(root).unwrap();

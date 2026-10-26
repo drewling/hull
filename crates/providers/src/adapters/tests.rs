@@ -882,7 +882,9 @@ async fn anthropic_idle_read_timeout_maps_to_transient_error() {
     finish.send(()).expect("release stalled fixture");
     server.join().expect("fixture server joined");
 
-    assert!(matches!(events.as_slice(), [Err(ProviderError::Transient)]));
+    assert!(
+        matches!(events.as_slice(), [Err(error)] if error.failure_kind() == crate::FailureKind::Transient)
+    );
 }
 
 #[tokio::test]
