@@ -1,8 +1,8 @@
 use gpui::{
     Anchor, AnyElement, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
     HighlightStyle, InteractiveElement, Keystroke, MouseButton, PathPromptOptions, Render,
-    ScrollHandle, StyledText, Subscription, Task, Window, WindowAppearance, div, prelude::*, px,
-    svg, uniform_list,
+    ScrollHandle, StyledText, Subscription, Task, WeakFocusHandle, Window, WindowAppearance, div,
+    prelude::*, px, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -170,6 +170,7 @@ pub struct AppShell {
     main_content_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
+    new_work_return_focus: Option<WeakFocusHandle>,
     palette_scroll_handle: ScrollHandle,
     rail_index: usize,
     selected_index: Option<usize>,
@@ -444,7 +445,15 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.focus_handle.focus(window, cx);
+        if let Some(focus) = self
+            .new_work_return_focus
+            .take()
+            .and_then(|focus| focus.upgrade())
+        {
+            focus.focus(window, cx);
+        } else {
+            self.focus_handle.focus(window, cx);
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -542,6 +551,7 @@ impl AppShell {
             main_content_focus,
             overlay_focus_handle,
             palette_return_focus: None,
+            new_work_return_focus: None,
             palette_scroll_handle: ScrollHandle::new(),
             rail_index: 0,
             selected_index: None,
@@ -1510,6 +1520,25 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.destination == AppDestination::Seats
+            && self
+                .seat_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).composer_contains_focus(window, cx))
+        {
+            if wide_mode {
+                self.ui.roster.wide_focus_target = Some(WideFocusTarget::Detail);
+            }
+            if reverse {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
+
         if self.destination == AppDestination::ProjectHome {
             if !self.main_content_focus.contains_focused(window, cx) {
                 self.main_content_focus.focus(window, cx);
@@ -1944,6 +1973,7 @@ impl AppShell {
     }
 
     fn open_new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_new_work_focus(window, cx);
         self.initialize_new_work(window, cx);
         if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
             let project = data.project();
@@ -1954,6 +1984,16 @@ impl AppShell {
         } else {
             self.new_work_notice = Some("Connect to Runtime before starting work".to_owned());
             cx.notify();
+        }
+    }
+
+    fn remember_new_work_focus(&mut self, window: &Window, cx: &Context<Self>) {
+        let composer_is_open = self
+            .new_work
+            .as_ref()
+            .is_some_and(|composer| composer.read(cx).is_open());
+        if !composer_is_open {
+            self.new_work_return_focus = window.focused(cx).map(|focus| focus.downgrade());
         }
     }
 
@@ -2029,6 +2069,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.remember_new_work_focus(window, cx);
         self.initialize_new_work(window, cx);
         if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
             let project = data.project();
