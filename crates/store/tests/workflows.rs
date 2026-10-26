@@ -371,7 +371,10 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One workflow test covers blocker CAS, run admission, and no-op replay against the same durable state."
+)]
 fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();
@@ -921,7 +924,10 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One workflow test proves foreign-seat rejection is mutation-free and scope versions stay stable."
+)]
 fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();
