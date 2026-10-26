@@ -469,15 +469,18 @@ impl Store {
                 .and_then(|target| ids.iter().position(|id| *id == target))
                 .unwrap_or(ids.len());
             ids.insert(new, project);
-            let unchanged = ids.iter().enumerate().all(|(index, id)| {
-                transaction
-                    .query_row(
-                        "SELECT sort_order FROM projects WHERE id=?1",
-                        [id.to_string()],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .is_ok_and(|order| usize::try_from(order).ok() == Some(index))
-            });
+            let mut unchanged = true;
+            for (index, id) in ids.iter().enumerate() {
+                let order = transaction.query_row(
+                    "SELECT sort_order FROM projects WHERE id=?1",
+                    [id.to_string()],
+                    |row| row.get::<_, i64>(0),
+                )?;
+                if usize::try_from(order).ok() != Some(index) {
+                    unchanged = false;
+                    break;
+                }
+            }
             if unchanged {
                 let receipt = project_receipt(command_id, None);
                 save_receipt(&transaction, &payload_hash, &receipt)?;
