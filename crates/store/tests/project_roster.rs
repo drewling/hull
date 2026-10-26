@@ -329,3 +329,48 @@ fn project_list_persists_roots_mutations_and_active_first_order() {
     assert_eq!(persisted.projects[0].id, third);
     assert_eq!(persisted.projects[0].root, None);
 }
+
+#[test]
+fn reorder_project_propagates_sort_read_failure_without_mutation_or_event() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let store = Store::open(&database).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Project")
+        .unwrap();
+
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE projects SET sort_order='broken' WHERE id=?1",
+            [project.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+
+    let error = store
+        .reorder_project(CommandId::new(), project, None)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        StoreError::Sqlite(rusqlite::Error::InvalidColumnType(..))
+    ));
+
+    let connection = Connection::open(&database).unwrap();
+    let (sort_order, storage_class): (String, String) = connection
+        .query_row(
+            "SELECT sort_order, typeof(sort_order) FROM projects WHERE id=?1",
+            [project.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let event_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        (sort_order.as_str(), storage_class.as_str()),
+        ("broken", "text")
+    );
+    assert_eq!(event_count, 1);
+}
