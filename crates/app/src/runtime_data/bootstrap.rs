@@ -110,16 +110,52 @@ impl ProjectSelectionEpoch {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum ProjectLoadError {
     Busy,
-    Runtime,
+    Runtime(Arc<RuntimeError>),
     ExecutorStopped,
+    TaskFailed(Arc<JoinError>),
+}
+
+impl PartialEq for ProjectLoadError {
+    fn eq(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Busy, Self::Busy)
+                | (Self::Runtime(_), Self::Runtime(_))
+                | (Self::ExecutorStopped, Self::ExecutorStopped)
+                | (Self::TaskFailed(_), Self::TaskFailed(_))
+        )
+    }
+}
+
+impl Eq for ProjectLoadError {}
+
+impl std::fmt::Display for ProjectLoadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy => formatter.write_str("project data is busy"),
+            Self::Runtime(_) => formatter.write_str("project data operation failed"),
+            Self::ExecutorStopped => formatter.write_str("project data executor stopped"),
+            Self::TaskFailed(_) => formatter.write_str("project data task failed"),
+        }
+    }
+}
+
+impl std::error::Error for ProjectLoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Runtime(error) => Some(error.as_ref()),
+            Self::TaskFailed(error) => Some(error.as_ref()),
+            Self::Busy | Self::ExecutorStopped => None,
+        }
+    }
 }
 
 impl From<RuntimeError> for ProjectLoadError {
-    fn from(_: RuntimeError) -> Self {
-        Self::Runtime
+    fn from(error: RuntimeError) -> Self {
+        Self::Runtime(Arc::new(error))
     }
 }
 
@@ -156,7 +192,14 @@ impl std::fmt::Display for ProjectCommandError {
     }
 }
 
-impl std::error::Error for ProjectCommandError {}
+impl std::error::Error for ProjectCommandError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Runtime(error) => Some(error),
+            Self::ExecutorStopped => None,
+        }
+    }
+}
 
 struct Reads {
     accepting: bool,
@@ -984,8 +1027,8 @@ fn has_matching_admission(
     }
 }
 
-fn map_join_error(_: JoinError) -> ProjectLoadError {
-    ProjectLoadError::ExecutorStopped
+fn map_join_error(error: JoinError) -> ProjectLoadError {
+    ProjectLoadError::TaskFailed(Arc::new(error))
 }
 
 pub struct RuntimeHost {

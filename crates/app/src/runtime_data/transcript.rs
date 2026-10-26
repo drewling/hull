@@ -1,7 +1,7 @@
 //! Runtime-owned transcript reads, using the same bounded executor as other app reads.
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData, map_join_error};
 use hull_core::{RunId, SeatId, TranscriptCursor};
-use hull_runtime::TranscriptContentPage;
+use hull_runtime::{RuntimeError, TranscriptContentPage};
 
 const TRANSCRIPT_PAGE_LIMIT: usize = 50;
 const TRANSCRIPT_PAGE_MAX_BYTES: usize = 1_048_576;
@@ -45,7 +45,7 @@ impl RuntimeProjectData {
         after: Option<TranscriptCursor>,
     ) -> Result<TranscriptContentPage, ProjectLoadError> {
         if after.is_some_and(|cursor| cursor.project() != self.project || cursor.run() != run) {
-            return Err(ProjectLoadError::Runtime);
+            return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));
         }
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,

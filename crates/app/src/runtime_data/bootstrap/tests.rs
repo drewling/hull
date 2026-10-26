@@ -44,6 +44,44 @@ fn default_route_presentation_uses_configured_model_and_reports_missing_auth_met
 }
 
 #[test]
+fn project_load_error_keeps_runtime_cause_without_exposing_it_in_ui_copy() {
+    use std::error::Error;
+
+    let error = ProjectLoadError::from(hull_runtime::RuntimeError::ShuttingDown);
+
+    assert_eq!(error.to_string(), "project data operation failed");
+    assert!(matches!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<hull_runtime::RuntimeError>()),
+        Some(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+}
+
+#[test]
+fn project_load_error_keeps_executor_join_failure_as_source() {
+    use std::error::Error;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let join_error = runtime.block_on(async {
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        task.await.unwrap_err()
+    });
+    let error = ProjectLoadError::TaskFailed(Arc::new(join_error));
+
+    assert_eq!(error.to_string(), "project data task failed");
+    assert!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<tokio::task::JoinError>())
+            .is_some()
+    );
+}
+
+#[test]
 fn missing_route_credentials_reject_start_before_creating_a_seat() {
     let mut fixture = ComposerStartFixture::new();
     fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
@@ -330,7 +368,9 @@ fn failed_reads_keep_the_selection_token_for_staleness_checks() {
     let selection = selections.select(ProjectId::new());
     let failed = ProjectLoadOutcome {
         selection,
-        result: Err(ProjectLoadError::Runtime),
+        result: Err(ProjectLoadError::from(
+            hull_runtime::RuntimeError::ShuttingDown,
+        )),
     };
     assert_eq!(failed.selection, selection);
     assert!(failed.result.is_err());
@@ -529,7 +569,7 @@ fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() 
 
     let missing = ProjectSelection::new(ProjectId::new(), CommandId::new());
     let failed = block_on_without_tokio(data.load_project(missing));
-    assert!(matches!(failed.result, Err(ProjectLoadError::Runtime)));
+    assert!(matches!(failed.result, Err(ProjectLoadError::Runtime(_))));
 
     drop(data);
     host.shutdown_and_join();
