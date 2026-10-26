@@ -183,7 +183,11 @@ pub async fn open_host_runtime(
     })
 }
 
-fn host_tool_registrations(
+/// Builds the host-authorized tool set shared by app and CLI Runtime instances.
+///
+/// Project tools are bound to the supplied project root and data directory.
+#[must_use]
+pub fn host_tool_registrations(
     project: ProjectId,
     project_root: &Path,
     data_dir: &Path,

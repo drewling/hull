@@ -477,6 +477,27 @@ mod tests {
         task: TaskId,
         run: RunId,
     ) -> Result<(), RuntimeError> {
+        generate_todo_run_with_message(
+            runtime,
+            route,
+            project,
+            seat,
+            task,
+            run,
+            "Save this todo item",
+        )
+        .await
+    }
+
+    async fn generate_todo_run_with_message(
+        runtime: &Runtime,
+        route: RouteId,
+        project: ProjectId,
+        seat: SeatId,
+        task: TaskId,
+        run: RunId,
+        user_message: &str,
+    ) -> Result<(), RuntimeError> {
         runtime
             .submit(RuntimeCommand::Generate {
                 command_id: CommandId::new(),
@@ -494,7 +515,7 @@ mod tests {
                     MessageId::new(),
                     Role::User,
                     vec![ContentBlock::Text {
-                        text: "Save this todo item".into(),
+                        text: user_message.to_owned(),
                     }],
                 )],
                 effort: None,
@@ -543,6 +564,7 @@ mod tests {
         messages: &[Vec<(Role, Vec<String>)>],
         active_title: &str,
         pending_title: &str,
+        expected_user_message: &str,
     ) {
         let is_nudge = |text: &str| {
             text.contains(active_title)
@@ -580,8 +602,8 @@ mod tests {
             user_messages
                 .iter()
                 .flat_map(|(_, blocks)| blocks)
-                .any(|text| text == "Save this todo item"),
-            "the original user message remains the only user message"
+                .any(|text| text == expected_user_message),
+            "only the current user message is present"
         );
     }
 
@@ -793,7 +815,86 @@ mod tests {
         assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
 
         let messages = provider.observed_messages.lock().unwrap().clone();
-        assert_unfinished_plan_nudge(&messages, &active_item.title, &pending_item.title);
+        assert_unfinished_plan_nudge(
+            &messages,
+            &active_item.title,
+            &pending_item.title,
+            "Save this todo item",
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn saved_todo_plan_is_reinjected_after_prior_conversation_history_is_replaced() {
+        let (_root, runtime, project, seat, task, provider, active_item, pending_item) =
+            run_unfinished_plan_fixture().await;
+        let original_plan = runtime
+            .seat_todo_plan_for_user(
+                &DecisionReadContext::for_local_user(vec![project]).unwrap(),
+                project,
+                seat,
+            )
+            .await
+            .unwrap();
+        assert_eq!(original_plan.revision, 1);
+        assert_eq!(
+            original_plan.items,
+            vec![active_item.clone(), pending_item.clone()]
+        );
+
+        // A new generation starts from replacement history, standing in for history removed by
+        // compaction. The durable plan must be rehydrated independently from Store.
+        let fresh_user_message = "Continue after compacted history";
+        generate_todo_run_with_message(
+            &runtime,
+            RouteId::from("todo-test-route"),
+            project,
+            seat,
+            task,
+            RunId::new(),
+            fresh_user_message,
+        )
+        .await
+        .unwrap();
+
+        let requests = provider.observed_messages.lock().unwrap().clone();
+        let fresh_request = requests.last().expect("fresh generation reaches provider");
+        let user_messages = fresh_request
+            .iter()
+            .filter(|(role, _)| *role == Role::User)
+            .collect::<Vec<_>>();
+        assert_eq!(user_messages.len(), 1);
+        assert_eq!(user_messages[0].1, vec![fresh_user_message.to_owned()]);
+        assert!(
+            !fresh_request.iter().any(|(_, blocks)| blocks
+                .iter()
+                .any(|text| text.contains("Save this todo item"))),
+            "the previous conversation history was replaced"
+        );
+        assert_unfinished_plan_nudge(
+            std::slice::from_ref(fresh_request),
+            &active_item.title,
+            &pending_item.title,
+            fresh_user_message,
+        );
+        let nudge_text = fresh_request
+            .iter()
+            .filter(|(role, _)| *role == Role::System)
+            .flat_map(|(_, blocks)| blocks)
+            .find(|text| text.contains(&active_item.title))
+            .expect("the saved plan is rehydrated as system context");
+        assert!(nudge_text.contains("- active:"));
+        assert!(nudge_text.contains("- pending:"));
+
+        let retained_plan = runtime
+            .seat_todo_plan_for_user(
+                &DecisionReadContext::for_local_user(vec![project]).unwrap(),
+                project,
+                seat,
+            )
+            .await
+            .unwrap();
+        assert_eq!(retained_plan, original_plan);
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
@@ -804,7 +905,12 @@ mod tests {
             run_plan_fixture(false, Some(blocker.to_owned())).await;
 
         let messages = provider.observed_messages.lock().unwrap().clone();
-        assert_unfinished_plan_nudge(&messages, &active_item.title, &pending_item.title);
+        assert_unfinished_plan_nudge(
+            &messages,
+            &active_item.title,
+            &pending_item.title,
+            "Save this todo item",
+        );
         let nudge = messages
             .iter()
             .flat_map(|request| request.iter())
