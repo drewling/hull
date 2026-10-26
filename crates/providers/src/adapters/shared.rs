@@ -13,6 +13,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{ProviderError, SseDecoder};
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static ERROR_BODY_READER_ADMITTED: tokio::sync::mpsc::UnboundedSender<()>;
+}
+
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 
 /// Sends a provider request while making cancellation interrupt connection setup and response wait.
@@ -83,6 +88,9 @@ async fn consume_error_body_prefix(
     response: &mut Response,
     cancellation: &CancellationToken,
 ) -> Result<Vec<u8>, ProviderError> {
+    #[cfg(test)]
+    let _ = ERROR_BODY_READER_ADMITTED.try_with(|sender| sender.send(()));
+
     let mut consumed = 0;
     let mut body = Vec::with_capacity(MAX_ERROR_BODY_BYTES);
     while consumed < MAX_ERROR_BODY_BYTES {
