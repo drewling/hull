@@ -21,10 +21,18 @@ Slice 09 still depends on Slice 10 cap integration and headless acceptance proof
 - Added `hull -p [PROMPT]` with optional stdin context, final-answer-only stdout, progress and tool-call output on stderr, and `--output-format stream-json` events with usage and cost. A fresh dedicated CLI seat is configured for automatic delivery; existing user pause or human-control state remains respected.
 - Real-provider pipe acceptance used Luna at low effort with `hull -p hi`; stdout contained only `Hi! How can I help?` and progress stayed on stderr.
 - `hull -p hi --output-format stream-json` now includes the signed-in providers' observed response rate-limit windows in `turn.completed`. One real low-effort Luna run through the signed Hull binary returned request, token, and project-token windows with `used_fraction` and reset time all unknown because the response had no recognized rate-limit headers. This is observed request-rate data, not plan or subscription quota.
+- #562 CLI one-shot proof (2026-10-25): with a fresh scratch Store and real `HOME`, `hull -p hi --output-format stream-json` auto-created the native CLI seat and completed on both the configured Luna and Haiku routes. Luna replied `Hi! What can I help you with?`; Haiku replied `Hi! What can I help you with today?`. Logs: `~/.jcode/scratch/slice07-live/luna-work-start-real-home-retry-2314.log` and `~/.jcode/scratch/slice07-live/haiku-work-start-real-home.log`. The Luna run used signed binary SHA-256 `f99ff3ddcea411534031638c8bb10022ed7dc44342eacbd27cc2edabf236e787`, built from main `39fc5469`, with codesign verification passing. This proves CLI pipe one-shot start with native-seat creation, not `hull work create`.
 
 ## Acceptance gaps
 
-None currently known.
+No slice acceptance gap is currently known. The following non-blocking proof/diagnostic nits remain open:
+
+## Open nits
+
+- With `HOME` pointed away from the saved sign-in, the signed CLI reports only `provider authentication failed`; distinguish missing saved sign-in metadata from an expired credential.
+- Small Anthropic output caps produced truncated/invalid responses in earlier attempts, while the corrected 2048-token Haiku proof completed. Clarify truncation reporting and thinking-budget behavior for small caps.
+- Verify whether the Shell tool receives the intended `HOME` when the CLI child environment overrides it.
+- The successful Luna one-shot did not change the copied or source `provider-auth.json` file metadata. Confirm whether token refresh was unnecessary, stored elsewhere, or should update the scratch copy; do not infer a refresh from the successful reply.
 
 ## Next
 
