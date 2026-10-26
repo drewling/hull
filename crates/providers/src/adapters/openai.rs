@@ -241,7 +241,7 @@ impl Provider for OpenAiAdapter {
                 if cancellation.is_cancelled() {
                     return Err(ProviderError::Cancelled);
                 }
-                let chunk = chunk.map_err(|error| super::shared::map_transport_error(&error))?;
+                let chunk = chunk.map_err(super::shared::map_transport_error)?;
                 if bytes.len().saturating_add(chunk.len()) > 4096 {
                     return Err(ProviderError::Protocol);
                 }
