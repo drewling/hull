@@ -1542,7 +1542,7 @@ impl Render for RoutinesView {
                         .w_full()
                         .max_w(content_max_width)
                         .px(px(24.))
-                        .pt(px(64.))
+                        .pt(px(spacing::XL * 2.))
                         .pb(px(32.))
                         .flex()
                         .flex_col()
