@@ -3,6 +3,7 @@ name = "hull-store"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [dependencies]
 chrono = { workspace = true }
@@ -15,6 +16,10 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[[test]]
+name = "store_acceptance"
+path = "tests/store_acceptance.rs"
 
 [lints]
 workspace = true
