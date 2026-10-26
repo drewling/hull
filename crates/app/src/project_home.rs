@@ -119,6 +119,9 @@ pub(crate) struct ProjectHomeModel {
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
     pub cost: ProjectCostSummary,
     pub snoozed: HashSet<hull_core::DecisionId>,
+    metadata_cursor: Option<hull_core::EventCursor>,
+    todo_plans_cursor: Option<hull_core::EventCursor>,
+    needs_you_cursor: Option<hull_core::EventCursor>,
 }
 
 pub(crate) fn home_seat_snapshot_is_current(
@@ -139,6 +142,15 @@ pub(crate) fn projection_cursor_is_current(
     latest_applied.is_none_or(|latest| candidate >= latest)
 }
 
+fn home_outcome_cursor(outcome: &ProjectHomeLoadOutcome) -> Option<hull_core::EventCursor> {
+    outcome
+        .seat_view
+        .as_ref()
+        .ok()
+        .filter(|snapshot| snapshot.project == outcome.selection.project())
+        .map(|snapshot| snapshot.cursor)
+}
+
 impl ProjectHomeModel {
     pub(crate) fn new(selection: ProjectSelection, project_name: impl Into<String>) -> Self {
         Self {
@@ -151,6 +163,9 @@ impl ProjectHomeModel {
             needs_you: ProjectHomeSection::Loading,
             cost: ProjectCostSummary::unknown(),
             snoozed: HashSet::new(),
+            metadata_cursor: None,
+            todo_plans_cursor: None,
+            needs_you_cursor: None,
         }
     }
 
@@ -166,6 +181,42 @@ impl ProjectHomeModel {
             return false;
         }
 
+        let snapshot_cursor = home_outcome_cursor(&outcome);
+        let metadata_cursor = outcome
+            .roster
+            .as_ref()
+            .ok()
+            .filter(|roster| roster.project.id == outcome.selection.project())
+            .map(|roster| roster.cursor)
+            .or(snapshot_cursor);
+        self.apply_section_data(outcome, apply_seat_view, metadata_cursor, snapshot_cursor)
+    }
+
+    /// Applies a selected-project event projection. The shell has already checked the project,
+    /// selection generation, and cursor, so the home model only needs to reject another project.
+    pub(crate) fn apply_event_sections(&mut self, outcome: &ProjectHomeLoadOutcome) -> bool {
+        if outcome.selection.project() != self.project {
+            return false;
+        }
+
+        let snapshot_cursor = home_outcome_cursor(outcome);
+        let metadata_cursor = outcome
+            .roster
+            .as_ref()
+            .ok()
+            .filter(|roster| roster.project.id == outcome.selection.project())
+            .map(|roster| roster.cursor)
+            .or(snapshot_cursor);
+        self.apply_section_data(outcome.clone(), true, metadata_cursor, snapshot_cursor)
+    }
+
+    fn apply_section_data(
+        &mut self,
+        outcome: ProjectHomeLoadOutcome,
+        apply_seat_view: bool,
+        metadata_cursor: Option<hull_core::EventCursor>,
+        snapshot_cursor: Option<hull_core::EventCursor>,
+    ) -> bool {
         let ProjectHomeLoadOutcome {
             roster,
             seat_view,
@@ -174,18 +225,38 @@ impl ProjectHomeModel {
             observed_at,
             ..
         } = outcome;
+        let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
+        let apply_todo_plans =
+            home_seat_snapshot_is_current(snapshot_cursor, self.todo_plans_cursor);
         let mut seat_roles = HashMap::<SeatId, String>::new();
         let mut requester_names = HashMap::<SeatId, String>::new();
-        if let Ok(roster) = &roster {
+        if apply_metadata && let Ok(roster) = &roster {
             for seat in &roster.seats {
                 seat_roles.insert(seat.id, seat.role.clone());
                 requester_names.insert(seat.id, seat.name.clone());
             }
         }
-        self.metadata = match roster {
-            Ok(roster) => ProjectHomeSection::Ready(roster.project),
-            Err(error) => ProjectHomeSection::Failed(error),
-        };
+        if apply_metadata {
+            self.metadata = match roster {
+                Ok(roster) => ProjectHomeSection::Ready(roster.project),
+                Err(error) => ProjectHomeSection::Failed(error),
+            };
+            self.metadata_cursor = metadata_cursor;
+        } else {
+            match &self.seats {
+                ProjectHomeSection::Ready(seats) => {
+                    for seat in seats {
+                        if let Some(role) = &seat.role {
+                            seat_roles.insert(seat.view.seat, role.clone());
+                        }
+                        requester_names
+                            .entry(seat.view.seat)
+                            .or_insert_with(|| seat.view.display_name.clone());
+                    }
+                }
+                ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => {}
+            }
+        }
 
         if apply_seat_view {
             self.seats = match seat_view {
@@ -220,11 +291,32 @@ impl ProjectHomeModel {
             };
         }
 
-        self.todo_plans = match todo_plans {
-            Ok(plans) => ProjectHomeSection::Ready(plans),
-            Err(error) => ProjectHomeSection::Failed(error),
-        };
+        if apply_todo_plans {
+            self.todo_plans = match todo_plans {
+                Ok(plans) => ProjectHomeSection::Ready(plans),
+                Err(error) => ProjectHomeSection::Failed(error),
+            };
+            self.todo_plans_cursor = snapshot_cursor;
+        }
 
+        self.apply_needs_you(needs_you, observed_at, &requester_names, snapshot_cursor);
+        true
+    }
+
+    fn apply_needs_you(
+        &mut self,
+        needs_you: Result<hull_runtime::DecisionInboxPage, ProjectLoadError>,
+        observed_at: hull_core::Timestamp,
+        requester_names: &HashMap<SeatId, String>,
+        snapshot_cursor: Option<hull_core::EventCursor>,
+    ) {
+        let cursor = needs_you
+            .as_ref()
+            .ok()
+            .map_or(snapshot_cursor, |page| Some(page.high_water));
+        if !home_seat_snapshot_is_current(cursor, self.needs_you_cursor) {
+            return;
+        }
         self.needs_you = match needs_you {
             Ok(page) => ProjectHomeSection::Ready(NeedsYouSection {
                 rows: page
@@ -249,7 +341,7 @@ impl ProjectHomeModel {
             }),
             Err(error) => ProjectHomeSection::Failed(error),
         };
-        true
+        self.needs_you_cursor = cursor;
     }
 
     /// Update the seat and cost sections from the event consumer's coherent snapshot while
@@ -477,7 +569,124 @@ mod tests {
         };
         assert_eq!(seats.len(), 2);
         assert_eq!(home.cost, newer_cost);
-        assert!(matches!(home.todo_plans, ProjectHomeSection::Ready(plans) if plans.is_empty()));
+        assert!(matches!(
+            home.todo_plans,
+            ProjectHomeSection::Failed(ProjectLoadError::Busy)
+        ));
+    }
+
+    #[test]
+    fn older_event_projection_cannot_regress_home_metadata_or_saved_plans() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let seat = SeatId::new();
+        let plan = hull_core::TodoPlan {
+            project,
+            seat,
+            revision: 2,
+            items: Vec::new(),
+        };
+        let newer_snapshot = snapshot(project, hull_core::EventCursor::new(11), Vec::new());
+        let mut newer = home_outcome(
+            selection,
+            newer_snapshot,
+            Ok(vec![ProjectHomeTodo {
+                seat,
+                seat_name: "Builder".into(),
+                plan: Ok(plan),
+            }]),
+        );
+        newer.roster = Ok(project_roster(project, "Renamed project", 12));
+        newer.needs_you = Ok(hull_runtime::DecisionInboxPage {
+            decisions: Vec::new(),
+            high_water: hull_core::EventCursor::new(13),
+            next: None,
+        });
+
+        let mut older = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(10), Vec::new()),
+            Ok(Vec::new()),
+        );
+        older.roster = Ok(project_roster(project, "Original project", 10));
+        older.needs_you = Ok(hull_runtime::DecisionInboxPage {
+            decisions: Vec::new(),
+            high_water: hull_core::EventCursor::new(10),
+            next: None,
+        });
+
+        let mut home = ProjectHomeModel::new(selection, "Fallback");
+        assert!(home.apply_event_sections(&newer));
+        assert!(home.apply_event_sections(&older));
+
+        assert_eq!(home.project_name(), "Renamed project");
+        assert!(matches!(home.needs_you, ProjectHomeSection::Ready(_)));
+        assert!(matches!(
+            &home.todo_plans,
+            ProjectHomeSection::Ready(plans)
+                if plans.len() == 1 && plans[0].plan.as_ref().is_ok_and(|plan| plan.revision == 2)
+        ));
+    }
+
+    #[test]
+    fn newer_seat_projection_preserves_roles_when_its_roster_cursor_is_stale() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let seat = SeatId::new();
+
+        let mut home = ProjectHomeModel::new(selection, "Fallback");
+        let mut previous_seat_view = snapshot(
+            project,
+            hull_core::EventCursor::new(20),
+            vec![usage(UsageCoverage::Unknown, Vec::new())],
+        );
+        previous_seat_view.seats[0].seat = seat;
+        home.metadata = ProjectHomeSection::Ready(ProjectRecord {
+            id: project,
+            name: "Project".into(),
+            root: None,
+            created_at: None,
+        });
+        home.metadata_cursor = Some(hull_core::EventCursor::new(25));
+        home.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
+            view: previous_seat_view.seats.remove(0),
+            role: Some("Builder".into()),
+        }]);
+
+        let mut mixed = home_outcome(
+            selection,
+            snapshot(
+                project,
+                hull_core::EventCursor::new(22),
+                vec![usage(UsageCoverage::Unknown, Vec::new())],
+            ),
+            Ok(Vec::new()),
+        );
+        if let Ok(view) = &mut mixed.seat_view {
+            view.seats[0].seat = seat;
+        }
+
+        assert!(home.apply_event_sections(&mixed));
+        assert_eq!(home.project_name(), "Project");
+        let ProjectHomeSection::Ready(seats) = &home.seats else {
+            panic!("the newer seat projection remains available");
+        };
+        assert_eq!(seats.len(), 1);
+        assert_eq!(seats[0].role.as_deref(), Some("Builder"));
+    }
+
+    fn project_roster(project: ProjectId, name: &str, cursor: u64) -> hull_runtime::ProjectRoster {
+        hull_runtime::ProjectRoster {
+            project: ProjectRecord {
+                id: project,
+                name: name.into(),
+                root: None,
+                created_at: None,
+            },
+            seats: Vec::new(),
+            cursor: hull_core::EventCursor::new(cursor),
+            has_more: false,
+        }
     }
 
     fn home_outcome(
