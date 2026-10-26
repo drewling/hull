@@ -578,6 +578,69 @@ fn rendered_shortcut_conflict_waits_for_choice_then_swaps_dispatch(
 }
 
 #[gpui::test]
+fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    let mut initial = crate::keymap::KeymapState::with_path(path.clone());
+    initial
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("seed the current Toggle Sidebar binding");
+    let saved_before_conflict = std::fs::read(&path).expect("seeded keymap is saved");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone())));
+    let (_harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_input("Toggle sidebar");
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("filtered Toggle Sidebar key field is rendered");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_some()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    // Enter accepts the pending swap without pointer input. The conflicting binding is moved
+    // to the action that owned the typed chord, and the saved keymap reflects the choice.
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_none()
+    );
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::ToggleSidebar)
+            .map(str::to_owned)),
+        Some("secondary-k".to_owned())
+    );
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::OpenCommandPalette)
+            .map(str::to_owned)),
+        Some("secondary-p".to_owned())
+    );
+    let saved_after_swap = std::fs::read(&path).expect("keyboard swap is persisted");
+    assert_ne!(saved_after_swap, saved_before_conflict);
+}
+
+#[gpui::test]
 fn rendered_shortcut_recording_cancels_clears_and_stops_on_click_away(
     test_cx: &mut gpui::TestAppContext,
 ) {
